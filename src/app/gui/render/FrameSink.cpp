@@ -2,6 +2,7 @@
 
 #include "app/gui/render/FrameSink.h"
 
+#include "app/FfmpegVideo.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/render/GifWriter.h"
 #include "core/HardwareThreads.h"
@@ -217,7 +218,7 @@ private:
 
 class PipeSink : public FrameSink {
 public:
-    PipeSink(const std::vector<std::string>& argv, int w, int h) : _w(w), _h(h) {
+    explicit PipeSink(const std::vector<std::string>& argv) {
         _ok = _proc.start(argv, [this](const std::string& line) {
             std::lock_guard<std::mutex> lk(_log_mu);
             _tail.push_back(line);
@@ -230,8 +231,8 @@ public:
         }, 3);
     }
     ~PipeSink() override {
-        _q.close(true);
         _proc.kill();
+        _q.close(true);
     }
     bool push(std::vector<uint8_t>&& px) override {
         if (!_ok) return false;
@@ -251,8 +252,8 @@ public:
         return true;
     }
     void cancel() override {
-        _q.close(true);
         _proc.kill();
+        _q.close(true);
         _proc.finish();
         _ok = false;
     }
@@ -262,7 +263,6 @@ public:
     bool full() const override { return _q.full(); }
 
 private:
-    int _w, _h;
     ProcessPipe _proc;
     bool _ok = false;
     Queue _q;
@@ -319,9 +319,8 @@ std::vector<std::string> parse_ffmpeg_encoders(const std::vector<std::string>& l
     return out;
 }
 
-std::unique_ptr<FrameSink> open_pipe_sink(const std::vector<std::string>& argv,
-                                          int width, int height) {
-    return std::make_unique<PipeSink>(argv, width, height);
+std::unique_ptr<FrameSink> open_pipe_sink(const std::vector<std::string>& argv) {
+    return std::make_unique<PipeSink>(argv);
 }
 
 std::vector<std::string> encoder_argv(const Encoder& e, int width, int height,
@@ -344,6 +343,8 @@ std::vector<std::string> encoder_argv(const Encoder& e, int width, int height,
     std::vector<std::string> a = {e.exe, "-hide_banner", "-loglevel", "error",
                                   "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                                   "-s", size, "-r", rate, "-i", "-", "-c:v", e.codec};
+    const std::vector<std::string> threads = app::ffmpeg_thread_args();
+    a.insert(a.end(), threads.begin(), threads.end());
     auto add = [&](std::initializer_list<std::string> v) { a.insert(a.end(), v); };
     const std::string& c = e.codec;
     // Settings that land each encoder near the same look per quality step.

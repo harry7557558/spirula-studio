@@ -4,7 +4,7 @@
 // and BilagridUniformSampleBwdV2_kernel.cuh (uniform + PATCHED variants).
 //
 // Spec constants (IDs by declaration order — dispatches must pass ALL):
-//   0: kValueQuant  — 0 = fp32 grid, 1 = 16-bit packed + bounds
+//   0: kValueQuant  — bit 0: 16-bit packed + bounds, bit 1: wide table
 //   1: kPatched     — 0 = uniform, 1 = patched (offsets + h0/w0)
 //   2: kCoordsGrad  — bilagrid_sample_bwd only: also write v_coords
 //   3: kRgbFmt, 4: kOutFmt — the uniform / patched samplers' image formats
@@ -14,6 +14,9 @@
 
 [SpecializationConstant]
 const int kValueQuant = 0;
+// Bit 0: 16-bit values; bit 1: per-grid 64-bit bases (bg_widen).
+#define kVq ((kValueQuant & 1) != 0)
+#define kWide ((kValueQuant & 2) != 0)
 [SpecializationConstant]
 const int kPatched = 0;
 [SpecializationConstant]
@@ -76,7 +79,7 @@ void bilagrid_sample_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float coeff[4] = {sr, sg, sb, 1.0f};
     [ForceUnroll]
     for (int ci = 0; ci < 12; ci++) {
-        float val = bg_trilerp(kValueQuant != 0, r, c, ci);
+        float val = bg_trilerp(kVq, r, c, ci);
         d[ci / 4] += val * coeff[ci % 4];
     }
 
@@ -129,7 +132,7 @@ void bilagrid_sample_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             atomic_add_f32(&p.v_bilagrid[c.o[corner] + ci],
                            w8[corner] * grad_weight);
         if (si < 3) {
-            float val = bg_trilerp(kValueQuant != 0, r, c, ci);
+            float val = bg_trilerp(kVq, r, c, ci);
             v[si] += val * dcol[di];
         }
     }
@@ -142,7 +145,7 @@ void bilagrid_sample_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         float trilerp = 0.0f;
         [ForceUnroll]
         for (int ci = 0; ci < 12; ci++) {
-            float gv = bg_read(kValueQuant != 0, r, c.o[corner] + ci);
+            float gv = bg_read(kVq, r, c.o[corner] + ci);
             trilerp += gv * coeff[ci % 4] * dcol[ci / 4];
         }
         if (kCoordsGrad != 0) {
@@ -244,13 +247,14 @@ void bilagrid_affine_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float z = gz * float(p.L - 1);
 
     int base = q.g_id * p.L * p.H * p.W * 12;
+    bg_widen(kVq, kWide, r, base, q.g_id, p.L * p.H * p.W * 12);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 12, x, y, z);
 
     float d[3] = {0.0f, 0.0f, 0.0f};
     float coeff[4] = {sr, sg, sb, 1.0f};
     [ForceUnroll]
     for (int ci = 0; ci < 12; ci++) {
-        float val = bg_trilerp(kValueQuant != 0, r, c, ci);
+        float val = bg_trilerp(kVq, r, c, ci);
         d[ci / 4] += val * coeff[ci % 4];
     }
 
@@ -441,6 +445,7 @@ void bilagrid_affine_bwd_v1_rgb(uint3 wg: SV_GroupID,
     float z = gz * float(p.L - 1);
 
     int base = q.g_id * p.L * p.H * p.W * 12;
+    bg_widen(kVq, kWide, r, base, q.g_id, p.L * p.H * p.W * 12);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 12, x, y, z);
     float w8[8];
     bg_corner_weights(c, w8);
@@ -455,7 +460,7 @@ void bilagrid_affine_bwd_v1_rgb(uint3 wg: SV_GroupID,
             float val = 0.0f;
             [ForceUnroll]
             for (int corner = 0; corner < 8; corner++)
-                val += bg_read(kValueQuant != 0, r, c.o[corner] + ci) *
+                val += bg_read(kVq, r, c.o[corner] + ci) *
                        w8[corner];
             v[si] += val * dcol[di];
         }
@@ -469,7 +474,7 @@ void bilagrid_affine_bwd_v1_rgb(uint3 wg: SV_GroupID,
         float trilerp = 0.0f;
         [ForceUnroll]
         for (int ci = 0; ci < 12; ci++) {
-            float gv = bg_read(kValueQuant != 0, r, c.o[corner] + ci);
+            float gv = bg_read(kVq, r, c.o[corner] + ci);
             trilerp += gv * coeff[ci % 4] * dcol[ci / 4];
         }
         gz_grad += d8[corner] * float(p.L - 1) * trilerp;
@@ -518,6 +523,8 @@ void bilagrid_affine_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     // Reads use g_id (camera grid slot); writes use ni (per-batch grad buffer).
     int g_id = (kPatched == 0 && p.has_grid_indices != 0) ? p.grid_indices[ni] : ni;
     BgReader r = {p.fp32, p.q16, p.vbounds};
+    int wide_base = 0;
+    bg_widen(kVq, kWide, r, wide_base, g_id, p.L * p.H * p.W * 12);
 
     int g_off;
     float x, y;
@@ -576,6 +583,7 @@ void bilagrid_affine_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         // buffer indexed by ni (g_id == ni for PATCHED).
         int cellidx = ((zi * p.H + yi) * p.W + xi);
         int rbase = (g_id * (p.L * p.H * p.W) + cellidx) * 12;
+        if (kWide) rbase = wide_base + cellidx * 12;
         int wbase = (ni  * (p.L * p.H * p.W) + cellidx) * 12;
 
         if (kPatched != 0) {
@@ -583,7 +591,7 @@ void bilagrid_affine_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             [ForceUnroll]
             for (int ci = 0; ci < 12; ci++) {
                 int si = ci % 4, di = ci / 4;
-                float gv = bg_read(kValueQuant != 0, r, rbase + ci);
+                float gv = bg_read(kVq, r, rbase + ci);
                 if (si < 3) v[si] += gv * f * dcol[di];
                 float grad_weight = coeff[si] * dcol[di];
                 gz_grad += dfdz * float(p.L - 1) * gv * grad_weight;
@@ -594,7 +602,7 @@ void bilagrid_affine_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             [ForceUnroll]
             for (int ci = 0; ci < 12; ci++) {
                 int si = ci % 4, di = ci / 4;
-                float gv = bg_read(kValueQuant != 0, r, rbase + ci);
+                float gv = bg_read(kVq, r, rbase + ci);
                 if (si < 3) v[si] += gv * f * dcol[di];
                 float grad_weight = coeff[si] * dcol[di];
                 trilerp += gv * grad_weight;

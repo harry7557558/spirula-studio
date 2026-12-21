@@ -1,14 +1,19 @@
 #include "sam/model/Weights.h"
 
 #include "sam/Common.h"
+#include "sam/model/TorchNames.h"
 #include "nn/core/Error.h"
 #include "nn/core/Half.h"
 #include "nn/core/Log.h"
+#include "nn/io/OwnWeights.h"
+#include "nn/io/TorchCheckpoint.h"
 #include "nn/vk/Stream.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 
 namespace sam {
@@ -24,6 +29,10 @@ constexpr int64_t kSmallTensorElems = 65536;
 // ceiling NVIDIA's Windows driver enforces regardless of free VRAM, and large
 // enough that a 1.6 GiB model is seven allocations rather than 1465.
 constexpr uint64_t kWeightChunkBytes = 256ull << 20;
+
+// Amortize thread creation over contiguous ranges of weights.
+constexpr int64_t kDequantBlocksPerChunk = 8192;
+constexpr int64_t kConvertElemsPerChunk = 65536;
 
 bool force_f32(const std::string& name) {
     // The RoPE tables are read as raw f32 by misc.slang::rope_apply.
@@ -64,56 +73,56 @@ uint64_t file_bytes_for(FileDType t, int64_t n, int64_t row_len) {
 // ---------------------------------------------------------------------------
 // ggml block dequantization
 //
-// These are the exact layouts ggml writes; the nibble ordering of q4 in
-// particular is not the obvious one (low nibbles hold elements 0..15 and high
-// nibbles elements 16..31 of the same block), and getting it wrong produces a
-// model that loads, runs, and returns noise.
+// In each q4 block, low nibbles hold elements 0..15, high nibbles 16..31.
 // ---------------------------------------------------------------------------
 
 void dequant_q4_0(const uint8_t* src, float* dst, int64_t n) {
-    const int64_t nb = n / 32;
-    for (int64_t b = 0; b < nb; ++b) {
-        const uint8_t* p = src + b * 18;
-        uint16_t dh;
-        std::memcpy(&dh, p, 2);
-        const float d = half_to_float(dh);
-        const uint8_t* qs = p + 2;
-        float* out = dst + b * 32;
-        for (int j = 0; j < 16; ++j) {
-            out[j] = ((int)(qs[j] & 0x0F) - 8) * d;
-            out[j + 16] = ((int)(qs[j] >> 4) - 8) * d;
+    nn::parallel_for(n / 32, [=](int64_t lo, int64_t hi) {
+        for (int64_t b = lo; b < hi; ++b) {
+            const uint8_t* p = src + b * 18;
+            uint16_t dh;
+            std::memcpy(&dh, p, 2);
+            const float d = half_to_float(dh);
+            const uint8_t* qs = p + 2;
+            float* out = dst + b * 32;
+            for (int j = 0; j < 16; ++j) {
+                out[j] = ((int)(qs[j] & 0x0F) - 8) * d;
+                out[j + 16] = ((int)(qs[j] >> 4) - 8) * d;
+            }
         }
-    }
+    }, kDequantBlocksPerChunk);
 }
 
 void dequant_q4_1(const uint8_t* src, float* dst, int64_t n) {
-    const int64_t nb = n / 32;
-    for (int64_t b = 0; b < nb; ++b) {
-        const uint8_t* p = src + b * 20;
-        uint16_t dh, mh;
-        std::memcpy(&dh, p, 2);
-        std::memcpy(&mh, p + 2, 2);
-        const float d = half_to_float(dh), m = half_to_float(mh);
-        const uint8_t* qs = p + 4;
-        float* out = dst + b * 32;
-        for (int j = 0; j < 16; ++j) {
-            out[j] = (float)(qs[j] & 0x0F) * d + m;
-            out[j + 16] = (float)(qs[j] >> 4) * d + m;
+    nn::parallel_for(n / 32, [=](int64_t lo, int64_t hi) {
+        for (int64_t b = lo; b < hi; ++b) {
+            const uint8_t* p = src + b * 20;
+            uint16_t dh, mh;
+            std::memcpy(&dh, p, 2);
+            std::memcpy(&mh, p + 2, 2);
+            const float d = half_to_float(dh), m = half_to_float(mh);
+            const uint8_t* qs = p + 4;
+            float* out = dst + b * 32;
+            for (int j = 0; j < 16; ++j) {
+                out[j] = (float)(qs[j] & 0x0F) * d + m;
+                out[j + 16] = (float)(qs[j] >> 4) * d + m;
+            }
         }
-    }
+    }, kDequantBlocksPerChunk);
 }
 
 void dequant_q8_0(const uint8_t* src, float* dst, int64_t n) {
-    const int64_t nb = n / 32;
-    for (int64_t b = 0; b < nb; ++b) {
-        const uint8_t* p = src + b * 34;
-        uint16_t dh;
-        std::memcpy(&dh, p, 2);
-        const float d = half_to_float(dh);
-        const int8_t* qs = reinterpret_cast<const int8_t*>(p + 2);
-        float* out = dst + b * 32;
-        for (int j = 0; j < 32; ++j) out[j] = (float)qs[j] * d;
-    }
+    nn::parallel_for(n / 32, [=](int64_t lo, int64_t hi) {
+        for (int64_t b = lo; b < hi; ++b) {
+            const uint8_t* p = src + b * 34;
+            uint16_t dh;
+            std::memcpy(&dh, p, 2);
+            const float d = half_to_float(dh);
+            const int8_t* qs = reinterpret_cast<const int8_t*>(p + 2);
+            float* out = dst + b * 32;
+            for (int j = 0; j < 32; ++j) out[j] = (float)qs[j] * d;
+        }
+    }, kDequantBlocksPerChunk);
 }
 
 }  // namespace
@@ -122,7 +131,131 @@ void dequant_q8_0(const uint8_t* src, float* dst, int64_t n) {
 // Loading
 // ================
 
+void WeightStore::place(Record& r, int64_t n, uint64_t& chunk_cursor,
+                        std::vector<uint64_t>& chunk_sizes) {
+    const bool is_small = n < kSmallTensorElems;
+    r.device_dtype = (r.shape.size() == 1 || is_small || force_f32(r.name)) ? nn::DType::F32
+                                                                          : nn::DType::F16;
+    const uint64_t bytes = ((uint64_t)n * nn::dtype_size(r.device_dtype) + 255) & ~255ull;
+    if (chunk_cursor != 0 && chunk_cursor + bytes > kWeightChunkBytes) {
+        chunk_sizes.push_back(chunk_cursor);
+        chunk_cursor = 0;
+    }
+    r.chunk = (uint32_t)chunk_sizes.size();
+    r.device_offset = chunk_cursor;
+    chunk_cursor += bytes;
+    device_bytes_ += bytes;
+}
+
+void WeightStore::loadTorch(const std::string& path) {
+    const nn::TorchCheckpoint f(path);
+    for (const std::string& n : f.names())
+        NN_CHECK(n.compare(0, 15, "detector_model.") != 0,
+                 "'%s' is SAM 3's Transformers export, which this port does not read; "
+                 "choose the sam3.pt published beside it", path.c_str());
+    NN_CHECK(f.has("detector.backbone.vision_backbone.trunk.patch_embed.proj.weight"),
+             "'%s' is not a SAM 3 checkpoint", path.c_str());
+
+    // The converter's defaults are the released model's and Hparams'; what the
+    // file shows is checked against them rather than trusted.
+    Hparams& h = hparams_;
+    h = Hparams{};
+    const std::string vit = "detector.backbone.vision_backbone.trunk.";
+    const std::vector<int64_t> pe = f.entry(vit + "patch_embed.proj.weight").shape;
+    int depth = 0;
+    while (f.has(vit + "blocks." + std::to_string(depth) + ".norm1.weight")) ++depth;
+    NN_CHECK(pe.size() == 4 && pe[0] == h.vit_embed_dim && pe[2] == h.patch_size &&
+                 depth == h.vit_depth,
+             "'%s' is a ViT of width %lld and depth %d; this port runs SAM 3's %d x %d",
+             path.c_str(), pe.empty() ? 0ll : (long long)pe[0], depth, h.vit_embed_dim,
+             h.vit_depth);
+    h.visual_only = f.has("detector.backbone.language_backbone.encoder.token_embedding.weight")
+                        ? 0 : 1;
+
+    std::vector<Record> records;
+    std::vector<std::string> sources;
+    uint64_t chunk_cursor = 0;
+    std::vector<uint64_t> chunk_sizes;
+    device_bytes_ = 0;
+    for (const std::string& key : f.names()) {
+        Record r;
+        r.name = sam3_ggml_name(key);
+        if (r.name.empty()) continue;
+        const nn::TorchCheckpoint::Entry& e = f.entry(key);
+        r.shape = e.shape;
+        if (e.dtype == "ComplexFloatStorage") r.shape.push_back(2);   // (re, im)
+        if (r.name == "vit.pos_embed") {
+            // [1, 1 + g*g, C] -> [g, g, C]: the class entry is dropped.
+            NN_CHECK(r.shape.size() == 3 && r.shape[0] == 1, "'%s': pos_embed is not [1, N, C]",
+                     path.c_str());
+            const int64_t g = (int64_t)std::lround(std::sqrt((double)(r.shape[1] - 1)));
+            NN_CHECK(g * g + 1 == r.shape[1], "'%s': %lld positions are not a grid plus one",
+                     path.c_str(), (long long)r.shape[1]);
+            r.shape = {g, g, r.shape[2]};
+        }
+        NN_CHECK(!r.shape.empty() && r.shape.size() <= 4, "'%s': '%s' has rank %zu",
+                 path.c_str(), key.c_str(), r.shape.size());
+        int64_t n = 1;
+        for (int64_t d : r.shape) n *= d;
+        place(r, n, chunk_cursor, chunk_sizes);
+        records.push_back(std::move(r));
+        sources.push_back(key);
+    }
+    if (chunk_cursor) chunk_sizes.push_back(chunk_cursor);
+    NN_LOG_INFO("[model] %s: SAM 3 (torch), %zu tensors, %dx%d input, %s\n", path.c_str(),
+                records.size(), h.img_size, h.img_size,
+                h.visual_only ? "visual-only" : "full (text + detector)");
+
+    chunks_.clear();
+    for (size_t i = 0; i < chunk_sizes.size(); ++i)
+        chunks_.push_back(
+            vk::VramPool::get().acquire(vk::PoolSlot::Weights, (uint32_t)i, chunk_sizes[i]));
+    const double t0 = now_ms();
+    nn::TorchCheckpoint::Reader reader(f);
+    std::vector<uint16_t> f16;
+    for (size_t i = 0; i < records.size(); ++i) {
+        const Record& r = records[i];
+        nn::OnnxTensor t = reader.read(sources[i]);
+        if (r.name == "vit.pos_embed")
+            t.data.erase(t.data.begin(), t.data.begin() + (std::ptrdiff_t)r.shape[2]);
+        int64_t n = 1;
+        for (int64_t d : r.shape) n *= d;
+        NN_CHECK((int64_t)t.data.size() == n, "'%s': '%s' read %zu values, expected %lld",
+                 path.c_str(), sources[i].c_str(), t.data.size(), (long long)n);
+        const nn::DevicePtr dst = chunks_[r.chunk] + r.device_offset;
+        if (r.device_dtype == nn::DType::F32) {
+            vk::Stream::get().upload(dst, t.data.data(), (uint64_t)n * 4);
+        } else {
+            f16.resize((size_t)n);
+            nn::parallel_for(n, [&](int64_t lo, int64_t hi) {
+                for (int64_t j = lo; j < hi; ++j) f16[(size_t)j] = float_to_half(t.data[(size_t)j]);
+            }, kConvertElemsPerChunk);
+            vk::Stream::get().upload(dst, f16.data(), (uint64_t)n * 2);
+        }
+        nn::Tensor tensor;
+        tensor.ptr = dst;
+        tensor.dtype = r.device_dtype;
+        tensor.ndim = (int32_t)r.shape.size();
+        for (size_t d = 0; d < r.shape.size(); ++d) tensor.shape[d] = r.shape[d];
+        tensors_.emplace(r.name, tensor);
+    }
+    vk::Stream::get().sync();
+    NN_LOG_INFO("[model] weights: %.1f MiB on device in %zu chunks, upload %.0f ms\n",
+                device_bytes_ / 1048576.0, chunk_sizes.size(), now_ms() - t0);
+
+    if (h.visual_only) return;
+    const std::string merges = (std::filesystem::path(path).parent_path() / "merges.txt").string();
+    if (!tokenizer_.loadFromMerges(merges))
+        NN_LOG_WARN("[model] no merges.txt beside '%s'; text prompts will be rejected until "
+                    "the one published with the checkpoint is put there\n", path.c_str());
+}
+
 void WeightStore::load(const std::string& path) {
+    const nn::WeightFormat format = nn::weight_format(path);
+    if (format == nn::WeightFormat::Torch || format == nn::WeightFormat::Safetensors) {
+        loadTorch(path);
+        return;
+    }
     std::ifstream fin(path, std::ios::binary);
     NN_CHECK((bool)fin, "cannot open model file '%s'", path.c_str());
 
@@ -342,11 +475,13 @@ void WeightStore::load(const std::string& path) {
                     std::memcpy(f32.data(), raw.data(), (size_t)n * 4);
                     break;
                 case FileDType::F16:
-                    for (int64_t i = 0; i < n; ++i) {
-                        uint16_t h;
-                        std::memcpy(&h, raw.data() + i * 2, 2);
-                        f32[(size_t)i] = half_to_float(h);
-                    }
+                    nn::parallel_for(n, [&](int64_t lo, int64_t hi) {
+                        for (int64_t i = lo; i < hi; ++i) {
+                            uint16_t h;
+                            std::memcpy(&h, raw.data() + i * 2, 2);
+                            f32[(size_t)i] = half_to_float(h);
+                        }
+                    }, kConvertElemsPerChunk);
                     break;
                 case FileDType::Q4_0: dequant_q4_0(raw.data(), f32.data(), n); break;
                 case FileDType::Q4_1: dequant_q4_1(raw.data(), f32.data(), n); break;
@@ -356,7 +491,10 @@ void WeightStore::load(const std::string& path) {
                 vk::Stream::get().upload(dst, f32.data(), (uint64_t)n * 4);
             } else {
                 f16.resize((size_t)n);
-                for (int64_t i = 0; i < n; ++i) f16[(size_t)i] = float_to_half(f32[(size_t)i]);
+                nn::parallel_for(n, [&](int64_t lo, int64_t hi) {
+                    for (int64_t i = lo; i < hi; ++i)
+                        f16[(size_t)i] = float_to_half(f32[(size_t)i]);
+                }, kConvertElemsPerChunk);
                 vk::Stream::get().upload(dst, f16.data(), (uint64_t)n * 2);
             }
         }
@@ -447,7 +585,8 @@ nn::Tensor repack_conv_transpose2x2(const nn::Tensor& w, int64_t cin, int64_t co
                     dst[(size_t)((co * 4 + i * 2 + j) * cin + ci)] =
                         src[(size_t)(((ci * cout + co) * 2 + i) * 2 + j)];
 
-    nn::Tensor out = nn::pool_tensor(vk::PoolSlot::Weights, pool_sub, w.dtype, cout * 4, cin);
+    nn::Tensor out =
+        nn::pool_tensor(vk::PoolSlot::RepackedWeights, pool_sub, w.dtype, cout * 4, cin);
     nn::tensor_from_host(out, dst.data(), (int64_t)dst.size());
     return out;
 }
@@ -467,7 +606,7 @@ nn::Tensor repack_conv_to_hwc(const nn::Tensor& w, int64_t cout, int64_t cin, in
                     dst[(size_t)(co * k * k * cin + (ky * k + kx) * cin + ci)] =
                         src[(size_t)(((co * cin + ci) * k + ky) * k + kx)];
     nn::Tensor out =
-        nn::pool_tensor(vk::PoolSlot::Weights, pool_sub, w.dtype, cout, k * k * cin);
+        nn::pool_tensor(vk::PoolSlot::RepackedWeights, pool_sub, w.dtype, cout, k * k * cin);
     nn::tensor_from_host(out, dst.data(), (int64_t)dst.size());
     return out;
 }

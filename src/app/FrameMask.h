@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,10 +40,14 @@ struct MaskShape {
 // keeps -- then it is what defines the region and there is nothing before it.
 struct FrameMask {
     std::vector<MaskShape> shapes;
+    // The lens's edge: what lies outside it is removed whatever the shapes keep,
+    // so drawn keep shapes narrow it (issue #432). The fitted circle, an
+    // ellipse, or a path where it is known exactly (SphereLenses.h).
+    std::optional<MaskShape> border;
     // An image whose dark pixels are dropped, intersected with the shapes. The
     // escape hatch for a region no ellipse or rectangle describes.
     std::string image;
-    bool empty() const { return shapes.empty() && image.empty(); }
+    bool empty() const { return shapes.empty() && image.empty() && !border; }
 };
 
 // "ellipse 0.5,0.5,0.49,0.49; -rect 0.2,0.9,0.8,1; path 0.1,0.1,0.9,0.1,0.5,0.9":
@@ -50,15 +55,16 @@ struct FrameMask {
 // bezier (six numbers an anchor) as MaskShape stores them. File: FrameMaskSvg.h.
 bool parse_mask_shapes(const std::string& spec, std::vector<MaskShape>& out,
                        std::string& error);
-std::string format_mask_shapes(const std::vector<MaskShape>& shapes);
+std::string format_mask_shapes(const std::vector<MaskShape>& shapes, bool exact = false);
 
 // 255 = keep: inside every keep-shape (or everywhere, when the stencil has
-// none), minus every remove-shape, minus the dark pixels of `image`.
+// none), minus every remove-shape, outside `border` and the dark pixels of `image`.
 bool rasterize_frame_mask(const FrameMask& m, int width, int height,
                           std::vector<uint8_t>& out, std::string& error);
 
-// Any image file as a 0/255 stencil at its own size. Used for FrameMask::image
-// and to intersect with masks that are already on disk.
+// Any image file as 0/255 at its own size, keeping a mask's 128 band (the sky,
+// kMaskSegment) for the editor and the folds. Used for FrameMask::image and to
+// intersect with masks that are already on disk.
 bool load_stencil(const std::string& path, int& width, int& height,
                   std::vector<uint8_t>& out);
 
@@ -97,15 +103,20 @@ struct BorderDetect {
 };
 
 MaskShape shrink_border(MaskShape shape, float shrink);
+// The part of a width x height frame that `shape` alone keeps, 0..1.
+float kept_fraction(const MaskShape& shape, int width, int height);
 
 // Reads `samples` frames spread across `files` and fits the boundary of the
 // image circle. `files` is one camera's frames, in capture order.
 BorderDetect detect_fisheye_border(const std::vector<std::string>& files,
                                    const BorderDetectOptions& o);
+// One lens across several captures: `samples` frames of each, fitted as one.
+BorderDetect detect_fisheye_border(const std::vector<std::vector<std::string>>& captures,
+                                   const BorderDetectOptions& o);
 
-// The same, for a caller that produces frames itself. Holding 24 frames of a
-// 360 camera would be 265 MB, so they are folded in one at a time; `add`
-// ignores anything whose size differs from the first.
+// The same, folding frames in one at a time: 24 of a 360 camera are 265 MB.
+// `add` scales a frame of another size onto the first's grid and ignores one
+// of another aspect.
 class BorderAccumulator {
 public:
     BorderAccumulator();
@@ -166,9 +177,7 @@ struct MaskSet {
 };
 // What an input draws, as one list when every camera draws the same.
 MaskSet mask_set_of(const FrameStencil& stencil);
-// Replaces every drawn shape of `stencil` with `set`'s. A list starting with a
-// keep shape (an edited border ellipse) is the kept region already, and the
-// fitted circle would only widen it, so its camera's fit goes off.
+// Replaces every drawn shape of `stencil` with `set`'s; the border fit stays.
 void apply_mask_set(FrameStencil& stencil, const MaskSet& set);
 
 // Image files under `dir`, grouped by the folder holding them -- a folder is a
@@ -208,12 +217,25 @@ struct FrameStencilSinks {
 int64_t apply_frame_stencil(const FrameStencilRun& run,
                             const FrameStencilSinks& sinks, std::string& error);
 
-// Masks `a` and `b` intersected into `out`, one per image of `image_dir` that
-// has either, named <rel>/<stem>.png as every writer here names them. For a
-// reader that takes one mask tree: COLMAP. Returns how many, or -1.
-int64_t intersect_mask_trees(const std::string& image_dir, const std::string& a,
-                             bool flip_a, const std::string& b,
-                             const std::string& out, const std::atomic<bool>* cancel,
-                             std::string& error);
+// Mask bytes as the dataset screen writes them: the trainer's
+// segment_and_ignore convention (TrainConfig mask_mode). Binary readers take
+// the segment class, the sky, as keep; SfM and dense drop it.
+inline constexpr uint8_t kMaskIgnore = 0, kMaskSegment = 128, kMaskKeep = 255;
+
+// Marks `match` (mw x mh, 0 = matched, sampled nearest) into `mask` as
+// kMaskSegment wherever `mask` still keeps; ignore stays ignore.
+void fold_segment(std::vector<uint8_t>& mask, int w, int h, const std::vector<uint8_t>& match,
+                  int mw, int mh);
+
+// The mask at `path` as classes at w x h, kMaskKeep where there is no file.
+// `flip`: a binary mask painting what to REMOVE.
+std::vector<uint8_t> read_mask_classes(const std::string& path, int w, int h, bool flip);
+
+// `masks` as COLMAP reads them (nonzero = keep) into `out`, one per image of
+// `image_dir` that has one: segment dropped, and ignore too unless
+// `segment_only`. Returns how many, or -1.
+int64_t binary_mask_tree(const std::string& image_dir, const std::string& masks, bool flip,
+                         bool segment_only, const std::string& out,
+                         const std::atomic<bool>* cancel, std::string& error);
 
 }  // namespace app

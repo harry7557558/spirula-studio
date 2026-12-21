@@ -1,6 +1,8 @@
 // ViewportPanel.cpp -- see ViewportPanel.h.
 
 #include "app/gui/ViewportPanel.h"
+#include "app/gui/CursorZoom.h"
+#include "checkpoint/SplatPly.h"
 #include "app/gui/ViewBookmarks.h"
 #include "data/FrustumTemplate.h"
 
@@ -9,17 +11,22 @@
 #include "app/TrainerCore.h"
 #include "app/gui/Ui.h"
 
+#include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/TrainFields.h"
 #include "app/gui/GlLoader.h"   // GL types + 1.1 entry points
+#include "app/gui/render/Panorama.h"
+#include "checkpoint/BackgroundExport.h"
 
 #include "imgui.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include "core/Env.h"
 
 namespace msg = spirula::i18n::msg::gui;
@@ -27,6 +34,8 @@ namespace msg = spirula::i18n::msg::gui;
 namespace gui {
 
 namespace {
+
+int g_view_keys_frame = -2;   // the last frame a viewport with saved views was hovered
 
 // Camera models offered by the web client (viewer.html #camera-model), with
 // per-model FOV ranges (viewer.html FOV_RANGE; EQUIRECTANGULAR is a fixed
@@ -46,7 +55,7 @@ const ViewerCamModel kViewerCameraModels[] = {
 
 // fovToIntrinsics port: inverting the actual projection (not the pinhole tan
 // map) makes the slider a true field of view for the fisheye models.
-void fov_to_intrinsics(float fov_deg, int w, int h, const char* model,
+void fov_to_intrinsics(float fov_deg, int w, const char* model,
                        float& fx, float& fy) {
     float fov_rad = fov_deg * 3.14159265358979f / 180.0f;
     if (!std::strcmp(model, "FISHEYE"))
@@ -117,6 +126,10 @@ bool same_pose(const NavCamera& a, const NavCamera& b) {
 // ---------------------------------------------------------------------------
 // Framing + camera math
 // ---------------------------------------------------------------------------
+
+bool ViewportPanel::view_keys_live() {
+    return g_view_keys_frame >= ImGui::GetFrameCount() - 1;
+}
 
 void ViewportPanel::reset_pose(float radius) {
     // The web viewer's cam.reset() about the chosen centre: target = centre,
@@ -275,7 +288,7 @@ void ViewportPanel::compute_intrinsics(int W, int H, float& fx, float& fy) const
         fx = (float)W / (2.0f * 3.14159265358979f);
         fy = (float)H / 3.14159265358979f;
     } else {
-        fov_to_intrinsics(_fov_deg[_cam_model], W, H, model, fx, fy);
+        fov_to_intrinsics(_fov_deg[_cam_model], W, model, fx, fy);
     }
     if (_ortho) {
         fx /= std::max(nav_dist(), 1e-6f);
@@ -621,12 +634,57 @@ void ViewportPanel::build_request(ViewRequest& q, int W, int H) const {
     q.grid_dist = nav_dist() / _m2s_scale;
     model_point(_cam.target, q.grid_target);
     q.cam_size_scale = _frustum_scale;
+    if (background_options()) background_request(q);
 }
 
-// One line under the image's top-left corner. `line` is which row it is, so
-// the point count and the grid legend stack without measuring the font twice.
-void ViewportPanel::draw_grid_overlay(float x, float y, int line) const {
-    if (!_show_grid) return;
+// Rows from the model (the request's frame) into the picture's: the shared
+// axes and heading, then the kernel's frame (+Z up, the middle column +X).
+void ViewportPanel::background_request(ViewRequest& q) const {
+    q.bg_mode = _bg_mode;
+    for (int k = 0; k < 3; k++) q.bg_color[k] = _bg_color[k];
+    if (_bg_mode != 2) return;
+    q.bg_picture = _bg_picture;
+    double up[3], rows[9];
+    for (int k = 0; k < 3; k++)
+        up[k] = (_m2s[k] * _cam.world_up[0] + _m2s[4 + k] * _cam.world_up[1] +
+                 _m2s[8 + k] * _cam.world_up[2]) / _m2s_scale;
+    const int axes = _bg_axes >= 0 ? _bg_axes : _bg_named_axes;
+    gui::render::panorama_rows((gui::render::PanoramaAxes)axes, up, _bg_heading, rows);
+    for (int k = 0; k < 3; k++) {
+        q.bg_rot[k] = (float)rows[6 + k];
+        q.bg_rot[3 + k] = (float)-rows[k];
+        q.bg_rot[6 + k] = (float)rows[3 + k];
+    }
+}
+
+void ViewportPanel::load_background_picture() {
+    _bg_picture = nullptr;
+    _bg_error.clear();
+    if (_bg_image.empty()) return;
+    std::vector<uint8_t> rgb;
+    int w = 0, h = 0;
+    ckpt::SkyImageFrame frame = ckpt::SkyImageFrame::Other;
+    _bg_error = gui::render::load_panorama(_bg_image, (int)colorspace::Transfer::Srgb, rgb, w, h,
+                                           &frame);
+    _bg_named_axes = (int)gui::render::detected_axes(frame);
+    if (!_bg_error.empty()) return;
+    // Past 16384 wide the viewport cannot show the detail; 4 bytes a texel of VRAM.
+    while (w > 16384) gui::render::halve(rgb, w, h);
+    auto pic = std::make_shared<ViewerBackgroundPicture>();
+    pic->w = w;
+    pic->h = h;
+    pic->rgba.resize((size_t)w * h);
+    for (size_t i = 0; i < pic->rgba.size(); i++)
+        pic->rgba[i] = (uint32_t)rgb[3 * i] | (uint32_t)rgb[3 * i + 1] << 8 |
+                       (uint32_t)rgb[3 * i + 2] << 16 | 0xff000000u;
+    static std::atomic<uint64_t> next_key{0};
+    pic->key = ++next_key;
+    _bg_picture = std::move(pic);
+}
+
+// The grid's cell size, as the control row shows it; "" with the grid off.
+std::string ViewportPanel::grid_legend() const {
+    if (!_show_grid) return {};
     const float c = external_grid() ? world_grid_cell() : grid_cell();
     char buf[32];
     if (_gauge_metric) {
@@ -639,13 +697,10 @@ void ViewportPanel::draw_grid_overlay(float x, float y, int line) const {
     } else {
         snprintf(buf, sizeof buf, "%g", (double)c);
     }
-    const std::string t = spirula::i18n::format(
+    return spirula::i18n::format(
         _gauge_metric ? spirula::i18n::msg::gui::overlay_grid_metric
                       : spirula::i18n::msg::gui::overlay_grid_relative,
         {std::string(buf)});
-    ImGui::GetWindowDrawList()->AddText(
-        ImVec2(x, y + line * ImGui::GetTextLineHeight()),
-        IM_COL32(200, 200, 200, 180), t.c_str());
 }
 
 // Row-major world-to-view for the GL preview (inverse of the camera c2w).
@@ -848,6 +903,23 @@ void ViewportPanel::enable_scene_options(
     _linear_color = linear;
     _apply_color_space = std::move(apply_color_space);
     _on_primitive_changed = std::move(on_primitive_changed);
+    if (_mode == Mode::Engine || _mode == Mode::Hardware) refresh_buffer_keys();
+}
+
+void ViewportPanel::refresh_buffer_keys() {
+    const std::string selected =
+        _buffer_keys.empty() ? "rgb" : _buffer_keys[_buffer_idx];
+    if (_mode == Mode::Hardware) {
+        // The compute view's list, less what has no OpenGL equivalent.
+        _buffer_keys.clear();
+        HardwareSplatRenderer::Buffer buffer;
+        for (const auto& key : viewer_buffer_keys(_hardware_cfg, primitive()))
+            if (HardwareSplatRenderer::buffer(key, buffer)) _buffer_keys.push_back(key);
+    } else {
+        _buffer_keys = _worker.buffer_keys(primitive());
+    }
+    const auto it = std::find(_buffer_keys.begin(), _buffer_keys.end(), selected);
+    _buffer_idx = it != _buffer_keys.end() ? (int)(it - _buffer_keys.begin()) : 0;
 }
 
 void ViewportPanel::attach_preview_mesh(const meshing::MeshData& mesh,
@@ -891,8 +963,7 @@ void ViewportPanel::attach(spirula::TrainerSession& session) {
     detach();
     _worker.start(session.make_viewer_config(), session.make_viewer_hooks());
     _worker.set_region_overlay(_roi_engine);
-    _buffer_keys = _worker.buffer_keys();
-    _buffer_idx = std::min<int>(_buffer_idx, (int)_buffer_keys.size() - 1);
+    refresh_buffer_keys();
     _has_cameras = session.ds.num_cameras > 0;
     maybe_frame(session);
     _pending = 0;
@@ -905,8 +976,7 @@ void ViewportPanel::attach_scene(const ViewerRenderConfig& cfg,
                                  const std::string& key, float radius) {
     detach();
     _worker.start(cfg, hooks);
-    _buffer_keys = _worker.buffer_keys();
-    _buffer_idx = std::min<int>(_buffer_idx, (int)_buffer_keys.size() - 1);
+    refresh_buffer_keys();
     _has_cameras = false;
     _show_cams = false;
     set_centers(&cfg.centers, cfg.center_cameras);
@@ -926,7 +996,41 @@ void ViewportPanel::attach_scene(const ViewerRenderConfig& cfg,
     _mode = Mode::Engine;
 }
 
+void ViewportPanel::attach_hardware(const ViewerRenderConfig& cfg,
+        const std::string& path, const std::string& key, const float center[3], float unit) {
+    detach();
+    _hardware_path = path;
+    std::copy(center, center + 3, _hardware_center);
+    _hardware_unit = unit;
+    _hardware_cfg = cfg;
+    _has_cameras = false; _show_cams = false;
+    set_centers(&cfg.centers, cfg.center_cameras);
+    _align_identity = true; _gauge_metric = false;
+    _scene_scale = unit; rebuild_m2s();
+    if (key != _framed_key) { _framed_key = key; reset_pose(1); }
+    _last_error.clear(); _mode = Mode::Hardware;
+    refresh_buffer_keys();
+}
+
+void ViewportPanel::attach_splat_preview(const spirula::SplatCloud& sample, const std::string& key,
+                                        const float center[3], float unit) {
+    ViewerRenderConfig cfg;
+    _preview.destroy_gl();
+    attach_hardware(cfg, {}, key, center, unit);
+    _primitive_idx = 0;
+    for (int i = 0; i < kNumViewerPrimitives; ++i)
+        if (sample.primitive == kViewerPrimitives[i]) _primitive_idx = i;
+    try {
+        _hardware.load({}, center, unit, &sample);
+    } catch (...) {
+        detach();
+        throw;
+    }
+}
+
 void ViewportPanel::detach() {
+    if (_mode == Mode::Hardware) _hardware.destroy();
+    _hardware_path.clear();
     set_wipe();
     _preview_tex = 0;
     _scene_options = false;
@@ -934,13 +1038,16 @@ void ViewportPanel::detach() {
     _on_primitive_changed = nullptr;
     if (_mode == Mode::Engine) _worker.stop();
     _pending = 0;
+    _refining = false;
     _shot_done = nullptr;
     _shot_inflight = false;
     _mode = Mode::None;
 }
 
 void ViewportPanel::destroy_gl() {
+    _hardware.destroy();
     _preview.destroy_gl();
+    _preview_tex = 0;
     if (_tex) {
         GLuint t = (GLuint)_tex;
         glDeleteTextures(1, &t);
@@ -1032,14 +1139,9 @@ void ViewportPanel::handle_input(float /*item_h*/) {
         } else {
             float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
             if (dx != 0 || dy != 0) {
-                // The middle button orbits in every viewport: a hand that
-                // learned it in the editor drags with it everywhere. Shift is
-                // a tool's modifier while one owns the left button.
                 const bool modal = _interactor &&
                                    _interactor->owns_left_button();
-                bool is_pan = _drag_button == ImGuiMouseButton_Right ||
-                              (io.KeyShift &&
-                               (_drag_button == ImGuiMouseButton_Middle || !modal));
+                const bool is_pan = drag_pans(_drag_button, io.KeyShift, modal);
                 if (spirula::env("NAV_DEBUG"))
                     std::fprintf(stderr,
                         "[nav] btn=%d pan=%d shift=%d d=(%.0f,%.0f) tgt=(%.3f,%.3f,%.3f) pos=(%.3f,%.3f,%.3f)\n",
@@ -1050,11 +1152,7 @@ void ViewportPanel::handle_input(float /*item_h*/) {
                 if (is_pan) {
                     _cam.pan(dx, dy);
                 } else {
-                    if (_cam.mode == NavCamera::Turntable ||
-                        _cam.mode == NavCamera::Trackball)
-                        _cam.orbit(dx, dy);
-                    else
-                        _cam.look(dx, dy);
+                    _cam.turn(dx, dy);
                     // An axis view is orthographic because it is an axis
                     // view; turned away from the axis it is a view again.
                     if (_ortho_auto) set_ortho(false);
@@ -1081,56 +1179,62 @@ void ViewportPanel::handle_input(float /*item_h*/) {
         }
     }
 
+    // Keyboard: while the pointer is over the viewport or dragging. A tool
+    // owns the letter keys -- they are its grammar -- so with one active the
+    // camera keeps only what nothing competes for.
+    const NavCamera::Keys keys = held_nav_keys(
+        hovered || _dragging, !(_interactor && _interactor->blocks_fly_keys()));
+
     // Scroll = dolly (browser wheel deltaY is ~+-100 per notch, ImGui is
-    // +-1 with the opposite sign convention).
+    // +-1 with the opposite sign convention). With a movement key held it is
+    // the speed instead, the way a fly-through camera learns its pace.
     if (hovered && io.MouseWheel != 0.0f) {
-        _frame_anim = false;
-        if (_ortho) {
-            // Moving forward changes nothing about an orthographic image, so
-            // every mode zooms the way the orbiting ones do.
-            const float k = std::exp(-io.MouseWheel * 100.0f * 0.004f *
-                                     _cam.speed() * 0.2f);
-            for (int i = 0; i < 3; i++)
-                _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+        if (keys.any()) {
+            _cam.step_speed(io.MouseWheel);
+            _nav_edits++;
         } else {
-            _cam.dolly(-io.MouseWheel * 100.0f);
+            _frame_anim = false;
+            const int w = std::max(1, (int)rsz.x), h = std::max(1, (int)rsz.y);
+            float fx, fy;
+            compute_intrinsics(w, h, fx, fy);
+            const float u = ((io.MousePos.x - rmin.x) / rsz.x - 0.5f) * w / fx;
+            const float v = ((io.MousePos.y - rmin.y) / rsz.y - 0.5f) * h / fy;
+            if (_ortho) {
+                // Moving forward changes nothing about an orthographic image, so
+                // every mode zooms the way the orbiting ones do.
+                const float old_dist = std::max(nav_dist(), 1e-6f);
+                const float k = std::exp(-io.MouseWheel * 100.0f * 0.004f *
+                                         _cam.speed() * 0.2f);
+                for (int i = 0; i < 3; i++)
+                    _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+                float right[3], up[3];
+                _cam.axis_right(right);
+                _cam.axis_up(up);
+                const float scale = std::max(nav_dist(), 1e-6f) / old_dist;
+                if (std::isfinite(u) && std::isfinite(v) && std::isfinite(scale))
+                    cursor_zoom_ortho(_cam.pos, _cam.target, right, up, u, v, scale);
+            } else {
+                float old_pos[3] = {_cam.pos[0], _cam.pos[1], _cam.pos[2]};
+                _cam.dolly(-io.MouseWheel * 100.0f);
+                float dcv[3], m[12], forward[3];
+                if (std::isfinite(u) && std::isfinite(v) &&
+                    viewer_pixel_ray(_cam_model, u, v, dcv)) {
+                    _cam.c2w(m);
+                    _cam.axis_forward(forward);
+                    float ray[3];
+                    for (int i = 0; i < 3; i++)
+                        ray[i] = m[i*4] * dcv[0] - m[i*4+1] * dcv[1] - m[i*4+2] * dcv[2];
+                    cursor_zoom_perspective(_cam.pos, _cam.target, old_pos, forward, ray);
+                }
+            }
+            _dirty = true;
         }
-        _dirty = true;
     }
 
-    // Keyboard: while the pointer is over the viewport or dragging, no text
-    // field wants input, and no modifier is down -- Ctrl+D is "deselect", and
-    // a viewport that also reads the D moves unasked.
-    const bool plain = !io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper;
-    if ((hovered || _dragging) && !io.WantTextInput && plain) {
-        // A tool owns the letter keys -- they are its grammar -- so with one
-        // active the camera keeps only what nothing competes for.
-        const bool letters = !(_interactor && _interactor->blocks_fly_keys());
-        NavCamera::Keys k;
-        auto fly = [&](char c) {
-            return letters && ImGui::IsKeyDown((ImGuiKey)fly_key(c));
-        };
-        k.w = fly('w');
-        k.a = fly('a');
-        k.s = fly('s');
-        k.d = fly('d');
-        k.e = fly('e');
-        k.q = fly('q');
-        // The claim is what the Shortcut() calls are for: an unclaimed arrow is
-        // ALSO read by imgui's nav, which walks the focus along the toolbar.
-        // IsKeyDown still reads it -- ownership only filters the owner-aware.
-        const ImGuiInputFlags route = ImGuiInputFlags_RouteFocused |
-                                      ImGuiInputFlags_RouteFromRootWindow;
-        const ImGuiKey arrows[] = {ImGuiKey_UpArrow, ImGuiKey_DownArrow,
-                                   ImGuiKey_LeftArrow, ImGuiKey_RightArrow};
-        for (ImGuiKey key : arrows) ImGui::Shortcut(key, route);
-        k.up = ImGui::IsKeyDown(ImGuiKey_UpArrow);
-        k.down = ImGui::IsKeyDown(ImGuiKey_DownArrow);
-        k.left = ImGui::IsKeyDown(ImGuiKey_LeftArrow);
-        k.right = ImGui::IsKeyDown(ImGuiKey_RightArrow);
-        float dt = std::min(io.DeltaTime, 0.1f);
-        if (_cam.keyboard_tick(dt, k)) _dirty = true, _frame_anim = false;
-    }
+    if (keys.any() && _cam.keyboard_tick(std::min(io.DeltaTime, 0.1f), keys))
+        _dirty = true, _frame_anim = false;
+    // Alt+1..4 pick a navigation mode, on every screen that shows this view.
+    if (const int m = pressed_nav_mode(hovered || _dragging); m >= 0) set_nav_mode(m);
     // The numeric-pad views every 3D package shares: 1 front, 3 right, 7 top,
     // Ctrl for the far side, 5 for perspective / orthographic.
     if (hovered && !io.WantTextInput && !io.KeyAlt && !io.KeyShift) {
@@ -1146,13 +1250,16 @@ void ViewportPanel::handle_input(float /*item_h*/) {
             frame_view(cf, (float)r);
         }
     }
-    if (hovered && !io.WantTextInput) handle_view_keys();
-
-    // Gamepad: always active, like the browser's gamepadTick loop.
-    {
-        float dt = std::min(io.DeltaTime, 0.1f);
-        if (_cam.gamepad_tick(dt)) _dirty = true, _frame_anim = false;
+    if (hovered && !io.WantTextInput) {
+        if (_views) g_view_keys_frame = ImGui::GetFrameCount();
+        handle_view_keys();
     }
+
+    // Gamepad: always active, like the browser's gamepadTick loop, unless a
+    // tool has handed it to another view.
+    if (!(_interactor && _interactor->owns_gamepad()) &&
+        _cam.gamepad_tick(std::min(io.DeltaTime, 0.1f)))
+        _dirty = true, _frame_anim = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1296,8 +1403,10 @@ void ViewportPanel::draw_gizmo() const {
     const GizmoLayout g = gizmo_layout(_img_x, _img_y, _img_w, _img_h);
     if (!g.shown) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool light = light_backdrop();
     if (_giz_hover || (_giz_down && _giz_button == 0))
-        dl->AddCircleFilled(g.c, g.R + px(4.0f), IM_COL32(255, 255, 255, 38), 48);
+        dl->AddCircleFilled(g.c, g.R + px(4.0f), light ? IM_COL32(0, 0, 0, 22)
+                                                       : IM_COL32(255, 255, 255, 38), 48);
 
     int order[6] = {0, 1, 2, 3, 4, 5};
     float z[6];
@@ -1337,8 +1446,8 @@ void ViewportPanel::draw_gizmo() const {
     for (int i = 0; i < 3; i++) {
         const bool hot = _giz_hot == 6 + i || (_giz_down && _giz_button == i + 1);
         const ImVec2 c = g.btn[i];
-        dl->AddCircleFilled(c, g.rb, hot ? IM_COL32(255, 255, 255, 70)
-                                         : IM_COL32(20, 22, 26, 170), 24);
+        const ImU32 hot_fill = light ? IM_COL32(20, 22, 26, 225) : IM_COL32(255, 255, 255, 70);
+        dl->AddCircleFilled(c, g.rb, hot ? hot_fill : IM_COL32(20, 22, 26, 170), 24);
         const ImU32 ink = IM_COL32(235, 235, 235, 235);
         const float u = g.rb * 0.5f, t = px(1.6f);
         if (i == 0) {
@@ -1412,6 +1521,7 @@ void ViewportPanel::draw_overlays() {
         return std::isfinite(pixel.x) && std::isfinite(pixel.y);
     };
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool light = light_backdrop();
     dl->PushClipRect(ImVec2(_img_x, _img_y), ImVec2(_img_x+_img_w, _img_y+_img_h), true);
     if ((_cam.mode == NavCamera::Turntable || _cam.mode == NavCamera::Trackball)
         && ImGui::GetTime() < _focus_until) {
@@ -1434,7 +1544,7 @@ void ViewportPanel::draw_overlays() {
             const int w = 1000, h = (int)(w / (b.aspect > 0 ? b.aspect : 1.0f));
             float sx, sy;
             const int saved_model = b.ortho ? 4 : std::clamp(b.cam_model, 0, 4);
-            fov_to_intrinsics(b.fov_deg, w, h, kViewerCameraModels[saved_model].name, sx, sy);
+            fov_to_intrinsics(b.fov_deg, w, kViewerCameraModels[saved_model].name, sx, sy);
             if (saved_model == 3) { sx = w/(2*3.14159265f); sy = h/3.14159265f; }
             const float dist[8] = {};
             auto shape = camhost::frustum_template(saved_model, 0, w, h, sx, sy, w/2.f, h/2.f, dist);
@@ -1449,7 +1559,8 @@ void ViewportPanel::draw_overlays() {
                 ImVec2 pa, pb;
                 if (project(mapped(a).data(), pa) && project(mapped(b).data(), pb)
                     && std::abs(pa.x-pb.x) < _img_w/2 && std::abs(pa.y-pb.y) < _img_h/2)
-                    dl->AddLine(pa, pb, IM_COL32(180, 125, 255, 230), 1.5f);
+                    dl->AddLine(pa, pb, light ? IM_COL32(118, 70, 214, 230)
+                                              : IM_COL32(180, 125, 255, 230), 1.5f);
             };
             for (const auto& l : shape.lines) {
                 for (size_t i = 1; i < l.pts.size(); i++) line(l.pts[i-1], l.pts[i]);
@@ -1468,6 +1579,7 @@ void ViewportPanel::draw_overlays() {
         ov.h = _img_h;
         ov.grid = _show_grid && external_grid();
         ov.grid_cell = world_grid_cell();
+        ov.light = light;
         ov.dl->PushClipRect(ImVec2(_img_x, _img_y),
                             ImVec2(_img_x + _img_w, _img_y + _img_h), true);
         _interactor->draw_viewport_overlay(ov);
@@ -1480,51 +1592,105 @@ void ViewportPanel::draw_overlays() {
 // Draw
 // ---------------------------------------------------------------------------
 
-void ViewportPanel::draw_controls(bool engine) {
-    // The controls pack greedily onto as many rows as they need: an item goes
-    // on the current row when what is left of it can hold the item, and starts
-    // a new row otherwise. A fixed width threshold cannot do this -- WHICH
-    // controls are present depends on what is being shown (a viewer has render
-    // options a training session has not; a mesh has display switches a splat
-    // has not) and the panel is half-width when two are side by side, so a
-    // threshold calibrated for one combination overflows another.
+namespace {
+
+// Unscaled widths: the buffer combo on the row, the fields of the options
+// panel, which is wide enough for two of them side by side, and the corner the
+// gizmo keeps at the image's top right.
+constexpr float kBufferW = 130.0f, kOptionW = 170.0f, kOptionsW = 360.0f, kGizmoW = 90.0f;
+
+// The row and the panel float over the picture, so their widgets are made
+// opaque enough to read over a bright render.
+void push_overlay_colors() {
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float row_w = ImGui::GetContentRegionAvail().x;
+    auto solid = [&](ImGuiCol c) {
+        ImVec4 v = st.Colors[c];
+        v.w = std::max(v.w, 0.85f);
+        ImGui::PushStyleColor(c, v);
+    };
+    for (ImGuiCol c : {ImGuiCol_Button, ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered})
+        solid(c);
+}
+constexpr int kOverlayColors = 3;
+
+// A child's background, drawn in its own draw list: imgui puts a child's
+// decorations in its parent's, under the image submitted after it.
+void overlay_backdrop(ImU32 fill, bool border, float r = -1.0f) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetWindowPos();
+    const ImVec2 q(p.x + ImGui::GetWindowWidth(), p.y + ImGui::GetWindowHeight());
+    if (r < 0.0f) r = ImGui::GetStyle().ChildRounding;
+    dl->AddRectFilled(p, q, fill, r);
+    if (border) dl->AddRect(p, q, ImGui::GetColorU32(ImGuiCol_Border), r);
+}
+
+}  // namespace
+
+// One short row over the image's top-left corner, so the picture keeps the
+// pane's whole height. Child windows drawn before the image still render above
+// it and take the pointer from it; the row wraps in a narrow pane.
+void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float margin = px(6.0f);
+    const float row_w = std::max(px(120.0f), avail.x - 2.0f * margin - px(kGizmoW));
+    const float panel_w = std::min(px(kOptionsW), avail.x - 2.0f * margin);
+    // Beside a wide image the panel stays until its button closes it; over a
+    // narrow one it covers too much to stay, and closes like a menu.
+    const bool pinned = panel_w <= avail.x * 0.4f;
+    const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                         ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+                         ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
+    if (_options_open && !pinned && clicked && !_options_hovered && !_options_button_hovered &&
+        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        _options_open = false;
+
     auto text_w = [](const char* s) { return ImGui::CalcTextSize(s).x; };
-    auto check_w = [&](const spirula::i18n::Msg& m) {
-        return ImGui::GetFrameHeight() + st.ItemInnerSpacing.x +
-               text_w(m.get());
-    };
-    auto button_w = [&](const spirula::i18n::Msg& m) {
-        return text_w(m.get()) + 2.0f * st.FramePadding.x;
-    };
     // How much of the current row is used. TRACKED rather than read back from
-    // ImGui's last-item rectangle, which would pick up the tooltip's contents
-    // whenever one of these controls is hovered -- the row would then reflow
-    // under the cursor.
+    // ImGui's last-item rectangle, which picks up a hovered tooltip's contents.
     float used = 0.0f;
     auto place = [&](float w) {
         if (used > 0.0f && used + st.ItemSpacing.x + w <= row_w) {
             ImGui::SameLine();
             used += st.ItemSpacing.x + w;
         } else {
-            used = w;    // first item, or a new row: no SameLine
+            used = w;
         }
     };
-    // Keep a group of related controls together: if the whole of it will not
-    // fit on what is left of this row, start it on a fresh one.
-    auto place_group = [&](float w) {
-        if (used > 0.0f && used + st.ItemSpacing.x + w > row_w) used = 0.0f;
+    auto note = [&](const std::string& s) {
+        place(text_w(s.c_str()));
+        ImGui::AlignTextToFramePadding();
+        ui::TextDisabledRaw(s);
     };
 
-    // The SH slider's width. Short enough to sit in a row of controls, wide
-    // enough for "SH 3" plus the grab.
-    constexpr float kShW = 86.0f;
+    push_overlay_colors();
+    ImGui::SetCursorScreenPos(ImVec2(origin.x + margin, origin.y + margin));
+    const ImGuiWindowFlags overlay = ImGuiWindowFlags_NoScrollbar |
+        ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoBackground;
+    // A strip of frosted glass: the controls float over the picture rather
+    // than sitting in boxes of their own.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXs), px(kSpaceXs)));
+    ImGui::BeginChild("##vpcontrols", ImVec2(0.0f, 0.0f),
+                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY |
+                          ImGuiChildFlags_AlwaysUseWindowPadding,
+                      overlay);
+    ImGui::PopStyleVar();
+    overlay_backdrop(ImGui::GetColorU32(fade(kFrameBg, 0.7f)), false, corner_px(10.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fade(kText, 0.10f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, fade(kText, 0.16f));
+    place(text_w(msg::viewport_options.get()) + 2.0f * st.FramePadding.x);
+    const bool was_open = _options_open;
+    if (was_open) ImGui::PushStyleColor(ImGuiCol_Button, fade(kText, 0.16f));
+    if (ui::Button(msg::viewport_options)) _options_open = !_options_open;
+    if (was_open) ImGui::PopStyleColor();
+    _options_button_hovered = ImGui::IsItemHovered();
+    if (!was_open) ui::help_on_hover(msg::viewport_options_help);
 
-    // ---- display group ----
     if (engine && !_buffer_keys.empty()) {
-        place(px(130.0f));
-        ImGui::SetNextItemWidth(px(130.0f));
+        place(px(kBufferW));
+        ImGui::SetNextItemWidth(px(kBufferW));
         // Buffer names ("color", "depth") come from the engine.
         if (ui::BeginComboRaw("##buffer", _buffer_keys[_buffer_idx].c_str())) {
             for (int i = 0; i < (int)_buffer_keys.size(); i++)
@@ -1536,274 +1702,352 @@ void ViewportPanel::draw_controls(bool engine) {
         }
         ui::help_on_hover(msg::viewport_buffer_help);
     }
-    // The "dataset preview" note explains why the image is points and not a
-    // render; over a mesh it would be simply wrong.
-    if (!engine && !_preview.has_mesh()) {
-        place(text_w(msg::viewport_dataset_preview.get()));
-        ui::TextDisabled(msg::viewport_dataset_preview);
+    place(text_w(msg::viewport_reset_view.get()) + 2.0f * st.FramePadding.x);
+    if (ui::Button(msg::viewport_reset_view)) reset_view();
+    // Why the image is points and not a render; over a mesh it would be wrong.
+    if (!engine && !_preview.has_mesh() && !_preview_limit) {
+        note(msg::viewport_dataset_preview.get());
         ui::help_on_hover(msg::viewport_dataset_preview_help);
     }
+    if (!engine && _show_counts)
+        note(_preview.has_mesh()
+                 ? spirula::i18n::format(msg::overlay_triangles, {(long long)_preview.num_triangles()})
+                 : spirula::i18n::format(msg::overlay_points, {(long long)_preview.num_points()}));
+    const std::string legend = grid_legend();
+    if (!legend.empty()) note(legend);
+    ImGui::PopStyleColor(3);
+    ImGui::EndChild();
+
+    if (_options_open) {
+        // As tall as its sections; in a short pane the folded ones make room.
+        const float top = ImGui::GetItemRectMax().y + px(4.0f);
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + margin, top));
+        ImGui::BeginChild("##vpoptions", ImVec2(panel_w, 0.0f),
+                          ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+        overlay_backdrop(ImGui::GetColorU32(ImGuiCol_PopupBg), true);
+        draw_options(engine);
+        _options_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
+                                                  ImGuiHoveredFlags_AllowWhenBlockedByPopup);
+        ImGui::EndChild();
+    } else {
+        _options_hovered = false;
+    }
+    ImGui::PopStyleColor(kOverlayColors);
+    // The image is laid out where the overlay was not: from the top.
+    ImGui::SetCursorScreenPos(origin);
+}
+
+void ViewportPanel::set_nav_mode(int mode) {
+    const int m = std::clamp(mode, 0, 3);
+    if ((int)_cam.mode == m) return;
+    _cam.mode = (NavCamera::Mode)m;
+    _auto_nav_mode = false;
+    _nav_edits++;
+}
+
+void ViewportPanel::draw_options(bool engine) {
+    const float w = px(kOptionW);
+    auto field = [&] { ImGui::SetNextItemWidth(w); };
+
+    // ---- navigation: how the mouse and keys move the view, and about what ----
+    // The four modes behave exactly as the web viewer's do; the tooltip names
+    // them by substitution so it uses the words the combo just showed.
+    if (ui::TreeNodeEx(msg::viewport_sec_navigation, ImGuiTreeNodeFlags_DefaultOpen)) {
+        static const spirula::i18n::Msg* kNavModes[] = {
+            &msg::nav_turntable, &msg::nav_trackball,
+            &msg::nav_first_person, &msg::nav_free_fly};
+        int nav = (int)_cam.mode;
+        field();
+        if (ui::ComboRaw("##navmode", &nav,
+                         {kNavModes[0], kNavModes[1], kNavModes[2], kNavModes[3]})) {
+            _cam.mode = (NavCamera::Mode)nav;
+            _auto_nav_mode = false;
+            _nav_edits++;
+        }
+        ui::help_on_hover(msg::viewport_nav_help,
+                          {kNavModes[0]->get(), kNavModes[1]->get(),
+                           kNavModes[2]->get(), kNavModes[3]->get()});
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        if (ui::SliderFloatRaw("##speed", &_cam.speed_exp, NavCamera::kSpeedExpMin,
+                               NavCamera::kSpeedExpMax, "spd 10^%.1f"))
+            _nav_edits++;
+        ui::help_on_hover(msg::viewport_speed_help);
+        if (_centers_known) {
+            namespace fld = spirula::i18n::msg::field;
+            auto center_label = [](int mode) -> const char* {
+                const spirula::i18n::Msg* m =
+                    fld::choice_label("scene_center", dsparse::kCenterModeNames[mode]);
+                return m ? m->get() : dsparse::kCenterModeNames[mode];
+            };
+            auto is_camera_mode = [](int mode) {
+                using M = dsparse::CenterMode;
+                return mode == (int)M::CameraMedian || mode == (int)M::CameraMean ||
+                       mode == (int)M::CameraFocus;
+            };
+            field();
+            if (ui::BeginComboRaw(ui::detail::label(msg::viewport_center),
+                                  center_label(effective_center_mode()))) {
+                for (int i = 0; i < dsparse::kNumCenterModes; i++) {
+                    if (!_center_has_cameras && is_camera_mode(i)) continue;
+                    if (ui::SelectableRaw(center_label(i), i == _center_mode) &&
+                        i != _center_mode) {
+                        _center_mode = i;
+                        _auto_center = false;
+                        // What is live now, not what the file held.
+                        if (_center_provider) {
+                            dsparse::CenterTable live;
+                            if (_center_provider(live)) _centers = live;
+                        }
+                        // The model stays where it is; the pivot moves to the
+                        // new centre, and so does the pose Reset view returns to.
+                        pivot_on_center();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ui::help_on_hover(msg::viewport_center_help);
+        }
+        // Only where there is a guess to switch off. Turntable and first-person
+        // orbit about the navigated frame's +Z, so this is what they turn about.
+        if (!_align_identity) {
+            if (ui::Checkbox(msg::viewport_level_cameras, &_level_cameras)) {
+                rebuild_m2s();
+                _dirty = true;
+            }
+            ui::help_on_hover(msg::viewport_level_cameras_help);
+        }
+        if (_views) draw_view_buttons();
+        ImGui::TreePop();
+    }
+
+    // ---- lens ----
+    if (ui::TreeNodeEx(msg::viewport_sec_lens, ImGuiTreeNodeFlags_DefaultOpen)) {
+        field();
+        if (ui::BeginComboRaw("##cammodel", kViewerCameraModels[_cam_model].label->get())) {
+            for (int i : {4, 0, 1, 2, 3})
+                if (ui::Selectable(*kViewerCameraModels[i].label, i == _cam_model))
+                    set_view_lens(i, _fov_deg[i]);
+            ImGui::EndCombo();
+        }
+        ui::help_on_hover(msg::viewport_projection_help);
+        ImGui::SameLine();
+        if (fov_max() > 0) {
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (ui::SliderFloatRaw("##fov", &_fov_deg[_cam_model],
+                                   fov_min(), fov_max(), "fov %.0f\xc2\xb0"))
+                _dirty = true;
+        } else {
+            // Equirectangular has no field of view to set: the image IS the
+            // whole sphere.
+            ImGui::AlignTextToFramePadding();
+            ui::TextDisabledRaw("360\xc2\xb0 x 180\xc2\xb0");
+        }
+        ui::help_on_hover(msg::viewport_fov_help);
+        ImGui::TreePop();
+    }
+
+    // ---- what is drawn over the model ----
     // No dataset behind a splat file, so nothing to draw a frustum for.
-    if (_has_cameras || _views) {
-        place(check_w(msg::viewport_cameras));
-        if (ui::Checkbox(msg::viewport_cameras, &_show_cams)) _dirty = true;
-        ui::help_on_hover(msg::viewport_cameras_help);
-        if (_show_cams) {
-            place(px(110.0f));
-            ImGui::SetNextItemWidth(px(110.0f));
+    const bool cams = (_has_cameras || _views) && _mode != Mode::Hardware;
+    const bool points = !engine && !_preview.has_mesh() && _preview.num_points() > 0;
+    const bool roi = _mode == Mode::Engine ? _roi_engine != nullptr
+                                           : (_roi_preview || _roi_points_inside);
+    const bool mesh = !engine && _preview.has_mesh();
+    if ((cams || points || roi || mesh || _mode != Mode::Hardware) &&
+        ui::TreeNodeEx(msg::viewport_sec_overlays, ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (cams) {
+            if (ui::Checkbox(msg::viewport_cameras, &_show_cams)) _dirty = true;
+            ui::help_on_hover(msg::viewport_cameras_help);
+            ImGui::SameLine();
+            field();
+            ImGui::BeginDisabled(!_show_cams);
             if (ui::SliderFloatRaw("##fsize", &_frustum_scale, 0.1f, 10.0f,
                                    "size x%.2f", ImGuiSliderFlags_Logarithmic))
                 _dirty = true;
+            ImGui::EndDisabled();
             ui::help_on_hover(msg::viewport_frustum_size_help);
         }
-    }
-    if (!engine && !_preview.has_mesh() && _preview.num_points() > 0) {
-        place(px(110.0f));
-        ImGui::SetNextItemWidth(px(110.0f));
-        const std::string fmt = spirula::i18n::format(msg::viewport_point_size, {"%.1f"});
-        if (ui::SliderFloatRaw("##psize", &_point_px, 1.0f, 5.0f, fmt.c_str(),
-                               ImGuiSliderFlags_AlwaysClamp))
-            _dirty = true;
-        ui::help_on_hover(msg::viewport_point_size_help);
-    }
-    place(check_w(msg::viewport_grid));
-    if (ui::Checkbox(msg::viewport_grid, &_show_grid)) _dirty = true;
-    ui::help_on_hover(msg::viewport_grid_help);
-    if (_mode == Mode::Engine ? _roi_engine != nullptr : (_roi_preview || _roi_points_inside)) {
-        place(check_w(msg::viewport_region));
-        if (ui::Checkbox(msg::viewport_region, &_show_roi)) _dirty = true;
-        ui::help_on_hover(msg::viewport_region_help);
-    }
-    // Only where there is a guess to switch off. Turntable and first-person
-    // orbit about the navigated frame's +Z, so this is what they turn about.
-    if (!_align_identity) {
-        place(check_w(msg::viewport_level_cameras));
-        if (ui::Checkbox(msg::viewport_level_cameras, &_level_cameras)) {
-            rebuild_m2s();
-            _dirty = true;
+        if (points) {
+            field();
+            const std::string fmt = spirula::i18n::format(msg::viewport_point_size, {"%.1f"});
+            if (ui::SliderFloatRaw("##psize", &_point_px, 1.0f, 5.0f, fmt.c_str(),
+                                   ImGuiSliderFlags_AlwaysClamp))
+                _dirty = true;
+            ui::help_on_hover(msg::viewport_point_size_help);
         }
-        ui::help_on_hover(msg::viewport_level_cameras_help);
-    }
-    if (_centers_known) {
-        namespace fld = spirula::i18n::msg::field;
-        auto center_label = [](int mode) -> const char* {
-            const spirula::i18n::Msg* m =
-                fld::choice_label("scene_center", dsparse::kCenterModeNames[mode]);
-            return m ? m->get() : dsparse::kCenterModeNames[mode];
-        };
-        auto is_camera_mode = [](int mode) {
-            using M = dsparse::CenterMode;
-            return mode == (int)M::CameraMedian || mode == (int)M::CameraMean ||
-                   mode == (int)M::CameraFocus;
-        };
-        place(px(170.0f) + st.ItemInnerSpacing.x + text_w(msg::viewport_center.get()));
-        ImGui::SetNextItemWidth(px(170.0f));
-        if (ui::BeginComboRaw(ui::detail::label(msg::viewport_center),
-                              center_label(effective_center_mode()))) {
-            for (int i = 0; i < dsparse::kNumCenterModes; i++) {
-                if (!_center_has_cameras && is_camera_mode(i)) continue;
-                if (ui::SelectableRaw(center_label(i), i == _center_mode) &&
-                    i != _center_mode) {
-                    _center_mode = i;
-                    _auto_center = false;
-                    // What is live now, not what the file held.
-                    if (_center_provider) {
-                        dsparse::CenterTable live;
-                        if (_center_provider(live)) _centers = live;
-                    }
-                    // The model stays where it is; the pivot moves to the new
-                    // centre, and so does the pose Reset view returns to.
-                    pivot_on_center();
-                }
+        if (_mode != Mode::Hardware) {
+            if (ui::Checkbox(msg::viewport_grid, &_show_grid)) _dirty = true;
+            ui::help_on_hover(msg::viewport_grid_help);
+        }
+        if (roi) {
+            if (_mode != Mode::Hardware) ImGui::SameLine();
+            if (ui::Checkbox(msg::viewport_region, &_show_roi)) _dirty = true;
+            ui::help_on_hover(msg::viewport_region_help);
+        }
+        if (mesh) {
+            if (ui::Checkbox(msg::viewport_shading, &_mesh_shade)) _dirty = true;
+            if (_mesh_shade) {
+                ImGui::SameLine();
+                if (ui::Checkbox(msg::viewport_flat_shading, &_mesh_flat)) _dirty = true;
+                ui::help_on_hover(msg::viewport_flat_shading_help);
             }
-            ImGui::EndCombo();
+            // Nothing to switch off when the mesh has no color of its own.
+            if (_preview.mesh_color_kind() != 0) {
+                ImGui::SameLine();
+                if (ui::Checkbox(msg::viewport_mesh_color, &_mesh_color_on)) _dirty = true;
+                ui::help_on_hover(msg::viewport_mesh_color_help);
+            }
         }
-        ui::help_on_hover(msg::viewport_center_help);
+        ImGui::TreePop();
     }
-    if (engine) {
-        place(px(66.0f) + st.ItemInnerSpacing.x +
-              text_w(msg::viewport_scale.get()));
-        ImGui::SetNextItemWidth(px(66.0f));
+
+    // ---- what shows behind the model ----
+    if (background_options() &&
+        ui::TreeNodeEx(msg::viewport_sec_background, ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::SetNextItemWidth(px(120.0f));
+        const int was = _bg_mode;
+        if (ui::ComboWithHelpRaw("##bgmode", &_bg_mode, msg::viewport_bg_help,
+                                 {{msg::viewport_bg_sky, msg::viewport_bg_sky_help},
+                                  {msg::viewport_bg_solid, msg::viewport_bg_solid_help},
+                                  {msg::viewport_bg_image, msg::viewport_bg_image_help}})) {
+            // The picture is held only while it shows; back on, it is read again.
+            if (was == 2) _bg_picture = nullptr;
+            if (_bg_mode == 2) load_background_picture();
+            _dirty = true;
+        }
+        if (_bg_mode == 1) {
+            ImGui::SameLine();
+            if (ui::ColorEdit3Raw("##bgcol", _bg_color, ImGuiColorEditFlags_NoInputs))
+                _dirty = true;
+        } else if (_bg_mode == 2) {
+            ImGui::SameLine();
+            if (ui::IconButtonRaw("##bgimage_pick", Icon::Folder)) {
+                std::string dir;
+                if (!_bg_image.empty()) {
+                    std::error_code ec;
+                    dir = std::filesystem::u8path(_bg_image).parent_path().u8string();
+                    if (!std::filesystem::is_directory(std::filesystem::u8path(dir), ec))
+                        dir.clear();
+                }
+                _bg_dialog.open(msg::viewport_bg_image.get(), FileDialog::Mode::File,
+                                {".png", ".jpg", ".jpeg", ".webp", ".hdr", ".exr"}, dir);
+            }
+            ui::help_on_hover(msg::viewport_bg_image_help);
+            // The name alone, red when it did not load; the path or why on hover.
+            std::string name = "-";
+            if (!_bg_image.empty())
+                name = std::filesystem::u8path(_bg_image).filename().u8string();
+            const std::string shown = ui::detail::elide_end(name.c_str(), px(150.0f));
+            ImGui::SameLine();
+            if (!_bg_error.empty()) ui::TextColoredRaw(kErr, shown);
+            else ui::TextRaw(shown);
+            if (!_bg_image.empty() && ImGui::IsItemHovered())
+                ui::SetTooltipRaw(_bg_error.empty() ? _bg_image : _bg_error);
+            if (_bg_picture) {
+                int axes = _bg_axes >= 0 ? _bg_axes : _bg_named_axes;
+                const std::initializer_list<ui::ComboChoice> choices = {
+                    {msg::panorama_axes_y_to_z, msg::panorama_axes_y_to_z_help},
+                    {msg::panorama_axes_z_to_y, msg::panorama_axes_z_to_y_help},
+                    {msg::panorama_axes_unchanged, msg::panorama_axes_unchanged_help}};
+                ImGui::SetNextItemWidth(
+                    ui::combo_fit_width(choices, 0.5f * ImGui::GetContentRegionAvail().x));
+                if (ui::ComboWithHelpRaw("##bgaxes", &axes, msg::panorama_axes_help, choices)) {
+                    _bg_axes = axes;
+                    _dirty = true;
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+                const std::string fmt =
+                    spirula::i18n::format(msg::panorama_azimuth, {"%.0f\xc2\xb0"});
+                if (ui::SliderFloatRaw("##bgheading", &_bg_heading, 0.0f, 360.0f, fmt.c_str()))
+                    _dirty = true;
+                ui::help_on_hover(msg::viewport_bg_heading_help);
+            }
+        }
+        ImGui::TreePop();
+    }
+
+    // ---- how the model is rendered ----
+    if (!engine || (_mode == Mode::Hardware && !_scene_options)) return;
+    if (!ui::TreeNodeEx(msg::viewport_sec_rendering, ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (_mode != Mode::Hardware) {
+        field();
         // Only the first entry is a word; the rest are numbers, and a
         // percentage is a percentage in every language.
-        const char* scales[] = {msg::viewport_scale_auto.get(),
-                                "50%", "75%", "100%"};
-        if (ui::ComboRaw(ui::detail::label(msg::viewport_scale), &_scale_idx,
-                         scales, 4))
+        const char* scales[] = {msg::viewport_scale_auto.get(), "50%", "75%", "100%"};
+        if (ui::ComboRaw(ui::detail::label(msg::viewport_scale), &_scale_idx, scales, 4))
             _dirty = true;
         ui::help_on_hover(msg::viewport_scale_help);
         // "Live" is about keeping up with training; a file does not move.
         if (_has_cameras) {
-            place(check_w(msg::viewport_live));
+            ImGui::SameLine();
             ui::Checkbox(msg::viewport_live, &_auto_refresh);
             ui::help_on_hover(msg::viewport_live_help);
         }
     }
-    // ---- mesh display switches (preview over a mesh) ----
-    if (!engine && _preview.has_mesh()) {
-        place(check_w(msg::viewport_shading));
-        if (ui::Checkbox(msg::viewport_shading, &_mesh_shade)) _dirty = true;
-        if (_mesh_shade) {
-            place(check_w(msg::viewport_flat_shading));
-            if (ui::Checkbox(msg::viewport_flat_shading, &_mesh_flat))
-                _dirty = true;
-            ui::help_on_hover(msg::viewport_flat_shading_help);
-        }
-        // Nothing to switch off when the mesh has no color of its own.
-        if (_preview.mesh_color_kind() != 0) {
-            place(check_w(msg::viewport_mesh_color));
-            if (ui::Checkbox(msg::viewport_mesh_color, &_mesh_color_on))
-                _dirty = true;
-            ui::help_on_hover(msg::viewport_mesh_color_help);
-        }
-        _preview.set_mesh_display(_mesh_shade, _mesh_flat, _mesh_color_on);
-    }
-
-    // ---- how the model is rendered (viewer only) ----
     // A training session renders what it is training; only a file being
     // LOOKED at can be drawn a different way than it was made.
-    if (engine && _scene_options) {
-        float w_group = px(80.0f) + px(120.0f) + px(120.0f) +
-                        check_w(msg::viewport_linear_color) +
-                        3.0f * st.ItemSpacing.x;
-        if (_sh_degree_max > 0) w_group += px(kShW) + st.ItemSpacing.x;
-        place_group(w_group);
-        place(px(80.0f));
-        ImGui::SetNextItemWidth(px(80.0f));
-        // Primitive names are identifiers (they are what --primitive takes).
-        if (ui::ComboRaw("##primitive", &_primitive_idx, kViewerPrimitives,
-                         kNumViewerPrimitives)) {
-            if (_on_primitive_changed) _on_primitive_changed();
-            _dirty = true;
-        }
-        ui::help_on_hover(msg::viewport_primitive_help);
-
-        if (_sh_degree_max > 0) {
-            place(px(kShW));
-            ImGui::SetNextItemWidth(px(kShW));
-            // Capped at what the file actually carries -- bands it has not got
-            // cannot be drawn, so there is nothing above the top end to offer.
-            // Degrees are numbers in every language.
-            if (ui::SliderIntRaw("##shdeg", &_sh_degree, 0, _sh_degree_max,
-                                 "SH %d"))
-                _dirty = true;
-            ui::help_on_hover(msg::viewport_sh_degree_help);
-        }
-
-        place(px(120.0f));
-        ImGui::SetNextItemWidth(px(120.0f));
-        // Gamut names are standards ("DCI-P3"); only the "none" row is a word.
-        const char* gamuts[kNumViewerGamuts];
-        gamuts[0] = msg::viewport_gamut_none.get();
-        for (int i = 1; i < kNumViewerGamuts; i++) gamuts[i] = kViewerGamuts[i];
-        auto apply = [&] {
-            if (_apply_color_space)
-                _apply_color_space(kViewerGamuts[_gamut_idx], _transfer_idx,
-                                   _linear_color);
-            _dirty = true;
-        };
-        if (ui::ComboRaw("##gamut", &_gamut_idx, gamuts, kNumViewerGamuts))
-            apply();
-        ui::help_on_hover(msg::viewport_gamut_help);
-        place(check_w(msg::viewport_linear_color));
-        if (ui::Checkbox(msg::viewport_linear_color, &_linear_color)) apply();
-        ui::help_on_hover(msg::viewport_linear_help);
-        place(px(120.0f));
-        ImGui::SetNextItemWidth(px(120.0f));
-        // Transfer names are the identifiers --splat-color-transfer takes.
-        if (ui::ComboRaw("##transfer", &_transfer_idx, colorspace::kTransfers,
-                         kNumViewerTransfers))
-            apply();
-        ui::help_on_hover(msg::viewport_transfer_help);
-    }
-
-    if (_nav_controls) draw_nav_controls();
+    if (_scene_options) draw_scene_options();
+    ImGui::TreePop();
 }
 
-// The four modes behave exactly as the web viewer's do; only the words are
-// localized. The tooltip names them by substitution so it always uses the same
-// words the combo just showed.
-void ViewportPanel::draw_nav_controls() {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float row_w = ImGui::GetContentRegionAvail().x;
-    auto text_w = [](const char* s) { return ImGui::CalcTextSize(s).x; };
-    auto button_w = [&](const spirula::i18n::Msg& m) {
-        return text_w(m.get()) + 2.0f * st.FramePadding.x;
+void ViewportPanel::draw_scene_options() {
+    auto field = [] { ImGui::SetNextItemWidth(px(kOptionW)); };
+    field();
+    // Primitive names are identifiers (they are what --primitive takes).
+    if (ui::ComboRaw(ui::detail::label(msg::opt_primitive), &_primitive_idx, kViewerPrimitives,
+                     kNumViewerPrimitives)) {
+        if (_on_primitive_changed) _on_primitive_changed();
+        if (_mode == Mode::Engine || _mode == Mode::Hardware) refresh_buffer_keys();
+        _dirty = true;
+    }
+    ui::help_on_hover(msg::viewport_primitive_help);
+    if (_sh_degree_max > 0) {
+        field();
+        // Capped at what the file actually carries -- bands it has not got
+        // cannot be drawn. Degrees are numbers in every language.
+        if (ui::SliderInt(msg::viewport_sh_degree, &_sh_degree, 0, _sh_degree_max)) _dirty = true;
+        ui::help_on_hover(msg::viewport_sh_degree_help);
+    }
+    const char* gamuts[kNumViewerGamuts];
+    gamuts[0] = msg::viewport_gamut_none.get();
+    for (int i = 1; i < kNumViewerGamuts; i++) {
+        const char* gamut = kViewerGamuts[i];
+        gamuts[i] = std::strcmp(gamut, "ProPhotoRGB") == 0
+            ? spirula::i18n::msg::dataset::gamut_prophotorgb.get() : gamut;
+    }
+    auto apply = [&] {
+        if (_apply_color_space)
+            _apply_color_space(kViewerGamuts[_gamut_idx], _transfer_idx, _linear_color);
+        _dirty = true;
     };
-    float used = 0.0f;
-    auto place = [&](float w) {
-        if (used > 0.0f && used + st.ItemSpacing.x + w <= row_w) {
-            ImGui::SameLine();
-            used += st.ItemSpacing.x + w;
-        } else {
-            used = w;
-        }
-    };
-    auto place_group = [&](float w) {
-        if (used > 0.0f && used + st.ItemSpacing.x + w > row_w) used = 0.0f;
-    };
-
-    place(button_w(msg::viewport_reset_view));
-    if (ui::Button(msg::viewport_reset_view)) reset_view();
-
-    static const spirula::i18n::Msg* kNavModes[] = {
-        &msg::nav_turntable, &msg::nav_trackball,
-        &msg::nav_first_person, &msg::nav_free_fly};
-    const float w_fov = fov_max() > 0 ? px(120.0f)
-                                      : text_w("360\xc2\xb0 x 180\xc2\xb0");
-    place_group(px(150.0f) + px(100.0f) + px(160.0f) + w_fov +
-                3.0f * st.ItemSpacing.x);
-    int nav = (int)_cam.mode;
-    place(px(150.0f));
-    ImGui::SetNextItemWidth(px(150.0f));
-    if (ui::ComboRaw("##navmode", &nav,
-                     {kNavModes[0], kNavModes[1], kNavModes[2], kNavModes[3]})) {
-        _cam.mode = (NavCamera::Mode)nav;
-        _auto_nav_mode = false;
-    }
-    ui::help_on_hover(msg::viewport_nav_help,
-                      {kNavModes[0]->get(), kNavModes[1]->get(),
-                       kNavModes[2]->get(), kNavModes[3]->get()});
-    place(px(100.0f));
-    ImGui::SetNextItemWidth(px(100.0f));
-    ui::SliderFloatRaw("##speed", &_cam.speed_exp, -2.0f, 2.0f, "spd 10^%.1f");
-    ui::help_on_hover(msg::viewport_speed_help);
-    place(px(160.0f));
-    ImGui::SetNextItemWidth(px(160.0f));
-    if (ui::BeginComboRaw("##cammodel", kViewerCameraModels[_cam_model].label->get())) {
-        for (int i : {4, 0, 1, 2, 3})
-            if (ui::Selectable(*kViewerCameraModels[i].label, i == _cam_model))
-                set_view_lens(i, _fov_deg[i]);
-        ImGui::EndCombo();
-    }
-    ui::help_on_hover(msg::viewport_projection_help);
-    place(w_fov);
-    if (fov_max() > 0) {
-        ImGui::SetNextItemWidth(px(120.0f));
-        if (ui::SliderFloatRaw("##fov", &_fov_deg[_cam_model],
-                               fov_min(), fov_max(), "fov %.0f\xc2\xb0"))
-            _dirty = true;
-        ui::help_on_hover(msg::viewport_fov_help);
-    } else {
-        // Equirectangular has no field of view to set: the image IS the whole
-        // sphere.
-        ui::TextDisabledRaw("360\xc2\xb0 x 180\xc2\xb0");
-        ui::help_on_hover(msg::viewport_fov_help);
-    }
-    if (_views) {
-        place(views_width());
-        draw_view_buttons();
-    }
+    field();
+    if (ui::ComboRaw(ui::detail::label(msg::viewport_gamut), &_gamut_idx, gamuts,
+                     kNumViewerGamuts))
+        apply();
+    ui::help_on_hover(msg::viewport_gamut_help);
+    if (ui::Checkbox(msg::viewport_linear_color, &_linear_color)) apply();
+    ui::help_on_hover(msg::viewport_linear_help);
+    field();
+    // Transfer names are the identifiers --splat-color-transfer takes.
+    if (ui::ComboRaw(ui::detail::label(msg::viewport_transfer), &_transfer_idx,
+                     colorspace::kTransfers, kNumViewerTransfers))
+        apply();
+    ui::help_on_hover(msg::viewport_transfer_help);
 }
 
 void ViewportPanel::draw(bool training, int step) {
-    const float y0 = ImGui::GetCursorPosY();
-    draw_controls(_mode == Mode::Engine);
-    _controls_h = ImGui::GetCursorPosY() - y0;
-    if (_controls_pad > 0.0f) ImGui::Dummy(ImVec2(1.0f, _controls_pad));
-
     const double now = ImGui::GetTime();
     note_motion(now);
+    // Every frame, not in the options: a pick outlives the overlay closing.
+    if (_bg_dialog.draw()) {
+        _bg_image = _bg_dialog.result();
+        _bg_axes = -1;
+        load_background_picture();
+        _dirty = true;
+    }
     // Seconds per training step, from the steps the caller reports. Measured
     // here rather than taken from the trainer's own timing because what the
     // refresh has to be paced against is how fast the number it displays is
@@ -1833,14 +2077,84 @@ void ViewportPanel::draw(bool training, int step) {
         ui::TextDisabledRaw(line);
         return;
     }
+    draw_controls(_mode == Mode::Engine || _mode == Mode::Hardware, avail);
 
+    if (_mode == Mode::Hardware) {
+        try {
+            const int W = preview_display_size(avail.x);
+            const int H = preview_display_size(avail.y);
+            const float scale = preview_scale(W, H);
+            const unsigned tex = pump_hardware(std::max(1, int(W * scale)), std::max(1, int(H * scale)));
+            ImGui::Image((ImTextureID)(intptr_t)tex, ImVec2(float(W), float(H)), ImVec2(0,1), ImVec2(1,0));
+            if (_wipe_splits) draw_wipe(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
+            handle_input(float(H));
+        } catch (const std::exception& e) {
+            _last_error = e.what(); _hardware.destroy(); _mode = Mode::None;
+            ui::TextDisabledRaw(_last_error);
+        }
+        return;
+    }
     if (_mode == Mode::Preview) draw_preview(avail);
     else                        draw_engine(training, avail, step);
 }
 
+bool ViewportPanel::light_backdrop() const {
+    return light_theme() && (_mode == Mode::Preview || _mode == Mode::Hardware);
+}
+
+unsigned ViewportPanel::pump_hardware(int W, int H) {
+    if (!_hardware.loaded()) _hardware.load(_hardware_path, _hardware_center, _hardware_unit);
+    float view[16], fx, fy;
+    view_matrix(view); compute_intrinsics(W, H, fx, fy);
+    if (_ortho) { fx *= _m2s_scale; fy *= _m2s_scale; }
+    auto gamut = spirula::gamut_to_rec709(kViewerGamuts[_gamut_idx]);
+    HardwareSplatRenderer::Buffer buffer = HardwareSplatRenderer::Buffer::Rgb;
+    if (!_buffer_keys.empty()) HardwareSplatRenderer::buffer(_buffer_keys[_buffer_idx], buffer);
+    _hardware.set_light(light_backdrop());
+    _hardware_tex = _hardware.render(W, H, view, _cam_model, fx, fy,
+        _primitive_idx, _sh_degree, gamut.data(), _transfer_idx, _linear_color, buffer);
+    _refining = _hardware.refining();
+    return _hardware_tex;
+}
+
+void ViewportPanel::limit_preview_pixels(int pixels) {
+    if (!_preview_max_side) {
+        int texture = 0, renderbuffer = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture);
+        glGetIntegerv(0x84e8 /* GL_MAX_RENDERBUFFER_SIZE */, &renderbuffer);
+        _preview_max_side = std::max(1, std::min(texture, renderbuffer));
+    }
+    if (_preview_limit != pixels) _dirty = true;
+    _preview_limit = pixels;
+}
+
+int ViewportPanel::preview_display_size(float extent) const {
+    return int(_preview_limit ? std::max(extent, 64.f) : std::clamp(extent, 64.f, 4096.f));
+}
+
+float ViewportPanel::preview_scale(int w, int h) const {
+    if (!_preview_limit) return 1;
+    return std::min({1.f, float(_preview_max_side) / std::max(w, h),
+                     std::sqrt(float(_preview_limit) / (float(w) * h))});
+}
+
 unsigned ViewportPanel::pump_preview(const ImVec2& avail, int& W, int& H) {
-    W = (int)std::clamp(avail.x, 64.0f, 4096.0f);
-    H = (int)std::clamp(avail.y, 64.0f, 4096.0f);
+    W = preview_display_size(avail.x);
+    H = preview_display_size(avail.y);
+    // A still view keeps its frame: redrawing ~10M points at the GUI frame rate
+    // kept the GPU busy whenever the pointer moved. A tool taking over the grid
+    // does not set _dirty, so the flag is compared.
+    const bool grid = _show_grid && !external_grid();
+    const bool light = light_backdrop();
+    if (_preview_tex && !_dirty && !_moved_last_draw && grid == _preview_grid &&
+        light == _preview_light && W == _preview_display_w && H == _preview_display_h)
+        return _preview_tex;
+    _preview_display_w = W;
+    _preview_display_h = H;
+    _preview_grid = grid;
+    _preview_light = light;
+    _dirty = false;
+    const float scale = preview_scale(W, H);
     float view[16];
     view_matrix(view);
     float fx, fy;
@@ -1848,17 +2162,19 @@ unsigned ViewportPanel::pump_preview(const ImVec2& avail, int& W, int& H) {
     if (_ortho) { fx *= _m2s_scale; fy *= _m2s_scale; }
     float target[3];
     model_point(_cam.target, target);
+    // Every switch the Options panel sets is read here, at the render that
+    // clears _dirty: one handed over earlier would be a click behind.
+    _preview.set_mesh_display(_mesh_shade, _mesh_flat, _mesh_color_on);
+    _preview.set_light(light);
     _preview.set_overlay(_roi_preview, _show_roi);
     _preview.dim_points_outside(_roi_points_inside, _show_roi);
     PreviewStyle style;
-    style.point_px = _point_px;
-    _preview_tex = _preview.render(W, H, view,
+    style.point_px = _point_px * scale;
+    _preview_tex = _preview.render(std::max(1, int(W * scale)), std::max(1, int(H * scale)), view,
                                    (PreviewProjection)_cam_model,
                                    fx / (0.5f * W), fy / (0.5f * H),
                                    _home_dist, nav_dist() / _m2s_scale, target,
-                                   _show_cams, _frustum_scale,
-                                   _show_grid && !external_grid(),
-                                   &style);
+                                   _show_cams, _frustum_scale, grid, &style);
     return _preview_tex;
 }
 
@@ -1926,18 +2242,6 @@ void ViewportPanel::draw_preview(const ImVec2& avail) {
     }
 
     draw_overlays();
-
-    const std::string info =
-        _preview.has_mesh()
-            ? spirula::i18n::format(spirula::i18n::msg::gui::overlay_triangles,
-                                    {(long long)_preview.num_triangles()})
-            : spirula::i18n::format(spirula::i18n::msg::gui::overlay_points,
-                                    {(long long)_preview.num_points()});
-    ImVec2 p = ImGui::GetItemRectMin();
-    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 8, p.y + 6),
-                                        IM_COL32(200, 200, 200, 180),
-                                        info.c_str());
-    draw_grid_overlay(p.x + 8, p.y + 6, 1);
 }
 
 // Adaptive render scale (`Auto`, the default).
@@ -2071,6 +2375,9 @@ void ViewportPanel::pump_engine(bool training, const ImVec2& avail, int step) {
             if (res.error.empty()) {
                 upload(res);
                 _last_error.clear();
+                // Training moves the splats anyway; a still model is refined.
+                _refining = res.refining && !training;
+                if (_refining) _dirty = true;
                 if (_tool_pick_inflight) {
                     _tool_pick_inflight = false;
                     _tool_pick_done = true;
@@ -2125,7 +2432,11 @@ void ViewportPanel::pump_engine(bool training, const ImVec2& avail, int step) {
 
 void ViewportPanel::render_only(const ImVec2& avail) {
     note_motion(ImGui::GetTime());
-    if (_mode == Mode::Engine) pump_engine(false, avail, -1);
+    if (_mode == Mode::Hardware) {
+        try { pump_hardware(int(std::clamp(avail.x,64.f,4096.f)), int(std::clamp(avail.y,64.f,4096.f))); }
+        catch (const std::exception& e) { _last_error = e.what(); _hardware.destroy(); _mode = Mode::None; }
+    }
+    else if (_mode == Mode::Engine) pump_engine(false, avail, -1);
     else if (_mode == Mode::Preview) {
         int W, H;
         pump_preview(avail, W, H);
@@ -2163,8 +2474,9 @@ void ViewportPanel::draw_wipe(const ImVec2& tl, const ImVec2& size) const {
         const float top = tl.y + v0 * size.y, bottom = tl.y + v1 * size.y;
         const auto& source = _wipe_sources[i];
         if (i > 0) {
-            const bool preview = source.panel->_mode == Mode::Preview;
-            const unsigned tex = preview ? source.panel->_preview_tex : source.panel->_tex;
+            const bool hardware = source.panel->_mode == Mode::Hardware;
+            const bool preview = source.panel->_mode == Mode::Preview || hardware;
+            const unsigned tex = hardware ? source.panel->_hardware_tex : preview ? source.panel->_preview_tex : source.panel->_tex;
             if (tex)
                 dl->AddImage((ImTextureID)(intptr_t)tex, ImVec2(left, top), ImVec2(right, bottom),
                              ImVec2(lo, preview ? 1.0f - v0 : v0),
@@ -2182,17 +2494,26 @@ void ViewportPanel::draw_wipe(const ImVec2& tl, const ImVec2& size) const {
                           IM_COL32(0, 0, 0, 160), p);
         dl->AddText(at, IM_COL32(255, 255, 255, 255), label.c_str());
     }
-    const ImU32 line = IM_COL32(255, 255, 255, 220);
+    // White edged in black, so it shows over a white backdrop as over a black one.
+    const ImU32 edge = IM_COL32(0, 0, 0, 110), line = IM_COL32(255, 255, 255, 220);
+    auto rule = [&](ImVec2 a, ImVec2 b) {
+        dl->AddLine(a, b, edge, px(4.0f));
+        dl->AddLine(a, b, line, px(2.0f));
+    };
+    auto knob = [&](ImVec2 c) {
+        dl->AddCircleFilled(c, px(9.0f), edge, 24);
+        dl->AddCircleFilled(c, px(8.0f), line, 24);
+    };
     if (grid) {
         const ImVec2 cross(tl.x + (*_wipe_splits)[0] * size.x, tl.y + (*_wipe_splits)[1] * size.y);
-        dl->AddLine(ImVec2(cross.x, tl.y), ImVec2(cross.x, br.y), line, px(2.0f));
-        dl->AddLine(ImVec2(tl.x, cross.y), ImVec2(br.x, cross.y), line, px(2.0f));
-        dl->AddCircleFilled(cross, px(8.0f), line, 24);
+        rule(ImVec2(cross.x, tl.y), ImVec2(cross.x, br.y));
+        rule(ImVec2(tl.x, cross.y), ImVec2(br.x, cross.y));
+        knob(cross);
     } else {
         for (float split : *_wipe_splits) {
             const float x = tl.x + split * size.x;
-            dl->AddLine(ImVec2(x, tl.y), ImVec2(x, br.y), line, px(2.0f));
-            dl->AddCircleFilled(ImVec2(x, tl.y + size.y * 0.5f), px(8.0f), line, 24);
+            rule(ImVec2(x, tl.y), ImVec2(x, br.y));
+            knob(ImVec2(x, tl.y + size.y * 0.5f));
         }
     }
     dl->PopClipRect();
@@ -2253,7 +2574,6 @@ void ViewportPanel::draw_engine(bool training, const ImVec2& avail, int step) {
                                    ImGui::GetCursorPosY() + pad.y));
         ImGui::Image((ImTextureID)(intptr_t)_tex, size);
         const ImVec2 tl = ImGui::GetItemRectMin();
-        draw_grid_overlay(tl.x + 8, tl.y + 6, 0);
         handle_input(size.y);
         if (_wipe_splits) draw_wipe(tl, size);
         draw_overlays();
@@ -2266,7 +2586,7 @@ void ViewportPanel::draw_engine(bool training, const ImVec2& avail, int step) {
         ui::TextDisabledRaw(line);
     }
     if (!_last_error.empty() && _tex)
-        ui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), msg::viewport_render_error,
+        ui::TextColored(kErr, msg::viewport_render_error,
                         {_last_error});
 }
 

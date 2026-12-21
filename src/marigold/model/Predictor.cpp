@@ -69,7 +69,6 @@ struct Predictor::Impl {
     Streamer streamer;
     vk::Arena arena{"marigold"};
     bool have[2] = {};
-    int plan_w = 0, plan_h = 0, plan_batch = 0;
     Task last = Task::Normals;
     nn::StageDump dump{"MARIGOLD_DUMP"};
 
@@ -108,24 +107,16 @@ struct Predictor::Impl {
              const PredictOptions& o, std::vector<Prediction>& out);
 
     void plan(int pw, int ph, int batch) {
-        const bool larger = (int64_t)pw * ph > (int64_t)plan_w * plan_h;
-        if (!larger && batch <= plan_batch) return;
-        if (larger) {
-            plan_w = pw;
-            plan_h = ph;
-        }
-        plan_batch = std::max(plan_batch, batch);
-        const uint64_t act = activations(plan_w, plan_h, plan_batch) + (64ull << 20);
-        if (arena.capacity() < act) {
-            arena.release();
-            arena.reserve(act);
-        }
+        const uint64_t act = activations(pw, ph, batch) + (64ull << 20);
+        if (act <= arena.capacity()) return;
         const uint64_t room = budget();
-        NN_CHECK(room > arena.capacity(),
+        NN_CHECK(room > act,
                  "Marigold v2 needs %.1f GB of GPU memory for a %dx%d image's activations and "
                  "the device has %.1f GB to give; lower --num-tokens",
-                 arena.capacity() / 1e9, pw, ph, (room + kHeadroom) / 1e9);
-        streamer.plan(room - arena.capacity());
+                 act / 1e9, pw, ph, (room + kHeadroom) / 1e9);
+        arena.release();
+        streamer.plan(room - act);
+        arena.reserve(act);
     }
 };
 

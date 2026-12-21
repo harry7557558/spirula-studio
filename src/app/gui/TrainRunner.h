@@ -47,15 +47,35 @@ public:
         float num_splats = 0;
     };
 
+    struct ValStatus {
+        bool has = false;
+        bool has_best = false;
+        bool early_stopped = false;
+        int step = 0;
+        int best_step = 0;
+        int stale_checks = 0;
+        float psnr = 0.0f;
+        float ssim = 0.0f;
+        float best_psnr = 0.0f;
+    };
+    // One validation check, at the 0-based step MetricPoint uses; best_step
+    // in ValStatus counts completed steps, one more.
+    struct ValPoint {
+        int step = 0;
+        float psnr = 0.0f;
+        float ssim = 0.0f;
+    };
+
     ~TrainRunner() { shutdown(); }
 
     // Async dataset preview (parse only; no GPU). Replaces the session.
     void load_dataset(const TrainConfig& cfg, const std::string& preset);
 
-    // Async full run with the final config (re-parses the dataset so any
-    // dataparser option changes apply). Replaces the session -- the caller
-    // must detach viewers from the previous one first.
-    void start_training(const TrainConfig& cfg, const std::string& preset);
+    // Async full run with the final config (re-parses the dataset). Replaces the
+    // session: detach viewers from the old one first. run.json names `run_log`;
+    // a non-empty `out_dir` is the run's folder, as the user confirmed it.
+    void start_training(const TrainConfig& cfg, const std::string& preset,
+                        const std::string& run_log = "", const std::string& out_dir = "");
 
     void set_paused(bool p);
     bool paused() const;
@@ -70,6 +90,13 @@ public:
     void release_engine();
 
     Phase phase() const { return _phase.load(); }
+    bool web_render_active() const {
+        // The worker publishes _web_viewer before leaving Preparing.
+        return phase() != Phase::Preparing && _web_viewer && _web_viewer->render_work_active();
+    }
+    // Bumped after each parse reaches Ready: a reload quicker than a frame
+    // never shows phase() leave Ready.
+    unsigned loads_ready() const { return _loads_ready.load(); }
     // Did the finished run write a final checkpoint? False only after a stop
     // the user asked not to save.
     bool saved_on_stop() const {
@@ -99,6 +126,8 @@ public:
     // exists, 0 until the loop starts, frozen once it ends.
     double elapsed_seconds();
     void get_metrics(std::vector<MetricPoint>& out);
+    ValStatus latest_validation();
+    void get_validation(std::vector<ValPoint>& out);
     std::vector<std::string> drain_log();
 
     // While start_training() downloads an LPIPS checkpoint: the line to show
@@ -128,6 +157,7 @@ private:
     std::unique_ptr<ViewerServer> _web_viewer;
     std::thread _worker;
     std::atomic<Phase> _phase{Phase::Idle};
+    std::atomic<unsigned> _loads_ready{0};
     std::atomic<bool> _engine_ready{false};
 
     std::mutex              _data_mu;
@@ -141,6 +171,8 @@ private:
     spirula::EvalProgress _eval;
     std::deque<double> _latencies;
     std::vector<MetricPoint> _metrics;
+    ValStatus _val;
+    std::vector<ValPoint> _val_points;
     std::vector<std::string> _log;
     std::string _fetch_line;
     float _fetch_progress = -1.0f;

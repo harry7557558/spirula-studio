@@ -24,21 +24,21 @@ DeviceTensor3D<float3> _engine_image(PoolSlot slot, int64_t C, int64_t H,
                                      int64_t W, PixelFormat fmt) {
     uint8_t* p = DevicePool::global().acquire<uint8_t>(
         slot, pixel_buffer_bytes(fmt, C * H * W, 3));
-    return DeviceTensor3D<float3>(TorchTensorView((uint64_t)p, 4, {C, H, W, 3}));
+    return DeviceTensor3D<float3>((float3*)p, C, H, W);
 }
 
-TorchTensorView _engine_image_view(const DeviceTensor3D<float3>& t, PixelFormat fmt) {
-    if (t.data_ptr() == nullptr) return _tv_null();
-    return TorchTensorView((uint64_t)t.data_ptr(), pixel_format_bytes(fmt),
-                           {t.size<0>(), t.size<1>(), t.size<2>(), 3});
+BufferView<4> _engine_image_view(const DeviceTensor3D<float3>& t, PixelFormat fmt) {
+    if (t.data_ptr() == nullptr) return {};
+    return BufferView<4>(t.data_ptr(), pixel_format_bytes(fmt),
+                         {t.size<0>(), t.size<1>(), t.size<2>(), 3});
 }
 
 static DeviceTensor3D<float3> _arena_image(const char* key, PoolPhase phase,
                                            int64_t C, int64_t H, int64_t W) {
     void* p = DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, pixel_buffer_bytes(PixelFormat::F16, C * H * W, 3),
+        VramCategory::Pixel, key, pixel_buffer_bytes(PixelFormat::F16, C * H * W, 3),
         phase);
-    return DeviceTensor3D<float3>(TorchTensorView((uint64_t)p, 4, {C, H, W, 3}));
+    return DeviceTensor3D<float3>((float3*)p, C, H, W);
 }
 
 bool _engine_appearance_forward(AppearancePpisp ppisp) {
@@ -74,7 +74,7 @@ bool _engine_appearance_forward(AppearancePpisp ppisp) {
     engine().background.fwd_pre_blend_rgb = DeviceTensor3D<float3>();
     cs.fwd_pre = DeviceTensor3D<float3>();
     pp.fwd_pre = DeviceTensor3D<float3>();
-    if (p.bg == AppearanceBg::None && !p.cs_enabled &&
+    if (!appearance_has_bg(p) && !p.cs_enabled &&
         p.ppisp == AppearancePpisp::Off)
         return true;
 
@@ -104,19 +104,20 @@ bool _engine_appearance_forward(AppearancePpisp ppisp) {
 
 DeviceTensor3D<float3> _engine_appearance_replay() {
     auto& fwd = engine().fwd;
+    auto& p = engine().appearance.params;
+    if (p.bg == AppearanceBg::Image) p.bg_image = _engine_background_bwd_image();
     const auto& raw = fwd.raw_rgb16;
     DeviceTensor3D<float3> out =
         _arena_image("eng.appearance.replay", PoolPhase::ImageBwd, raw.size<0>(),
                      raw.size<1>(), raw.size<2>());
     // The forward read the raw render rounded to this copy, so this is it again.
-    appearance_chain_forward(engine().appearance.params,
-                             _engine_image_view(raw, PixelFormat::F16), fwd.render_Ts,
-                             _engine_image_view(out, PixelFormat::F16), _tv_null());
+    appearance_chain_forward(p, _engine_image_view(raw, PixelFormat::F16), fwd.render_Ts,
+                             _engine_image_view(out, PixelFormat::F16), {});
     return out;
 }
 
-void _engine_appearance_backward(TorchTensorView v_render_rgb,
-                                 TorchTensorView v_render_Ts,
+void _engine_appearance_backward(const DeviceTensor3D<float3>& v_render_rgb,
+                                 const DeviceTensor3D<float>& v_render_Ts,
                                  float overexposure_reg_weight) {
     auto& a = engine().appearance;
     if (!a.fused) return;
@@ -129,18 +130,11 @@ void _engine_appearance_backward(TorchTensorView v_render_rgb,
     const bool half = engine().fwd.raw_rgb16.data_ptr() != nullptr;
     const DeviceTensor3D<float3>& raw =
         half ? engine().fwd.raw_rgb16 : engine().fwd.raw_rgb;
-    float* v_bg = nullptr;
-    if (p.bg == AppearanceBg::Image) {
-        v_bg = DevicePool::global().acquire<float>(
-            PoolSlot::EngBgSkyVBg,
-            (size_t)raw.size<0>() * raw.size<1>() * raw.size<2>() * 3);
-        p.v_bg_image = v_bg;
-    }
+    if (p.bg == AppearanceBg::Image) p.bg_image = _engine_background_bwd_image();
     appearance_chain_backward(p,
                               _engine_image_view(raw, half ? PixelFormat::F16
                                                            : PixelFormat::F32),
                               engine().fwd.render_Ts,
-                              DeviceTensor3D<float3>(v_render_rgb),
-                              DeviceTensor3D<float>(v_render_Ts));
-    if (v_bg) _engine_background_sh_backward(v_bg);
+                              v_render_rgb, v_render_Ts);
+    _engine_background_skybox_backward(p, (const float*)v_render_rgb.data_ptr());
 }

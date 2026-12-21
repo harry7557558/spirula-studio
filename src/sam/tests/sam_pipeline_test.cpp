@@ -1,37 +1,32 @@
-// End-to-end pipeline test against a SYNTHETIC checkpoint.
-//
-// It writes a real, format-correct SAM 3 model file -- every tensor the modules
-// look up, at a shrunken but structurally identical configuration -- then runs
-// the whole library over it: concept segmentation, visual segmentation, and
-// three frames of video tracking.
-//
-// What this proves, without needing the 1.7 GB release weights:
-//   * every W.get() in every module resolves, so no weight name has drifted;
-//   * every shape lines up end to end, including the ones derived from the
-//     hyperparameters (mask resolution, FFN widths, head dims, RoPE table
-//     lengths);
-//   * the arena's scoping is sound -- a tensor that outlives its rewind shows
-//     up here as garbage or a crash;
-//   * the tracker's memory bank, eviction and association logic run.
-//
-// What it cannot prove: numerical fidelity to the reference. The weights are
-// noise, so the outputs are meaningless; only their finiteness is checked.
-// nn/tests/nn_ops_test.cpp is where the arithmetic is verified.
+// Synthetic SAM checkpoints exercise weight integrity, concept and visual
+// segmentation, and video tracking. Operator parity lives in nn/tests/nn_ops_test.cpp.
 
 #include "nn/core/Half.h"
 #include "nn/core/Log.h"
+#include "nn/core/Parallel.h"
 #include "nn/Device.h"
+#include "nn/vk/EmbeddedSpirv.h"
+#include "nn/vk/Stream.h"
 #include "sam/Masking.h"
 #include "sam/Sam.h"
+#include "sam/model/Modules.h"
+#include "sam/model/Weights.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <functional>
+#include <iterator>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
+
+NN_DECLARE_EMBEDDED_MODULES(sam)
 
 namespace {
 
@@ -80,6 +75,7 @@ struct Config {
     int mem_layers = 1;
     int maskmem = 3;
     int max_ptrs = 4;
+    bool occluded = false;
 
     // ---- SAM 2 (Hiera) variant ----
     // `patch` doubles as the stride of the backbone's primary feature level, so
@@ -119,7 +115,7 @@ public:
         const uint32_t magic = 0x73616D33u;
         wr32((int32_t)magic);
         wr32(3);                     // version
-        wr32(0);                     // ftype: f32
+        wr32(1);                     // ftype: f16
         wr32(n_tensors);
         // Hyperparameters, in the exact order the loader reads them.
         wr32(cfg.img_size); wr32(cfg.patch); wr32(cfg.embed); wr32(cfg.depth);
@@ -170,26 +166,34 @@ public:
         for (int32_t f : flags) wr32(f);
     }
 
-    // Tensor record. `shape` is PyTorch order; the file stores ggml's ne[],
-    // which is the reverse -- exactly what convert_sam3_to_ggml.py writes, and
-    // what WeightStore::load un-reverses.
     void tensor(const std::string& name, std::vector<int32_t> shape) {
+        int64_t n = 1;
+        for (int32_t d : shape) n *= d;
+        if (cfg.sam2) {
+            buf.resize((size_t)n);
+            for (float& v : buf) v = dist(rng);
+            tensor(name, shape, sam::FileDType::F32, buf.data(), buf.size() * sizeof(float));
+        } else {
+            half_buf.resize((size_t)n);
+            for (uint16_t& v : half_buf) v = nn::float_to_half(dist(rng));
+            tensor(name, shape, sam::FileDType::F16, half_buf.data(),
+                   half_buf.size() * sizeof(uint16_t));
+        }
+    }
+
+    // The file stores the shape in ggml's fastest-dimension-first order.
+    void tensor(const std::string& name, const std::vector<int32_t>& shape,
+                sam::FileDType dtype, const void* data, size_t bytes) {
         wr32((int32_t)shape.size());
         wr32((int32_t)name.size());
-        wr32(0);  // f32
+        wr32((int32_t)dtype);
         for (size_t i = shape.size(); i-- > 0;) wr32(shape[i]);
         out.write(name.data(), (std::streamsize)name.size());
-        // 32-byte alignment before the payload.
         const size_t pos = (size_t)out.tellp();
         const size_t pad = (32 - pos % 32) % 32;
         static const char zeros[32] = {};
         if (pad) out.write(zeros, (std::streamsize)pad);
-
-        int64_t n = 1;
-        for (int32_t d : shape) n *= d;
-        buf.resize((size_t)n);
-        for (float& v : buf) v = dist(rng);
-        out.write((const char*)buf.data(), (std::streamsize)(n * 4));
+        out.write(static_cast<const char*>(data), (std::streamsize)bytes);
         ++count;
     }
 
@@ -223,6 +227,7 @@ private:
     Config cfg;
     std::ofstream out;
     std::vector<float> buf;
+    std::vector<uint16_t> half_buf;
     std::mt19937 rng{1234};
     std::normal_distribution<float> dist{0.0f, 0.02f};
 };
@@ -233,7 +238,7 @@ private:
 // Split at the neck: everything from the SAM prompt encoder down is shared
 // between the two families, which is exactly what the two converters produce.
 void emit_sam3_tensors(ModelWriter& w, const Config& c) {
-    const int E = c.embed, D = c.neck, TW = c.text_width, MD = c.mem_dim;
+    const int E = c.embed, D = c.neck, TW = c.text_width;
     const int G = c.grid();
     const int pg = c.img_size / c.patch / 3;   // pretrained pos-embed grid
     const int hd = E / c.heads;
@@ -582,9 +587,17 @@ void emit_tracker_tensors(ModelWriter& w, const Config& c) {
     }
     for (int j = 0; j < 3; ++j) {
         const int o = (j == 2) ? 1 : D;
-        w.tensor("sam_dec.pred_obj_score_head.layers." + std::to_string(j) + ".weight",
-                 {o, D});
-        w.tensor("sam_dec.pred_obj_score_head.layers." + std::to_string(j) + ".bias", {o});
+        const std::string head = "sam_dec.pred_obj_score_head.layers." + std::to_string(j);
+        if (c.occluded && j == 2) {
+            const std::vector<float> weights((size_t)D, 0.0f);
+            const float bias = -1.0f;
+            w.tensor(head + ".weight", {o, D}, sam::FileDType::F32,
+                     weights.data(), weights.size() * sizeof(float));
+            w.tensor(head + ".bias", {o}, sam::FileDType::F32, &bias, sizeof(bias));
+        } else {
+            w.tensor(head + ".weight", {o, D});
+            w.tensor(head + ".bias", {o});
+        }
     }
 
     // ---- memory encoder ----
@@ -686,6 +699,108 @@ bool write_model(const std::string& path, const Config& c) {
     return true;
 }
 
+void test_checkpoint_weight_conversion() {
+    constexpr int kRows = 16387;
+    constexpr int kCols = 32;
+    constexpr int kFormats = 5;
+    constexpr float values[] = {-2.0f, -0.5f, 1.0f, 3.5f};
+    constexpr uint16_t halves[] = {0xc000, 0xb800, 0x3c00, 0x4300};
+    constexpr uint8_t q4[] = {4, 7, 10, 15};
+    constexpr uint8_t q8[] = {252, 255, 2, 7};
+
+    std::vector<float> f32;
+    std::vector<uint16_t> f16;
+    std::vector<uint8_t> q4_0, q4_1, q8_0;
+    for (int row = 0; row < kRows + kFormats - 1; ++row) {
+        const int lo = (row + row / 4) % 4;
+        const int hi = (lo + 1) % 4;
+        const uint8_t packed = q4[lo] | (q4[hi] << 4);
+        q4_0.insert(q4_0.end(), {0x00, 0x38});             // scale 0.5
+        q4_1.insert(q4_1.end(), {0x00, 0x38, 0x00, 0xc4}); // scale 0.5, minimum -4
+        q8_0.insert(q8_0.end(), {0x00, 0x38});
+        q4_0.insert(q4_0.end(), 16, packed);
+        q4_1.insert(q4_1.end(), 16, packed);
+        for (int i : {lo, hi}) {
+            q8_0.insert(q8_0.end(), 16, q8[i]);
+            f32.insert(f32.end(), 16, values[i]);
+            f16.insert(f16.end(), 16, halves[i]);
+        }
+    }
+
+    using sam::FileDType;
+    const struct {
+        const char* name;
+        FileDType dtype;
+        const void* data;
+        size_t row_bytes;
+    } formats[kFormats] = {
+        {"f32", FileDType::F32, f32.data(), kCols * sizeof(float)},
+        {"f16", FileDType::F16, f16.data(), kCols * sizeof(uint16_t)},
+        {"q4_0", FileDType::Q4_0, q4_0.data(), 18},
+        {"q4_1", FileDType::Q4_1, q4_1.data(), 20},
+        {"q8_0", FileDType::Q8_0, q8_0.data(), 34},
+    };
+    const struct {
+        const char* suffix;
+        nn::DType dtype;
+        const void* expected;
+    } layouts[] = {
+        {".freqs_cis", nn::DType::F32, f32.data()},
+        {".weight", nn::DType::F16, f16.data()},
+    };
+    const std::string path = "synthetic_sam3_weight_conversion.ggml";
+    {
+        ModelWriter w(path, Config{});
+        w.writeHeader((int)(std::size(formats) * std::size(layouts)));
+        for (const auto& layout : layouts) {
+            for (size_t i = 0; i < std::size(formats); ++i) {
+                const auto& format = formats[i];
+                // Adjacent tensors use different rows to expose stale scratch data.
+                const auto* data = static_cast<const uint8_t*>(format.data) + i * format.row_bytes;
+                w.tensor(std::string(format.name) + layout.suffix, {kRows, kCols},
+                         format.dtype, data, kRows * format.row_bytes);
+            }
+        }
+        w.writeTokenizer();
+        check(w.ok(), "write checkpoint with mixed weight formats");
+    }
+
+    const unsigned saved_cap = nn::configured_parallel_threads();
+    try {
+        for (unsigned cap : {1u, 0u}) {
+            nn::set_parallel_threads(cap);
+            nn::vk::VramPool::get().releaseSlot(nn::vk::PoolSlot::Weights);
+            sam::WeightStore weights;
+            weights.load(path);
+            for (const auto& layout : layouts) {
+                const size_t row_bytes = kCols * nn::dtype_size(layout.dtype);
+                std::vector<uint8_t> bytes(kRows * row_bytes);
+                for (size_t i = 0; i < std::size(formats); ++i) {
+                    const auto& format = formats[i];
+                    const auto tensor = weights.get(std::string(format.name) + layout.suffix);
+                    const bool layout_ok = tensor.valid() && tensor.dtype == layout.dtype &&
+                                           tensor.ndim == 2 && tensor.rows() == kRows &&
+                                           tensor.cols() == kCols;
+                    if (layout_ok)
+                        nn::vk::Stream::get().download(bytes.data(), tensor.ptr, bytes.size());
+                    const auto* expected = static_cast<const uint8_t*>(layout.expected) + i * row_bytes;
+                    const std::string label = std::string(format.name) + " -> " +
+                        nn::dtype_name(layout.dtype) + " weight bits (thread cap " +
+                        (cap ? "1" : "auto") + ")";
+                    check(layout_ok && std::memcmp(bytes.data(), expected, bytes.size()) == 0,
+                          label.c_str());
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        std::printf("       %s\n", e.what());
+        check(false, "load and read back mixed weight formats");
+    }
+    nn::set_parallel_threads(saved_cap);
+    nn::vk::VramPool::get().releaseSlot(nn::vk::PoolSlot::Weights);
+    std::remove(path.c_str());
+}
+
 // ---------------------------------------------------------------------------
 
 nn::Image make_image(int w, int h) {
@@ -706,19 +821,259 @@ nn::Image make_image(int w, int h) {
 
 bool finite_result(const sam::Result& r) {
     for (const auto& d : r.detections) {
-        if (!std::isfinite(d.score) || !std::isfinite(d.box.x0) ||
-            !std::isfinite(d.box.y1))
+        if (!std::isfinite(d.score) || !std::isfinite(d.iou_score) ||
+            !std::isfinite(d.box.x0) || !std::isfinite(d.box.y0) ||
+            !std::isfinite(d.box.x1) || !std::isfinite(d.box.y1))
             return false;
         if (d.mask.data.size() != (size_t)d.mask.width * d.mask.height) return false;
+        for (float value : d.sam_token)
+            if (!std::isfinite(value)) return false;
     }
     return true;
 }
 
+bool load_with_weight_chunks(sam::Session& session, const sam::ModelParams& params) {
+    namespace vk = nn::vk;
+    auto& pool = vk::VramPool::get();
+    auto& stream = vk::Stream::get();
+    std::array<vk::DevicePtr, 8> chunks;
+    constexpr uint32_t sentinel = 0x35553a00u;
+
+    // The checkpoint fills chunk 0. Seed chunks 1..8 with room for repacks
+    // 1..8 (up to 6.2 MiB for the HWC box projection at sub 8).
+    for (uint32_t i = 0; i < chunks.size(); ++i) {
+        const uint64_t capacity = (i == chunks.size() - 1 ? 8ull : 2ull) << 20;
+        chunks[i] = pool.acquire(vk::PoolSlot::Weights, i + 1, capacity);
+        stream.fill(chunks[i], sentinel, sizeof(sentinel));
+    }
+    if (!session.loadModel(params)) return false;
+
+    for (uint32_t i = 0; i < chunks.size(); ++i) {
+        const bool same_ptr = pool.lookup(vk::PoolSlot::Weights, i + 1) == chunks[i];
+        uint32_t actual = 0;
+        if (same_ptr) stream.download(&actual, chunks[i], sizeof(actual));
+        const std::string label = "repacking preserves weight chunk " + std::to_string(i + 1);
+        check(same_ptr && actual == sentinel, label.c_str());
+    }
+    return true;
+}
+
+bool same_mask(const sam::Mask& a, const sam::Mask& b) {
+    return a.width > 0 && a.height > 0 && a.width == b.width && a.height == b.height &&
+           a.data.size() == (size_t)a.width * a.height && a.data == b.data &&
+           std::isfinite(a.iou_score) && a.iou_score == b.iou_score;
+}
+
+void test_fp16_activations(sam::Session& session, const nn::Image& img) {
+    nn::set_fp16_activations_enabled(true);
+    if (!nn::fp16_activations_enabled()) {
+        std::printf("  --   SAM 3 FP16 activation tier unavailable or disabled\n");
+        return;
+    }
+    std::vector<sam::ConceptPrompt> prompts(2);
+    prompts[0].text = "a cat";
+    prompts[1].text = "sky";
+    prompts[1].pos_exemplars.push_back({20, 20, 90, 80});
+    for (auto& p : prompts) {
+        p.score_threshold = 0.0f;
+        p.nms_threshold = 1.0f;
+    }
+
+    auto run = [&](bool fp16) {
+        nn::set_fp16_activations_enabled(fp16);
+        check(nn::fp16_activations_enabled() == fp16, "SAM 3 activation switch");
+        const bool encoded = session.encodeImage(img);
+        check(encoded, fp16 ? "FP16 encodeImage" : "FP32 encodeImage");
+        auto results = encoded ? session.segmentConcepts(prompts) : std::vector<sam::Result>{};
+        check(session.lastError().empty() && results.size() == prompts.size() &&
+                  std::all_of(results.begin(), results.end(), [](const auto& r) {
+                      return !r.detections.empty() && finite_result(r);
+                  }), fp16 ? "FP16 segmentConcepts" : "FP32 segmentConcepts");
+        return results;
+    };
+    const auto fp16 = run(true);
+    const auto fp32 = run(false);
+    nn::set_fp16_activations_enabled(true);
+    if (fp16.size() != prompts.size() || fp32.size() != prompts.size()) return;
+
+    const auto matches = [](const sam::Detection& a, const sam::Detection& b) {
+        if (std::abs(a.score - b.score) > 0.005f ||
+            std::abs(a.box.x0 - b.box.x0) > 0.3f || std::abs(a.box.y0 - b.box.y0) > 0.3f ||
+            std::abs(a.box.x1 - b.box.x1) > 0.3f || std::abs(a.box.y1 - b.box.y1) > 0.3f ||
+            a.mask.width != b.mask.width || a.mask.height != b.mask.height ||
+            a.mask.data.size() != b.mask.data.size()) return false;
+        const auto differing = std::inner_product(
+            a.mask.data.begin(), a.mask.data.end(), b.mask.data.begin(), size_t{0},
+            std::plus<>{}, std::not_equal_to<>{});
+        return differing <= a.mask.data.size() / 100;
+    };
+    for (size_t i = 0; i < prompts.size(); ++i) {
+        auto remaining = fp32[i].detections;
+        bool agree = !remaining.empty() && remaining.size() == fp16[i].detections.size();
+        for (const auto& detection : fp16[i].detections) {
+            auto match = std::find_if(remaining.begin(), remaining.end(),
+                                      [&](const auto& ref) { return matches(detection, ref); });
+            if (match == remaining.end()) {
+                agree = false;
+                break;
+            }
+            remaining.erase(match);
+        }
+        check(agree, "FP16 and FP32 concept detections agree");
+    }
+}
+
+void test_phrase_decoder(const std::string& path) {
+    sam::SamModel model;
+    model.load(path);
+    const int64_t d = model.hp().neck_dim;
+    const int64_t n = (int64_t)model.grid() * model.grid();
+    constexpr int B = 2, T = 5;
+    nn::vk::Arena arena("phrase_decoder_test");
+    arena.reserve(4 << 20);
+    const auto pos = model.neckPe().view(n, d);
+    const auto image = nn::arena_tensor(arena, nn::DType::F32, B * n, d);
+    const auto prompt = nn::arena_tensor(arena, nn::DType::F32, B * T, d);
+    const auto bias = nn::arena_tensor(arena, nn::DType::F32, B * T);
+    const auto valid = nn::arena_tensor(arena, nn::DType::F32, B * T);
+    std::vector<float> host(image.numel());
+    for (size_t i = 0; i < host.size(); ++i) host[i] = std::sin(i * 0.037f);
+    nn::tensor_from_host(image, host.data(), image.numel());
+    nn::tensor_from_host(prompt, host.data(), prompt.numel());
+    const float biases[B * T] = {0, 0, -1e9f, -1e9f, -1e9f, 0, -1e9f, 0, 0, 0};
+    const float weights[B * T] = {0.5f, 0.5f, 0, 0, 0, 0.25f, 0, 0.25f, 0.25f, 0.25f};
+    nn::tensor_from_host(bias, biases, B * T);
+    nn::tensor_from_host(valid, weights, B * T);
+
+    sam::model::DetrOutputs batch;
+    sam::model::detr_decoder(model, arena, image, pos, prompt, T, bias, valid, batch, B);
+    std::array<float, B> presence;
+    nn::tensor_to_host(batch.presence, presence.data(), B);
+    bool matches = true;
+    for (int b = 0; b < B; ++b) {
+        nn::vk::ArenaScope scope(arena);
+        const int length = b == 0 ? 2 : T;
+        sam::model::DetrOutputs single;
+        sam::model::detr_decoder(model, arena, image.slice0(b * n, n), pos,
+                                 prompt.slice0(b * T, length), length,
+                                 bias.slice0(b * T, length), valid.slice0(b * T, length), single);
+        float logit = 0.0f;
+        nn::tensor_to_host(single.presence, &logit, 1);
+        matches &= std::abs(presence[b] - logit) <= 2e-5f;
+    }
+    check(matches, "phrase batch preserves each decoder presence logit");
+}
+
+void test_box_rpb() {
+    std::printf("\nBox relative-position bias\n");
+    Config cfg;
+    cfg.img_size = 1008;
+    cfg.neck = cfg.sam_dim = 64;
+    cfg.ddec_heads = 4;
+    const std::string path = "synthetic_sam3_rpb.ggml";
+    if (!write_model(path, cfg)) {
+        check(false, "write box relative-position bias model");
+        return;
+    }
+
+    NN_ENSURE_EMBEDDED_MODULES(sam);
+    sam::SamModel model;
+    model.load(path);
+    std::remove(path.c_str());
+    const int grid = model.grid();
+    const int heads = model.hp().ddec_heads;
+    const int hidden = model.hp().neck_dim;
+    constexpr int batch = 2, queries = 3, rows = batch * queries;
+    const float boxes[rows][4] = {{0.375f, 0.625f, 0.25f, 0.5f},
+                                  {0.9f, 0.042f, 0.71f, 0.095f},
+                                  {0.0f, 1.0f, 0.0f, 1.0f},
+                                  {0.625f, 0.375f, 0.5f, 0.25f},
+                                  {0.042f, 0.9f, 0.095f, 0.71f},
+                                  {1.0f, 0.0f, 1.0f, 0.0f}};
+    const int keys = grid * grid;
+    const int count = batch * heads * (queries + 1) * keys;
+
+    nn::vk::Arena arena("box_rpb_test");
+    arena.reserve(1 << 20);
+    const auto src = nn::arena_tensor(arena, nn::DType::F32, rows, 4);
+    const auto out = nn::arena_tensor(arena, nn::DType::F32, count);
+    nn::tensor_from_host(src, &boxes[0][0], rows * 4);
+    nn::fill(out, 1.0f);
+    sam::model::build_box_rpb(model, src, out, batch);
+    std::vector<float> actual(count);
+    nn::tensor_to_host(out, actual.data(), count);
+
+    const auto compress = [](double d) {
+        return std::copysign(std::log1p(8 * std::abs(d)) / std::log(8.0), d);
+    };
+    std::vector<double> axis_bias[2];
+    for (int axis = 0; axis < 2; ++axis) {
+        const auto read = [&](int layer, const char* name) {
+            const auto t = model.w().getf("ddec.boxRPB_embed_%c.layers.%d.%s",
+                                          "xy"[axis], layer, name);
+            std::vector<float> data(t.numel());
+            nn::tensor_to_host(t, data.data(), t.numel());
+            return data;
+        };
+        const auto w0 = read(0, "weight"), b0 = read(0, "bias");
+        const auto w1 = read(1, "weight"), b1 = read(1, "bias");
+        auto& bias = axis_bias[axis];
+        bias.resize(rows * grid * heads);
+        std::vector<double> activation(hidden);
+        for (int q = 0; q < rows; ++q) {
+            for (int s = 0; s < grid; ++s) {
+                const double offset = (double)s / grid - boxes[q][axis];
+                const double radius = boxes[q][axis + 2] * 0.5;
+                const double low = compress(offset + radius);
+                const double high = compress(offset - radius);
+                for (int k = 0; k < hidden; ++k)
+                    activation[k] = std::max(0.0, w0[k * 2] * low + w0[k * 2 + 1] * high + b0[k]);
+                for (int h = 0; h < heads; ++h) {
+                    double value = b1[h];
+                    for (int k = 0; k < hidden; ++k) value += w1[h * hidden + k] * activation[k];
+                    bias[(q * grid + s) * heads + h] = value;
+                }
+            }
+        }
+    }
+
+    bool presence_zero = true;
+    bool matches = true;
+    for (int b = 0; b < batch; ++b) {
+        for (int h = 0; h < heads; ++h) {
+            const float* head = actual.data() + (b * heads + h) * (queries + 1) * keys;
+            presence_zero &= std::all_of(head, head + keys, [](float v) { return v == 0.0f; });
+            for (int q = 0; q < queries; ++q) {
+                const int row = b * queries + q;
+                for (int y = 0; y < grid; ++y) {
+                    for (int x = 0; x < grid; ++x) {
+                        const double expected = axis_bias[0][(row * grid + x) * heads + h] +
+                                                axis_bias[1][(row * grid + y) * heads + h];
+                        const float value = head[(q + 1) * keys + y * grid + x];
+                        matches &= std::abs(value - expected) <= 1e-6;
+                    }
+                }
+            }
+        }
+    }
+    check(presence_zero, "box relative-position bias is zero for the presence token");
+    check(matches, "batched box relative-position bias matches the CPU formula");
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     nn::set_log_level(2);
-    const Config cfg;
+    if (argc == 2 && std::strcmp(argv[1], "--box-rpb") == 0) {
+        test_box_rpb();
+        nn::shutdown();
+        return g_failures == 0 ? 0 : 1;
+    }
+    std::printf("Checkpoint weight conversion\n");
+    test_checkpoint_weight_conversion();
+
+    Config cfg;
+    cfg.fenc_layers = cfg.ddec_layers = 2;
     const std::string path = "synthetic_sam3.ggml";
 
     std::printf("Synthetic checkpoint\n");
@@ -727,7 +1082,7 @@ int main() {
     sam::Session session;
     sam::ModelParams mp;
     mp.model_path = path;
-    if (!session.loadModel(mp)) {
+    if (!load_with_weight_chunks(session, mp)) {
         std::printf("  FAIL load: %s\n", session.lastError().c_str());
         return 1;
     }
@@ -736,7 +1091,8 @@ int main() {
 
     std::printf("\nSingle image\n");
     nn::Image img = make_image(160, 120);
-    check(session.encodeImage(img), "encode image (ViT + both necks)");
+    test_fp16_activations(session, img);
+    check(session.encodeImage(img), "encode image");
     if (!session.imageEncoded()) {
         std::printf("  encode failed: %s\n", session.lastError().c_str());
         return 1;
@@ -766,6 +1122,39 @@ int main() {
         check(finite_result(r), "exemplar results are finite");
     }
     {
+        const auto matches_sequential = [&session](const std::vector<sam::ConceptPrompt>& prompts) {
+            const auto close = [](float a, float b, float tol) {
+                return std::abs(a - b) <= tol;
+            };
+            const auto batched = session.segmentConcepts(prompts);
+            if (batched.size() != prompts.size() || !session.lastError().empty()) return false;
+            for (size_t i = 0; i < prompts.size(); ++i) {
+                const auto single = session.segmentConcept(prompts[i]);
+                const auto& batch = batched[i];
+                if (!session.lastError().empty() ||
+                    single.detections.size() != batch.detections.size() ||
+                    (prompts[i].score_threshold == 0.0f && single.detections.empty()))
+                    return false;
+                for (size_t j = 0; j < single.detections.size(); ++j) {
+                    const auto& a = single.detections[j];
+                    const auto& b = batch.detections[j];
+                    if (!close(a.score, b.score, 2e-4f) ||
+                        !close(a.iou_score, b.iou_score, 2e-4f) ||
+                        !close(a.box.x0, b.box.x0, 0.02f) || !close(a.box.y0, b.box.y0, 0.02f) ||
+                        !close(a.box.x1, b.box.x1, 0.02f) || !close(a.box.y1, b.box.y1, 0.02f) ||
+                        a.instance_id != b.instance_id ||
+                        a.mask.data.size() != b.mask.data.size() ||
+                        a.mask.width != b.mask.width || a.mask.height != b.mask.height ||
+                        a.mask.instance_id != b.mask.instance_id ||
+                        !close(a.mask.iou_score, b.mask.iou_score, 2e-4f)) return false;
+                    const auto mismatches = std::inner_product(
+                        a.mask.data.begin(), a.mask.data.end(), b.mask.data.begin(), size_t{0},
+                        std::plus<>{}, std::not_equal_to<>{});
+                    if (mismatches > a.mask.data.size() / 1000) return false;
+                }
+            }
+            return true;
+        };
         std::vector<sam::ConceptPrompt> prompts(11);
         for (size_t i = 0; i < prompts.size(); ++i) {
             prompts[i].text = i % 2 ? "a cat" : "sky";
@@ -773,45 +1162,89 @@ int main() {
             prompts[i].nms_threshold = 0.1f;
             prompts[i].max_detections = 3;
         }
+        check(matches_sequential(prompts),
+              "text-only phrase batches across chunks match sequential concept segmentation");
+        prompts[0].pos_exemplars.push_back({20, 20, 90, 80});
+        prompts[2].neg_exemplars.push_back({100, 10, 150, 60});
         prompts[2].pos_exemplars.push_back({20, 20, 90, 80});
-        const auto batched = session.segmentConcepts(prompts);
-        bool equal = batched.size() == prompts.size() && session.lastError().empty();
-        for (size_t i = 0; equal && i < prompts.size(); ++i) {
-            const auto single = session.segmentConcept(prompts[i]);
-            const auto& batch = batched[i];
-            equal = session.lastError().empty() && single.detections.size() == batch.detections.size();
-            for (size_t j = 0; equal && j < single.detections.size(); ++j) {
-                const auto& a = single.detections[j];
-                const auto& b = batch.detections[j];
-                equal = a.score == b.score && a.iou_score == b.iou_score &&
-                        a.box.x0 == b.box.x0 && a.box.y0 == b.box.y0 &&
-                        a.box.x1 == b.box.x1 && a.box.y1 == b.box.y1 &&
-                        a.instance_id == b.instance_id && a.mask.data == b.mask.data &&
-                        a.mask.width == b.mask.width && a.mask.height == b.mask.height &&
-                        a.mask.instance_id == b.mask.instance_id &&
-                        a.mask.iou_score == b.mask.iou_score;
-            }
-        }
-        check(equal, "bounded phrase batches preserve ordered single-prompt results");
+        check(matches_sequential(prompts),
+              "bounded mixed phrase batches match sequential concept segmentation");
         check(session.segmentConcepts({}).empty() && session.lastError().empty(),
               "empty phrase batch");
     }
     {
+        check(session.vramReport().find("neck.trk") == std::string::npos,
+              "Concept Segmentation leaves Tracker Neck VRAM unallocated");
         sam::VisualPrompt vp;
         vp.pos_points.push_back({80.0f, 60.0f});
         vp.neg_points.push_back({10.0f, 10.0f});
-        sam::Result r = session.segmentVisual(vp);
-        check(session.lastError().empty() && r.detections.size() == 1,
-              "segmentVisual (points) returns one mask");
-        check(finite_result(r), "segmentVisual results are finite");
+        const sam::Result first = session.segmentVisual(vp);
+        const bool first_ok = session.lastError().empty() && first.detections.size() == 1 &&
+                              finite_result(first);
+        check(first_ok && session.vramReport().find("neck.trk") != std::string::npos,
+              "Visual Segmentation materializes the Tracker Neck and returns one mask");
+
+        sam::Tracker tracker(session, {});
+        sam::Mask seed;
+        check(tracker.addInstance(vp, &seed) > 0 && session.lastError().empty() && first_ok &&
+                  same_mask(seed, first.detections.front().mask),
+              "Tracker seed matches Visual Segmentation on the same encoded frame");
+
+        nn::Image next = img;
+        for (uint8_t& value : next.data) value = 255 - value;
+        check(session.encodeImage(next), "encode a different frame at the same dimensions");
+        sam::ConceptPrompt cp;
+        cp.text = "a cat";
+        cp.score_threshold = 0.0f;
+        const sam::Result concepts = session.segmentConcept(cp);
+        check(session.lastError().empty() && !concepts.detections.empty() &&
+                  finite_result(concepts),
+              "Concept Segmentation returns valid detections on the second frame");
+
+        sam::Mask next_seed;
+        const int next_id = tracker.addInstance(vp, &next_seed);
+        const sam::Result second = session.segmentVisual(vp);
+        const bool second_ok = session.lastError().empty() && second.detections.size() == 1 &&
+                               finite_result(second);
+        check(next_id > 0 && second_ok && same_mask(next_seed, second.detections.front().mask),
+              "Tracker can materialize the Tracker Neck before Visual Segmentation");
+        check(first_ok && second_ok &&
+                  !first.detections.front().sam_token.empty() &&
+                  !second.detections.front().sam_token.empty() &&
+                  first.detections.front().sam_token != second.detections.front().sam_token,
+              "The second frame produces a fresh decoder token at the same prompt coordinates");
     }
     {
+        check(session.encodeImage(img), "re-encode source image for mask-grid check");
         sam::VisualPrompt vp;
         vp.box = {30.0f, 20.0f, 130.0f, 100.0f};
         vp.use_box = true;
         vp.multimask = true;
         sam::Result r = session.segmentVisual(vp);
         check(r.detections.size() == 3, "segmentVisual (box, multimask) returns 3 masks");
+    }
+    {
+        check(session.encodeImage(img), "re-encode source image for mask-grid check");
+        sam::VisualPrompt vp;
+        vp.box = {30.0f, 20.0f, 130.0f, 100.0f};
+        vp.use_box = true;
+        vp.pos_points.push_back({80.0f, 60.0f});
+        const sam::Result source = session.segmentVisual(vp);
+        const bool encoded = session.encodeImage(img, 80, 0);
+        check(encoded, "encode source RGB with a narrower mask grid");
+        if (encoded) {
+            vp.box.x0 *= 0.5f;
+            vp.box.x1 *= 0.5f;
+            vp.pos_points.front().x *= 0.5f;
+            const sam::Result capped = session.segmentVisual(vp);
+            check(capped.detections.size() == 1 && capped.detections[0].mask.width == 80 &&
+                      capped.detections[0].mask.height == 120 && finite_result(capped),
+                  "mask export uses the specified width and the source height");
+            check(source.detections.size() == 1 && capped.detections.size() == 1 &&
+                      !source.detections[0].sam_token.empty() &&
+                      source.detections[0].sam_token == capped.detections[0].sam_token,
+                  "equivalent clicks and boxes decode identically across mask grids");
+        }
     }
 
     std::printf("\nVideo tracking\n");
@@ -858,6 +1291,88 @@ int main() {
         check(tracker.refineInstance(id, {{70.0f, 55.0f}}, {}), "refineInstance");
     }
 
+    {
+        sam::MaskOptions options;
+        options.model = path;
+        options.text = "a cat";
+        options.threshold = 0.0f;
+        options.video = true;
+        options.track_text = false;
+        options.detect_every = 100;
+        sam::SeedPrompt seed;
+        seed.frame = 1;
+        seed.prompt.pos_points.push_back({80.0f, 60.0f});
+        options.seeds.push_back(seed);
+        sam::Masker masker;
+        std::string error;
+        sam::Mask mask;
+        sam::Result text_only, combined;
+        const bool ok = masker.init(options, error) &&
+                        masker.run(img, mask, &text_only, 0) &&
+                        masker.run(img, mask, nullptr, 1) &&
+                        masker.run(img, mask, &combined, 2);
+        check(ok && !text_only.detections.empty() &&
+                    combined.detections.size() == text_only.detections.size() + 1 &&
+                    std::equal(text_only.detections.begin(), text_only.detections.end(),
+                               combined.detections.begin(), [](const auto& a, const auto& b) {
+                        return a.score == b.score && a.mask.data == b.mask.data;
+                    }),
+              "text is detected on each frame alongside a propagated click");
+    }
+
+    std::printf("\nVRAM\n%s", session.vramReport().c_str());
+    session.unload();
+    const auto allocations = nn::vk::VramPool::get().breakdown();
+    check(std::none_of(allocations.begin(), allocations.end(), [](const auto& entry) {
+              return entry.category == nn::vk::VramCategory::Weights;
+          }),
+          "unload releases checkpoint and repacked weights");
+    const auto unloaded_vram = session.vramReport();
+    check(!session.imageEncoded() && unloaded_vram.find("backbone") == std::string::npos &&
+              unloaded_vram.find("neck.trk") == std::string::npos,
+          "unload clears the encoded frame and releases its VRAM");
+
+    {
+        Config occluded = cfg;
+        occluded.occluded = true;
+        const std::string model = "synthetic_sam3_occluded.ggml";
+        sam::ModelParams params = mp;
+        params.model_path = model;
+        if (write_model(model, occluded) && session.loadModel(params)) {
+            sam::VideoParams vp;
+            vp.text_prompt = "a cat";
+            vp.score_threshold = 0.0f;
+            vp.hotstart_delay = 0;
+            vp.max_keep_alive = 1;
+            vp.detect_every = 4;
+            {
+                sam::Tracker tracker(session, vp);
+                const auto detected = tracker.trackFrame(img);
+                const auto brief = tracker.trackFrame(img);
+                const auto expired = tracker.trackFrame(img);
+                check(session.lastError().empty() && !detected.detections.empty() &&
+                          !brief.detections.empty() && expired.detections.empty(),
+                      "undetected, occluded text tracks expire after the grace period");
+            }
+            {
+                vp.text_prompt.clear();
+                sam::Tracker tracker(session, vp);
+                sam::VisualPrompt point;
+                point.pos_points.push_back({80.0f, 60.0f});
+                tracker.trackFrame(img);
+                const int id = tracker.addInstance(point);
+                tracker.trackFrame(img);
+                tracker.trackFrame(img);
+                check(id > 0 && tracker.refineInstance(id, {{70.0f, 55.0f}}, {}),
+                      "an occluded clicked instance remains available for correction");
+            }
+            session.unload();
+        } else {
+            check(false, "load synthetic occluded model");
+        }
+        std::remove(model.c_str());
+    }
+
     // Random weights make whether "sky" matches anything noise, so what is
     // checked is the shape of the answer, not its content.
     std::printf("\nFeature-only phrases (sam::Masker)\n");
@@ -865,7 +1380,7 @@ int main() {
         sam::MaskOptions mo;
         mo.model = path;
         mo.video = false;
-        mo.max_size = 0;
+        mo.max_size = 93;
         mo.threshold = 0.0f;
         mo.keep_prompted = true;   // with nothing named, must still keep all
         mo.feature_text = "sky; cloud";
@@ -889,8 +1404,6 @@ int main() {
                   "and without one asked for");
         }
     }
-
-    std::printf("\nVRAM\n%s", session.vramReport().c_str());
 
     // ---- the same drill against a SAM 2 checkpoint --------------------------
     // Different backbone, same tracker head. The interesting parts are that
@@ -949,7 +1462,7 @@ int main() {
             sam::MaskOptions mo;
             mo.model = p2;
             mo.video = true;
-            mo.max_size = 0;
+            mo.max_size = 93;
             sam::SeedPrompt a;                      // object 0, frame 0
             a.prompt.pos_points.push_back({80.0f, 60.0f});
             sam::SeedPrompt b;                      // object 1, frame 2
@@ -1007,6 +1520,8 @@ int main() {
         std::remove(p2.c_str());
     }
 
+    test_phrase_decoder(path);
+    test_box_rpb();
     std::remove(path.c_str());
     nn::shutdown();
 

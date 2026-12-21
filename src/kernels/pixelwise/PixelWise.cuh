@@ -160,13 +160,16 @@ inline PpispParamSpec ppisp_param_spec(const std::string& param_type) {
 // Everything between the rasterizer and the bilateral grid (background blend,
 // PPISP either side of the display encode, the encode) as one launch each way.
 // The backward recomputes the stages instead of keeping an image per stage.
-enum class AppearanceBg : int { None = 0, Color = 1, Noise = 2, Image = 3 };
+enum class AppearanceBg : int { None = 0, Color = 1, Image = 2 };
 enum class AppearancePpisp : int { Off = 0, BeforeEncode = 1, AfterEncode = 2 };
 
 struct AppearanceChainParams {
     AppearanceBg bg = AppearanceBg::None;
     float bg_color[3] = {0.0f, 0.0f, 0.0f};   // Color: working space
-    // Noise: the draw blend_background_noise_forward makes from the same values.
+    int bg_noise = 0;                           // the draw, off bg_mask's segments (bit 1)
+    const uint8_t* bg_mask = nullptr;           // [B, mask_h, mask_w], nearest-sampled
+    int bg_mask_h = 0, bg_mask_w = 0;
+    // The draw blend_background_noise_forward makes from the same values.
     int bg_transfer = 0;
     int bg_is_linear = 0;
     int bg_blocky = 0;
@@ -175,7 +178,6 @@ struct AppearanceChainParams {
     float bg_randomize_weight = 0.0f;
     const float* bg_exponent_by_cam = nullptr;  // power per parameter slot; null = 1
     const float* bg_image = nullptr;            // Image: [B, H, W, 3]
-    float* v_bg_image = nullptr;                // Image, backward: [B, H, W, 3]
 
     int cs_enabled = 0;                         // working space -> display
     int cs_transfer = 0;
@@ -192,6 +194,10 @@ struct AppearanceChainParams {
     const int32_t* cam_indices = nullptr;       // [B] parameter slot per image
     float overexposure_weight = 0.0f;           // backward only
 };
+
+__host__ __device__ inline bool appearance_has_bg(const AppearanceChainParams& p) {
+    return p.bg != AppearanceBg::None || p.bg_noise != 0;
+}
 
 
 /* == AUTO HEADER GENERATOR - DO NOT EDIT THIS LINE OR ANYTHING BELOW THIS LINE == */
@@ -211,18 +217,18 @@ void uint16_image_to_float_tensor(
 
 
 void rendered_depth_to_expected_depth_forward(
-    TorchTensorView depth,  // [B, H, W, 1]
-    TorchTensorView transmittance,  // [B, H, W, 1]
-    TorchTensorView out_depth  // [B, H, W, 1]
+    const DeviceTensor3D<float>& depth,          // [B, H, W]
+    const DeviceTensor3D<float>& transmittance,  // [B, H, W]
+    const DeviceTensor3D<float>& out_depth       // [B, H, W]
 );
 
 
 void rendered_depth_to_expected_depth_backward(
-    TorchTensorView depth,  // [B, H, W, 1]
-    TorchTensorView transmittance,  // [B, H, W, 1]
-    TorchTensorView v_out_depth,  // [B, H, W, 1]
-    TorchTensorView v_depth,  // [B, H, W, 1]
-    TorchTensorView v_transmittance  // [B, H, W, 1]
+    const DeviceTensor3D<float>& depth,           // [B, H, W]
+    const DeviceTensor3D<float>& transmittance,   // [B, H, W]
+    const DeviceTensor3D<float>& v_out_depth,     // [B, H, W]
+    const DeviceTensor3D<float>& v_depth,         // [B, H, W]
+    const DeviceTensor3D<float>& v_transmittance  // [B, H, W]
 );
 
 
@@ -318,7 +324,7 @@ void working_to_display_backward(
 
 
 void overexposure_grad_add(
-    TorchTensorView rgb,           // [B, H, W, 3], float32 or float16
+    BufferView<4> rgb,           // [B, H, W, 3], float32 or float16
     float weight,                  // L = weight * mean(max(-x, x-1, 0)^2)
     DeviceTensor3D<float3> v_rgb   // [B, H, W, 3], in/out
 );
@@ -326,16 +332,16 @@ void overexposure_grad_add(
 
 void appearance_chain_forward(
     const AppearanceChainParams& p,
-    TorchTensorView rgb,                   // [B, H, W, 3] raw render, float32 or float16
+    BufferView<4> rgb,                   // [B, H, W, 3] raw render, float32 or float16
     DeviceTensor3D<float> transmittance,   // [B, H, W, 1]
-    TorchTensorView out_rgb,               // [B, H, W, 3] float32 or float16
-    TorchTensorView raw16                  // a float16 copy of `rgb`, or null
+    BufferView<4> out_rgb,               // [B, H, W, 3] float32 or float16
+    BufferView<4> raw16                  // a float16 copy of `rgb`, or null
 );
 
 
 void appearance_chain_backward(
     const AppearanceChainParams& p,
-    TorchTensorView rgb,                     // [B, H, W, 3] as the forward read it
+    BufferView<4> rgb,                     // [B, H, W, 3] as the forward read it
     DeviceTensor3D<float>  transmittance,    // [B, H, W, 1]
     DeviceTensor3D<float3> v_rgb,            // in: d/d output, out: d/d raw render
     DeviceTensor3D<float>  v_transmittance   // [B, H, W, 1], added into
@@ -345,8 +351,8 @@ void appearance_chain_backward(
 void depth_to_points_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> out_points   // [B, H, W, 3]
@@ -356,8 +362,8 @@ void depth_to_points_forward(
 void depth_to_points_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  in_depths,   // [B, H, W, 1]
     DeviceTensor3D<float3> v_out_points,// [B, H, W, 3]
@@ -368,8 +374,8 @@ void depth_to_points_backward(
 void depth_to_normal_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> normals      // [B, H, W, 3]
@@ -379,8 +385,8 @@ void depth_to_normal_forward(
 void depth_to_normal_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> v_normals,   // [B, H, W, 3]
@@ -388,34 +394,11 @@ void depth_to_normal_backward(
 );
 
 
-void depth_to_normal_forward_tv(
-    std::string camera_model,
-    std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    bool is_ray_depth,
-    TorchTensorView depths,    // [B, H, W, 1] float32, CUDA
-    TorchTensorView normals    // [B, H, W, 3] float32, CUDA (pre-allocated output)
-);
-
-
-void depth_to_normal_backward_tv(
-    std::string camera_model,
-    std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    bool is_ray_depth,
-    TorchTensorView depths,    // [B, H, W, 1]
-    TorchTensorView v_normals, // [B, H, W, 3]
-    TorchTensorView v_depths   // [B, H, W, 1] accumulated in-place
-);
-
-
 void depth_normal_loss_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> gt_normals,  // [B, H, W, 3]
@@ -426,8 +409,8 @@ void depth_normal_loss_forward(
 void depth_normal_loss_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> gt_normals,  // [B, H, W, 3]
@@ -440,28 +423,28 @@ void depth_normal_loss_backward(
 void ray_depth_to_linear_depth_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,  // [B, 4]
-    TorchTensorView dist_coeffs,  // [B, 8]
-    TorchTensorView depths,  // [B, H, W, 1]
-    TorchTensorView out_depths  // [B, H, W, 1]
+    const DeviceVector<float4>& intrins,  // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]
+    const DeviceTensor3D<float>& depths,     // [B, H, W]
+    const DeviceTensor3D<float>& out_depths  // [B, H, W]
 );
 
 
 void ray_depth_to_linear_depth_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,  // [B, 4]
-    TorchTensorView dist_coeffs,  // [B, 8]
-    TorchTensorView v_out_depths,  // [B, H, W, 1]
-    TorchTensorView v_in_depths  // [B, H, W, 1]
+    const DeviceVector<float4>& intrins,  // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]
+    const DeviceTensor3D<float>& v_out_depths,  // [B, H, W]
+    const DeviceTensor3D<float>& v_in_depths    // [B, H, W]
 );
 
 
 void linear_depth_to_ray_depth_inplace(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,        // [B, 4] at image resolution
-    TorchTensorView dist_coeffs,    // [B, 8]
+    const DeviceVector<float4>& intrins,        // [B, 4] at image resolution
+    const DeviceTensor2D<float>& dist_coeffs,    // [B, 8]
     int image_width, int image_height,
     DeviceTensor3D<float> depths    // [B, Hd, Wd, 1] in/out
 );
@@ -470,20 +453,20 @@ void linear_depth_to_ray_depth_inplace(
 void distort_image_tensor(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
-    TorchTensorView in_image,           // [B, H, W, C] float
-    TorchTensorView out_image           // [B, H, W, C] float (must be pre-zeroed)
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
+    BufferView<4> in_image,           // [B, H, W, C] float
+    BufferView<4> out_image           // [B, H, W, C] float (must be pre-zeroed)
 );
 
 
 void undistort_image_tensor(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
-    TorchTensorView in_image,           // [B, H, W, C] float
-    TorchTensorView out_image           // [B, H, W, C] float (must be pre-zeroed)
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
+    BufferView<4> in_image,           // [B, H, W, C] float
+    BufferView<4> out_image           // [B, H, W, C] float (must be pre-zeroed)
 );
 
 
@@ -633,46 +616,46 @@ void launch_warp_normal_equi(
 
 void ppisp_forward(
     DeviceTensor3D<float3> in_image,    // [B, H, W, 3]
-    TorchTensorView ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
-    TorchTensorView intrins,            // [B, 4]
+    const DeviceTensor2D<float>& ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
+    const DeviceVector<float4>& intrins,            // [B, 4]
     const float actual_image_width,
     const float actual_image_height,
     std::string param_type,
-    TorchTensorView cam_indices,        // [B] int32, or null -> identity (ppisp_params is [B,P])
+    const DeviceVector<int32_t>& cam_indices,        // [B] int32, or null -> identity (ppisp_params is [B,P])
     DeviceTensor3D<float3> out_image    // [B, H, W, 3]
 );
 
 
 void ppisp_backward(
     DeviceTensor3D<float3> in_image,    // [B, H, W, 3]
-    TorchTensorView ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
-    TorchTensorView intrins,            // [B, 4]
+    const DeviceTensor2D<float>& ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
+    const DeviceVector<float4>& intrins,            // [B, 4]
     const float actual_image_width,
     const float actual_image_height,
     DeviceTensor3D<float3> v_out_image, // [B, H, W, 3]
     std::string param_type,
-    TorchTensorView cam_indices,        // [B] int32, or null -> identity
+    const DeviceVector<int32_t>& cam_indices,        // [B] int32, or null -> identity
     DeviceTensor3D<float3> v_in_image,  // [B, H, W, 3]
-    TorchTensorView v_ppisp_params      // [N_cam or B, PPISP_NUM_PARAMS] (must be pre-zeroed)
+    const DeviceTensor2D<float>& v_ppisp_params      // [N_cam or B, PPISP_NUM_PARAMS] (must be pre-zeroed)
 );
 
 
 void compute_ppsip_regularization_forward(
-    TorchTensorView ppisp_params,       // [B, PPISP_NUM_PARAMS]
+    const DeviceTensor2D<float>& ppisp_params,       // [B, PPISP_NUM_PARAMS]
     const std::array<float, (int)PPISPRegLossIndex::length> loss_weights_0,
     std::string param_type,
     bool exposure_arithmetic_mean,      // log2(mean gain) = 0, else mean(log2 gain) = 0
-    TorchTensorView losses,             // [PPISPRegLossIndex::length] (must be pre-zeroed)
-    TorchTensorView raw_losses          // [B+1, RawPPISPRegLossIndex::length] (must be pre-zeroed)
+    const DeviceVector<float>& losses,             // [PPISPRegLossIndex::length] (must be pre-zeroed)
+    const DeviceTensor2D<float>& raw_losses          // [B+1, RawPPISPRegLossIndex::length] (must be pre-zeroed)
 );
 
 
 void compute_ppsip_regularization_backward(
-    TorchTensorView ppisp_params,       // [B, PPISP_NUM_PARAMS]
+    const DeviceTensor2D<float>& ppisp_params,       // [B, PPISP_NUM_PARAMS]
     const std::array<float, (int)PPISPRegLossIndex::length> loss_weights_0,
-    TorchTensorView raw_losses,         // [B+1, RawPPISPRegLossIndex::length]
-    TorchTensorView v_losses,           // [PPISPRegLossIndex::length]
+    const DeviceTensor2D<float>& raw_losses,         // [B+1, RawPPISPRegLossIndex::length]
+    const DeviceVector<float>& v_losses,           // [PPISPRegLossIndex::length]
     std::string param_type,
     bool exposure_arithmetic_mean,
-    TorchTensorView v_ppisp_params      // [B, PPISP_NUM_PARAMS] (must be pre-zeroed)
+    const DeviceTensor2D<float>& v_ppisp_params      // [B, PPISP_NUM_PARAMS] (must be pre-zeroed)
 );

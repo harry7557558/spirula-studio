@@ -368,6 +368,11 @@ inline __device__ float splat_dc_decode(float x_8)
     return ((F32_exp((0.5f * x_8))) - 1.0f) * 1.77245378494262695f;
 }
 
+inline __device__ float splat_dc_encode_inv_grad(float dc_1)
+{
+    return (F32_max((0.282094806432724f * dc_1 + 0.5f), (0.00001537870230095f))) * 1.77245378494262695f;
+}
+
 struct DiffPair_matrixx3Cfloatx2C3x2C3x3E_0
 {
     Matrix<float, 3, 3>  primal_0;

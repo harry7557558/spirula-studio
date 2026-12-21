@@ -1,7 +1,7 @@
 # Scene partitioning: train a reconstruction in parts and merge the models
 
-`spirula partition` and the GUI's Partition panel (dataset screen, beside
-"Open in Trainer" and "Edit Reconstruction") split one reconstruction into
+`spirula partition` and the GUI's Partition panel (a link in the header of the
+dataset and training screens, and of the viewer over a reconstruction) split one reconstruction into
 parts that each fit a single training run, and merge the trained parts back
 into one model. The code is portable host code in `data/ScenePartition.h`,
 `data/LabelField.h`, `data/Region.h`, `data/RegionProgram.h`,
@@ -10,18 +10,171 @@ into one model. The code is portable host code in `data/ScenePartition.h`,
 hooks are `--partition` / `--partition-part` and `--roi-region`
 (`TrainerSession::apply_partition_config`, `setup_region`).
 
-## Why not Voronoi over the cameras
+## Choosing a partition
 
-The obvious split -- k-means on positions, Voronoi cells, crop by cell at the
-merge -- already leaves surprisingly few visible seams, because a Gaussian's
-look is set by nearby cameras. What survives comes from four places: Gaussians
-straddling a cell boundary, sky and far geometry that every part reconstructs
-on its own, per-image appearance drift between parts, and floaters that one
-part grows in front of another part's cameras. The scheme here targets the
-first and the last two directly; appearance drift is left for a later shared
-initialization (see "Not done").
+The default is `--method viewgraph`. `--method graph` cuts the joint
+camera/point visibility graph; `--method voronoi` makes convex cells around
+camera clusters. The same choice is available in the Partition panel.
 
-## The visibility cut (the default, `--method graph`)
+Voronoi uses deterministic farthest-point initialization followed by Lloyd
+iterations over camera positions. Fitting excludes at most 2% of isolated
+poses whose eighth-neighbor distance exceeds 16 times the median; every
+camera, including those poses, is then assigned to the final cells. This
+prevents a single bad pose from consuming a training part. The ownership field contains one unoriented
+seed per centroid, so training masks, device region tests, previews and the
+merge all query the same cells. A Euclidean flag bypasses direction and
+normal penalties in the shared host/device field query.
+`--parts` fixes the cell count; automatic mode increases it until every core
+fits `--max-images`. Rings may exceed that core cap. Coincident cameras cannot
+be separated by Euclidean cells and impossible requests fail explicitly.
+
+Convex cells offer simple boundaries and much smaller region tables. They do
+not know about walls, floors or visibility. Evaluate their merged quality and
+total training time before selecting them for a particular capture. The existing
+default remains unchanged.
+
+Tiny disconnected camera components no longer consume the requested graph
+cuts before they are absorbed. A request below the number of substantial
+disconnected components is rejected rather than silently exceeding the count.
+
+Projection covisibility stores observer lists once per sampled point and lets
+unsampled points share those rows. This preserves the file-order propagation
+rule without copying each list across the full cloud. `--max-projected-points`
+controls the sample budget (default 200,000); `--max-seeds` independently caps
+the ownership samples. Lower sampling trades visibility precision for work and
+memory. Neither limit changes the original dataset.
+
+Voronoi uses the observer rows directly for ring selection, seed selection,
+cut weight and connected-component diagnostics. It does not materialize the
+quadratic camera-pair graph for tracked or projected observations. The same
+strided rows and duplicate-camera semantics preserve the full-graph result;
+ViewGraph and graph partitioning still build their required graph.
+
+Four-core, 200,000-sample comparisons produced byte-identical partition BIN
+files and identical JSON, including diagnostics, on all four captures in
+both run orders:
+
+| Capture | Full graph then observer rows | Observer rows then full graph | Peak RSS, either path |
+|---|---:|---:|---:|
+| London | 3.856 / 1.342 s | 3.623 / 1.505 s | 1.010 GiB |
+| Campus | 12.401 / 4.318 s | 10.308 / 6.303 s | 1.469 GiB |
+| Private B | 5.134 / 1.505 s | 4.993 / 1.603 s | 0.774 GiB |
+| Private C | 66.088 / 54.752 s | 54.483 / 65.393 s | 6.941 GiB |
+
+Filesystem caches were not flushed. The first run is substantially slower
+on the tracked captures in either order, so the first pair alone overstates
+the speedup. C's approximately 11-second reduction persists in both orders;
+its projected-observer construction still dominates peak memory. No peak-RSS
+reduction was measured. These are two ordered pairs, not repeated independent
+trials.
+
+
+Projection without depth filtering tests the camera frustum, not occlusion:
+points behind walls can create false overlap in multi-floor captures.
+`--projection-depth-slack 0.1` enables an experimental coarse depth test with
+10% relative slack. A grid with a 64-cell longest side keeps the two nearest
+sample depths per cell; the second depth prevents one isolated foreground
+point from hiding the whole cell. Real observation tracks are unaffected.
+The default is zero (disabled). Sparse occluders can still be missed, while
+multiple points on a thin foreground object can hide nearby background in
+the same cell. Check reconstruction quality before relying on this proxy.
+`--source proximity` avoids projected overlap entirely, using camera poses.
+
+
+## A region of interest
+
+A split keeps to the dataset's region of interest (docs/notes/roi-editor.md),
+chosen as `--roi-region` chooses it for training: by default the first file in
+`<dataset>/roi/`, `off` for the whole scene, else a name or a path; the panel
+has the same dropdown once the dataset has a region. Splitting the whole scene
+and leaving the region to the trainer put parts outside it: on a 13,213-frame
+six-camera indoor capture with a box over the middle quarter of the floor
+plan, one of eleven parts had 1% of its frames seeing the box and 0.2% of its
+seeds inside, and two more had under 4% of their seeds inside.
+
+`crop_to_region` keeps the seed points inside the region and the frames that
+observe at least `--ring-min-points` of them -- with no observations (proximity,
+or no points), the frames with a ray of a 16x16 pixel grid through its hull --
+and the split runs unchanged on that subset. `uncrop_partition` maps it back:
+a frame left out is in no part (`frame_parts` -1), seeds and rings lie inside,
+and the field labels every point. The covisibility is the subset's own, so
+projection spends its whole sample budget inside the region, and the cameras
+are cut by what they see of it. The same box: 6429 frames see it, five parts
+(viewgraph) in 10.8 s against eleven in 19.4 s for the whole scene, peak RSS
+unchanged (2.8 GB, from reading the model).
+
+Inside a crop a frame outside the region stands, wherever space is handed out
+by where frames stand, at the mean of where a 16x16 grid of its rays enters the
+region (`Covisibility::anchors`; the centroid of the points it sees there when
+no ray hits). By their own places, the frames circling an object from farthest
+away were nearest to none of it: on a 178-frame orbit of a tabletop object
+with a cylinder around it, three parts left one owning 0-1% of the 26,362
+inside points (none in four) with viewgraph and Voronoi from every source, the
+farthest group (median 1.06 m against 0.95 m). With anchors the smallest part
+owns 10% (viewgraph from projection) to 25%; graph from tracks keeps its 16%.
+`own_points` starts from the nearest anchor, and Voronoi clusters frames by
+their places as before but puts each cell's site at its frames' mean anchor, so
+the site lies in the region; k-means over the anchors themselves made two-frame
+parts of the stray ones. Visibility
+weights and the field's view directions keep the real centres. The 13,213-frame
+box moved little (viewgraph mean own share of view 44% to 43%, graph unchanged)
+but its weakest Voronoi part went from 16% to 34%. `scene_partition_test`'s
+orbit case fails in three of its four combinations without anchors.
+Graph with projection makes one part of that orbit, whole scene or region --
+a limit of that pairing, not of the crop.
+
+The panel draws the chosen region before anything is computed, its own colour
+and the points outside dimmed as the training preview does, and keeps it there
+until a split of that region shows it in parts.
+
+The file records the region it read (`options.roi_region`, relative to the
+dataset when inside it, `off` for none). A partitioned run whose own
+`--roi-region` is unset trains in that one, and "Queue parts in Batch" sets it
+on the runs, so every part trains where its part and the region overlap.
+Editing the region file afterwards does not move the split; compute it again.
+
+Cropping can leave a few margin cameras in pieces of a part apart from its
+body (7-16 cameras of 1600 on the capture above with viewgraph); the graph
+method leaves such pieces on the whole scene too.
+
+## Merge policies and bounded memory
+
+The CLI and GUI merge by reading 65,536 rows at a time. A counting pass fixes
+the output basis and vertex count; a second pass writes retained rows through
+the shared PLY writer. Each invocation atomically reserves its own sibling
+temporary directory, then publishes only the completed, closed file.
+The large-file path never retains all input models or the merged model in RAM.
+
+New ROI checkpoints record the exact camera BVH uploaded to the trainer, in
+its training frame, alongside the training-to-dataset transform. A SHA-256
+reference in the PLY names an immutable `roi-cameras-<hash>.bin` companion.
+Keep that blob beside the PLY when moving a checkpoint for partition merging.
+Missing, malformed or modified referenced blobs are errors; viewing the PLY
+does not need the blob. Each checkpoint retains its own reference even when
+a later run changes its camera subset or normalization.
+
+Ownership merging queries this saved BVH with the same traversal and tie
+order as training. Older and external PLYs without a reference use all cameras
+assigned to the part, including held-out poses, and the run's
+`scene_transform.json`. That fallback can orient a splat differently from a
+trainer that used a smaller camera subset. Fresh merged and edited exports
+discard the checkpoint reference.
+
+The in-memory API remains available for callers that need a `SplatCloud`.
+Camera-normal orientation queries return the nearest BVH seed index directly,
+including with more than 255 cameras. They do not use the field's eight-bit
+partition label as an array index; the same rule applies to both training
+backends and to merging.
+
+
+Each part keeps only the splats in its ownership region. Voxel-density and
+base/detail alternatives were evaluated with the ideas and reference code from
+[simonbethke/splat-merge](https://github.com/simonbethke/splat-merge). They did
+not improve the measured quality/time/memory tradeoff enough to keep a density
+merge option. See the [benchmark report](partition-benchmarks.md) for settings,
+results and qualifications.
+
+## The visibility cut (`--method graph`)
 
 What a part needs is that each of its cameras sees mostly its own region,
 and that the region is one coherent piece of the scene rather than a plane's
@@ -89,7 +242,7 @@ views by their ground-truth image (see below); Dataset C at half resolution:
 | Dataset A | one model on everything | 22.73 / 0.793 | | | | 459 s |
 | | view graph, 3 parts, ring 0.1 | 22.71 / 0.799 | -0.02 | 0 | -2.8 | 778 s |
 | | visibility cut, 3 parts, ring 0.2 | 22.45 / 0.796 | -0.28 | 10 | -6.0 | 515 s |
-| | visibility cut, 3 parts, ring 0.1 (default) | 22.63 / 0.799 | -0.10 | 2 | -3.4 | 776 s |
+| | visibility cut, 3 parts, ring 0.1 | 22.63 / 0.799 | -0.10 | 2 | -3.4 | 776 s |
 | Dataset C | one model on everything | 17.11 / 0.687 | | | | 613 s |
 | | visibility cut, 6 parts, ring 0.2 | 17.11 / 0.694 | +0.00 | 2 | -3.8 | 1072 s |
 
@@ -191,19 +344,21 @@ matches the full model.
    Nothing else changes: the run's output is in the dataset's frame as always,
    and its `scene_transform.json` records any centering or rescale.
 8. **Merge** (`merge_partition_splats`): each part's splats go back through
-   its run's `world_from_train`; each one's short axis is pointed at the
-   nearest camera that trained it and the field is asked which part owns that
-   oriented point; the winners get their SH padded to the highest degree
+   its checkpoint's saved transform (the run's `world_from_train` for legacy
+   PLYs); each one's short axis is pointed at the nearest saved camera
+   (all assigned part cameras for legacy PLYs), and the field determines
+   which part owns the oriented point; the winners get their SH padded to the highest degree
    present and are concatenated. Hard ownership, no feathering.
 9. **Region of interest while training**: a partitioned run hands its part's
    label region to the engine (`engine_set_region`), and `--roi-region` hands
-   any region JSON -- by default the first one the ROI editor saved in the
-   dataset's `roi/` (docs/notes/roi-editor.md), intersected with the part's. At every refine step `region_weight_tensor` evaluates the
+   any region JSON -- by default the one the partition was split for, else the
+   first one the ROI editor saved in the dataset's `roi/`
+   (docs/notes/roi-editor.md), intersected with the part's. At every refine step `region_weight_tensor` evaluates the
    compiled program at every splat centre and, when that is outside, at
    points spread over the splat's Gaussian (`--roi-splat-samples`) -- normal
    oriented by the nearest training camera -- and a splat with none inside
    draws for relocation and growth with `--roi-outside-weight` (1e-4)
-   instead of 1, in both the revised and the MCMC path.
+   instead of 1.
    `--roi-outside-opacity-decay` would also scale their opacity at every
    refine step; it is off (1), because the pixels those
    splats explained still had to be explained, and the parts grew splats in
@@ -214,10 +369,25 @@ matches the full model.
    the nearest point over a footprint that grows as points come closer (so a
    sparse near floor still hides what lies behind it), fills holes from
    neighbours, keeps what nothing covers if its ray meets the region at all
-   (the sky past a bounded region does not), widens what is inside by a margin
-   so the seam stays supervised, ANDs any existing mask, and writes the
-   result under `<run>/roi_masks/` (`write_region_masks`). On Dataset A a
-   third of the pixels drop out.
+   (the sky past a bounded region does not, unless a skybox is trained:
+   then it is the skybox's only supervision), widens what is inside by a margin
+   so the seam stays supervised, intersects with any existing mask, and writes the
+   result under `<run>/roi_masks/` (`write_region_masks`). In `segment_and_ignore`
+   mode, pixels inside the ROI retain their segment class, including with
+   `flip_mask`. On Dataset A a third of the pixels drop out.
+   A frame that shows none of the region keeps
+   no pixel: its steps train nothing and report a PSNR of 0, so the trainer
+   warns with how many there are.
+   The masks cost a projection per seed point in view per image, so the
+   trainer keeps the last eight sets in the per-user cache
+   (`<cache>/roi-masks/<key>/`, `cached_region_masks`) and copies a set into
+   the run folder when its key matches. The key is a SHA-256 of what
+   `write_region_masks` reads: each frame's pose and camera, every seed point
+   and its label, the region's occupancy grid and frame, the mask mode and polarity
+   and the bytes of any existing mask, with a revision number to raise when
+   the masks themselves change. A set is a folder renamed into place with a
+   manifest of its files' sizes, the share of pixels left out and the count of
+   empty frames; one that fails that check is written again.
    `region_parity` holds the device test to the host mirror. The region is
    in the dataset's frame and the splats in the training frame
    (`relative_scale * (p - center)`), so `setup_region` moves the compiled
@@ -227,10 +397,11 @@ matches the full model.
 
 `partition.json` beside `partition.bin`, both written by `write_partition`:
 
-- JSON: `format`, `version`, `dataset` (absolute), `source`, `options`,
-  `num_parts`, `frame_names` (image leaves) and `frame_parts` (core label per
-  frame), `parts[k].ring` (frame indices), `cut_fraction`, `binary`.
-- BIN: `SSPT` v2, then the `LabelField` (`SSLF` v1: seeds [n,4] and BVH
+- JSON: `format`, `version`, `dataset` (absolute), `source`, `options`
+  (with `roi_region`, the region split), `num_parts`, `frame_names` (image
+  leaves) and `frame_parts` (core label per frame, -1 for a frame outside the
+  region), `parts[k].ring` (frame indices), `cut_fraction`, `binary`.
+- BIN: `SSPT` v2, then the `LabelField` (`SSLF` v1 for directional fields, v2 for Euclidean fields: seeds [n,4] and BVH
   nodes [m,8] as floats), the camera centres [N,3], then u8 owner per seed
   point in file order, then per part a u32 count and u32 point indices.
 
@@ -261,6 +432,8 @@ The Partition button on the dataset screen opens the panel over the parsed
 reconstruction and computes nothing until Compute is pressed. "Queue parts in
 Batch" saves the partition, then asks for the run's preset, splat cap, SH
 degree, step count and floater suppression in a dialog; Queue is the confirmation.
+The cap and step count apply to each part. For a fixed aggregate splat budget,
+divide that budget across the parts; the queue does not divide it automatically.
 If the batch list still holds rows that have not finished it asks whether to clear
 them first. With "merge once all have trained" ticked the list gets a final
 Merge row (`BatchStage::Merge`), which finds the parts' runs under the runs
@@ -287,14 +460,14 @@ host against the frame's depth so the fill and the outline fade behind
 nearer geometry. The "region" switch beside "grid" hides it; pinhole views
 only.
 
-## Other ways to split, not taken
+## Other partition designs
 
 - Ground-plane tiles (VastGaussian, CityGS), or recursive plane cuts of the
   point cloud across its principal axes (the default before the visibility
   cut): a plane through a hall or a floor splits rooms, and on Dataset C every
   part mixed storeys.
-- k-means on the points with Voronoi cells: compact, but the cells know
-  nothing about which cameras they will need, and nothing about walls.
+- k-means on points, instead of the optional camera-centroid Voronoi cells:
+  dense nearby geometry would dominate the clustering.
 - Soft ownership: keep splats a band past the seam from both sides with
   opacity scaled by distance to the boundary, or fine-tune the band jointly.
 
@@ -307,7 +480,7 @@ only.
   per-image appearance state every part starts from). Colour seams from
   exposure drift between parts are the one failure mode this design does not
   address.
-- Projection covisibility ignores occlusion, so a wall between two rooms does
-  not separate them the way tracks would. Tracks win whenever they exist.
+- Default projection covisibility ignores occlusion; the optional coarse depth
+  filter is only a proxy. Tracks win whenever they exist.
 - The region test on the device has no mesh leaf; a mesh region is host-only
   until a triangle BVH joins the program.

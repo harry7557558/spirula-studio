@@ -15,8 +15,7 @@ policy.
 
 The weights are fetched from the FlexGlue `v0.1` release and checked by
 sha256. They go to `$FLEXGLUE_WEIGHTS` or `~/.cache/flexglue`, and are never
-committed. `flexglue.pth` contains the DINOv3 ConvNeXt-B backbone under the
-DINOv3 License.
+committed. `flexglue.pth` contains the DINOv3 ConvNeXt-B backbone.
 
 ## What the reference is
 

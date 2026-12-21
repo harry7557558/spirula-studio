@@ -91,7 +91,7 @@ table.
 
 EXR pixels are scene-linear by specification, and `Info::is_linear` is
 therefore always true. `Info::gamut` comes from the file's `chromaticities`
-attribute, matched against the six gamuts in `core/ColorSpace.h` within 0.002
+attribute, matched against the gamuts in `core/ColorSpace.h` within 0.002
 on all eight numbers — **including the white point**, so P3-D65 does not
 silently become the theatrical-white `DCI-P3` (that would be a visible green
 shift). An unmatched set leaves `gamut_known` false and falls back to Rec.709,

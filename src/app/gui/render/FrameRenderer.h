@@ -9,9 +9,11 @@
 // RenderWorker threads under the engine lock the viewer panes share.
 
 #include "app/gui/PreviewRenderer.h"
+#include "app/gui/render/Panorama.h"
 #include "app/gui/render/TransitionFx.h"
 #include "app/gui/render/Trajectory.h"
 #include "app/webviewer/RenderWorker.h"
+#include "checkpoint/BackgroundExport.h"
 #include "core/Similarity.h"
 
 #include <atomic>
@@ -38,6 +40,10 @@ struct SourceView {
     ViewerHooks hooks;
     std::string file;
     int sh_max = 0;
+    // Splats: the colour space the viewer shows them in, which their sky follows.
+    std::string gamut;
+    int transfer = 0;
+    bool linear = false;
     // Splats being edited: which survive, or empty when all do.
     std::shared_ptr<const std::vector<uint8_t>> alive;
     // Points and meshes, valid while the owner's viewer holds them.
@@ -111,8 +117,8 @@ struct FrameSpec {
     double up[3] = {0, 0, 1};
     LayerSpec a, b;                     // a under b
     // 0: mix(a, b) by `mix` through `mask` (0 all, 1 wipe, 2 iris); 1: b
-    // over a, each moved in 3D; 2: a zooms past as b arrives, by `zoom`;
-    // 3: b over a, each as its own LayerSpec says.
+    // over a, each moved in 3D, over their skies mixed by `mix`; 2: a zooms
+    // past as b arrives, by `zoom`; 3: b over a, each as its own LayerSpec says.
     int mode = 0;
     int mask = 0;
     float mix = 1.0f;
@@ -122,6 +128,10 @@ struct FrameSpec {
     // Two tints over everything: a dip, then a fade; rgb + amount.
     float tint[2][4] = {};
     float background[3] = {0, 0, 0};
+    int backdrop = 0;                   // Backdrop (RenderProject.h)
+    std::string image;                  // Sky: a panorama in place of the skies
+    float image_heading = 0.0f;         // degrees about up
+    int image_axes = -1;                // PanoramaAxes; -1: what the file names
     bool transparent = false;
 };
 
@@ -164,6 +174,13 @@ public:
                          const struct FxView* view = nullptr);
 
     std::string take_error();
+    // Why `path` could not be the panorama, once a frame has tried it; the
+    // frame shows what is behind it instead.
+    std::string image_error(const std::string& path) const;
+    // The axes `path` names for itself, once a frame has read it.
+    bool image_axes(const std::string& path, PanoramaAxes& out) const;
+    // Read the panorama again: the same path may hold a new file.
+    void reload_image();
     void destroy_gl();
 
 private:
@@ -188,6 +205,10 @@ private:
     // `dst` becomes mix(a, b, w), rows GL's way up; `b` may be 0.
     void blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w, unsigned dst);
     unsigned target(int index);
+    unsigned sky_of(int source);
+    // The panorama as `layer` draws it, through its model's tone curve.
+    unsigned image_of(int layer, int transfer, ckpt::SkyImageFrame& frame);
+    void ensure_sky_rays();
     void composite();
 
     std::vector<std::unique_ptr<Slot>> _slots;
@@ -200,8 +221,20 @@ private:
     std::string _error;
 
     unsigned _prog = 0, _vao = 0, _fbo = 0, _out_tex = 0;
+    // Per layer: the panorama texture and the path and tone curve it holds.
+    struct Panorama {
+        std::string key;
+        unsigned tex = 0;
+        ckpt::SkyImageFrame frame = ckpt::SkyImageFrame::Other;
+    } _pano[2];
+    std::string _image_for, _image_error;
     int _out_w = 0, _out_h = 0;
-    int _u[22] = {};
+    int _u[35] = {};
+    // Camera-space rays over the frame, for the skies; remade when the lens is.
+    unsigned _ray_tex = 0;
+    int _ray_n[2] = {0, 0};
+    int _ray_w = 0, _ray_h = 0;
+    Lens _ray_lens;
     // The blend pass and the textures passes and layers land in.
     unsigned _blend_prog = 0, _blend_fbo = 0;
     int _bu[6] = {};

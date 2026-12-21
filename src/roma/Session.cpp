@@ -227,12 +227,12 @@ PairPrediction Session::matchImpl(const float* a, int width_a, int height_a,
     options.validate();
     NN_CHECK(options.precision == InferencePrecision::Automatic || options.precision == precision(),
              "RoMa match precision differs from loaded weights; reload the session");
-    for (const auto& input : {std::make_pair(a, std::make_pair(width_a, height_a)),
-                              std::make_pair(b, std::make_pair(width_b, height_b))}) {
-        const int w = input.second.first, h = input.second.second;
-        NN_CHECK(input.first && w > 0 && h > 0 && (uint64_t)w * h <= std::vector<float>().max_size() / 3,
+    auto check_input = [](const float* pixels, int w, int h) {
+        NN_CHECK(pixels && w > 0 && h > 0 && (uint64_t)w * h <= std::vector<float>().max_size() / 3,
                  "RoMa input image is empty or exceeds host addressable storage");
-    }
+    };
+    check_input(a, width_a, height_a);
+    check_input(b, width_b, height_b);
     const uint64_t planned = plannedScratchBytes(options);
     auto& context = nn::vk::Context::get();
     const uint64_t hardware_budget = context.info().vram_bytes * 4 / 5;

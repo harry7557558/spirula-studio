@@ -99,6 +99,18 @@ function(ss_find_slangc out_var)
     set(${out_var} ${_slangc} PARENT_SCOPE)
 endfunction()
 
+# ss_build_free_mb(<out_var>)
+#
+# Free memory for sizing the slangc pool. The dev scripts pass SS_BUILD_FREE_MB,
+# which also counts cgroup limits and the Windows commit limit.
+function(ss_build_free_mb out_var)
+    cmake_host_system_information(RESULT _mb QUERY AVAILABLE_PHYSICAL_MEMORY)
+    if("$ENV{SS_BUILD_FREE_MB}" MATCHES "^[0-9]+$" AND "$ENV{SS_BUILD_FREE_MB}" LESS _mb)
+        set(_mb $ENV{SS_BUILD_FREE_MB})
+    endif()
+    set(${out_var} ${_mb} PARENT_SCOPE)
+endfunction()
+
 # ss_build_spirv_tool(<out_var>)
 #
 # Compiles src/backend/vulkan/shaders/spirv_tool.cpp once with the project
@@ -130,17 +142,40 @@ function(ss_build_spirv_tool out_var)
     set(${out_var} ${tool_exe} PARENT_SCOPE)
 endfunction()
 
-# ss_embed_spirv(<out_cpp> <listfile> <comment> BLOBS <spv>... FLAGS <arg>... DEPENDS <file>...)
+# ss_embed_spirv(<sources_var> <out_cpp> <listfile> <comment> BLOBS <spv>... FLAGS <arg>... DEPENDS <file>...)
 #
-# The one route from .spv blobs into a binary (spirv_tool embed). Records
-# <listfile> for shader_limits_test, so no embedded shader set escapes it.
-function(ss_embed_spirv out_cpp listfile comment)
-    cmake_parse_arguments(PARSE_ARGV 3 _e "" "" "BLOBS;FLAGS;DEPENDS")
+# The one route from .spv blobs into a binary; <sources_var> gets what to compile.
+# Records <listfile> for shader_limits_test, so no embedded shader set escapes it.
+function(ss_embed_spirv sources_var out_cpp listfile comment)
+    cmake_parse_arguments(PARSE_ARGV 4 _e "" "" "BLOBS;FLAGS;DEPENDS")
     ss_build_spirv_tool(_tool)
     string(REPLACE ";" "\n" _body "${_e_BLOBS}")
     ss_write_if_different(${listfile} "${_body}\n")
-    add_custom_command(OUTPUT ${out_cpp}
-        COMMAND ${_tool} embed ${_e_FLAGS} ${out_cpp} --list ${listfile}
+    # The blobs go in as one pack the assembler .incbins, or for cl, which has
+    # none, as an object the tool writes. As C++ array literals, 225 MB of
+    # SPIR-V cost g++ 6.7 GB in one compile.
+    string(REGEX REPLACE "\\.cpp$" "" _base "${out_cpp}")
+    set(_coff "")
+    if(MSVC)
+        set(_pack ${_base}.obj)
+        if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^[xX]64$")
+            set(_coff --coff x64)
+        elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^ARM64$")
+            set(_coff --coff arm64)
+        else()
+            message(FATAL_ERROR "SPIR-V embed: no COFF writer for "
+                "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+        endif()
+        set_source_files_properties(${_pack} PROPERTIES
+            EXTERNAL_OBJECT TRUE GENERATED TRUE)
+        set(${sources_var} ${out_cpp} ${_pack} PARENT_SCOPE)
+    else()
+        set(_pack ${_base}.bin)
+        set_source_files_properties(${out_cpp} PROPERTIES OBJECT_DEPENDS ${_pack})
+        set(${sources_var} ${out_cpp} PARENT_SCOPE)
+    endif()
+    add_custom_command(OUTPUT ${out_cpp} ${_pack}
+        COMMAND ${_tool} embed ${_e_FLAGS} ${_coff} ${out_cpp} --list ${listfile}
         DEPENDS ${_tool} ${_e_BLOBS} ${listfile} ${_e_DEPENDS}
         COMMENT "${comment}"
         VERBATIM)

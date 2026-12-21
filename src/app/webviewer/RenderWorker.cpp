@@ -3,6 +3,7 @@
 #include "app/webviewer/RenderWorker.h"
 
 #include "backend/api/BackendRuntime.h"
+#include "core/HardwareThreads.h"
 #include "engine/Engine.h"    // engine render + viewer entry points
 #include "core/Camera.h"    // camera_model_from_name
 #include "app/DepthColor.h"  // error_scale -- shared with the error pane
@@ -17,18 +18,31 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 
 namespace {
+
+// A viewer frame's background: grey or the base fill for the transparency
+// draw, or the draw itself.
+struct BackgroundView {
+    BackgroundView(bool show_draw, bool show_base) {
+        engine_background_view(true, show_draw, show_base);
+    }
+    ~BackgroundView() { engine_background_view(false, false); }
+    BackgroundView(const BackgroundView&) = delete;
+    BackgroundView& operator=(const BackgroundView&) = delete;
+};
+
 
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
 
-TorchTensorView tvp(const void* p, uint32_t elem_size, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)p, elem_size, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tvp(const void* p, uint32_t elem_size, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, elem_size, shape);
 }
-TorchTensorView tv_null() { return {0, 0, {}}; }
 
 bool remaps(const std::array<float, 16>& T) {
     static const std::array<float, 16> kI{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -80,6 +94,7 @@ struct RenderWorker::Impl {
     std::mutex mu;
     std::condition_variable cv_work, cv_result;
     bool has_pending = false;
+    bool rendering = false;
     PendingReq pending;
     ViewResult result;
     std::vector<float> raw_rgb, raw_ts;   // the worker thread's own
@@ -108,10 +123,11 @@ struct RenderWorker::Impl {
 
     bool wait_result(uint64_t id, ViewResult& out, double timeout_s) {
         std::unique_lock<std::mutex> lk(mu);
-        bool ok = cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
-                                     [&] { return result.id == id; });
-        if (ok) out = result;
-        return ok;
+        cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
+                           [&] { return result.id == id || !running; });
+        if (result.id != id) return false;
+        out = result;
+        return true;
     }
 
     bool try_get_result(uint64_t id, ViewResult& out) {
@@ -125,7 +141,7 @@ struct RenderWorker::Impl {
         std::unique_lock<std::mutex> lk(mu);
         if (timeout_s > 0.0)
             cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
-                               [&] { return result.id == id; });
+                               [&] { return result.id == id || !running; });
         if (result.id != id) return false;
         out = std::move(result);
         result = ViewResult{};
@@ -141,6 +157,7 @@ struct RenderWorker::Impl {
                 if (!running) break;
                 p = pending;
                 has_pending = false;
+                rendering = true;
             }
             ViewResult res;
             res.id = p.id;
@@ -165,6 +182,7 @@ struct RenderWorker::Impl {
             {
                 std::lock_guard<std::mutex> lk(mu);
                 result = std::move(res);
+                rendering = false;
             }
             cv_result.notify_all();
             {
@@ -211,6 +229,40 @@ struct RenderWorker::Impl {
         vm[15] = 1.f;
     }
 
+    // The request's fill over the bound slot, for this render only. The
+    // picture is uploaded once per slot and freed when a request drops it.
+    void bind_background(const ViewRequest& q) {
+        if (q.bg_mode < 0) return;
+        const int slot = cfg.scene_slot;
+        // A frame its caller composites: leave the slot's own picture alone.
+        if (q.bg_mode == 3) {
+            engine_scene_bind_fill(slot, 3, q.bg_color, nullptr);
+            return;
+        }
+        const ViewerBackgroundPicture* pic = q.bg_mode == 2 ? q.bg_picture.get() : nullptr;
+        const uint64_t held = engine_scene_background_image_key(slot);
+        if (!pic || pic->rgba.empty()) {
+            if (held) engine_scene_set_background_image(slot, nullptr, 0, 0, 0);
+            if (q.bg_mode == 2) return;
+        } else if (held != pic->key) {
+            engine_scene_set_background_image(slot, pic->rgba.data(), pic->w, pic->h, pic->key);
+        }
+        // Engine rays are the request's turned by the train-frame remap.
+        float rot[9];
+        std::memcpy(rot, q.bg_rot, sizeof rot);
+        if (remaps(cfg.train_to_normalized)) {
+            const auto& T = cfg.train_to_normalized;
+            const double s = std::sqrt((double)T[0]*T[0] + (double)T[4]*T[4] + (double)T[8]*T[8]);
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++) {
+                    double v = 0.0;
+                    for (int k = 0; k < 3; k++) v += (double)q.bg_rot[r*3 + k] * T[c*4 + k] / s;
+                    rot[r*3 + c] = (float)v;
+                }
+        }
+        engine_scene_bind_fill(slot, q.bg_mode, q.bg_color, rot);
+    }
+
     std::vector<uint8_t> render_raw(const ViewRequest& q) {
         const int W = q.W, H = q.H;
         const int64_t npx = (int64_t)W * H;
@@ -233,33 +285,37 @@ struct RenderWorker::Impl {
         Ts.resize((size_t)npx);
         {
             std::lock_guard<std::mutex> lk(*hooks.engine_mutex);
-            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
+            if (cfg.scene_slot >= 0) {
+                engine_scene_activate(cfg.scene_slot);
+                // A raw frame goes over the caller's own backdrop.
+                bind_background(q);
+            }
             // The restore has to run whatever the render does.
             struct After {
                 const std::function<void()>& f;
                 ~After() { if (f) f(); }
             } after{q.after_render};
             if (q.before_render) q.before_render();
+            BackgroundView view(false, cfg.background_base_view);
             set_camera_params(W, H, q.model, q.distortion,
                               tvp(vm, 4, {1, 4, 4}),
                               tvp(intr, 4, {1, 4}),
                               tvp(dist, 4, {1, 8}));
             forward_3dgs(primitive, sh_deg, cfg.packed, false, 0);
-            engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}), tv_null(),
-                                       tvp(Ts.data(), 4, {1, H, W, 1}),
-                                       tv_null(), tv_null());
+            engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}), {},
+                                       tvp(Ts.data(), 4, {1, H, W, 1}), {}, {});
         }
         std::vector<uint8_t> out((size_t)npx * 4);
         auto to8 = [](float v) {
             return (uint8_t)(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
         };
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < npx; i++) {
             const float a = std::clamp(1.0f - Ts[(size_t)i], 0.0f, 1.0f);
-            // Premultiplied: a colour brighter than its coverage is clamped
-            // to it, or the edge of a faint splat would glow once composited.
+            // Premultiplied over nothing (bg_mode 3): a channel past `a` is an
+            // overbright splat, which the engine's own blend shows as it is.
             for (int c = 0; c < 3; c++)
-                out[(size_t)i * 4 + c] = to8(std::min(rgb[(size_t)i * 3 + c], a));
+                out[(size_t)i * 4 + c] = to8(rgb[(size_t)i * 3 + c]);
             out[(size_t)i * 4 + 3] = to8(a);
         }
         return out;
@@ -409,11 +465,12 @@ struct RenderWorker::Impl {
             float* dc = (float*)d_dist.upload(dist0, sizeof dist0);
             uint8_t* dout = (uint8_t*)d_out.ensure(npx * 3);
             if (!engine_blit_render((int)camera_model_from_name(q.model), "NONE",
-                                    tvp(di, 4, {1, 4}), tvp(dv, 4, {4, 4}),
-                                    tvp(dc, 4, {1, kCameraDistortionParams}),
+                                    DeviceVector<float4>((float4*)di, 1),
+                                    DeviceTensor2D<float>(dv, 4, 4),
+                                    DeviceTensor2D<float>(dc, 1, kCameraDistortionParams),
                                     q.show_cams, q.show_grid, grid_dist,
                                     grid_target[0], grid_target[1], grid_target[2],
-                                    tvp(dout, 1, {H, W, 3})))
+                                    DeviceTensor3D<uint8_t>(dout, H, W, 3)))
                 return false;
             backend::memcpy_sync(out_host.data(), dout, npx * 3,
                                  backend::MemcpyKind::DeviceToHost);
@@ -433,8 +490,8 @@ struct RenderWorker::Impl {
                 tvp(rgb.data(), 4, {1, H, W, 3}),
                 tvp(depth.data(), 4, {1, H, W, 1}),
                 tvp(Ts.data(), 4, {1, H, W, 1}),
-                want_raw ? tvp(rgb_raw.data(), 4, {1, H, W, 3}) : tv_null(),
-                want_median ? tvp(median.data(), 4, {1, H, W, 1}) : tv_null());
+                want_raw ? tvp(rgb_raw.data(), 4, {1, H, W, 3}) : BufferView<4>{},
+                want_median ? tvp(median.data(), 4, {1, H, W, 1}) : BufferView<4>{});
             if (want_dist) {
                 rgbd.resize(npx * 3);
                 depthd.resize(npx);
@@ -472,10 +529,11 @@ struct RenderWorker::Impl {
                 float* dn = (float*)d_normals.ensure(npx * 12);
                 float* di = (float*)d_intr.upload(intr, sizeof intr);
                 float* dc = (float*)d_dist.upload(dist0, sizeof dist0);
-                depth_to_normal_forward_tv(
-                    q.model, "NONE", tvp(di, 4, {1, 4}), tvp(dc, 4, {1, 8}),
-                    /*is_ray_depth=*/true,
-                    tvp(dd, 4, {1, H, W, 1}), tvp(dn, 4, {1, H, W, 3}));
+                depth_to_normal_forward(
+                    q.model, "NONE", DeviceVector<float4>((float4*)di, 1),
+                    DeviceTensor2D<float>(dc, 1, kCameraDistortionParams),
+                    /*is_ray_depth=*/true, DeviceTensor3D<float>(dd, 1, H, W),
+                    DeviceTensor3D<float3>((float3*)dn, 1, H, W));
                 std::vector<float> n_host(npx * 3);
                 backend::memcpy_sync(n_host.data(), dn, npx * 12,
                                      backend::MemcpyKind::DeviceToHost);
@@ -505,6 +563,13 @@ struct RenderWorker::Impl {
             else if (q.key == "depth")        { buf = &depth; C = 1; }
             else if (q.key == "alpha")        { buf = &alpha3; }
             else if (q.key == "depth_normal") { local = depth_normal_display(depth); buf = &local; }
+            else if (q.key == "render_normal") {
+                // Zero, so mid-grey, when a viewer primitive override renders no normal.
+                local.assign((size_t)npx * 3, 0.0f);
+                engine_copy_render_normal_to_host(tvp(local.data(), 4, {1, H, W, 3}));
+                for (auto& v : local) v = 0.5f + 0.5f * v;
+                buf = &local;
+            }
             else if (q.key == "depth_median" && want_median)
                 { buf = &median; C = 1; }
             else if (q.key == "normal_median" && want_median)
@@ -561,18 +626,18 @@ struct RenderWorker::Impl {
             uint8_t* dout = (uint8_t*)d_out.ensure(npx * 3);
             engine_blit_view(
                 q.key,
-                tvp(db, 4, {H, W, C}),
-                tvp(dz, 4, {H, W, 1}),
-                tvp(da, 4, {H, W, 3}), /*alpha_is_transmittance=*/false,
+                DeviceTensor3D<float>(db, H, W, C),
+                DeviceTensor3D<float>(dz, H, W, 1),
+                DeviceTensor3D<float>(da, H, W, 3), /*alpha_is_transmittance=*/false,
                 (int)camera_model_from_name(q.model), "NONE",
-                tvp(di, 4, {1, 4}),
-                tvp(dv, 4, {4, 4}),
-                tvp(dc, 4, {1, kCameraDistortionParams}),
+                DeviceVector<float4>((float4*)di, 1),
+                DeviceTensor2D<float>(dv, 4, 4),
+                DeviceTensor2D<float>(dc, 1, kCameraDistortionParams),
                 q.show_cams,
                 q.show_grid,
                 grid_dist,
                 grid_target[0], grid_target[1], grid_target[2],
-                tvp(dout, 1, {H, W, 3}));
+                DeviceTensor3D<uint8_t>(dout, H, W, 3));
             backend::memcpy_sync(out_host.data(), dout, npx * 3,
                                  backend::MemcpyKind::DeviceToHost);
             if (backend::last_error())
@@ -596,15 +661,41 @@ struct RenderWorker::Impl {
             // Several models can be resident at once (a comparison viewer);
             // binding one is a pointer swap, so it is done per render rather
             // than by whoever last touched the engine.
-            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
+            if (cfg.scene_slot >= 0) {
+                engine_scene_activate(cfg.scene_slot);
+                bind_background(q);
+            }
 
             set_camera_params(W, H, q.model, "NONE",
                               tvp(vm, 4, {1, 4, 4}),
                               tvp(intr, 4, {1, 4}),
                               tvp(dist0, 4, {1, 8}));
+            // A frame for a file, or one an effect rewrites the splats for,
+            // renders sorted: it gets one pass, not a running average.
+            const bool stochastic = engine_stochastic_enabled() && !q.raw &&
+                                    !q.before_render && !q.after_render;
+            if (stochastic) {
+                uint64_t key = std::hash<std::string>{}(q.model + '\n' + primitive);
+                auto mix = [&key](const void* p, size_t n) {
+                    key ^= std::hash<std::string_view>{}(
+                               std::string_view((const char*)p, n)) +
+                           0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+                };
+                const int step = hooks.current_step ? hooks.current_step() : 0;
+                mix(vm, sizeof vm);
+                mix(intr, sizeof intr);
+                mix(&sh_deg, sizeof sh_deg);
+                mix(&step, sizeof step);
+                engine_arm_stochastic(cfg.scene_slot + 1, key);
+            }
+            BackgroundView view(cfg.background_draw_on && q.key == "rgb_raw",
+                                cfg.background_base_view);
             forward_3dgs(primitive, sh_deg, cfg.packed,
-                         want_median, want_dist ? 2 : 0);
+                         want_median, want_dist ? 2 : 0,
+                         q.key == "render_normal");
             if (!draw_on_device()) draw_on_host();
+            if (stochastic)
+                res.refining = engine_stochastic_frames() < engine_stochastic_frame_target();
         }
         if (q.show_cams && !cfg.held_out_cameras.empty()) {
             auto project = [&](const std::array<float, 3>& origin, const std::array<float, 3>& offset, double pixel[2]) {
@@ -654,8 +745,12 @@ void RenderWorker::start(ViewerRenderConfig cfg, ViewerHooks hooks) {
 
 void RenderWorker::stop() {
     Impl& im = *_impl;
-    if (!im.running.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> lk(im.mu);
+        if (!im.running.exchange(false)) return;
+    }
     im.cv_work.notify_all();
+    im.cv_result.notify_all();
     if (im.worker.joinable()) im.worker.join();
 }
 
@@ -669,6 +764,11 @@ bool RenderWorker::try_get_result(uint64_t id, ViewResult& out) {
     return _impl->try_get_result(id, out);
 }
 
+bool RenderWorker::busy() const {
+    std::lock_guard<std::mutex> lk(_impl->mu);
+    return _impl->rendering || (_impl->has_pending && _impl->running.load());
+}
+
 bool RenderWorker::take_result(uint64_t id, ViewResult& out, double timeout_s) {
     return _impl->take_result(id, out, timeout_s);
 }
@@ -680,23 +780,37 @@ void RenderWorker::set_region_overlay(std::shared_ptr<const spirula::RegionOverl
     _impl->overlay = std::move(ov);
 }
 
-std::vector<std::string> RenderWorker::buffer_keys() const {
-    std::vector<std::string> keys = {"rgb"};
-    if (_impl->cfg.color_space_on) keys.push_back("rgb_raw");
-    for (const char* k : {"depth", "alpha", "depth_normal"}) keys.push_back(k);
-    if (_impl->cfg.output_median) {
+std::vector<std::string> RenderWorker::buffer_keys(const std::string& primitive) const {
+    return viewer_buffer_keys(_impl->cfg, primitive);
+}
+
+std::vector<std::string> viewer_buffer_keys(const ViewerRenderConfig& cfg,
+                                            const std::string& primitive) {
+    // A stochastic depth's finite differences are noise, and its renders carry
+    // no median or distortion.
+    const bool stochastic = engine_stochastic_enabled();
+    std::vector<std::string> keys;
+    keys.reserve(16);
+    keys.push_back("rgb");
+    if (cfg.color_space_on || cfg.background_draw_on) keys.push_back("rgb_raw");
+    keys.push_back("depth");
+    keys.push_back("alpha");
+    if (!stochastic) keys.push_back("depth_normal");
+    if (engine_primitive_renders_normal(primitive.empty() ? cfg.primitive : primitive))
+        keys.push_back("render_normal");
+    if (cfg.output_median && !stochastic) {
         keys.push_back("depth_median");
         keys.push_back("normal_median");
     }
     // Distortion buffers only when a distortion regularizer is configured:
     // they are full-resolution never-freed pool allocations, so with zero
     // reg weights they are neither offered nor computed (no VRAM).
-    if (_impl->cfg.distortion_reg_on) {
+    if (cfg.distortion_reg_on && !stochastic) {
         keys.push_back("rgb_distortion");
         keys.push_back("depth_distortion");
     }
-    keys.push_back("sh");
-    keys.push_back("refinement_score");
+    if (cfg.sh_degree != 0 || cfg.sb_lobes > 0) keys.push_back("sh");
+    if (cfg.refinement_score) keys.push_back("refinement_score");
     return keys;
 }
 

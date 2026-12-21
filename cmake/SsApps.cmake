@@ -61,10 +61,12 @@ target_compile_options(ss_dense PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FL
 set_property(TARGET ss_dense PROPERTY CXX_STANDARD 17)
 set(SS_APP_LIBS ss_dense ${SS_APP_LIBS})
 
+# The one copy of Subprocess.cpp for every target that links this.
 add_library(ss_inference_worker STATIC
     ${SS_SRC}/app/InferenceWorker.cpp
     ${SS_SRC}/app/gui/Subprocess.cpp)
 target_include_directories(ss_inference_worker PRIVATE ${SS_SRC})
+target_compile_options(ss_inference_worker PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 target_link_libraries(ss_inference_worker PUBLIC Threads::Threads)
 set_property(TARGET ss_inference_worker PROPERTY CXX_STANDARD 17)
 set(SS_APP_LIBS ss_inference_worker ${SS_APP_LIBS})
@@ -88,13 +90,18 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/CubeLut.cpp
      ${SS_SRC}/app/LogLuts.cpp
      ${SS_SRC}/app/FrameMask.cpp
+     ${SS_SRC}/app/SphereLenses.cpp
      ${SS_SRC}/app/FrameMaskSvg.cpp
      ${SS_SRC}/app/FrameLook.cpp
      ${SS_SRC}/app/FrameMotion.cpp
      ${SS_SRC}/app/FrameSharpness.cpp
      ${SS_SRC}/app/Pano360.cpp
      ${SS_SRC}/app/AppPaths.cpp
-     ${SS_SRC}/app/CrashLog.cpp)
+     ${SS_SRC}/app/CpuThreads.cpp
+     ${SS_SRC}/app/RunLog.cpp
+     ${SS_SRC}/app/CrashLog.cpp
+     ${SS_SRC}/app/VulkanLayers.cpp
+     ${SS_SRC}/app/OwnWeights.cpp)
 if(WIN32)
     list(APPEND SS_TOOL_LIBS dbghelp)   # CrashLog.cpp's stack walk
 endif()
@@ -122,7 +129,8 @@ list(APPEND SS_TOOL_DEFS SS_TOOL_DENSE=1)
 # ---- mesh extraction ----
 # Both backends: the host side is portable (mesh/OccupancyEvaluator.cpp) and
 # each has kernels (mesh/Meshing.cu, backend/vulkan/kernels/Meshing.cpp).
-list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/mesh_main.cpp)
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/mesh_main.cpp
+     ${SS_SRC}/app/MeshPreviewFile.cpp ${SS_SRC}/app/MeshPreviewBudget.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_MESH=1)
 
 # ---- a dataset from an E57 laser scan: host only, both backends ----
@@ -138,9 +146,17 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/DepthPng.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
 
+# ---- what a ROS bag holds: host only, both backends ----
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/rosbag_main.cpp)
+list(APPEND SS_TOOL_DEFS SS_TOOL_ROSBAG=1)
+
 # ---- fiducial marker tool: detect, align, crop ----
 list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/marker_main.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_MARKER=1)
+
+# ---- model export to other splat formats: host only ----
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/export_main.cpp)
+list(APPEND SS_TOOL_DEFS SS_TOOL_EXPORT=1)
 
 if(SS_BUILD_SFM)
     # ---- structure from motion ----
@@ -149,6 +165,7 @@ if(SS_BUILD_SFM)
     list(APPEND SS_TOOL_SOURCES
          ${SS_SRC}/app/cli/sfm_main.cpp
          ${SS_SRC}/app/cli/sfm_ba.cpp
+         ${SS_SRC}/app/TrackFile.cpp
          ${SS_SRC}/app/AnchorRefine.cpp
          ${SS_SRC}/app/ScanCorrection.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SFM=1)
@@ -156,10 +173,13 @@ if(SS_BUILD_SFM)
 endif()
 
 if(SS_BUILD_SAM)
-    add_library(ss_mask_worker STATIC ${SS_SRC}/app/MaskWorker.cpp ${SS_SRC}/app/DepthPng.cpp)
+    # The masking loop both `sam track` and the dataset screen run, and the
+    # `sam --mask-worker` child it can hand frames to.
+    add_library(ss_mask_worker STATIC ${SS_SRC}/app/MaskWorker.cpp ${SS_SRC}/app/MaskFrames.cpp
+                ${SS_SRC}/app/DepthPng.cpp)
     target_include_directories(ss_mask_worker PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
     target_compile_options(ss_mask_worker PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
-    target_link_libraries(ss_mask_worker PUBLIC ss_sam ss_inference_worker)
+    target_link_libraries(ss_mask_worker PUBLIC ss_sam ss_inference_worker ss_i18n)
     set_property(TARGET ss_mask_worker PROPERTY CXX_STANDARD 17)
     add_executable(mask_worker_parity_test
         ${SS_SRC}/app/tests/mask_worker_parity_test.cpp
@@ -175,12 +195,17 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/cli/sam_main.cpp
          ${SS_SRC}/app/cli/sam_extract.cpp
          ${SS_SRC}/app/FrameExtract.cpp
+         ${SS_SRC}/app/BagDecode.cpp
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp
-         ${SS_SRC}/app/gui/Subprocess.cpp)
+         ${SS_SRC}/app/Pano360Probe.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1)
-    list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/LicenseCli.cpp)
+    if(SS_BUILD_SFM)
+        list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
+    endif()
     list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
+    # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.
+    list(REMOVE_ITEM SS_TOOL_SOURCES ${SS_SRC}/app/DepthPng.cpp)
     if(SS_ENABLE_PATENTED)
         list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameDecodeVulkan.cpp)
         list(APPEND SS_TOOL_LIBS ss_video)
@@ -195,12 +220,11 @@ if(SS_BUILD_SAM)
     list(APPEND SS_TOOL_SOURCES
          ${SS_SRC}/app/cli/geometry_main.cpp
          ${SS_SRC}/app/GeometryModel.cpp
-         ${SS_SRC}/app/GeometryWarp.cpp
-         ${SS_SRC}/app/DepthPng.cpp)
+         ${SS_SRC}/app/GeometryWarp.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_GEOMETRY=1)
     list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/DenseProcessing.cpp)
     list(APPEND SS_TOOL_DEFS SS_HAVE_ROMA=1)
-    list(APPEND SS_TOOL_LIBS ss_metric3d ss_moge ss_marigold ss_roma)
+    list(APPEND SS_TOOL_LIBS ss_metric3d ss_moge ss_marigold ss_ssnet ss_roma)
 
     # ---- LPIPS in the eval pass, installed into TrainerCore by Main.cpp ----
     list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/EvalLpips.cpp)
@@ -224,8 +248,12 @@ if(SS_BUILD_GUI)
     set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG        3.4
-        GIT_SHALLOW    TRUE)
+        GIT_TAG        3.5.1
+        GIT_SHALLOW    TRUE
+        # Wayland crashed in the cursor timer when the seat lost its pointer.
+        PATCH_COMMAND  ${CMAKE_COMMAND} -DSS_GIT=${GIT_EXECUTABLE}
+                       -DSS_PATCH=${SS_ROOT}/cmake/patches/glfw-wayland-pointer-removal.patch
+                       -P ${SS_ROOT}/cmake/ApplyPatch.cmake)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
         GIT_TAG        v1.92.8
@@ -275,6 +303,14 @@ if(SS_BUILD_GUI)
         ${SS_ROOT}/assets/fonts/SpirulaUI-Regular.ttf
         ${CMAKE_BINARY_DIR}/app_generated/ui_font.h
         UiFont)
+    ss_embed_file(
+        ${SS_ROOT}/assets/fonts/SpirulaUI-Semibold.ttf
+        ${CMAKE_BINARY_DIR}/app_generated/ui_font_bold.h
+        UiFontBold)
+    ss_embed_file(
+        ${SS_ROOT}/assets/fonts/SpirulaMono-Regular.ttf
+        ${CMAKE_BINARY_DIR}/app_generated/ui_font_mono.h
+        UiFontMono)
     ss_cjk_faces()
 
     # The window icon X11 wants handed to it (GuiMain.cpp) and the one the
@@ -291,10 +327,34 @@ if(SS_BUILD_GUI)
         ${CMAKE_BINARY_DIR}/app_generated/app_banner.h
         AppBanner)
 
+    # The other designs Settings > Icon & Banner offers beside those two,
+    # rendered by tools/make_icon.py --theme. Comment a line out to leave
+    # that design out of the build.
+    ss_embed_artwork(${CMAKE_BINARY_DIR}/app_generated/app_artwork.h
+        pearls
+        quilling
+        stairwell
+        specimen
+        paperweight
+        abyss
+        galaxy
+        beach
+        armillary
+        ribbon
+        neon
+        engraving
+        jetty
+    )
+
+    ss_embed_file(${SS_ROOT}/viewer/js/shaders.js
+        ${CMAKE_BINARY_DIR}/app_generated/splat_shaders.h SplatShaders)
+
     file(GLOB SS_GUI_SOURCES CONFIGURE_DEPENDS
         ${SS_SRC}/app/gui/*.cpp ${SS_SRC}/app/gui/edit/*.cpp
         ${SS_SRC}/app/gui/render/*.cpp ${SS_SRC}/app/gui/mask/*.cpp)
-    list(APPEND SS_TOOL_SOURCES ${SS_GUI_SOURCES} ${SS_SRC}/app/FfmpegVideo.cpp)
+    list(REMOVE_ITEM SS_GUI_SOURCES ${SS_SRC}/app/gui/Subprocess.cpp)
+    list(APPEND SS_TOOL_SOURCES ${SS_GUI_SOURCES} ${SS_SRC}/app/FfmpegVideo.cpp
+         ${SS_SRC}/app/Pano360Probe.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_GUI=1)
     list(APPEND SS_TOOL_LIBS imgui_glfw OpenGL::GL)
 
@@ -332,7 +392,7 @@ endif()
 # ---------------------------------------------------------------------------
 # spirula -- the executable
 # ---------------------------------------------------------------------------
-# The GUI's licence dialog and the CLI's prompt read the same record.
+# The licence texts --licenses prints, and the weights files gui.conf remembers.
 list(APPEND SS_TOOL_LIBS ss_license)
 # The frame extraction and ffmpeg files are claimed by both the segmentation
 # tool and the GUI.
@@ -374,13 +434,17 @@ if(SS_SEPARATE_TOOLS)
     function(ss_tool_exe name sources defs libs)
         if(WIN32)
             list(APPEND sources ${SS_SRC}/app/utf8.manifest)
+            list(APPEND libs dbghelp)
         endif()
         # ss_i18n is linked explicitly: these targets deliberately do not
         # link the engine library, and Main.cpp's `--lang` handling needs
         # it. It is a leaf (cmake/SsI18n.cmake), so this costs nothing.
-        add_executable(${name} ${SS_SRC}/app/Main.cpp ${sources})
+        add_executable(${name} ${SS_SRC}/app/Main.cpp ${SS_SRC}/app/AppPaths.cpp
+                       ${SS_SRC}/app/CpuThreads.cpp
+                       ${SS_SRC}/app/CrashLog.cpp ${SS_SRC}/app/VulkanLayers.cpp
+                       ${SS_SRC}/app/OwnWeights.cpp ${sources})
         target_include_directories(${name} PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
-        target_link_libraries(${name} PRIVATE ${libs} ss_i18n ss_license)
+        target_link_libraries(${name} PRIVATE ${libs} ss_i18n ss_license ${CMAKE_DL_LIBS})
         target_compile_definitions(${name} PRIVATE
             ${defs} SS_VERSION="${SS_VERSION}" ${SS_I18N_DEFS})
         target_compile_options(${name} PRIVATE
@@ -390,19 +454,22 @@ if(SS_SEPARATE_TOOLS)
 
     if(SS_BUILD_SFM)
         ss_tool_exe(spirula-sfm
-            "${SS_SRC}/app/cli/sfm_main.cpp;${SS_SRC}/app/cli/sfm_ba.cpp"
-            "SS_TOOL_SFM=1" "ss_sfm")
+            "${SS_SRC}/app/cli/sfm_main.cpp;${SS_SRC}/app/cli/sfm_ba.cpp;${SS_SRC}/app/RunReport.cpp"
+            "SS_TOOL_SFM=1" "ss_sfm;ss_inference_worker")
     endif()
     if(SS_BUILD_SAM)
+        _ss_expand_section(rosbag _rosbag_src)
         set(_sam_src ${SS_SRC}/app/cli/sam_main.cpp ${SS_SRC}/app/CubeLut.cpp
                      ${SS_SRC}/app/LogLuts.cpp
                      ${SS_SRC}/app/FrameMask.cpp
+                     ${SS_SRC}/app/SphereLenses.cpp
                      ${SS_SRC}/app/FrameMaskSvg.cpp
                      ${SS_SRC}/app/FrameLook.cpp ${SS_SRC}/app/FrameMotion.cpp
                      ${SS_SRC}/app/FrameSharpness.cpp ${SS_SRC}/app/Pano360.cpp
                      ${SS_SRC}/app/cli/sam_extract.cpp ${SS_SRC}/app/FrameExtract.cpp
+                     ${SS_SRC}/app/BagDecode.cpp
                      ${SS_SRC}/app/FrameDecodeFfmpeg.cpp ${SS_SRC}/app/FfmpegVideo.cpp
-                     ${SS_SRC}/app/gui/Subprocess.cpp ${SS_SRC}/app/cli/LicenseCli.cpp)
+                     ${SS_SRC}/app/Pano360Probe.cpp ${_rosbag_src})
         set(_sam_lib ss_mask_worker ss_sam ss_blur ss_license)
         if(SS_ENABLE_PATENTED)
             list(APPEND _sam_src ${SS_SRC}/app/FrameDecodeVulkan.cpp)
@@ -427,13 +494,27 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
-# Optional independent decoder for tests; the application has no WebP dependency.
+add_test(NAME rosbag_test COMMAND rosbag_test)
+set_tests_properties(rosbag_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
+set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+# Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
 if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
     target_include_directories(webp_writer_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
     target_link_libraries(webp_writer_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
     target_compile_definitions(webp_writer_test PRIVATE SS_TEST_WEBP_DECODER=1)
+    target_include_directories(webp_reader_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
+    target_link_libraries(webp_reader_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
+    target_compile_definitions(webp_reader_test PRIVATE SS_TEST_WEBP_ENCODER=1)
+endif()
+
+option(SS_SOG_TEST_HOOKS "Count SOG texture decodes in splat_formats_test" OFF)
+if(SS_SOG_TEST_HOOKS)
+    set_property(SOURCE ${SS_SRC}/checkpoint/SplatSog.cpp APPEND PROPERTY COMPILE_DEFINITIONS SS_SOG_TEST_HOOKS=1)
+    target_compile_definitions(splat_formats_test PRIVATE SS_SOG_TEST_HOOKS=1)
 endif()
 
 if(SS_BUILD_SAM)
@@ -447,7 +528,8 @@ if(SS_BUILD_SAM)
         ${SS_SRC}/app/GeometryModel.cpp
         ${SS_SRC}/app/GeometryWarp.cpp)
     ss_configure_app(geometry_model_budget_test)
-    target_link_libraries(geometry_model_budget_test PRIVATE ss_moge ss_metric3d ss_marigold)
+    target_link_libraries(geometry_model_budget_test PRIVATE ss_moge ss_metric3d ss_marigold
+                                                              ss_ssnet)
 endif()
 
 # .cube parsing and the tetrahedral map: a wrong colour is silent too.
@@ -456,6 +538,17 @@ add_executable(cube_lut_test
     ${SS_SRC}/app/CubeLut.cpp
     ${SS_SRC}/app/LogLuts.cpp)
 ss_configure_app(cube_lut_test)
+
+add_executable(mesh_preview_test
+    ${SS_SRC}/app/tests/mesh_preview_test.cpp
+    ${SS_SRC}/app/MeshPreviewBudget.cpp
+    ${SS_SRC}/app/MeshPreviewFile.cpp)
+ss_configure_app(mesh_preview_test)
+
+# The PPISP exposure the luminance-matched background reads: no device.
+add_executable(background_luma_test ${SS_SRC}/engine/tests/background_luma_test.cpp)
+ss_configure_app(background_luma_test)
+add_test(NAME background_luma_test COMMAND background_luma_test)
 
 # The frame plan: no device, no GUI, and a wrong answer is silent.
 add_executable(frame_motion_test
@@ -474,12 +567,47 @@ ss_configure_app(frame_pick_test)
 add_executable(xbin_frame_rate_test ${SS_SRC}/app/tests/xbin_frame_rate_test.cpp)
 ss_configure_app(xbin_frame_rate_test)
 
+# The ffmpeg `select` an adaptive plan becomes, against the clock: no device.
+add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
+ss_configure_app(frame_clock_test)
+add_test(NAME frame_clock_test COMMAND frame_clock_test)
+
+add_executable(cursor_zoom_test ${SS_SRC}/app/gui/tests/cursor_zoom_test.cpp)
+ss_configure_app(cursor_zoom_test)
+add_test(NAME cursor_zoom_test COMMAND cursor_zoom_test)
+
+add_executable(render_worker_stop_test ${SS_SRC}/app/tests/render_worker_stop_test.cpp)
+ss_configure_app(render_worker_stop_test)
+add_test(NAME render_worker_stop_test COMMAND render_worker_stop_test)
+set_tests_properties(render_worker_stop_test PROPERTIES TIMEOUT 15)
+
+add_executable(frame_sink_cancel_test
+    ${SS_SRC}/app/tests/frame_sink_cancel_test.cpp
+    ${SS_SRC}/app/gui/render/FrameSink.cpp
+    ${SS_SRC}/app/gui/render/GifWriter.cpp)
+ss_configure_app(frame_sink_cancel_test)
+add_test(NAME frame_sink_cancel_test COMMAND frame_sink_cancel_test)
+set_tests_properties(frame_sink_cancel_test PROPERTIES TIMEOUT 40)
+
+# "Run name" wildcards against the folder names they expand to.
+add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
+ss_configure_app(run_name_test)
+add_test(NAME run_name_test COMMAND run_name_test)
+
+# Where the CPU thread limit comes from, and the counts it holds.
+add_executable(cpu_threads_test
+    ${SS_SRC}/app/tests/cpu_threads_test.cpp
+    ${SS_SRC}/app/CpuThreads.cpp)
+ss_configure_app(cpu_threads_test)
+target_link_libraries(cpu_threads_test PRIVATE ss_license ss_i18n)
+add_test(NAME cpu_threads_test COMMAND cpu_threads_test)
+
 add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
     ${SS_SRC}/app/gui/ModelCache.cpp
     ${SS_SRC}/app/gui/ProgressClock.cpp
-    ${SS_SRC}/app/gui/Subprocess.cpp
-    ${SS_SRC}/app/AppPaths.cpp)
+    ${SS_SRC}/app/AppPaths.cpp
+    ${SS_SRC}/app/OwnWeights.cpp)
 ss_configure_app(model_download_test)
 target_link_libraries(model_download_test PRIVATE ss_license)
 
@@ -492,9 +620,42 @@ set_property(TARGET subprocess_lifecycle_test PROPERTY CXX_STANDARD 17)
 target_compile_options(subprocess_lifecycle_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 enable_testing()
+add_test(NAME security_exr_offset_table_budget COMMAND security_exr_offset_table_budget)
+set_tests_properties(security_exr_offset_table_budget PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+add_test(NAME data_manager_validation_test COMMAND data_manager_validation_test)
+set_tests_properties(data_manager_validation_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 15)
+
+# Frame names in a crash report. POSIX: the Windows walk is separate code.
+if(NOT WIN32)
+    add_executable(crash_log_test
+        ${SS_SRC}/app/tests/crash_log_test.cpp
+        ${SS_SRC}/app/CrashLog.cpp)
+    target_include_directories(crash_log_test PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
+    target_link_libraries(crash_log_test PRIVATE ss_i18n Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_definitions(crash_log_test PRIVATE ${SS_I18N_DEFS})
+    target_compile_options(crash_log_test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+    set_property(TARGET crash_log_test PROPERTY CXX_STANDARD 17)
+    # ELF: dladdr names only exported symbols.
+    set_property(TARGET crash_log_test PROPERTY ENABLE_EXPORTS ON)
+    add_test(NAME crash_log_test COMMAND crash_log_test)
+    set_tests_properties(crash_log_test PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+endif()
+
 add_test(NAME subprocess_lifecycle_test COMMAND subprocess_lifecycle_test)
 set_tests_properties(subprocess_lifecycle_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 600)
+
+add_executable(early_stopping_test ${SS_SRC}/app/tests/early_stopping_test.cpp)
+target_include_directories(early_stopping_test PRIVATE ${SS_SRC})
+set_property(TARGET early_stopping_test PROPERTY CXX_STANDARD 17)
+target_compile_options(early_stopping_test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME early_stopping_test COMMAND early_stopping_test)
+set_tests_properties(early_stopping_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 15)
 
 if(NOT WIN32)
     add_executable(http_server_test
@@ -528,6 +689,13 @@ add_executable(packed_lens_test
     ${SS_SRC}/app/tests/packed_lens_test.cpp
     ${SS_SRC}/app/Pano360.cpp)
 ss_configure_app(packed_lens_test)
+
+# A GoPro .360's packing: shapes, tags, and the frames that settle a MAX 2.
+add_executable(pano360_test ${SS_SRC}/app/tests/pano360_test.cpp ${SS_SRC}/app/Pano360.cpp
+               ${SS_SRC}/app/SphereLenses.cpp)
+ss_configure_app(pano360_test)
+add_test(NAME pano360_test COMMAND pano360_test)
+set_tests_properties(pano360_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 # A scan written out as a dataset, then read back by the trainer's parser.
 add_executable(e57_dataset_test
@@ -580,24 +748,38 @@ ss_configure_app(system_recorder_test)
 add_executable(frame_mask_test
     ${SS_SRC}/app/tests/frame_mask_test.cpp
     ${SS_SRC}/app/FrameMask.cpp
+    ${SS_SRC}/app/SphereLenses.cpp
     ${SS_SRC}/app/FrameMaskSvg.cpp
     ${SS_SRC}/app/FrameLook.cpp)
 ss_configure_app(frame_mask_test)
 
 add_executable(ffmpeg_probe_test
     ${SS_SRC}/app/tests/ffmpeg_probe_test.cpp
-    ${SS_SRC}/app/FfmpegVideo.cpp
-    ${SS_SRC}/app/gui/Subprocess.cpp)
+    ${SS_SRC}/app/FfmpegVideo.cpp)
 ss_configure_app(ffmpeg_probe_test)
 
 # The GUI files with no GUI in them: the plan that decides which steps of a
 # dataset run are kept or redone, and the preset serializers. Named rather
 # than globbed -- each such test names its own sources.
 if(SS_BUILD_GUI)
+    add_executable(gui_frame_pacing_test ${SS_SRC}/app/gui/tests/gui_frame_pacing_test.cpp)
+    target_include_directories(gui_frame_pacing_test PRIVATE ${SS_SRC})
+    target_compile_features(gui_frame_pacing_test PRIVATE cxx_std_17)
+    target_compile_options(gui_frame_pacing_test PRIVATE ${SPLAT_CXX_FLAGS})
+    add_test(NAME gui_frame_pacing_test COMMAND gui_frame_pacing_test)
+    set_tests_properties(gui_frame_pacing_test PROPERTIES LABELS "cpu;headless" TIMEOUT 10)
+
     add_executable(command_argv_test
-        ${SS_SRC}/app/gui/tests/command_argv_test.cpp
-        ${SS_SRC}/app/gui/Subprocess.cpp)
+        ${SS_SRC}/app/gui/tests/command_argv_test.cpp)
     ss_configure_app(command_argv_test)
+
+    add_executable(hardware_splat_test
+        ${SS_SRC}/app/gui/tests/hardware_splat_test.cpp
+        ${SS_SRC}/app/gui/HardwareSplatRenderer.cpp
+        ${SS_SRC}/app/gui/HardwareSplatGpuSort.cpp
+        ${SS_SRC}/app/gui/GlLoader.cpp)
+    ss_configure_app(hardware_splat_test)
+    target_link_libraries(hardware_splat_test PRIVATE glfw OpenGL::GL)
 
     add_executable(dense_live_preview_test
         ${SS_SRC}/app/gui/tests/dense_live_preview_test.cpp
@@ -613,6 +795,17 @@ if(SS_BUILD_GUI)
             ${SS_SRC}/app/gui/SfmProgress.cpp)
         ss_configure_app(sfm_live_preview_test)
         target_link_libraries(sfm_live_preview_test PRIVATE ss_sfm)
+
+        # The option table as the dataset panel reads it, against the real one.
+        add_executable(sfm_options_test
+            ${SS_SRC}/app/gui/tests/sfm_options_test.cpp
+            ${SS_SRC}/app/gui/SfmInProcess.cpp
+            ${SS_SRC}/app/gui/SfmOptions.cpp)
+        ss_configure_app(sfm_options_test)
+        target_link_libraries(sfm_options_test PRIVATE ss_sfm)
+        target_compile_definitions(sfm_options_test PRIVATE SS_TOOL_SFM=1)
+        add_test(NAME sfm_options_test COMMAND sfm_options_test $<TARGET_FILE:spirula>)
+        set_tests_properties(sfm_options_test PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
     endif()
 
     add_executable(align_fit_test
@@ -623,6 +816,10 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/tests/progress_clock_test.cpp
         ${SS_SRC}/app/gui/ProgressClock.cpp)
     ss_configure_app(progress_clock_test)
+
+    add_executable(desktop_entry_test
+        ${SS_SRC}/app/gui/tests/desktop_entry_test.cpp)
+    ss_configure_app(desktop_entry_test)
 
     add_executable(recent_list_test
         ${SS_SRC}/app/gui/tests/recent_list_test.cpp
@@ -644,6 +841,8 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/edit/EditDoc.cpp
         ${SS_SRC}/app/gui/edit/ElementGrid.cpp
         ${SS_SRC}/app/gui/edit/Selection.cpp
+        ${SS_SRC}/app/gui/Layout.cpp
+        ${SS_SRC}/app/gui/Icons.cpp
         ${SS_SRC}/app/gui/Automation.cpp
         ${SS_SRC}/app/AppPaths.cpp)
     ss_configure_app(distance_scale_test)
@@ -659,6 +858,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/render/FlightFit.cpp
         ${SS_SRC}/app/gui/render/GifWriter.cpp
         ${SS_SRC}/app/gui/render/LensPresets.cpp
+        ${SS_SRC}/app/gui/render/Panorama.cpp
         ${SS_SRC}/app/gui/render/RenderProject.cpp
         ${SS_SRC}/app/gui/render/Trajectory.cpp)
     ss_configure_app(render_project_test)
@@ -666,6 +866,7 @@ if(SS_BUILD_GUI)
     add_executable(preset_roundtrip_test
         ${SS_SRC}/app/gui/tests/preset_roundtrip_test.cpp
         ${SS_SRC}/app/gui/DatasetPreset.cpp
+        ${SS_SRC}/app/gui/SfmOptions.cpp
         ${SS_SRC}/app/gui/MeshJob.cpp
         ${SS_SRC}/app/gui/MeshPreset.cpp
         ${SS_SRC}/app/gui/PresetFile.cpp
@@ -681,12 +882,13 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/SfmProgress.cpp
         ${SS_SRC}/app/gui/GlLoader.cpp
         ${SS_SRC}/app/gui/Layout.cpp
+        ${SS_SRC}/app/gui/Icons.cpp
         ${SS_SRC}/app/gui/Automation.cpp
         ${SS_SRC}/app/AppPaths.cpp
         ${SS_SRC}/app/FrameMask.cpp
+        ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp
-        ${SS_SRC}/app/gui/Subprocess.cpp
         ${SS_SRC}/app/gui/HeifPhoto.cpp)
     ss_configure_app(match_matrix_editor_test)
     target_link_libraries(match_matrix_editor_test PRIVATE imgui_glfw OpenGL::GL)
@@ -699,6 +901,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/PresetFile.cpp
         ${SS_SRC}/app/AppPaths.cpp
         ${SS_SRC}/app/FrameMask.cpp
+        ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp)
     ss_configure_app(stencil_edit_test)
@@ -707,6 +910,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/tests/stencil_rows_test.cpp
         ${SS_SRC}/app/gui/StencilRows.cpp
         ${SS_SRC}/app/FrameMask.cpp
+        ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp)
     ss_configure_app(stencil_rows_test)
@@ -724,6 +928,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/edit/SelectShape.cpp
         ${SS_SRC}/app/gui/edit/Selection.cpp
         ${SS_SRC}/app/FrameMask.cpp
+        ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp
         ${SS_SRC}/app/gui/mask/Livewire.cpp
@@ -749,12 +954,13 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/PickSheet.cpp
         ${SS_SRC}/app/FrameSharpness.cpp
         ${SS_SRC}/app/FfmpegVideo.cpp
+        ${SS_SRC}/app/Pano360Probe.cpp
         ${SS_SRC}/app/gui/PrepProgress.cpp
         ${SS_SRC}/app/gui/ProgressClock.cpp
         ${SS_SRC}/app/gui/DatasetRecord.cpp
-        ${SS_SRC}/app/gui/Subprocess.cpp
         ${SS_SRC}/app/gui/mask/MaskLayer.cpp
         ${SS_SRC}/app/FrameMask.cpp
+        ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp
         ${SS_SRC}/app/FrameMotion.cpp
@@ -764,6 +970,28 @@ if(SS_BUILD_GUI)
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_prep_test)
 
+    # SS_TOOL_SFM on the loader's own files alone: DatasetPrep.cpp would want
+    # the telemetry readers with it, and ss_sfm brings the video decoder.
+    add_library(stored_views_core OBJECT
+        ${SS_SRC}/app/gui/StoredViews.cpp
+        ${SS_SRC}/app/gui/SfmProgress.cpp
+        ${SS_SRC}/app/TrackFile.cpp
+        ${SS_SRC}/sfm/core/Progress.cpp
+        ${SS_SRC}/sfm/slam/Trajectory.cpp)
+    ss_configure_app(stored_views_core)
+    target_compile_definitions(stored_views_core PRIVATE SS_TOOL_SFM=1)
+    get_target_property(SS_STORED_VIEWS_TEST_SOURCES dataset_prep_test SOURCES)
+    list(REMOVE_ITEM SS_STORED_VIEWS_TEST_SOURCES
+        ${SS_SRC}/app/gui/tests/dataset_prep_test.cpp
+        ${SS_SRC}/app/gui/SfmProgress.cpp)
+    add_executable(stored_views_test
+        ${SS_SRC}/app/gui/tests/stored_views_test.cpp
+        ${SS_STORED_VIEWS_TEST_SOURCES}
+        $<TARGET_OBJECTS:stored_views_core>)
+    ss_configure_app(stored_views_test)
+    add_test(NAME stored_views_test COMMAND stored_views_test)
+    set_tests_properties(stored_views_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+
     if(SS_BUILD_SAM)
         get_target_property(SS_DATASET_PREP_TEST_SOURCES dataset_prep_test SOURCES)
         list(REMOVE_ITEM SS_DATASET_PREP_TEST_SOURCES
@@ -772,13 +1000,18 @@ if(SS_BUILD_GUI)
             ${SS_SRC}/app/gui/tests/dataset_prep_streaming_test.cpp
             ${SS_DATASET_PREP_TEST_SOURCES}
             ${SS_SRC}/app/AppPaths.cpp
-            ${SS_SRC}/app/DepthPng.cpp
             ${SS_SRC}/app/FrameExtract.cpp
+            ${SS_SRC}/app/BagDecode.cpp
             ${SS_SRC}/app/FrameDecodeFfmpeg.cpp)
         ss_configure_app(dataset_prep_streaming_test)
         target_compile_definitions(dataset_prep_streaming_test PRIVATE
             SS_BUILD_SAM=1 SS_HAVE_BLUR_GPU=1)
         target_link_libraries(dataset_prep_streaming_test PRIVATE ss_mask_worker ss_sam ss_blur)
+        add_test(NAME dataset_mask_resume_complete_test COMMAND dataset_prep_streaming_test --complete-only)
+        set_tests_properties(dataset_mask_resume_complete_test PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+        add_test(NAME dataset_rosbag_extract_test COMMAND dataset_prep_streaming_test --rosbag-only)
+        set_tests_properties(dataset_rosbag_extract_test PROPERTIES
+            LABELS "vulkan;headless" TIMEOUT 60 SKIP_RETURN_CODE 77)
         if(SS_ENABLE_PATENTED)
             target_sources(dataset_prep_streaming_test PRIVATE
                 ${SS_SRC}/app/FrameDecodeVulkan.cpp)
@@ -791,6 +1024,8 @@ if(SS_BUILD_GUI)
     add_executable(dataset_plan_test
         ${SS_SRC}/app/gui/tests/dataset_plan_test.cpp
         ${SS_SRC}/app/gui/DatasetPlan.cpp
+        ${SS_SRC}/app/gui/LensTable.cpp
+        ${SS_SRC}/app/gui/SfmOptions.cpp
         ${SS_SRC}/app/gui/DatasetRecord.cpp
         ${SS_SRC}/app/gui/DatasetPrep.cpp
         ${SS_SRC}/app/gui/HeifPhoto.cpp
@@ -798,11 +1033,12 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/PickSheet.cpp
         ${SS_SRC}/app/FrameSharpness.cpp
         ${SS_SRC}/app/FfmpegVideo.cpp
+        ${SS_SRC}/app/Pano360Probe.cpp
         ${SS_SRC}/app/gui/PrepProgress.cpp
         ${SS_SRC}/app/gui/ProgressClock.cpp
-        ${SS_SRC}/app/gui/Subprocess.cpp
         ${SS_SRC}/app/gui/mask/MaskLayer.cpp
         ${SS_SRC}/app/FrameMask.cpp
+        ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp
         ${SS_SRC}/app/FrameMotion.cpp
@@ -826,18 +1062,71 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/MeshPreset.cpp
         ${SS_SRC}/app/gui/MeshJob.cpp
         ${SS_SRC}/app/gui/StencilPreset.cpp
+        ${SS_SRC}/app/gui/StencilRows.cpp
         ${SS_SRC}/app/gui/PresetFile.cpp
         ${SS_SRC}/app/AppPaths.cpp)
     ss_configure_app(batch_process_test)
 endif()
 
-# `--accept-license` through the real binary (Main.cpp), not a stand-in for it.
+# `--licenses` through the real binary (Main.cpp), not a stand-in for it.
 if(SS_BUILD_SAM)
-    add_executable(accept_license_cli_test ${SS_SRC}/app/tests/accept_license_cli_test.cpp)
-    add_dependencies(accept_license_cli_test spirula)
-    target_compile_definitions(accept_license_cli_test PRIVATE
-        SS_SPIRULA_EXE="$<TARGET_FILE:spirula>")
-    set_property(TARGET accept_license_cli_test PROPERTY CXX_STANDARD 17)
-    target_compile_options(accept_license_cli_test PRIVATE
+    add_executable(licenses_cli_test ${SS_SRC}/app/tests/licenses_cli_test.cpp)
+    add_dependencies(licenses_cli_test spirula)
+    target_compile_definitions(licenses_cli_test PRIVATE
+        SS_SPIRULA_EXE="$<TARGET_FILE:spirula>" SS_EXPECT_FLEXGLUE=$<BOOL:${SS_BUILD_SFM}>
+        SS_EXPECT_GUI=$<BOOL:${SS_BUILD_GUI}>)
+    set_property(TARGET licenses_cli_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(licenses_cli_test PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endif()
+
+# ---------------------------------------------------------------------------
+# One copy of each source per executable: a file also archived in a static
+# library it links is defined twice once the linker pulls that member, which
+# some toolchains do and others do not (#224).
+# ---------------------------------------------------------------------------
+function(ss_compiled_sources target out)
+    get_target_property(srcs ${target} SOURCES)
+    get_target_property(dir ${target} SOURCE_DIR)
+    set(abs "")
+    foreach(s IN LISTS srcs)
+        if(s MATCHES "\\.(c|cc|cpp|cxx|cu|mm)$" AND NOT s MATCHES "\\$<")
+            get_filename_component(s "${s}" ABSOLUTE BASE_DIR "${dir}")
+            list(APPEND abs "${s}")
+        endif()
+    endforeach()
+    set(${out} "${abs}" PARENT_SCOPE)
+endfunction()
+
+get_property(ss_dup_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(exe IN LISTS ss_dup_targets)
+    get_target_property(type ${exe} TYPE)
+    if(NOT type STREQUAL "EXECUTABLE")
+        continue()
+    endif()
+    ss_compiled_sources(${exe} own)
+    get_target_property(queue ${exe} LINK_LIBRARIES)
+    set(seen "")
+    while(NOT queue STREQUAL "")
+        list(POP_FRONT queue lib)
+        if(NOT TARGET "${lib}" OR lib IN_LIST seen)
+            continue()
+        endif()
+        list(APPEND seen ${lib})
+        get_target_property(lib_type ${lib} TYPE)
+        get_target_property(imported ${lib} IMPORTED)
+        if(imported OR NOT lib_type STREQUAL "STATIC_LIBRARY")
+            continue()
+        endif()
+        if(NOT DEFINED ss_archived_${lib})
+            ss_compiled_sources(${lib} ss_archived_${lib})
+        endif()
+        foreach(s IN LISTS own)
+            if(s IN_LIST ss_archived_${lib})
+                message(SEND_ERROR "${exe} compiles ${s}, which ${lib} archives too")
+            endif()
+        endforeach()
+        get_target_property(deps ${lib} LINK_LIBRARIES)
+        list(APPEND queue ${deps})
+    endwhile()
+endforeach()

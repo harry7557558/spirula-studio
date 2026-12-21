@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -60,6 +61,47 @@ int main() {
                 key = item.key; ordinal = item.ordinal; ++count;
             }
             require(count == 191,"external sort lost records");
+        }
+        {
+            // Threads and fan-in change how a sort runs, never its result: the same bytes as std::stable_sort.
+            struct Row { uint32_t key, ordinal; double payload[3]; };
+            const auto rows = fixture.root / "rows.bin", sorted = fixture.root / "rows-sorted.bin";
+            std::vector<Row> expected;
+            uint64_t state = 88172645463325252ull;
+            for (uint32_t i = 0; i < 60000; ++i) {
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+                // Long runs of equal keys among distinct ones: ties are where a stable merge can go wrong.
+                expected.push_back({(uint32_t)(i % 7 ? state % 4099 : state % 3), i, {(double)i, 0, 0}});
+            }
+            { std::ofstream output(rows,std::ios::binary); output.write(reinterpret_cast<const char*>(expected.data()),(std::streamsize)(expected.size() * sizeof(Row))); }
+            auto by_key = [](const Row& a,const Row& b) { return a.key < b.key; };
+            // Sorting sees what `prepare` wrote, and each record passes through it exactly once.
+            for (auto& row : expected) { row.key = 4098 - row.key; row.payload[1] += 1; }
+            std::stable_sort(expected.begin(),expected.end(),by_key);
+            for (const uint64_t records : {40ull,4096ull,40000ull,600000ull})
+                for (const SortOptions options : {SortOptions{1,2},SortOptions{1,64},SortOptions{4,3},SortOptions{16,64}}) {
+                    uint64_t last = 0, whole = 0;
+                    external_sort<Row>(rows,sorted,records * sizeof(Row),by_key,{},[&](uint64_t done,uint64_t total) { last = done; whole = total; },options,
+                                       [](Row& row) { row.key = 4098 - row.key; row.payload[1] += 1; });
+                    std::vector<Row> actual(expected.size());
+                    std::ifstream input(sorted,std::ios::binary);
+                    input.read(reinterpret_cast<char*>(actual.data()),(std::streamsize)(actual.size() * sizeof(Row)));
+                    require((size_t)input.gcount() == actual.size() * sizeof(Row) && input.peek() == EOF &&
+                            !std::memcmp(actual.data(),expected.data(),actual.size() * sizeof(Row)),
+                            "threads, fan-in or budget changed an external sort's result");
+                    require(last == whole && whole,"external sort progress did not reach its total");
+                    for (const auto& entry : fs::directory_iterator(fixture.root))
+                        require(entry.path().filename().string().find(".sort-") == std::string::npos,"external sort left a run behind");
+                }
+            { std::ofstream output(rows,std::ios::binary | std::ios::app); output.write("torn",4); }
+            bool truncated = false;
+            try { external_sort<Row>(rows,sorted,4096 * sizeof(Row),by_key); } catch (const std::exception&) { truncated = true; }
+            require(truncated,"external sort accepted a source with a partial record");
+            bool failed = false;
+            try { external_sort<Item>(source,fixture.root / "failed.bin",1 << 20,[](auto a,auto b) { return a.key < b.key; },{},{},SortOptions{4,8},
+                                      [](Item& item) { if (item.ordinal == 150) throw std::runtime_error("bad record"); }); }
+            catch (const std::exception&) { failed = true; }
+            require(failed,"an exception on a sorting thread did not reach the caller");
         }
         for (uint64_t count : {1ull,17ull,200ull,1200ull}) {
             ReferenceSampling memory(32,24,count,921);

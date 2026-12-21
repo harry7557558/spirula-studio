@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Rebuild the five font files the GUI embeds.
+"""Rebuild the seven font files the GUI embeds.
 
     assets/fonts/SpirulaUI-Regular.ttf    Latin + Cyrillic, from Source Sans 3
+    assets/fonts/SpirulaUI-Semibold.ttf   the same, semibold, for headings
+    assets/fonts/SpirulaMono-Regular.ttf  the log, from Source Code Pro
     assets/fonts/SpirulaCJK-JP.otf   \
     assets/fonts/SpirulaCJK-SC.otf    |   from Noto Sans CJK, subset to the
     assets/fonts/SpirulaCJK-TC.otf    |   characters this program's own
@@ -69,6 +71,21 @@ SOURCE_SANS_URL = (
     "3.052R/TTF-source-sans-3.052R.zip"
 )
 SOURCE_SANS_MEMBER = "TTF/SourceSans3-Regular.ttf"
+SOURCE_SANS_SEMIBOLD = "TTF/SourceSans3-Semibold.ttf"
+
+# The monospace face for the log and for figures that line up in columns.
+SOURCE_CODE_URL = (
+    "https://github.com/adobe-fonts/source-code-pro/releases/download/"
+    "2.042R-u%2F1.062R-i%2F1.026R-vf/TTF-source-code-pro-2.042R-u_1.062R-i.zip"
+)
+SOURCE_CODE_SHA = "0c85bac90d15c040b82939aa92bc8404420fccc02e37bbcb9c93a7f21abb52c6"
+SOURCE_CODE_MEMBER = "TTF/SourceCodePro-Regular.ttf"
+# A log line is ASCII almost always; anything else falls through to the UI
+# face merged behind this one (src/app/gui/Fonts.cpp).
+MONO_UNICODES = ",".join([
+    "U+0020-007E", "U+00A0-00FF", "U+0100-017F", "U+2000-206F",
+    "U+2190-21FF", "U+2500-257F",
+])
 
 # What the Latin face has to draw. Not "what the twelve non-CJK locales need":
 # most of this is for FILE NAMES, which are user data in any locale and where a
@@ -292,19 +309,19 @@ def fetch(url: str, expect_sha: str = "") -> bytes:
 
 
 def rename(font, *, family: str, ps_name: str, version: str,
-           description: str, forbidden: str = "") -> None:
+           description: str, forbidden: str = "", style: str = "Regular") -> None:
     """Give the subset its own identity, as the OFL requires of a modification."""
     name = font["name"]
     replacements = {
-        1: family,
+        1: family if style == "Regular" else f"{family} {style}",
         2: "Regular",
         3: f"{ps_name};{version}",
-        4: family,
+        4: family if style == "Regular" else f"{family} {style}",
         5: version,
         6: ps_name,
         10: description,
         16: family,
-        17: "Regular",
+        17: style,
     }
     for record in list(name.names):
         # 7 is the trademark notice, which belongs to the upstream foundry and
@@ -333,31 +350,50 @@ def _subset(src: pathlib.Path, dst: pathlib.Path, args: list) -> None:
         check=True)
 
 
-def build_latin() -> bytes:
+def _build_face(zip_blob: bytes, member: str, unicodes: str, **names) -> bytes:
     from fontTools.ttLib import TTFont
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         src, dst = tmp / "in.ttf", tmp / "out.ttf"
-        with zipfile.ZipFile(io.BytesIO(fetch(SOURCE_SANS_URL))) as z:
-            src.write_bytes(z.read(SOURCE_SANS_MEMBER))
-        _subset(src, dst, [f"--unicodes={UNICODES}",
+        with zipfile.ZipFile(io.BytesIO(zip_blob)) as z:
+            src.write_bytes(z.read(member))
+        _subset(src, dst, [f"--unicodes={unicodes}",
                            f"--layout-features={LAYOUT_FEATURES}"])
         # recalcTimestamp=False, or head.modified is stamped with the wall
         # clock on save and the committed file differs on every run -- which
         # would make --check useless.
         font = TTFont(dst, recalcTimestamp=False)
-        rename(font, family="Spirula UI", ps_name="SpirulaUI-Regular",
-               version="Version 3.052;Spirula subset",
-               description=(
-                   "Subset of Source Sans 3 (Adobe, SIL OFL 1.1) covering the "
-                   "Latin and Cyrillic ranges Spirula Studio's user interface "
-                   "uses. Renamed as the OFL requires of a Modified Version: "
-                   "'Source' is a Reserved Font Name."),
-               forbidden="Source")
+        rename(font, forbidden="Source", **names)
         out = tmp / "final.ttf"
         font.save(out)
         return out.read_bytes()
+
+
+def build_latin() -> dict:
+    """The UI face, its semibold for headings, and the monospace face."""
+    sans = fetch(SOURCE_SANS_URL)
+    about = ("covering the Latin and Cyrillic ranges Spirula Studio's user "
+             "interface uses. Renamed as the OFL requires of a Modified "
+             "Version: 'Source' is a Reserved Font Name.")
+    return {
+        "SpirulaUI-Regular.ttf": _build_face(
+            sans, SOURCE_SANS_MEMBER, UNICODES, family="Spirula UI",
+            ps_name="SpirulaUI-Regular", version="Version 3.052;Spirula subset",
+            description="Subset of Source Sans 3 (Adobe, SIL OFL 1.1) " + about),
+        "SpirulaUI-Semibold.ttf": _build_face(
+            sans, SOURCE_SANS_SEMIBOLD, UNICODES, family="Spirula UI",
+            ps_name="SpirulaUI-Semibold", version="Version 3.052;Spirula subset",
+            style="Semibold",
+            description="Subset of Source Sans 3 Semibold (Adobe, SIL OFL 1.1) " + about),
+        "SpirulaMono-Regular.ttf": _build_face(
+            fetch(SOURCE_CODE_URL, SOURCE_CODE_SHA), SOURCE_CODE_MEMBER, MONO_UNICODES,
+            family="Spirula Mono", ps_name="SpirulaMono-Regular",
+            version="Version 2.042;Spirula subset",
+            description=("Subset of Source Code Pro (Adobe, SIL OFL 1.1) for "
+                         "Spirula Studio's log. Renamed as the OFL requires of a "
+                         "Modified Version: 'Source' is a Reserved Font Name.")),
+    }
 
 
 def build_cjk(face: dict, chars: set) -> bytes:
@@ -446,10 +482,11 @@ def main() -> None:
 
     built = {}
     if do_latin:
-        blob = build_latin()
-        latin_coverage(blob)
-        built[FONT_DIR / "SpirulaUI-Regular.ttf"] = blob
-        report(FONT_DIR / "SpirulaUI-Regular.ttf", blob)
+        for file, blob in build_latin().items():
+            if file != "SpirulaMono-Regular.ttf":
+                latin_coverage(blob)
+            built[FONT_DIR / file] = blob
+            report(FONT_DIR / file, blob)
 
     if do_cjk:
         per_region = scan_catalogs()

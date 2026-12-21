@@ -29,6 +29,7 @@ __global__ void relocate_with_long_axis_split_kernel(
     bool sh_bounds_per_splat,
     NonShQuantState non_sh,
     float2*__restrict__ densify_accum_buffer,
+    float2*__restrict__ export_score,
     int32_t* __restrict__ bias_correction_steps,
     uint32_t* __restrict__ visit_counters,
     float* __restrict__ max_weight,
@@ -175,6 +176,7 @@ __global__ void relocate_with_long_axis_split_kernel(
     // will be cleared after densification anyway but doesn't hurt to do so
     if (densify_accum_buffer)
         densify_accum_buffer[idx_dst] = densify_accum_buffer[idx_src];
+    if (export_score) export_score[idx_dst] = export_score[idx_src];
 }
 
 
@@ -247,6 +249,7 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     // densify_accum_buffer. Separate so a transformed score can drive the
     // draw while the kernel still propagates the raw accumulator src -> dst.
     DeviceVector<float2> sample_weights,
+    DeviceVector<float2> export_score,
     DeviceVector<int32_t> bias_correction_steps,
     DeviceVector<uint32_t> visit_counters,
     uint32_t dead_after_steps,
@@ -327,7 +330,7 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     const bool floor = min_split_opacity > 0.0f;
     int32_t* src_indices = weighted_sample_without_replacement_internal(
         cur_num_splats, (float*)weights.data_ptr(),
-        weights.size() * 2, mask, num_relocate, seed, &num_eligible,
+        mask, num_relocate, seed, &num_eligible,
         floor ? opacs.data_ptr() : nullptr, floor ? split_floor_logit(min_split_opacity) : 0.0f);
     // Past the live splats of positive weight the draw returns dead ones,
     // each also some pair's dst: the two writes race and the revival is lost.
@@ -351,7 +354,7 @@ int64_t relocate_splats_with_long_axis_split_tensor(
                 num_sh, features_sh.data_ptr(), (T*)g1_features_sh.data_ptr(), (T*)g2_features_sh.data_ptr(), \
                 bnd_ptr, bps, \
                 non_sh, \
-                densify_accum_buffer.data_ptr(), \
+                densify_accum_buffer.data_ptr(), export_score.data_ptr(), \
                 bias_correction_steps_ptr, visit_counters.data_ptr(), \
                 max_weight.data_ptr(), projective_state.data_ptr(), projective_information.data_ptr())
         if      (sh_optim_bits == 32) _DENSIFY_LAS_LAUNCH(float3, nullptr, false);
@@ -383,6 +386,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     // densify_accum_buffer. Separate so a transformed score can drive the
     // draw while the kernel still propagates the raw accumulator src -> dst.
     DeviceVector<float2> sample_weights,
+    DeviceVector<float2> export_score,
     // The oversize split channel's accumulator, [N]: the draw's weight is then
     // (oversize_accum + floor) * weight^oversize_blend. Empty to skip.
     DeviceVector<float> oversize_accum,
@@ -416,7 +420,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     uint32_t num_eligible = 0;
     int32_t* split_indices = weighted_sample_without_replacement_internal(
         cur_num_splats, (float*)weights.data_ptr(),
-        weights.size() * 2, nullptr, num_new_splats, seed,
+        nullptr, num_new_splats, seed,
         floor ? &num_eligible : nullptr,
         floor ? opacs.data_ptr() : nullptr, floor ? split_floor_logit(min_split_opacity) : 0.0f,
         oversize_accum.data_ptr(), oversize_blend);
@@ -440,7 +444,7 @@ int64_t add_splats_with_long_axis_split_tensor(
             num_sh, features_sh.data_ptr(), (T*)g1_features_sh.data_ptr(), (T*)g2_features_sh.data_ptr(), \
             bnd_ptr, bps, \
             non_sh, \
-            densify_accum_buffer.data_ptr(), \
+            densify_accum_buffer.data_ptr(), export_score.data_ptr(), \
             bias_correction_steps_ptr, visit_counters.data_ptr(), \
             max_weight.data_ptr(), projective_state.data_ptr(), projective_information.data_ptr())
     if      (sh_optim_bits == 32) _DENSIFY_LAS_ADD_LAUNCH(float3, nullptr, false);

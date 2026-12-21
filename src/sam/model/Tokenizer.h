@@ -24,6 +24,9 @@ class BpeTokenizer {
 public:
     // Reads the "tok\0" block: vocabulary then merge list.
     bool loadFromStream(std::istream& in);
+    // CLIP's merges.txt (a "#version" line, then one pair per line). The
+    // vocabulary is CLIP's construction from it, which is vocab.json exactly.
+    bool loadFromMerges(const std::string& path);
     bool loaded() const { return !encoder_.empty(); }
 
     // Text -> exactly `ctx_len` ids: [SOT, ..., EOT, 0, 0, ...]. Truncates to

@@ -15,29 +15,6 @@
 
 static constexpr backend::Stream kPpispStream = (backend::Stream)0;
 
-// Build a TorchTensorView for the full [N_cam, P] PPISP parameter table.
-static TorchTensorView _ppisp_params_full_tv(DeviceTensor2D<float>& table) {
-    int64_t N = table.size<0>(), P = table.size<1>();
-    return TorchTensorView(
-        (uint64_t)table.data_ptr(), 4, {N, P});
-}
-
-// Build a TorchTensorView for the current batch's camera_intrins ([C_batch, 4]).
-static TorchTensorView _ppisp_intrins_batch_tv() {
-    int C_batch = (int)engine().camera.num;
-    return TorchTensorView(
-        (uint64_t)engine().camera.intrins.data_ptr(), 4, {(int64_t)C_batch, 4LL});
-}
-
-// Build a TorchTensorView wrapper around the current batch's cam_indices
-// DeviceVector, or null when no cam_indices were supplied (identity mode).
-static TorchTensorView _ppisp_cam_indices_tv() {
-    const int* ptr = engine().bilagrid_cur_cam_indices.data_ptr();
-    if (ptr == nullptr) return TorchTensorView(0, 4, {});
-    int64_t n = engine().bilagrid_cur_cam_indices.size();
-    return TorchTensorView((uint64_t)ptr, 4, {n});
-}
-
 void engine_init_ppisp(int n_grids, std::string param_type, bool use_adagrad,
                        bool exposure_arithmetic_mean,
                        const std::vector<float>& exposure_init) {
@@ -96,17 +73,17 @@ void _engine_ppisp_forward_current() {
 
     ppisp_forward(
         engine().ppisp.fwd_pre,
-        _ppisp_params_full_tv(engine().ppisp.params),
-        _ppisp_intrins_batch_tv(),
+        engine().ppisp.params,
+        engine().camera.intrins,
         (float)W, (float)H,
         engine().ppisp.param_type,
-        _ppisp_cam_indices_tv(),
+        engine().bilagrid_cur_cam_indices,  // null: identity
         post_rgb
     );
     fwd_rgb_tensor = post_rgb;
 }
 
-void engine_ppisp_forward(TorchTensorView cam_indices) {
+void engine_ppisp_forward(BufferView<1> cam_indices) {
     if (!engine().ppisp.enabled) return;
     StepTimingScope timing(StepPart::Appearance, StepScale::Pixels);
     // Repopulating with the same tensor is cheap (DeviceVector<int32_t> takes
@@ -141,30 +118,24 @@ void _ensure_ppisp_optim_state() {
 // accumulates the per-camera PPISP parameter gradient into ppisp_grads. The
 // kernel writes via atomicAdd, so duplicate cam_indices entries are accumulated
 // correctly into the same per-camera slot.
-void _engine_ppisp_backward_hook(TorchTensorView v_render_rgb) {
+void _engine_ppisp_backward_hook(const DeviceTensor3D<float3>& v_render_rgb) {
     int H = engine().camera.height;
     int W = engine().camera.width;
     int C_batch = (int)engine().camera.num;
-    if (std::get<0>(v_render_rgb) == 0) return;
+    if (v_render_rgb.data_ptr() == nullptr) return;
     if (engine().ppisp.fwd_pre.data_ptr() == nullptr) return;
 
-    TorchTensorView pre_tv(
-        (uint64_t)engine().ppisp.fwd_pre.data_ptr(), 4,
-        {(int64_t)C_batch, H, W, 3});
-    DeviceTensor3D<float3> in_img(pre_tv);
-    DeviceTensor3D<float3> v_out_img(v_render_rgb);
-    DeviceTensor3D<float3> v_in_img(v_render_rgb);  // overwrite in place
-
+    DeviceTensor3D<float3> in_img(engine().ppisp.fwd_pre.data_ptr(), C_batch, H, W);
     ppisp_backward(
         in_img,
-        _ppisp_params_full_tv(engine().ppisp.params),
-        _ppisp_intrins_batch_tv(),
+        engine().ppisp.params,
+        engine().camera.intrins,
         (float)W, (float)H,
-        v_out_img,
+        v_render_rgb,
         engine().ppisp.param_type,
-        _ppisp_cam_indices_tv(),
-        v_in_img,
-        _ppisp_params_full_tv(engine().ppisp.grads)
+        engine().bilagrid_cur_cam_indices,
+        v_render_rgb,  // overwritten in place
+        engine().ppisp.grads
     );
 }
 
@@ -191,12 +162,10 @@ float* _engine_ppisp_reg_loss_into(
     backend::memset_async(raw_losses_buf, 0, (size_t)(N + 1) * kRaw * sizeof(float),
                     kPpispStream);
 
-    TorchTensorView params_tv(
-        (uint64_t)engine().ppisp.params.data_ptr(), 4,
-        {(int64_t)N, (int64_t)engine().ppisp.num_params});
-    TorchTensorView losses_tv((uint64_t)losses_buf, 4, {(int64_t)kLoss});
-    TorchTensorView raw_tv((uint64_t)raw_losses_buf, 4,
-        {(int64_t)(N + 1), (int64_t)kRaw});
+    const DeviceTensor2D<float> params_tv(engine().ppisp.params.data_ptr(), N,
+                                          engine().ppisp.num_params);
+    const DeviceVector<float> losses_tv(losses_buf, kLoss);
+    const DeviceTensor2D<float> raw_tv(raw_losses_buf, N + 1, kRaw);
 
     compute_ppsip_regularization_forward(
         params_tv, loss_weights, engine().ppisp.param_type,
@@ -209,7 +178,7 @@ float* _engine_ppisp_reg_loss_into(
         std::vector<float> h_ones(kLoss, 1.0f);
         backend::memcpy_async(v_losses, h_ones.data(), kLoss * sizeof(float),
                         backend::MemcpyKind::HostToDevice, kPpispStream);
-        TorchTensorView v_losses_tv((uint64_t)v_losses, 4, {(int64_t)kLoss});
+        const DeviceVector<float> v_losses_tv(v_losses, kLoss);
 
         // Accumulate into ppisp_grads (the regularization backward writes a
         // fresh tensor, so use a scratch buffer and add in afterwards).
@@ -218,9 +187,8 @@ float* _engine_ppisp_reg_loss_into(
             (size_t)N * engine().ppisp.num_params);
         backend::memset_async(v_params_scratch, 0,
             (size_t)N * engine().ppisp.num_params * sizeof(float), kPpispStream);
-        TorchTensorView v_params_tv(
-            (uint64_t)v_params_scratch, 4,
-            {(int64_t)N, (int64_t)engine().ppisp.num_params});
+        const DeviceTensor2D<float> v_params_tv(v_params_scratch, N,
+                                                engine().ppisp.num_params);
 
         compute_ppsip_regularization_backward(
             params_tv, loss_weights, raw_tv, v_losses_tv,
@@ -262,10 +230,7 @@ void engine_ppisp_optim_step(int step, const PpispStepConfig& cfg) {
     int64_t N = engine().ppisp.params.size<0>();
     int64_t P = engine().ppisp.params.size<1>();
     int64_t numel = N * P;
-    auto flat_view = [numel](float* p) {
-        TorchTensorView tv((uint64_t)p, 4, {numel, 1LL});
-        return DeviceTensorFloatND(tv);
-    };
+    auto flat_view = [numel](float* p) { return DeviceTensorFloat2D(DeviceTensor2D<float>(p, numel, 1)); };
     if (engine().ppisp.use_adagrad) {
         fused_adagrad_step(
             flat_view(engine().ppisp.params.data_ptr()),

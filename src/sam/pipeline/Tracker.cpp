@@ -24,8 +24,6 @@ namespace sam {
 
 namespace {
 
-float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
-
 // Device buffers for memory-bank slots are keyed by a small integer that is
 // recycled as instances come and go, so the VRAM report stays readable and the
 // allocation count stays bounded by (live instances x num_maskmem).
@@ -86,8 +84,8 @@ struct Masklet {
     int   last_seen = -1;
     float last_score = 0.0f;
     bool  confirmed = false;
-    // Masklet Detection Score: +1 on a frame where the instance was matched or
-    // visibly propagated, -1 otherwise. Drives both confirmation and eviction.
+    bool  manual = false;
+    // The hotstart score counts visible propagation and detector matches.
     int   mds = 0;
     std::vector<MemorySlot>   memory;
     std::vector<ObjectPointer> pointers;
@@ -141,7 +139,7 @@ struct Tracker::Impl {
 
     // ---- bookkeeping ----
     void updateMasklets();
-    Result buildResult(const std::map<int, Mask>& masks);
+    Result buildResult(std::map<int, Mask>& masks);
 };
 
 // ---------------------------------------------------------------------------
@@ -151,6 +149,7 @@ struct Tracker::Impl {
 void Tracker::Impl::storeMemory(Masklet& ml, const nn::Tensor& mask_logits, int64_t mh,
                                 int64_t mw, bool conditioning, float obj_logit,
                                 int frame) {
+    s.ensureTrkNeck();
     const Hparams& h = s.model.hp();
     const int G = s.model.grid();
     const int64_t MD = h.mem_out_dim;
@@ -261,6 +260,7 @@ Propagated Tracker::Impl::propagate(const Masklet& ml) {
     Propagated out;
     if (ml.memory.empty()) return out;
 
+    s.ensureTrkNeck();
     const Hparams& h = s.model.hp();
     const int G = s.model.grid();
     const int64_t N = (int64_t)G * G;
@@ -421,7 +421,7 @@ void Tracker::Impl::updateMasklets() {
     }
     // Evict tracks that have gone unseen too long.
     for (auto it = active.begin(); it != active.end();) {
-        if (frame_index - it->last_seen > params.max_keep_alive) {
+        if (!it->manual && frame_index - it->last_seen > params.max_keep_alive) {
             evict(*it);
             it = active.erase(it);
         } else {
@@ -430,7 +430,7 @@ void Tracker::Impl::updateMasklets() {
     }
 }
 
-Result Tracker::Impl::buildResult(const std::map<int, Mask>& masks) {
+Result Tracker::Impl::buildResult(std::map<int, Mask>& masks) {
     Result result;
     auto emit = [&](const Masklet& ml) {
         auto it = masks.find(ml.id);
@@ -439,7 +439,7 @@ Result Tracker::Impl::buildResult(const std::map<int, Mask>& masks) {
         d.instance_id = ml.id;
         d.score = ml.last_score;
         d.iou_score = ml.last_score;
-        d.mask = it->second;
+        d.mask = std::move(it->second);
         d.mask.instance_id = ml.id;
         d.mask.iou_score = ml.last_score;
         mask_bounding_box(d.mask, d.box);
@@ -466,6 +466,7 @@ int64_t Tracker::Impl::decodePrompt(const VisualPrompt& prompt,
                                     model::SamDecoderOutputs& dec,
                                     std::vector<float>& iou, float& obj_logit,
                                     std::vector<float>& token) {
+    s.ensureTrkNeck();
     const Hparams& h = s.model.hp();
     const int64_t D = h.sam_embed_dim;
     const int G = s.model.grid();
@@ -563,6 +564,7 @@ Result Tracker::trackFrame(const Image& frame) {
     } catch (const std::exception& e) {
         s.error = e.what();
         NN_LOG_ERROR("trackFrame: %s\n", e.what());
+        s.feats = {};
         return {};
     }
     return trackEncoded();
@@ -586,9 +588,10 @@ Result Tracker::trackEncoded() {
             Propagated p = impl_->propagate(ml);
             if (!p.ok) return;
             ml.last_score = p.iou;
-            ml.last_seen = fi;
-            ml.mds += (p.coverage > 0.001f && p.obj_logit > 0.0f) ? 1 : -1;
-            masks[ml.id] = p.mask;
+            const bool visible = p.coverage > 0.001f && p.obj_logit > 0.0f;
+            if (visible) ml.last_seen = fi;
+            if (!ml.confirmed) ml.mds += visible ? 1 : -1;
+            masks[ml.id] = std::move(p.mask);
             props[ml.id] = std::move(p);
         };
         for (Masklet& ml : impl_->active) propagate_into(ml);
@@ -649,6 +652,7 @@ Result Tracker::trackEncoded() {
             const Detection& d = detections.detections[j];
             if (d.mask.data.empty()) continue;
 
+            s.ensureTrkNeck();
             Masklet ml;
             ml.id = impl_->next_id++;
             ml.first_frame = fi;
@@ -740,7 +744,8 @@ int Tracker::addInstance(const VisualPrompt& prompt, Mask* mask_out) {
         ml.first_frame = std::max(0, impl_->frame_index - 1);
         ml.last_seen = ml.first_frame;
         ml.last_score = iou[(size_t)slot];
-        ml.confirmed = true;   // a user-provided instance skips the hotstart
+        ml.confirmed = true;
+        ml.manual = true;  // Keep the instance available for later corrections.
         ml.mds = 1;
 
         impl_->storeMemory(ml, dec.masks.slice0(slot, 1).view(S, S), S, S,

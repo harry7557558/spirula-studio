@@ -2,9 +2,11 @@
 
 #include "core/Tensor.h"
 
+#include <future>
+#include <mutex>
+
 #include "kernels/tile/IntersectTile.cuh"
 #include "kernels/background/BackgroundSphericalHarmonics.cuh"
-#include "kernels/loss/PerSplatLoss.cuh"
 #include "kernels/loss/PerPixelLoss.cuh"
 #include "kernels/pixelwise/PixelWise.cuh"
 #include "kernels/loss/FusedSSIM.cuh"
@@ -19,7 +21,6 @@
 #include "kernels/optim/Optimizer.cuh"
 #include "kernels/optim/FusedProjectionBwdOptim.cuh"
 #include "kernels/densify/Densify.cuh"
-#include "kernels/bilagrid/BilagridUtils.cuh"
 #include "kernels/visualize/Visualizer.cuh"
 
 #include "data/DataManager.h"
@@ -27,6 +28,7 @@
 #include "engine/StepTiming.h"
 
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -51,21 +53,21 @@ void engine_reset();
 // each row (core/ColorBasis.h).
 void set_data_3dgs(
     int64_t num_splats,
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh,
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh,
     int sb_lobes
 );
 
 // The region the run may grow in (data/RegionProgram.h): program [n, 6, 4],
 // field nodes [m, 8] and seeds [k, 4], a camera field (labels = index) for
 // normals, sample pattern [s, 4]; copied now. Empty program clears it.
-void engine_set_region(TorchTensorView program, TorchTensorView field_bvh,
-                       TorchTensorView field_seeds, TorchTensorView camera_bvh,
-                       TorchTensorView camera_seeds, TorchTensorView pattern,
+void engine_set_region(BufferView<2> program, BufferView<2> field_bvh,
+                       BufferView<2> field_seeds, BufferView<2> camera_bvh,
+                       BufferView<2> camera_seeds, BufferView<2> pattern,
                        float outside_weight, float outside_opacity_decay = 1.0f);
 
 void set_camera_params(
@@ -73,22 +75,22 @@ void set_camera_params(
     int height,
     std::string camera_model,
     std::string distortion,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs
+    BufferView<3> viewmats,
+    BufferView<2> intrins,
+    BufferView<2> dist_coeffs
 );
 
 void set_training_data(
     // RGB: float32 [0,1], uint8 [0,255], or uint16 [0,65535]. uint8/uint16
     // uploaded as raw bytes; converted to float on the GPU.
-    TorchTensorView gt_rgb,          // [C, H, W, 3]
+    BufferView<4> gt_rgb,          // [C, H, W, 3]
     // Depth: float32 (passthrough) or uint16 (cast on GPU, no scaling). Null OK.
-    TorchTensorView gt_depth,        // [C, H, W, 1]
+    BufferView<4> gt_depth,        // [C, H, W, 1]
     // Normal: float32 (passthrough) or uint8 (x/127.5 - 1 on GPU). Null OK.
-    TorchTensorView gt_normal,       // [C, H, W, 3]
+    BufferView<4> gt_normal,       // [C, H, W, 3]
     // External mask (per-pixel bool/uint8). Sets Buffers::has_mask. Null OK.
     // Drives the RGB mask + alpha-sup target inside per_pixel_losses.slang.
-    TorchTensorView gt_alpha,        // [C, H, W, 1]
+    BufferView<4> gt_alpha,        // [C, H, W, 1]
     // When false, the uploaded GT depth is treated as linear (z) depth and
     // converted to ray depth in place (the rasterizer renders ray depth).
     // True = the depth map already stores ray depth, no conversion.
@@ -104,19 +106,19 @@ void set_training_data_warped(
     std::string  input_distortion,
     int B_in, int in_H, int in_W,
     int K, int out_H, int out_W,
-    TorchTensorView gt_rgb,           // [B_in, in_H, in_W, 3] byte
-    TorchTensorView gt_alpha,         // [B_in, mask_in_H, mask_in_W, 1] uint8 (nullable)
+    BufferView<4> gt_rgb,           // [B_in, in_H, in_W, 3] byte
+    BufferView<4> gt_alpha,         // [B_in, mask_in_H, mask_in_W, 1] uint8 (nullable)
     int mask_in_H, int mask_in_W,
-    TorchTensorView gt_depth,         // [B_in, depth_in_H, depth_in_W, 1] u16/f32 (nullable)
+    BufferView<4> gt_depth,         // [B_in, depth_in_H, depth_in_W, 1] u16/f32 (nullable)
     int depth_in_H, int depth_in_W,
-    TorchTensorView gt_normal,        // [B_in, normal_in_H, normal_in_W, 3] u8/f32 (nullable)
+    BufferView<4> gt_normal,        // [B_in, normal_in_H, normal_in_W, 3] u8/f32 (nullable)
     int normal_in_H, int normal_in_W,
     bool input_depth_is_ray_depth,    // interpretation of the wide GT depth
-    TorchTensorView input_intrins,    // [B_in, 4] float
-    TorchTensorView input_dist_coeffs,// [B_in, 8] float
-    TorchTensorView input_source_models,  // [B_in] int32 (nullable)
-    TorchTensorView input_source_params,  // [B_in, 16] float
-    TorchTensorView face_axes         // [B_in*K, 3, 3] float (host or device)
+    BufferView<2> input_intrins,    // [B_in, 4] float
+    BufferView<2> input_dist_coeffs,// [B_in, 8] float
+    BufferView<1> input_source_models,  // [B_in] int32 (nullable)
+    BufferView<2> input_source_params,  // [B_in, 16] float
+    BufferView<3> face_axes         // [B_in*K, 3, 3] float (host or device)
 );
 
 // --- Forward ---
@@ -136,12 +138,15 @@ void engine_bin_tile_observe(double step_seconds);
 // map -- has to ask, or it builds a grid the intersect then indexes wrongly.
 int engine_bin_macro_log2();
 
+// output_normal: 3DGUT also renders a normal (implied
+// by a DN / RGB_DN dist_type); 2DGS always renders its normal.
 void forward_3dgs(
     std::string primitive,
     int sh_degree,
     bool packed,
     bool output_median = false,
-    int dist_type = 0  // DistortionType (0=None,1=D,2=RGB_D,3=DN,4=RGB_DN)
+    int dist_type = 0,  // DistortionType (0=None,1=D,2=RGB_D,3=DN,4=RGB_DN)
+    bool output_normal = false
 );
 
 // Hand back the per-splat SCREEN buffers the last forward filled (the
@@ -158,7 +163,6 @@ void engine_release_screen_buffers();
 // --- Loss + backward (combined) ---
 
 std::map<std::string, float> engine_compute_loss_backward(
-    int step,
     // loss weights
     std::array<float, (int)LossWeightIndex::length> loss_weights,
     float w_ssim,
@@ -186,13 +190,14 @@ std::map<std::string, float> engine_compute_loss_backward(
     // Color-shift regularizer for combined bilagrid + PPISP (see LossConfig).
     // Zero (default) disables the kernel launch entirely.
     float color_shift_reg_weight  = 0.0f,
-    float color_shift_reg_beta    = 0.0f
+    float color_shift_reg_beta    = 0.0f,
+    bool segment_and_ignore_mask  = false
 );
 
 // The densification error map for the last forward -- the buffer
 // engine_compute_loss_backward hands the raster backward -- into a host
-// [C, H, W, 1]. Touches no gradient, optimizer or colour-transform state.
-bool engine_preview_loss_map(const LossConfig& loss, TorchTensorView out);
+// [C, H, W] float buffer. Touches no gradient, optimizer or colour-transform state.
+bool engine_preview_loss_map(const LossConfig& loss, float* out);
 
 // --- Backward from supplied output cotangents (no loss) ---
 //
@@ -204,9 +209,9 @@ bool engine_preview_loss_map(const LossConfig& loss, TorchTensorView out);
 // first. The 3dgs / mip path does not accumulate a viewmats gradient
 // (projection bwd is called with v_viewmats = null).
 void engine_backward_from_render_grad(
-    TorchTensorView v_render_rgb,    // [C, H, W, 3] float32
-    TorchTensorView v_render_depth,  // [C, H, W, 1] float32
-    TorchTensorView v_render_Ts      // [C, H, W, 1] float32
+    const float* v_render_rgb,    // [C, H, W, 3]
+    const float* v_render_depth,  // [C, H, W]
+    const float* v_render_Ts      // [C, H, W]
 );
 
 // --- Optimizer step ---
@@ -237,7 +242,7 @@ void engine_init_bilagrid_normal(int n_grids, int L, int H, int W,
 // int32 tensor of per-image camera-table indices; pass null/empty for identity
 // (image i uses grid slot i). Must be called between forward_3dgs and
 // engine_compute_loss_backward.
-void engine_bilagrid_forward(TorchTensorView cam_indices);
+void engine_bilagrid_forward(BufferView<1> cam_indices);
 
 // Adam step + optional TV-loss regularization for each enabled bilagrid type.
 void engine_bilagrid_optim_step(int step, const BilagridStepConfig& cfg);
@@ -254,7 +259,7 @@ void engine_init_ppisp(int n_grids, std::string param_type, bool use_adagrad,
 // Apply PPISP forward in place on the current rendered RGB; saves a pre-PPISP
 // copy used by backward. cam_indices: [C_batch] int32, null/empty for identity.
 // After forward_3dgs -- the before-color-space order runs inside it instead.
-void engine_ppisp_forward(TorchTensorView cam_indices);
+void engine_ppisp_forward(BufferView<1> cam_indices);
 
 // Optimizer step over the PPISP parameter table (Adam or AdaGrad depending on
 // use_adagrad at init). Also folds in the 6 PPISP regularization-loss gradients
@@ -266,24 +271,57 @@ void engine_ppisp_optim_step(int step, const PpispStepConfig& cfg);
 // one table row per post camera, none when n_cams is 0.
 void engine_init_calib_warp(int n_cams, const CalibWarpConfig& cfg);
 bool engine_calib_warp_wants_depth();
-// After engine_eval_forward: `src` (the view's render, host [C,H,W,3]) warped onto
-// the staged GT into `out`, by a flow fitted on `est` (it colour-corrected), the
-// staged mask's pixels left out with `use_mask`; outside pixels take the GT.
-void engine_calib_warp_align_to_gt(const float* est, const float* src, float* out,
-                                   bool use_mask);
+// eval_align: `src`, one render [H, W, 3] on the host, warped onto `gt` into `out`
+// by a flow fitted on `est`, its colour-corrected copy. Pixels the mask clears
+// (bit 0) are left out of the fit; they and those sampled off the image take the GT.
+void engine_calib_warp_align(const float* gt, const float* est, const float* src,
+                             const uint8_t* mask, const float intrins[4], int H, int W,
+                             float* out);
+
+// --- Held-out view scoring on the device (EngineEvalScore.cpp) ---
+// Images are [H, W, 3]: f32, or a reference in any pixel format; masks [H, W]
+// bytes, bit 0, or null. Sums come back as per-workgroup partials added in double.
+
+// What color_correct_into computes, in float with centred rows (core/ColorFit.h),
+// the 10x10 solves on the host.
+void engine_color_correct_device(const DeviceTensor2D<float3>& img, const BufferView<3>& ref,
+                                 const DeviceTensor2D<uint8_t>& mask,
+                                 const DeviceTensor2D<float3>& out, int iters = 5,
+                                 float eps = 0.5f / 255.0f);
+struct EngineImageScores { float l1 = 0.0f, psnr = 0.0f, ssim = 0.0f; };
+// L1, PSNR and SSIM of `pred` against `ref`, over the mask's pixels when there is one.
+EngineImageScores engine_image_scores_device(const BufferView<3>& ref,
+                                             const DeviceTensor2D<float3>& pred,
+                                             const DeviceTensor2D<uint8_t>& mask);
+
+struct EngineScoreConfig {
+    // Which of "", "cc_", "al_", "alcc_" to score, by metrics.json prefix.
+    std::vector<std::string> variants{""};
+    bool images = false;   // host copies of gt, pred, al and the mask, for LPIPS and PNGs
+};
+struct EngineScoredView {
+    bool skip = false;        // its mask keeps no pixel
+    bool full_mask = false;   // its mask keeps every pixel, so it is scored whole
+    bool masked = false;      // a partial mask: each variant's `masked` is filled
+    struct Variant { std::string prefix; EngineImageScores whole, masked; };
+    std::vector<Variant> variants;
+    int H = 0, W = 0;
+    std::vector<float> gt, pred, al;   // with `images`: [H, W, 3], clamped; al with alignment
+    std::vector<uint8_t> mask;         // with `images` and a mask: [H, W], 1 where scored
+};
+// Every view of the batch the last engine_eval_forward / engine_val_forward
+// staged, scored as render_and_score scores it on the host. Clamps the render
+// in place; its scratch is the Loss phase's slice of the arena.
+std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg);
+// Device bytes engine_score_views needs for views of `pixels`, beyond the arena already held.
+size_t engine_score_extra_bytes(int64_t pixels, bool mask, const EngineScoreConfig& cfg);
 
 // --- Background blending (applied BEFORE bilagrid/PPISP) ---
-// Exactly one of these init calls activates it; `--background-mode` picks.
+// A base fill (black, a color or an SH skybox) plus an optional randomized draw
+// against translucency, which a bound batch mask keeps off its segments.
 
-// Random color per pixel, warmup-weighted via cfg.background.randomize_weight.
-void engine_init_background_noise(int splat_transfer, bool splat_is_linear);
-// Same blend, but the draw is one of the 8 RGB cube corners per tile instead
-// of per-pixel noise: the extremes cost residual transparency the most, and a
-// tile survives the SSIM window that averages per-pixel noise back to grey.
-void engine_init_background_pseudorandom(int splat_transfer, bool splat_is_linear);
-// Same blend again over one cell covering the whole frame: a flat color that
-// changes every step, warmup-weighted like the other two.
-void engine_init_background_random(int splat_transfer, bool splat_is_linear);
+void engine_init_background_suppression(BackgroundSuppression kind,
+                                        int splat_transfer, bool splat_is_linear);
 // `color` is display-referred RGB in [0, 1]; the engine converts it once, and
 // all-black turns the background OFF instead of blending a no-op.
 void engine_init_background_color(const float color[3], int splat_transfer,
@@ -293,6 +331,12 @@ void engine_init_background_color(const float color[3], int splat_transfer,
 void engine_init_background_sh(
     int sh_degree, int splat_transfer, bool splat_is_linear);
 bool engine_has_background_sh(int* out_degree = nullptr);
+// Skybox = a spherical Voronoi softmax over `cells` cells, seeded mid-grey on a
+// Fibonacci sphere; Adam updates sites, sharpness and colors at their own rates.
+// `version` picks the logit (sv_version_of in core/SphericalVoronoi.h).
+void engine_init_background_sv(int cells, int version, int splat_transfer,
+                               bool splat_is_linear);
+bool engine_has_background_sv(int* out_cells = nullptr, int* out_version = nullptr);
 
 // Per-iter values for the next forward_3dgs blend. The loss scale pair is the
 // LossConfig's, because the randomized backgrounds size their cells over the
@@ -300,15 +344,13 @@ bool engine_has_background_sh(int* out_degree = nullptr);
 void engine_set_background_step_params(uint32_t seed, float randomize_weight,
                                        int num_loss_scales,
                                        int loss_scale_min_pixels);
+// Viewer renders between engine_background_view(true, ...) and (false, ...)
+// bind no mask and draw grey, or the base fill with `show_base`, or this
+// step's draw with `show_draw`.
+void engine_background_view(bool active, bool show_draw, bool show_base = false);
 
-// Adam step over the SH coefficient table. No-op for Noise mode or when SH
-// training was not enabled at init.
+// Adam step over the skybox parameters; a no-op without a skybox.
 void engine_background_optim_step(int step, const BackgroundStepConfig& cfg);
-
-// Copy the engine's background for the current cameras into a host
-// (..., H, W, 3) float buffer: SH gives the last forward's skybox, Color and
-// the randomized modes a flat fill. 0 when no background is active.
-int engine_copy_background_to_host(TorchTensorView out_image);
 
 // --- Linear / wide-gamut color space ---
 //
@@ -346,14 +388,14 @@ std::map<std::string, float> engine_train_step(
     int sh_degree,
     bool packed,
     int width, int height, std::string camera_model, std::string distortion,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView gt_rgb,
-    TorchTensorView gt_depth,
-    TorchTensorView gt_normal,
-    TorchTensorView gt_alpha,
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<3> viewmats,
+    BufferView<2> intrins,
+    BufferView<2> dist_coeffs,
+    BufferView<4> gt_rgb,
+    BufferView<4> gt_depth,
+    BufferView<4> gt_normal,
+    BufferView<4> gt_alpha,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 );
 
@@ -366,29 +408,29 @@ std::map<std::string, float> engine_train_step_warped(
     int step, int max_steps,
     std::string primitive, int sh_degree, bool packed,
     int out_W, int out_H,
-    TorchTensorView post_viewmats,
-    TorchTensorView post_intrins,
-    TorchTensorView post_dist_coeffs,
+    BufferView<3> post_viewmats,
+    BufferView<2> post_intrins,
+    BufferView<2> post_dist_coeffs,
     std::string input_camera_model,
     std::string input_distortion,
     int B_in, int in_H, int in_W, int K,
-    TorchTensorView input_intrins,
-    TorchTensorView input_dist_coeffs,
-    TorchTensorView input_source_models,
-    TorchTensorView input_source_params,
-    TorchTensorView gt_rgb_byte,
-    TorchTensorView gt_alpha_byte,
+    BufferView<2> input_intrins,
+    BufferView<2> input_dist_coeffs,
+    BufferView<1> input_source_models,
+    BufferView<2> input_source_params,
+    BufferView<4> gt_rgb_byte,
+    BufferView<4> gt_alpha_byte,
     int mask_in_H, int mask_in_W,
-    TorchTensorView gt_depth_byte,
+    BufferView<4> gt_depth_byte,
     int depth_in_H, int depth_in_W,
-    TorchTensorView gt_normal_byte,
+    BufferView<4> gt_normal_byte,
     int normal_in_H, int normal_in_W,
-    TorchTensorView face_axes,
+    BufferView<3> face_axes,
     // Runs of equal-size faces (DecodedBatch::face_passes). Empty or a single
     // entry renders every face in one pass at out_W x out_H; more than one
     // needs the accumulating path, so the fused optimizer must be off.
     const std::vector<WarpFacePass>& face_passes,
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 );
 
@@ -402,14 +444,14 @@ struct HeteroSubBatch {
     int num    = 0;                       // number of cameras in this sub-batch
     std::string     camera_model;
     std::string     distortion;
-    TorchTensorView viewmats{0, 0, {}};
-    TorchTensorView intrins{0, 0, {}};
-    TorchTensorView dist_coeffs{0, 0, {}};
-    TorchTensorView gt_rgb{0, 0, {}};
-    TorchTensorView gt_depth{0, 0, {}};
-    TorchTensorView gt_normal{0, 0, {}};
-    TorchTensorView gt_alpha{0, 0, {}};
-    TorchTensorView bilagrid_cam_indices{0, 0, {}};
+    BufferView<3>   viewmats;
+    BufferView<2>   intrins;
+    BufferView<2>   dist_coeffs;
+    BufferView<4>   gt_rgb;
+    BufferView<4>   gt_depth;
+    BufferView<4>   gt_normal;
+    BufferView<4>   gt_alpha;
+    BufferView<1>   bilagrid_cam_indices;
 };
 
 
@@ -493,10 +535,26 @@ double engine_take_data_wait_seconds();
 // Answer the DataDecodeError a managed step threw: true re-runs the decode
 // the worker is parked on, false abandons the pipeline. See DataManager.h.
 void engine_resolve_data_error(bool retry);
+// Training images newly found to keep no pixel of their mask (DataManager::take_empty_masks).
+std::vector<int32_t> engine_take_empty_masks();
+// When training ends (DataManager::stop_prefetch); the fetches still work.
+void engine_stop_train_prefetch();
 
 // Render one eval image by dataset index, using the training decode and warp path.
 // The installed GT remains available to the host-copy functions. Returns face count.
 int engine_eval_forward(int index, std::string primitive, int sh_degree, bool packed);
+
+// Render one held-out validation pass during training. Both forwards score: the
+// base background, no suppression draw, no depth, no stale step flags.
+int engine_val_forward(int index, std::string primitive, int sh_degree,
+                       bool packed, int pass = 0, int* out_passes = nullptr);
+// A manager over the validation views alone that engine_val_forward reads
+// instead, `index` then counting its images; null goes back to the training one.
+void engine_set_val_data_manager(std::unique_ptr<DataManager> dm);
+// Starts decoding the view a later engine_eval_forward / engine_val_forward of
+// `index` will fetch, so it decodes while the current one renders and scores.
+void engine_prefetch_eval_view(int index);
+void engine_prefetch_val_view(int index);
 
 // Same, for ONE image (the GUI's compare view), one pass of its faces as step `cfg`
 // renders it: returns its views, `out_passes` the image's count. `apply_calib_warp`
@@ -509,14 +567,14 @@ int engine_preview_forward(int index, std::string primitive, int sh_degree,
 // --- Debug rendering ---
 
 void engine_debug_forward(
-    TorchTensorView override_features_dc,  // [max_N, 3] custom DC color, or null to use original
+    BufferView<2> override_features_dc,  // [max_N, 3] custom DC color, or null to use original
     int override_sh_degree,                 // -1 to use original
-    TorchTensorView out_rgb                 // [C, H, W, 3] output
+    BufferView<4> out_rgb                 // [C, H, W, 3] output
 );
 
 // --- Query internal state ---
 
-void engine_copy_accum_buffer(TorchTensorView dst);
+void engine_copy_accum_buffer(BufferView<2> dst);
 // Per-camera visit stats for deficit view sampling: accumulated after every
 // backward once enabled, read back as [num_post] sums and counts.
 void engine_set_view_stats(bool enabled);
@@ -538,54 +596,76 @@ int engine_get_sb_lobes();
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_rgb_shape();
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_alpha_shape();
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_render_rgb_shape();
-void engine_copy_gt_rgb_to_host(TorchTensorView out);   // float [B, H, W, 3]
-void engine_copy_gt_alpha_to_host(TorchTensorView out); // bool  [B, H, W, 1]
+void engine_copy_gt_rgb_to_host(BufferView<4> out);   // float [B, H, W, 3]
+void engine_copy_gt_alpha_to_host(BufferView<4> out); // bool  [B, H, W, 1]
+void engine_copy_camera_intrins_to_host(float* out);    // [B, 4]: fx, fy, cx, cy
 
 // The supervision modalities, at whatever resolution the files are -- the
 // loss samples them rather than resizing them, so these need not be the
 // render's shape. {0,0,0,0} when the DataManager was not asked for them.
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_depth_shape();
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_normal_shape();
-void engine_copy_gt_depth_to_host(TorchTensorView out);  // float [B, H, W, 1]
-void engine_copy_gt_normal_to_host(TorchTensorView out); // float [B, H, W, 3]
+void engine_copy_gt_depth_to_host(BufferView<4> out);  // float [B, H, W, 1]
+void engine_copy_gt_normal_to_host(BufferView<4> out); // float [B, H, W, 3]
 
 // The normal the loss derives from the rendered depth, with the same kernel
-// and the camera the last forward installed. No primitive renders normals
-// (engine_primitive_pixel_type), so this IS the render's normal.
-void engine_copy_render_depth_normal_to_host(TorchTensorView out); // [B,H,W,3]
+// and the camera the last forward installed.
+void engine_copy_render_depth_normal_to_host(BufferView<4> out); // [B,H,W,3]
+
+// The normal the rasterizer composited: camera frame, alpha-weighted, not
+// unit length. `out` is left untouched when the last forward rendered none.
+void engine_copy_render_normal_to_host(BufferView<4> out); // [B,H,W,3]
+// Whether forward_3dgs's output_normal gives this primitive a normal.
+bool engine_primitive_renders_normal(const std::string& primitive);
+
+// Stochastic (sort-free, Monte Carlo) viewer renders, forced on by
+// SS_VIEWER_STOCHASTIC=1 (docs/notes/stochastic-splats.md).
+bool engine_stochastic_enabled();
+// The next forward_3dgs renders one stochastic frame into `channel`'s running
+// average, which restarts when `key` (the caller's view and settings) or the
+// splats change. Channels are independent: one per pane, say.
+void engine_arm_stochastic(int channel, uint64_t key);
+// Frames the last forward averaged; 0 when it was not stochastic.
+uint32_t engine_stochastic_frames();
+// Frames after which a still view has converged (SS_VIEWER_STOCHASTIC_FRAMES),
+// and the samples a pixel each frame takes (SS_VIEWER_STOCHASTIC_SPP).
+uint32_t engine_stochastic_frame_target();
+uint32_t engine_stochastic_spp();
+// A pixel's samples split one uniform a splat (SS_VIEWER_STOCHASTIC_STRATIFIED).
+bool engine_stochastic_stratified();
 
 
 void engine_copy_render_to_host(
-    TorchTensorView out_rgb,      // [C, H, W, 3] float32, CPU
-    TorchTensorView out_depth,    // [C, H, W, 1] float32, CPU
-    TorchTensorView out_Ts,       // [C, H, W, 1] float32, CPU
-    TorchTensorView out_rgb_raw,  // [C, H, W, 3] float32, CPU, optional
-    TorchTensorView out_median    // [C, H, W, 1] float32, CPU, optional
+    BufferView<4> out_rgb,      // [C, H, W, 3] float32, CPU
+    BufferView<4> out_depth,    // [C, H, W, 1] float32, CPU
+    BufferView<4> out_Ts,       // [C, H, W, 1] float32, CPU
+    BufferView<4> out_rgb_raw,  // [C, H, W, 3] float32, CPU, optional
+    BufferView<4> out_median    // [C, H, W, 1] float32, CPU, optional
 );
 
 void engine_copy_distortion_to_host(
-    TorchTensorView out_rgb_dist,   // [C, H, W, 3] float32, CPU, optional
-    TorchTensorView out_depth_dist  // [C, H, W, 1] float32, CPU, optional
+    BufferView<4> out_rgb_dist,   // [C, H, W, 3] float32, CPU, optional
+    BufferView<4> out_depth_dist  // [C, H, W, 1] float32, CPU, optional
 );
 
 void engine_copy_splats_to_host(
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh
 );
 
 // Per-splat gradients from the most recent backward. Same layout as
 // engine_copy_splats_to_host; buffers sized to max_num_splats.
 void engine_copy_grads_to_host(
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh
 );
 
 // --- Viewer ---
@@ -594,13 +674,13 @@ void engine_copy_grads_to_host(
 // DataManager's layout) and the thumbnail cache set_training_data fills.
 // Idempotent (re-upload resets thumbnails). camera_size: frustum scale, world units.
 void engine_viewer_init(
-    TorchTensorView camera_models,   // [N_post]   int32
-    TorchTensorView intrins,         // [N_post,4] float32
-    TorchTensorView dist_coeffs,     // [N_post,8] float32
-    TorchTensorView distortions,     // [N_post]   int32 CameraDistortionType
-    TorchTensorView camera_to_worlds,// [N_post,3,4] float32 (y/z-flipped form)
-    TorchTensorView widths,          // [N_post]   int32
-    TorchTensorView heights,         // [N_post]   int32
+    BufferView<1> camera_models,   // [N_post]   int32
+    BufferView<2> intrins,         // [N_post,4] float32
+    BufferView<2> dist_coeffs,     // [N_post,8] float32
+    BufferView<1> distortions,     // [N_post]   int32 CameraDistortionType
+    BufferView<3> camera_to_worlds,// [N_post,3,4] float32 (y/z-flipped form)
+    BufferView<1> widths,          // [N_post]   int32
+    BufferView<1> heights,         // [N_post]   int32
     float camera_size);
 
 // Update just the visualization-frustum scale without re-running
@@ -619,30 +699,20 @@ void engine_viewer_set_camera_size(float camera_size);
 // grid_dist / grid_target. No-op until engine_viewer_init has run.
 void engine_viewer_set_grid(float radius, float view_distance);
 
-// engine_blit_view: fused viewer-render annotation. Caches the BVH on the
-// first call that shows cameras or the overlay (rebuilt when camera_size
-// or the overlay changes); reads thumbnails out of the
-// engine's device-side cache (no thumbnails arg). buffer_key selects which
-// channel of the rendered output drives the colormap path:
-//   "rgb"          render_rgbs is [H,W,3] float -- passed through.
-//   "depth"        render_rgbs is [H,W,1] float -- turbo-colormapped.
-//   "alpha"        render_rgbs is [H,W,1] float -- viridis-colormapped.
-//   "normal"       [H,W,3] float in [0,1] -- passed through.
-//   "depth_normal" [H,W,3] float in [0,1] -- passed through.
-// depth + alpha are always [H,W,1] float and provide the occlusion test.
-// view_* fields describe the visualization camera; out_rgb is [H,W,3] uint8
-// (pre-allocated CUDA buffer).
+// Annotates a viewer render with frusta, overlay and thumbnails (BVH cached until
+// camera_size or the overlay changes). buffer_key "depth" / "alpha" colormap a
+// 1-channel render_buffer; "rgb", "normal", "depth_normal" pass 3 channels through.
 void engine_blit_view(
     std::string     buffer_key,
-    TorchTensorView render_buffer,   // [H,W,1|3] float (channel matches buffer_key)
-    TorchTensorView render_depth,    // [H,W,1] float, may be null when buffer_key=="alpha"
-    TorchTensorView render_alpha,    // [H,W,1] float
+    const DeviceTensor3D<float>&   render_buffer,   // [H,W,1|3], on the device like all below
+    const DeviceTensor3D<float>&   render_depth,    // [H,W,1], the occlusion test
+    const DeviceTensor3D<float>&   render_alpha,    // [H,W,1|3], channel 0 read
     bool            alpha_is_transmittance,  // render_alpha holds 1 - alpha
     int             view_camera_model,
     std::string     distortion,
-    TorchTensorView view_intrins,    // [1,4]   float
-    TorchTensorView view_viewmat,    // [4,4]   float
-    TorchTensorView view_dist_coeffs,
+    const DeviceVector<float4>&    view_intrins,    // [1]
+    const DeviceTensor2D<float>&   view_viewmat,    // [4,4]
+    const DeviceTensor2D<float>&   view_dist_coeffs, // [1, kCameraDistortionParams]
     bool            show_training_cameras,
     bool            show_overlay,    // axes/grid from engine_viewer_set_grid
     float           grid_dist,       // nav distance (engine frame) for the
@@ -651,18 +721,19 @@ void engine_blit_view(
     float           grid_target_x,   // nav orbit target (engine frame); the
     float           grid_target_y,   // grid line patch recenters on it so it
     float           grid_target_z,   // stays under the viewer at any zoom
-    TorchTensorView out_rgb          // [H,W,3] uint8, pre-allocated CUDA
+    const DeviceTensor3D<uint8_t>& out_rgb          // [H,W,3]
 );
 
 // engine_blit_view of the last forward_3dgs's own rgb, depth and coverage,
 // read where they are: no host round trip. False, drawing nothing, when that
 // render is not one float32 rgb image (a training step's half images).
 bool engine_blit_render(int view_camera_model, std::string distortion,
-                        TorchTensorView view_intrins, TorchTensorView view_viewmat,
-                        TorchTensorView view_dist_coeffs, bool show_training_cameras,
+                        const DeviceVector<float4>& view_intrins,
+                        const DeviceTensor2D<float>& view_viewmat,
+                        const DeviceTensor2D<float>& view_dist_coeffs, bool show_training_cameras,
                         bool show_overlay, float grid_dist, float grid_target_x,
                         float grid_target_y, float grid_target_z,
-                        TorchTensorView out_rgb);
+                        const DeviceTensor3D<uint8_t>& out_rgb);
 // Ray depth (not normalized by coverage) and coverage of the last render at
 // one pixel; false outside it or without a depth channel.
 bool engine_render_sample(int x, int y, float& depth, float& alpha);
@@ -679,12 +750,12 @@ constexpr int kMaxEngineScenes = 8;
 void engine_scene_set_data_3dgs(
     int slot,
     int64_t num_splats,
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh,
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh,
     int sb_lobes,
     int sh_value_bits = 0
 );
@@ -693,10 +764,10 @@ void engine_scene_set_data_3dgs(
 // of 256 splats. The slot activates once every row has arrived.
 void engine_scene_begin_3dgs(int slot, int64_t num_splats, int num_sh, int sb_lobes,
                              int sh_value_bits = 0);
-void engine_scene_upload_3dgs(int slot, int64_t first, TorchTensorView means,
-                              TorchTensorView quats, TorchTensorView scales,
-                              TorchTensorView opacities, TorchTensorView features_dc,
-                              TorchTensorView features_sh);
+void engine_scene_upload_3dgs(int slot, int64_t first, BufferView<2> means,
+                              BufferView<2> quats, BufferView<2> scales,
+                              BufferView<2> opacities, BufferView<2> features_dc,
+                              BufferView<3> features_sh);
 
 // The model's own colour space, applied by engine_scene_activate. Two models
 // trained in different spaces are converted each its own way, which is the
@@ -706,14 +777,28 @@ void engine_scene_set_color_space(int slot, bool enabled, int transfer,
                                   std::vector<float> color_matrix);
 
 void engine_scene_set_background_sh(int slot, int sh_degree,
-                                   TorchTensorView coeffs, int transfer = 0,
+                                   BufferView<2> coeffs, int transfer = 0,
                                    bool is_linear = false);
+// `params` is [7 * cells] floats (core/SphericalVoronoi.h); null clears it.
+void engine_scene_set_background_sv(int slot, int cells, int version, BufferView<1> params,
+                                   int transfer = 0, bool is_linear = false);
+// An equirectangular picture a viewer can show in the slot's sky
+// (engine_scene_bind_fill): RGBA8 display sRGB, row 0 the zenith, named by a
+// non-zero `key`. Null frees it.
+void engine_scene_set_background_image(int slot, const uint32_t* rgba, int w, int h,
+                                       uint64_t key);
+// The key of the picture the slot holds, 0 for none.
+uint64_t engine_scene_background_image_key(int slot);
+// After engine_scene_activate, for this render only: 1 `rgb` (display sRGB),
+// 2 the slot's picture with `rot` (row-major) into its frame, 3 nothing.
+// Else the slot's own sky.
+void engine_scene_bind_fill(int slot, int mode, const float rgb[3], const float rot[9]);
 
-// Overwrite one attribute array of a loaded slot in place, at the shape
-// engine_scene_set_data_3dgs uploaded it with. `field` names one of means /
-// quats / scales / opacities / features_dc / features_sh.
+// Overwrite one attribute array of a loaded slot in place: `data` is [splats,
+// floats a row], the rows engine_scene_set_data_3dgs uploaded. `field` names one
+// of means / quats / scales / opacities / features_dc / features_sh.
 void engine_scene_update(int slot, const std::string& field,
-                         TorchTensorView data);
+                         BufferView<2> data);
 
 // Bind `slot` to the world buffers. Throws when the slot holds nothing.
 void engine_scene_activate(int slot);
@@ -729,11 +814,13 @@ std::vector<std::tuple<std::string, std::string, size_t, size_t>>
 engine_get_pool_breakdown_categorized();
 size_t engine_get_scratch_bytes();
 // The most visible and splat-tile pairs one forward has made since the reset,
-// and the splat-tile pairs of the last one.
-void engine_get_isect_peaks(int64_t& pairs, int64_t& isects, int64_t& last_isects);
-// That peak at the finest binning tile the search may still try from here
-// (one size down, or two), or 0 when it cannot go finer: a forced size, the
-// floor, a size that keeps losing, too little free device memory.
+// and the splat-tile pairs of the last one; of training steps' forwards alone
+// when `training`.
+void engine_get_isect_peaks(int64_t& pairs, int64_t& isects, int64_t& last_isects,
+                            bool training = false);
+// The training peak at the finest binning tile the search may still try from
+// here (one size down, or two), or 0 when it cannot go finer: a forced size,
+// the floor, a size that keeps losing, too little free device memory.
 int64_t engine_bin_finer_isects();
 // A timed pass of the PCA regularizer whose device time is now known: the
 // seconds one pass over `splats` takes -- a probe's per-splat slope times
@@ -758,17 +845,50 @@ std::string engine_vram_report();
 // SS_PROFILE is set.
 void engine_profile_capture_vram();
 
-// Writes basename.ply/.tar and, for SH backgrounds, background.webp.
-// An empty basename selects the legacy splat.ply/state.tar names.
+// How a save names and orients its files.
+struct CheckpointExport {
+    int background_height = 512;   // pixels; background.webp is twice as wide
+    std::string basename;          // empty: the legacy splat.ply/state.tar names
+    bool y_up = false;             // PLY in SuperSplat's Y-up convention
+    bool background_y_up = false;  // background.webp upright as SuperSplat shows the Y-up PLY
+    std::string region_camera_hash;
+    bool refinement_score = false;
+};
+
+// Writes basename.ply/.tar and, for skybox backgrounds, background.webp.
 // full_dump includes optimizer state for resume; otherwise saves appearance only.
-void engine_save_checkpoint(
-    std::string output_dir,
-    bool full_dump,
-    int step,
-    int background_export_height = 512,
-    std::string basename = "",
-    bool y_up = false
-);
+void engine_save_checkpoint(std::string output_dir, bool full_dump, int step,
+                            const CheckpointExport& files = {});
+
+struct CheckpointSubmission {
+    std::future<void> pending;
+    const char* reason;
+};
+
+// Captures under engine_mutex. An invalid future means the caller must save synchronously.
+CheckpointSubmission engine_try_save_checkpoint_async(
+    std::mutex& engine_mutex, double projected_device_peak,
+    const std::string& output_dir, bool full_dump, int step, const CheckpointExport& files);
 
 // Requires seeded world buffers and initialized appearance channels; returns the saved step.
 int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth = true);
+
+// The model a non-full checkpoint holds (the PLY's splats and the appearance
+// state), copied off the device without the optimizer, to put back later.
+struct EngineModelSnapshot {
+    int step = -1;               // -1: nothing captured
+    int64_t splats = 0;
+    bool refinement_score = false;
+    bool score_was_transformed = false;
+    std::vector<size_t> ranges;  // bytes per copied buffer, to check the layout on restore
+    std::unique_ptr<char[]> host;
+    size_t host_bytes = 0;       // capacity of `host`, reused across captures
+    std::string file;            // when spilled: the copy is here instead
+};
+
+// Under engine_mutex. In host memory when its headroom allows (as the async
+// checkpoint snapshot judges it), else streamed to `spill_path`.
+void engine_capture_model(EngineModelSnapshot& snap, int step, const std::string& spill_path,
+                          double projected_device_peak, bool refinement_score = false);
+// Under engine_mutex. Throws when the buffers no longer match what was captured.
+void engine_restore_model(const EngineModelSnapshot& snap);

@@ -339,6 +339,7 @@ std::vector<Match> Matcher::Impl::match(const MatchInput& A, const MatchInput& B
     }
 
     for (int l = 0; l < n_layers; ++l) {
+        const bool allow_fp16_pv = n_layers == 9 && l >= n_layers - 2;
         // ---- self-attention, each image independently ----
         for (int s = 0; s < 2; ++s) {
             const int64_t n = nn_[s];
@@ -358,6 +359,7 @@ std::vector<Match> Matcher::Impl::match(const MatchInput& A, const MatchInput& B
 
             Tensor ctx = nn::arena_tensor(arena, DType::F32, n, dim);
             AttnOpts ao;
+            ao.allow_fp16_pv = allow_fp16_pv;
             ao.n_heads = n_heads;
             ao.head_dim = head_dim;
             ao.q_stride = ao.k_stride = ao.v_stride = 3 * dim;
@@ -393,6 +395,7 @@ std::vector<Match> Matcher::Impl::match(const MatchInput& A, const MatchInput& B
                 const int o = 1 - s;
                 Tensor ctx = nn::arena_tensor(arena, DType::F32, nn_[s], dim);
                 AttnOpts ao;
+                ao.allow_fp16_pv = allow_fp16_pv;
                 ao.n_heads = n_heads;
                 ao.head_dim = head_dim;
                 ao.arena = &arena;

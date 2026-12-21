@@ -11,7 +11,7 @@
 #include "sb_cells.slang"
 
 [SpecializationConstant]
-const int kIsLinear = 0;    // linear splat colour space
+const int kIsLinear = 0;    // linear splat colour space; SH: 2 with sh_relative_step
 
 static const float kTrBeta1 = 0.9f;
 static const float kTrBeta2 = 0.999f;
@@ -186,8 +186,13 @@ void fused_adamtr_rgb_sh(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     // SH stays in coefficient space -- the DC reparameterization does not
     // extend here, because linearizing it about the DC colour needs
     // |sh| << c, which 3DGS does not satisfy.
-    float c = p.rgbs[(idx / (3 * p.num_sh)) * 3 + (idx % 3)] * kTrSh0 + 0.5f;
-    if (kIsLinear != 0) v /= linear_rgb_to_srgb_grad(c);
+    float dc = p.rgbs[(idx / (3 * p.num_sh)) * 3 + (idx % 3)];
+    float c = dc * kTrSh0 + 0.5f;
+    // kIsLinear 2: stepped in the DC's encoded space instead; eps_tr arrives
+    // scaled for SH (ColorTrustState::for_sh).
+    float sh_step = kIsLinear == 2 ? splat_dc_encode_inv_grad(dc) : 1.0f;
+    if (kIsLinear == 2) v *= sh_step;
+    else if (kIsLinear != 0) v /= linear_rgb_to_srgb_grad(c);
 
     m_val = kTrBeta1 * m_val + (1.0f - kTrBeta1) * v;
     v_val = kTrBeta2 * v_val + (1.0f - kTrBeta2) * v * v;
@@ -200,9 +205,11 @@ void fused_adamtr_rgb_sh(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     c = max(c, (1.0f / 255.0f) * (1.0f / 255.0f));
     float clip = kTrSh0 * sqrt(max(4.0f * p.eps_tr * c / max(opac, 1e-12f),
                                    0.0f));
+    if (kIsLinear == 2)
+        clip = kTrSh0 * sqrt(max(2.0f * p.eps_tr / max(opac, 1e-12f), 0.0f));
 
     delta = clamp(delta, -clip, clip);
-    p.param[idx] = x + (isfinite(delta) ? delta : 0.0f);
+    p.param[idx] = x + (isfinite(delta) ? delta * sh_step : 0.0f);
     p.exp_avg[idx] = m_val;
     p.exp_avg_sq[idx] = v_val;
 

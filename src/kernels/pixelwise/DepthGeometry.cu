@@ -86,8 +86,8 @@ __global__ void depth_to_points_backward_kernel(
 void depth_to_points_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> out_points   // [B, H, W, 3]
@@ -96,7 +96,7 @@ void depth_to_points_forward(
 
     #define LAUNCH(D) \
         depth_to_points_forward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, is_ray_depth, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, is_ray_depth, \
             _dt3d_to_tv4<float>(depths), _dt3d_to_tv4<float>(out_points))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
@@ -107,8 +107,8 @@ void depth_to_points_forward(
 void depth_to_points_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  in_depths,   // [B, H, W, 1]
     DeviceTensor3D<float3> v_out_points,// [B, H, W, 3]
@@ -118,7 +118,7 @@ void depth_to_points_backward(
 
     #define LAUNCH(D) \
         depth_to_points_backward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, is_ray_depth, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, is_ray_depth, \
             _dt3d_to_tv4<float>(in_depths), _dt3d_to_tv4<float>(v_out_points), \
             _dt3d_to_tv4<float>(v_in_depths))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
@@ -311,8 +311,8 @@ __global__ void depth_to_normal_backward_kernel(
 void depth_to_normal_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> normals      // [B, H, W, 3]
@@ -321,7 +321,7 @@ void depth_to_normal_forward(
 
     #define LAUNCH(D) \
         depth_to_normal_forward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
             is_ray_depth, _dt3d_to_tv4<float>(depths), _dt3d_to_tv4<float>(normals))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
@@ -332,8 +332,8 @@ void depth_to_normal_forward(
 void depth_to_normal_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> v_normals,   // [B, H, W, 3]
@@ -343,7 +343,7 @@ void depth_to_normal_backward(
 
     #define LAUNCH(D) \
         depth_to_normal_backward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
             is_ray_depth, _dt3d_to_tv4<float>(depths), \
             _dt3d_to_tv4<float>(v_normals), \
             _dt3d_to_tv4<float>(v_depths))
@@ -352,43 +352,6 @@ void depth_to_normal_backward(
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
-
-
-/*[AutoHeaderGeneratorExport]*/
-void depth_to_normal_forward_tv(
-    std::string camera_model,
-    std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    bool is_ray_depth,
-    TorchTensorView depths,    // [B, H, W, 1] float32, CUDA
-    TorchTensorView normals    // [B, H, W, 3] float32, CUDA (pre-allocated output)
-) {
-    depth_to_normal_forward(
-        camera_model, distortion, intrins, dist_coeffs, is_ray_depth,
-        DeviceTensor3D<float>(depths),
-        DeviceTensor3D<float3>(normals)
-    );
-}
-
-/*[AutoHeaderGeneratorExport]*/
-void depth_to_normal_backward_tv(
-    std::string camera_model,
-    std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    bool is_ray_depth,
-    TorchTensorView depths,    // [B, H, W, 1]
-    TorchTensorView v_normals, // [B, H, W, 3]
-    TorchTensorView v_depths   // [B, H, W, 1] accumulated in-place
-) {
-    depth_to_normal_backward(
-        camera_model, distortion, intrins, dist_coeffs, is_ray_depth,
-        DeviceTensor3D<float>(depths),
-        DeviceTensor3D<float3>(v_normals),
-        DeviceTensor3D<float>(v_depths)
-    );
-}
 
 
 // ================
@@ -519,8 +482,8 @@ __global__ void depth_normal_loss_backward_kernel(
 void depth_normal_loss_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> gt_normals,  // [B, H, W, 3]
@@ -530,7 +493,7 @@ void depth_normal_loss_forward(
 
     #define LAUNCH(D) \
         depth_normal_loss_forward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
             is_ray_depth, _dt3d_to_tv4<float>(depths), _dt3d_to_tv4<float>(gt_normals), \
             _dt3d_to_tv4<float>(losses))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
@@ -542,8 +505,8 @@ void depth_normal_loss_forward(
 void depth_normal_loss_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
     bool is_ray_depth,
     DeviceTensor3D<float>  depths,      // [B, H, W, 1]
     DeviceTensor3D<float3> gt_normals,  // [B, H, W, 3]
@@ -555,7 +518,7 @@ void depth_normal_loss_backward(
 
     #define LAUNCH(D) \
         depth_normal_loss_backward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
             is_ray_depth, _dt3d_to_tv4<float>(depths), _dt3d_to_tv4<float>(gt_normals), \
             _dt3d_to_tv4<float>(v_losses), \
             _dt3d_to_tv4<float>(v_depths), _dt3d_to_tv4<float>(v_gt_normals))
@@ -639,18 +602,17 @@ __global__ void ray_depth_to_linear_depth_backward_kernel(
 void ray_depth_to_linear_depth_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,  // [B, 4]
-    TorchTensorView dist_coeffs,  // [B, 8]
-    TorchTensorView depths,  // [B, H, W, 1]
-    TorchTensorView out_depths  // [B, H, W, 1]
+    const DeviceVector<float4>& intrins,  // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]
+    const DeviceTensor3D<float>& depths,     // [B, H, W]
+    const DeviceTensor3D<float>& out_depths  // [B, H, W]
 ) {
-    const auto& s = std::get<2>(depths);
-    int64_t b = s[0], h = s[1], w = s[2];
+    int64_t b = depths.size<0>(), h = depths.size<1>(), w = depths.size<2>();
 
     #define LAUNCH(D) \
         ray_depth_to_linear_depth_forward_kernel<D> \
             <<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-                cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+                cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
                 _bhw1_view(depths), _bhw1_view(out_depths))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
@@ -661,18 +623,17 @@ void ray_depth_to_linear_depth_forward(
 void ray_depth_to_linear_depth_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,  // [B, 4]
-    TorchTensorView dist_coeffs,  // [B, 8]
-    TorchTensorView v_out_depths,  // [B, H, W, 1]
-    TorchTensorView v_in_depths  // [B, H, W, 1]
+    const DeviceVector<float4>& intrins,  // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]
+    const DeviceTensor3D<float>& v_out_depths,  // [B, H, W]
+    const DeviceTensor3D<float>& v_in_depths    // [B, H, W]
 ) {
-    const auto& s = std::get<2>(v_out_depths);
-    int64_t b = s[0], h = s[1], w = s[2];
+    int64_t b = v_out_depths.size<0>(), h = v_out_depths.size<1>(), w = v_out_depths.size<2>();
 
     #define LAUNCH(D) \
         ray_depth_to_linear_depth_backward_kernel<D> \
             <<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-                cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+                cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
                 _bhw1_view(v_out_depths), _bhw1_view(v_in_depths))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
@@ -723,8 +684,8 @@ __global__ void linear_depth_to_ray_depth_inplace_kernel(
 void linear_depth_to_ray_depth_inplace(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,        // [B, 4] at image resolution
-    TorchTensorView dist_coeffs,    // [B, 8]
+    const DeviceVector<float4>& intrins,        // [B, 4] at image resolution
+    const DeviceTensor2D<float>& dist_coeffs,    // [B, 8]
     int image_width, int image_height,
     DeviceTensor3D<float> depths    // [B, Hd, Wd, 1] in/out
 ) {
@@ -736,7 +697,7 @@ void linear_depth_to_ray_depth_inplace(
     #define LAUNCH(D) \
         linear_depth_to_ray_depth_inplace_kernel<D> \
             <<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-                cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+                cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
                 sx, sy, _dt3d_to_tv4<float>(depths))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH

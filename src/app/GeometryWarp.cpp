@@ -53,6 +53,10 @@ constexpr double kBlend = 0.2;
 // moge::PredictOptions::mask_threshold: below it the model had no answer.
 constexpr float kMaskThreshold = 0.5f;
 
+// A panorama read by a model that reads lenses: two opposite equidistant
+// fisheye faces this far off their axes, cross-faded where both reach.
+constexpr double kFisheyeHalf = 100.0 * kDeg;
+
 struct Frame {
     double ax[3], ay[3], az[3];   // unit rows
     double ex = 1.0, ey = 1.0;    // half extents, tangent units
@@ -142,6 +146,14 @@ bool face_coords(const double* a, const double r[3], double& tx, double& ty) {
     tx = dot3(c1, a + 6) * inv;
     ty = dot3(c2, a + 6) * inv;
     return std::fabs(tx) < 1.0 && std::fabs(ty) < 1.0;
+}
+
+// An equidistant fisheye's unit ray at (u, v) focal lengths off its centre.
+void fisheye_ray(double u, double v, double out[3]) {
+    const double t = std::hypot(u, v), s = t > 1e-12 ? std::sin(t) / t : 1.0;
+    out[0] = u * s;
+    out[1] = v * s;
+    out[2] = std::cos(t);
 }
 
 // 1 over the face's middle, ramping to 0 at its edge over the outer kBlend.
@@ -323,6 +335,7 @@ void GeometryWarp::plan(const GeometryCamera& cam, int out_w, int out_h, bool sp
     out_h_ = out_h;
     faces_.clear();
     axes_.clear();
+    native_ = false;
 
     const camhost::Camera hc = host_camera(cam);
     const bool equirect = cam.model == (int)CameraModelType::EQUIRECTANGULAR;
@@ -543,6 +556,160 @@ void GeometryWarp::plan(const GeometryCamera& cam, int out_w, int out_h, bool sp
     });
 }
 
+void GeometryWarp::planNative(const GeometryCamera& cam, int out_w, int out_h, int patch,
+                              int max_face, FaceRes res, int64_t min_face_px) {
+    camera_ = cam;
+    out_w_ = sw_ = out_w;
+    out_h_ = sh_ = out_h;
+    faces_.clear();
+    axes_.clear();
+    native_ = true;
+    native_ray_ = camhost::splits_to_pinhole_faces(cam.model, cam.width, cam.height, cam.fx, cam.fy);
+    if (cam.model == (int)CameraModelType::EQUIRECTANGULAR) {
+        planFisheyes(cam, patch, max_face, res, min_face_px);
+        return;
+    }
+
+    const double sx = (double)out_w / cam.width, sy = (double)out_h / cam.height;
+    Face f;
+    f.w = out_w;
+    f.h = out_h;
+    f.fx = cam.fx * sx;
+    f.fy = cam.fy * sy;
+    f.cx = cam.cx * sx;
+    f.cy = cam.cy * sy;
+    const size_t n = (size_t)out_w * out_h;
+    f.to_src.resize(n * 2);
+    f.valid.assign(n, 1.0f);
+    // The depth handed back is a distance, so z is the unit ray's z and past
+    // 90 degrees there is none.
+    std::vector<int32_t> count(n, 0);
+    std::vector<Contrib> all(n);
+    nn::parallel_for(out_h, [&](int64_t y0, int64_t y1) {
+        for (int64_t y = y0; y < y1; ++y)
+            for (int x = 0; x < out_w; ++x) {
+                const size_t i = (size_t)y * out_w + x;
+                f.to_src[i * 2] = (float)(x + 0.5);
+                f.to_src[i * 2 + 1] = (float)(y + 0.5);
+                double r[3];
+                if (!camhost::generate_ray((x + 0.5 - f.cx) / f.fx, (y + 0.5 - f.cy) / f.fy,
+                                           cam.model, cam.distortion, cam.dist, r))
+                    continue;
+                Contrib& c = all[i];
+                c.face = 0;
+                c.px = (float)(x + 0.5);
+                c.py = (float)(y + 0.5);
+                c.w = 1.0f;
+                c.sz = (float)(r[2] / len3(r));
+                c.sr = 1.0f;
+                count[i] = 1;
+            }
+    });
+    faces_.push_back(std::move(f));
+    contrib_off_.assign(n + 1, 0);
+    for (size_t i = 0; i < n; ++i) contrib_off_[i + 1] = contrib_off_[i] + count[i];
+    contrib_.clear();
+    contrib_.reserve((size_t)contrib_off_[n]);
+    for (size_t i = 0; i < n; ++i)
+        if (count[i]) contrib_.push_back(all[i]);
+    if (contrib_.empty())
+        throw std::runtime_error("no pixel of this camera's frame has a ray; check the "
+                                 "camera model and its coefficients");
+}
+
+void GeometryWarp::planFisheyes(const GeometryCamera& cam, int patch, int max_face, FaceRes res,
+                                int64_t min_face_px) {
+    // Sized as plan() sizes a face: the density `res` names, raised toward the
+    // floor but never past the frame's own, capped at `max_face`.
+    const double dens = cam.width / (2.0 * kPi);
+    const double sx = (double)out_w_ / cam.width, sy = (double)out_h_ / cam.height;
+    double focal = dens * (res == FaceRes::Output ? std::fmax(sx, sy) : 1.0);
+    const double floor_focal = std::sqrt((double)min_face_px) / (2.0 * kFisheyeHalf);
+    focal = std::fmax(focal, std::fmin(floor_focal, dens));
+    const int cap = max_face > 0 ? std::min(max_face, kMaxFaceSide) : kMaxFaceSide;
+    if (2.0 * focal * kFisheyeHalf > cap) focal = cap / (2.0 * kFisheyeHalf);
+    const int side = snap(2.0 * focal * kFisheyeHalf, std::max(patch, 1));
+    focal = side / (2.0 * kFisheyeHalf);
+    const double fs = std::fmin(focal / dens, 1.0);
+    sw_ = std::max(1, (int)std::lround(cam.width * fs));
+    sh_ = std::max(1, (int)std::lround(cam.height * fs));
+    const double gx = (double)sw_ / cam.width, gy = (double)sh_ / cam.height;
+
+    // Front and back, both upright: the gravity prior holds, and the seam
+    // runs through the poles as a dual-fisheye camera's does.
+    const double frames[2][9] = {{1, 0, 0, 0, 1, 0, 0, 0, 1}, {-1, 0, 0, 0, 1, 0, 0, 0, -1}};
+    for (int k = 0; k < 2; ++k) {
+        Face f;
+        f.w = f.h = side;
+        f.fx = f.fy = focal;
+        f.cx = f.cy = 0.5 * side;
+        f.half = kFisheyeHalf;
+        axes_.insert(axes_.end(), frames[k], frames[k] + 9);
+        const double* a = frames[k];
+        f.to_src.assign((size_t)side * side * 2, kNaN);
+        f.valid.assign((size_t)side * side, 0.0f);
+        nn::parallel_for(side, [&](int64_t y0, int64_t y1) {
+            for (int64_t y = y0; y < y1; ++y)
+                for (int x = 0; x < side; ++x) {
+                    const double u = (x + 0.5 - f.cx) / focal, v = (y + 0.5 - f.cy) / focal;
+                    if (std::hypot(u, v) > kFisheyeHalf) continue;   // the grey corners
+                    double l[3], r[3], src[2];
+                    fisheye_ray(u, v, l);
+                    for (int m = 0; m < 3; ++m) r[m] = l[0] * a[m] + l[1] * a[3 + m] + l[2] * a[6 + m];
+                    if (!project_source(cam, r, src)) continue;
+                    const size_t i = (size_t)y * side + x;
+                    f.to_src[i * 2] = (float)(src[0] * gx);
+                    f.to_src[i * 2 + 1] = (float)(src[1] * gy);
+                    f.valid[i] = 1.0f;
+                }
+        });
+        faces_.push_back(std::move(f));
+    }
+
+    // Each output ray's angle off each axis; the weights are a smoothstep
+    // over the overlap, symmetric about 90 degrees, so the two sum to one.
+    const double ofx = cam.fx * sx, ofy = cam.fy * sy, ocx = cam.cx * sx, ocy = cam.cy * sy;
+    const double band = 2.0 * (kFisheyeHalf - 0.5 * kPi);
+    const size_t n = (size_t)out_w_ * out_h_;
+    std::vector<std::array<Contrib, 2>> all(n);
+    std::vector<int32_t> count(n, 0);
+    nn::parallel_for(out_h_, [&](int64_t y0, int64_t y1) {
+        for (int64_t y = y0; y < y1; ++y)
+            for (int x = 0; x < out_w_; ++x) {
+                const size_t i = (size_t)y * out_w_ + x;
+                double r[3];
+                if (!camhost::generate_ray((x + 0.5 - ocx) / ofx, (y + 0.5 - ocy) / ofy,
+                                           cam.model, cam.distortion, cam.dist, r))
+                    continue;
+                const double lr = len3(r);
+                for (int k = 0; k < 2; ++k) {
+                    const double* a = axes_.data() + (size_t)k * 9;
+                    const double l[3] = {dot3(r, a) / lr, dot3(r, a + 3) / lr, dot3(r, a + 6) / lr};
+                    const double t = std::acos(std::clamp(l[2], -1.0, 1.0));
+                    const double w = std::fmin((kFisheyeHalf - t) / band, 1.0);
+                    if (!(w > 0.0)) continue;
+                    const double s = std::hypot(l[0], l[1]);
+                    const double rho = s > 1e-12 ? focal * t / s : 0.0;
+                    Contrib& c = all[i][(size_t)count[i]++];
+                    c.face = k;
+                    c.px = (float)(0.5 * side + rho * l[0]);
+                    c.py = (float)(0.5 * side + rho * l[1]);
+                    c.w = (float)(w * w * (3.0 - 2.0 * w));
+                    c.sz = (float)(r[2] / lr);
+                    c.sr = 1.0f;
+                }
+            }
+    });
+    contrib_off_.assign(n + 1, 0);
+    for (size_t i = 0; i < n; ++i) contrib_off_[i + 1] = contrib_off_[i] + count[i];
+    contrib_.clear();
+    contrib_.reserve((size_t)contrib_off_[n]);
+    for (size_t i = 0; i < n; ++i)
+        for (int j = 0; j < count[i]; ++j) contrib_.push_back(all[i][(size_t)j]);
+    if (contrib_.empty())
+        throw std::runtime_error("no pixel of this panorama has a ray; check its camera");
+}
+
 uint64_t GeometryWarp::bytes() const {
     uint64_t bytes = axes_.capacity() * sizeof(double) + contrib_off_.capacity() * sizeof(int64_t) +
         contrib_.capacity() * sizeof(Contrib);
@@ -568,6 +735,19 @@ void GeometryWarp::sampleFace(int k, const float* src, std::vector<float>& dst) 
 std::array<double, 3> GeometryWarp::faceRay(int k, double px, double py) const {
     const Face& f = faces_.at((size_t)k);
     const double u = (px - f.cx) / f.fx, v = (py - f.cy) / f.fy;
+    if (f.half > 0.0) {
+        double l[3];
+        fisheye_ray(u, v, l);
+        const double* a = axes_.data() + (size_t)k * 9;
+        std::array<double, 3> ray;
+        for (int i = 0; i < 3; ++i) ray[i] = l[0] * a[i] + l[1] * a[3 + i] + l[2] * a[6 + i];
+        return ray;
+    }
+    if (native_) {
+        std::array<double, 3> r{0.0, 0.0, 0.0};
+        camhost::generate_ray(u, v, camera_.model, camera_.distortion, camera_.dist, r.data());
+        return r;
+    }
     if (axes_.empty()) return {u, v, 1.0};
     const double* a = axes_.data() + (size_t)k * 9;
     const double ex = len3(a), ey = len3(a + 3);
@@ -579,6 +759,7 @@ std::array<double, 3> GeometryWarp::faceRay(int k, double px, double py) const {
 bool GeometryWarp::faceToSource(int k, double px, double py, double source[2]) const {
     const Face& f = faces_.at((size_t)k);
     if (!std::isfinite(px) || !std::isfinite(py) || px < 0 || py < 0 || px > f.w || py > f.h) return false;
+    if (f.half > 0.0 && std::hypot((px - f.cx) / f.fx, (py - f.cy) / f.fy) > f.half) return false;
     const auto ray = faceRay(k, px, py);
     return project_source(camera_, ray.data(), source) && std::isfinite(source[0]) && std::isfinite(source[1]) &&
         source[0] >= 0 && source[1] >= 0 && source[0] <= camera_.width && source[1] <= camera_.height;
@@ -719,7 +900,8 @@ void GeometryWarp::gather(const std::vector<std::vector<float>>& depth,
 
                 // Sky if ANY face that saw this pixel says so: no supervision
                 // costs less than a wrong normal from a face that missed it.
-                if (k < mask.size() && !mask[k].empty() && ok >= 0.5f) {
+                if (k < mask.size() && !mask[k].empty() && ok >= 0.5f &&
+                    (fc.half == 0.0 || t.w >= 0.5f)) {   // a fisheye's rim reads as no lens
                     float p = 0;
                     sample(mask[k].data(), fc.w, fc.h, 1, t.px, t.py, &p);
                     if (p < kMaskThreshold) {

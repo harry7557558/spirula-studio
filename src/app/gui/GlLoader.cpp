@@ -51,6 +51,12 @@ void (*RenderbufferStorage)(GLenum, GLenum, GLsizei, GLsizei) = nullptr;
 void (*DeleteRenderbuffers)(GLsizei, const GLuint*) = nullptr;
 void (*ActiveTexture)(GLenum) = nullptr;
 
+namespace {
+ProcLoader g_loader = nullptr;
+}
+
+void set_proc_loader(ProcLoader loader) { g_loader = loader; }
+
 bool init() {
     static bool done = false, ok = false;
     if (done) return ok;
@@ -58,7 +64,7 @@ bool init() {
     bool all = true;
     auto load = [&](auto& fn, const char* name) {
         fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(
-            glfwGetProcAddress(name));
+            g_loader ? g_loader(name) : (void*)glfwGetProcAddress(name));
         if (!fn) all = false;
     };
     load(CreateShader, "glCreateShader");

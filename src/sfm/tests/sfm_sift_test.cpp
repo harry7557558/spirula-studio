@@ -3,6 +3,7 @@
 //
 // Prints PASS/FAIL and returns 0/1. See docs/testing.md.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -88,12 +89,8 @@ int cmdSelftest(int argc, char** argv) {
     bool descOk = a.count() > 0;
     for (uint32_t i = 0; i < a.count() && descOk; i++) {
         int nz = 0;
-        double ss = 0;
-        for (int j = 0; j < 128; j++) {
-            uint8_t q = a.descriptors[(size_t)i * 128 + j];
-            if (q) nz++;
-            ss += (double)q * q;
-        }
+        for (int j = 0; j < 128; j++)
+            if (a.descriptors[(size_t)i * 128 + j]) nz++;
         if (nz == 0) descOk = false;  // all-zero descriptor
     }
     printf("  descriptor sanity: %s\n", descOk ? "ok" : "BAD");
@@ -413,6 +410,41 @@ int cmdSelftest(int argc, char** argv) {
         printf("  camera grouping: %u groups, focals %.0f/%.0f/%.0f -> %s\n", cs.count(),
                pin.focal(), f0.focal(), f1.focal(), gok ? "ok" : "BAD");
         if (!gok) fails++;
+    }
+
+    // 6f') Single: folders an override names share a camera when it names the
+    // same lens -- eleven flights each given "opencv" are one camera, not eleven.
+    {
+        std::vector<ImageEntry> imgs;
+        for (const char* d : {"a", "b", "c", "d", "e", "f"})
+            for (int k = 0; k < 2; k++)
+                imgs.push_back({std::string(d) + "/" + std::to_string(k), 0});
+        std::vector<FeatureSet> fsv(imgs.size());
+        for (FeatureSet& f : fsv) {
+            f.width = 960;
+            f.height = 720;
+        }
+        fsv[10].width = fsv[11].width = 1280;  // f: another frame size
+        CameraSetupOptions so;
+        so.mode = CameraMode::Single;
+        so.mode_explicit = true;
+        so.model = CamModel::OpenCV;
+        const char* models[] = {"a=opencv", "b=opencv", "c=opencv-fisheye", "d=opencv-fisheye",
+                                "f=opencv"};
+        for (const char* o : models) parseCameraOverride(o, OverrideKind::Model, so.overrides);
+        parseCameraOverride("d=600", OverrideKind::Focal, so.overrides);
+        CameraSetup cs = buildCameras(imgs, fsv, so);
+        // a, b and unnamed e share; c is fisheye; d also at a focal; f is another size.
+        const auto& id = cs.ids;
+        bool sok = cs.count() == 4 && id[0] == id[2] && id[0] == id[8] && id[4] == id[5] &&
+                   id[4] != id[0] && id[6] != id[4] && id[6] != id[0] && id[10] != id[0] &&
+                   id[10] == id[11] && cs.cameras.at(id[4]).isFisheye() &&
+                   std::fabs(cs.cameras.at(id[6]).focal() - 600) < 1e-9;
+        so.mode = CameraMode::Folder;
+        sok = sok && buildCameras(imgs, fsv, so).count() == 6;
+        printf("  one shared camera over named folders: %u groups -> %s\n", cs.count(),
+               sok ? "ok" : "BAD");
+        if (!sok) fails++;
     }
 
     // 6c) camera models (D29): project/unproject are inverses, and RADIAL+OPENCV
@@ -885,10 +917,7 @@ int cmdSelftest(int argc, char** argv) {
         if (!vok) fails++;
     }
 
-    // 8b) GPU pair selection (pair_selection.hpp): two disjoint groups of
-    // duplicate images must select exactly the within-group pairs -- identical
-    // random descriptors score ~K, unrelated random descriptors die on the
-    // ratio test + cross-check -- and the selection must be deterministic.
+    // 8b) Pair selection keeps only within-group pairs, independent of descriptor storage and gather width.
     {
         std::mt19937 rng(1234);
         auto randomSet = [&](uint32_t count) {
@@ -910,14 +939,41 @@ int cmdSelftest(int argc, char** argv) {
         po.device = opt.device;
         po.num_features = 256;  // exercises the top-scale gather (512 -> 256)
         po.num_neighbors = 4;
-        auto sel = prefilterPairs(pf, po);
-        auto sel2 = prefilterPairs(pf, po);
-        std::vector<std::pair<uint32_t, uint32_t>> want = {{0, 1}, {0, 4}, {1, 4}, {2, 3}};
-        bool pok = sel == want && sel2 == sel;
-        printf("  pair selection: kept %zu/10 pairs (want the 4 within-group), "
-               "deterministic -> %s\n",
-               sel.size(), pok ? "ok" : "BAD");
-        if (!pok) fails++;
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto dir = fs::temp_directory_path() / ("sfm-pair-selection-" + std::to_string(nonce));
+        if (!fs::create_directory(dir)) throw std::runtime_error("cannot create pair selection fixture");
+        {
+            const auto p1 = (dir / "group1").string(), p2 = (dir / "group2").string();
+            writeFeatures(p1, r1);
+            writeFeatures(p2, r2);
+            const FeatureSet m1 = readFeatures(p1, true, true), m2 = readFeatures(p2, true, true);
+            const std::vector<FeatureSet> mapped = {m1, m1, m2, m2, m1};
+            const std::vector<std::pair<uint32_t, uint32_t>> want = {{0, 1}, {0, 4}, {1, 4}, {2, 3}};
+            auto select = [&](const std::vector<FeatureSet>& input, int threads) {
+                po.num_threads = threads;
+                std::vector<uint32_t> scores;
+                auto pairs = prefilterPairs(input, po, nullptr, &scores);
+                return std::make_pair(std::move(pairs), std::move(scores));
+            };
+            po.coarse_min_images = 2;
+            for (bool coarse : {false, true}) {
+                po.coarse_features = coarse ? 128 : 0;
+                po.train_features = coarse ? 384 : 0;
+                const auto serial = select(pf, 1);
+                const auto parallel = select(pf, 4);
+                const auto mapped_serial = select(mapped, 1);
+                const auto mapped_parallel = select(mapped, 4);
+                const bool pok = m1.desc_map && m2.desc_map && m1.descriptors.empty() &&
+                                 m2.descriptors.empty() && serial.first == want &&
+                                 serial.second.size() == want.size() && serial == parallel &&
+                                 serial == mapped_serial && serial == mapped_parallel;
+                printf("  %s pair selection: kept %zu/10, owned and mapped 1 vs 4 -> %s\n",
+                       coarse ? "coarse and capped-train" : "uncapped-train",
+                       serial.first.size(), pok ? "ok" : "BAD");
+                if (!pok) fails++;
+            }
+        }
+        fs::remove_all(dir);
     }
 
     // 9) parallel image decode: in-order delivery, right content, bounded window.

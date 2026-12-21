@@ -8,8 +8,10 @@
 #include "config/TrainConfig.h"
 #include "app/gui/BatchProcess.h"
 #include "app/gui/ColmapRunner.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
+#include "app/gui/ExportDialog.h"
 #include "app/gui/Fonts.h"
 #include "app/gui/ConfigUI.h"
 #include "app/gui/FileDialog.h"
@@ -31,17 +33,24 @@
 #include "app/gui/Layout.h"
 #include "app/gui/LidarStep.h"
 #include "app/gui/MeshRunner.h"
+#include "app/gui/MeshMonitor.h"
 #include "app/gui/ModelCache.h"
+#include "app/gui/OwnWeightsPicker.h"
 #include "app/gui/RecentList.h"
 #include "app/gui/Screenshot.h"
 #include "app/gui/SegmentPanel.h"
 #include "app/gui/mask/MaskSession.h"
-#include "app/gui/SfmRunner.h"
+#include "app/gui/SfmOptions.h"
 #include "app/gui/SourceList.h"
+#include "app/gui/BagProbe.h"
 #include "app/gui/SourceProbe.h"
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
+#include "app/gui/StoredViews.h"
+#include "app/gui/LensTable.h"
 #include "app/gui/TelemetryProbe.h"
+#include "app/gui/Toasts.h"
+#include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
 #include "app/gui/ViewportPanel.h"
@@ -58,6 +67,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <thread>
@@ -99,6 +109,11 @@ public:
     // Something is moving without the user touching anything -- a render
     // playing back or being written -- so frames must keep coming.
     bool animating() const { return _compare.animating() || _images.animating() || _mask_editor.animating() || _source_view.animating(); }
+    bool gpu_work_active() {
+        return training_busy() || _runner.web_render_active() ||
+               _viewport.render_work_active() || _images.render_work_active() ||
+               _compare.render_work_active();
+    }
 
     // What a script needs to know that is not on screen as a widget: the
     // screen, what is running, what is open. A JSON object body without the
@@ -134,18 +149,30 @@ private:
         BatchMeshPresetFile, BatchSourceImages, BatchSourceVideo, BatchModel,
         MeshSource, MeshPhotos, MeshOutput, AddSplatFile, SplatFolder,
         EditSaveFile, EditSaveFolder, RenderProjectSave, RenderProjectOpen,
-        RenderOutput, RenderAddModel, StencilFile, SeedPointcloud,
-        ConfigPath, LidarSource, ResumeRun, SourceLut
+        RenderOutput, RenderAddModel, RenderBackground, StencilFile, SeedPointcloud,
+        ConfigPath, LidarSource, ResumeRun, SourceLut, ExportOutput, OwnWeights
     };
     // Which reconstruction back end the New Dataset screen runs.
     enum class Engine { BuiltIn, Colmap };
-    // Session-destroying actions deferred behind the "stop training?"
-    // confirmation (and executed once the stop has completed).
-    // StopHere is the Stop button itself: nothing follows the stop, but it
-    // goes through the same confirmation so that "without saving" is offered
-    // on every route out of a run.
+    // Which question the "stop training?" confirmation asks; _pending_then is
+    // what runs once the stop lands. StopHere is the Stop button, so "without
+    // saving" is offered on every route out of a run.
     enum class Pending {
-        None, GoHome, OpenDataset, OpenSplat, Quit, StartBatch, StopHere
+        None, GoHome, OpenDataset, OpenSplat, Quit, StartBatch, StopHere, Leave
+    };
+    // Work a screen runs that leaving it would stop; training has its own modal.
+    enum class Work { None, Dataset, Meshing, Render, Batch };
+    // The viewer's depth: a render can sit over an edit, an edit over viewing.
+    enum class ViewMode { View, Edit, Render };
+    // A dataset and the folders a run read it with, which a link hands on.
+    struct DatasetFolders {
+        std::string dir, image_dir, mask_dir;
+        bool mask_flipped = false;
+    };
+    // The links a screen's header offers for one dataset (draw_dataset_links).
+    enum DatasetLink : unsigned {
+        kLinkDataset = 1, kLinkTrain = 2, kLinkEdit = 4, kLinkDense = 8,
+        kLinkMasks = 16, kLinkRegion = 32, kLinkPartition = 64, kLinkMesh = 128,
     };
 
     // ---- persistence (recents + tool paths) ----
@@ -172,6 +199,11 @@ private:
 
     // ---- actions ----
 
+    static DatasetFolders saved_dataset_folders(const std::string& dir);
+    DatasetFolders resolve_dataset_folders(const std::string& dir) const;
+    void remember_dataset_folders(const DatasetFolders& f, bool save = true);
+    void forget_dataset_folders(const std::string& dir);
+
     // By value: callers pass paths out of _recent, which remember() reorders.
     // `keep_log` keeps a reconstruction handoff's build log; `seed` is the
     // cloud the editor just wrote, which the run then starts from.
@@ -180,9 +212,12 @@ private:
                       bool keep_log = false, std::string seed = "");
     // Route for user-initiated opens: confirms first when training.
     void request_open_dataset(std::string dir);
+    void request_open_dataset(const DatasetFolders& f, bool keep_log = false);
+    // The Create Dataset screen on a dataset that already exists, inputs and
+    // settings from its record when it has one.
+    void open_dataset_screen(const std::string& dir);
 
-    // The comparison panes, with the editing panel beside them when a pane is
-    // being edited. The viewer screen and the meshing preview share it.
+    // The comparison panes, with the editing or render panel beside them.
     void draw_compare_panes();
     void open_render_output_pick(const std::string& start, const std::string& suggested);
 
@@ -209,7 +244,51 @@ public:
     void handle_drop(const std::vector<std::string>& paths);
 
 private:
+    // ---- moving between screens (Navigation.cpp) ----
+    // The screen change itself: what the old screen held is released, and a
+    // screen already in the history is returned to, so Back never cycles.
+    void go_to(Screen s);
+    // A change made for the user rather than by them (a batch moving on to
+    // its next step): the way back stays as it was, unless the list is left.
+    void follow_to(Screen s);
+    // Every user route off the current screen: unsaved viewer edits and the
+    // screen's running work are asked about first, then `go` runs.
+    void request_leave(Screen to, std::function<void()> go,
+                       Pending reason = Pending::Leave);
+    void request_screen(Screen s);
     void request_go_home();
+    // The previous screen, or one step out of the viewer's edit or render.
+    void request_back();
+    Screen back_target() const;
+    // Where request_back() goes, as the button names it.
+    const spirula::i18n::Msg& back_name() const;
+    static const spirula::i18n::Msg& screen_name(Screen s);
+    ViewMode viewer_mode() const;
+    // What the viewer shows, noted as it is left, and opened again by Back.
+    void remember_viewer();
+    void reopen_viewer();
+    // The edit or render a model was being opened for, dropped with the open.
+    void forget_open_intents();
+    Work screen_work(Screen s) const;
+    // Switching between a running batch's list and the screen of its task.
+    bool batch_view_switch(Screen to) const;
+    void stop_work(Work w);
+    // What quitting would stop, besides training.
+    std::vector<const spirula::i18n::Msg*> running_work() const;
+    // ---- the header row and the modals behind it (NavHeader.cpp) ----
+    // Back, the screen's name, then `links` to where its work goes next.
+    // The caller continues the row with its own controls.
+    void draw_screen_header(const spirula::i18n::Msg* title,
+                            const std::function<void()>& links = {},
+                            bool enabled = true);
+    // `reserve`: the width the caller keeps at the row's right end. kLinkMesh
+    // meshes `model`; the others need a dataset in `f`.
+    void draw_dataset_links(const DatasetFolders& f, unsigned links, float reserve = 0.0f,
+                            const std::string& model = {});
+    void draw_viewer_links(float reserve);
+    void draw_leave_modal();
+    void draw_quit_modal();
+    void handle_back_input();
     void apply_preset(const std::string& preset);
     // A preset the user saved (or a run's config.json). Replaces the whole
     // config the way a built-in preset does, but keeps the GUI-owned context
@@ -248,6 +327,8 @@ private:
     // Arm the shared save dialog for `kind`, seeded from what is on screen.
     void open_preset_save(PresetKind kind);
     void start_training();
+    // The run's folder name from the Run name field, as the trainer builds it.
+    std::string run_folder_name(const std::string& time);
     // ---- screenshots (defined in Screenshot.cpp) ----
     // The button and its settings popup, ending `right` px from the row's end.
     void draw_screenshot_controls(float right);
@@ -266,7 +347,8 @@ private:
     // the splat viewer holding the engine, the viewport's render worker --
     // is released here, so both the Start button and the batch queue go
     // through it.
-    void launch_training(const TrainConfig& cfg, const std::string& preset);
+    void launch_training(const TrainConfig& cfg, const std::string& preset,
+                         const std::string& out_dir = "");
     bool training_busy() const;   // Preparing or Training
 
     // ---- batch ----
@@ -280,6 +362,7 @@ private:
     // the trainer screen is on, its region too when `dataset` is open there.
     BatchRun batch_run_on_screen(const std::string& dataset = {}) const;
     void batch_edited();                    // persist, and re-check
+    void save_batch();
     // Pre-flight every row. Cheap enough (a few stats and a small JSON per
     // preset) that nothing waits for a button: check_batch_if_stale() runs it
     // whenever an edit or a couple of seconds have gone by.
@@ -316,7 +399,10 @@ private:
     bool colmap_available() const;
     Engine effective_engine() const;
     void draw_pano360_options();
-    void draw_pano360_size();
+    void draw_frames_advanced();
+    void draw_pano360_rows(const std::vector<size_t>& rows, float& combo_w,
+                           const std::function<void(const char*, size_t, bool, bool)>& combo,
+                           const std::function<void(size_t, bool)>& size_box);
     bool dataset_busy() const;
     bool native_work_busy() const;
     // Which step a running job is on, or nullptr when none is. Both runners
@@ -333,11 +419,12 @@ private:
     // as it reaches it (SfmRunner::update).
     void update_dataset_job();
     void advance_dataset_training();
+    void poll_dataset_finish_command();
     // Copies the panel-level state into whichever job struct will run.
     void sync_dataset_jobs();
     // The selected checkpoint and detector; empty paths until both are here.
     MaskModelFiles selected_mask_model() const;
-    // Fetch them (with consent), and whether a run would need them and not
+    // Fetch them, and whether a run would need them and not
     // find them. `detector_id` is ignored for an entry that takes none.
     void request_model_download(const std::string& id, const std::string& detector_id);
     bool mask_model_missing() const;
@@ -345,41 +432,25 @@ private:
     // What is missing and the button that fetches it, or its download's bar.
     void draw_model_fetch(FileDownload& dl, const spirula::i18n::Msg& missing,
                           const spirula::i18n::Msg& get, const std::function<void()>& request);
-    bool license_accepted(const std::string& family) const;
-    mutable std::vector<std::string> _accepted_cache;   // gui.conf, as of _accepted_frame
-    mutable int _accepted_frame = -1;
-    // Raises one modal per family not yet accepted, in order, then runs `then`.
-    // Cancelling any of them drops the rest and `then` never runs.
-    // `declined` runs when the user cancels one of them instead.
-    void request_licenses(std::vector<std::string> families, std::function<void()> then,
-                          std::function<void()> declined = nullptr);
-    void advance_license_queue();
-    // Starts a queue of files after the consent every one of them names: the dialog
-    // first when a licence is missing, the download then, nothing on a refusal.
-    // The one door for a download that is not a SAM / detector checkpoint.
-    void start_downloads_with_consent(DownloadQueue& queue, std::vector<PendingDownload> files);
-    // Said when a licence dialog is cancelled: the log, and a line by the fetch button.
-    void note_license_declined(const spirula::i18n::Msg& what);
 
-    // A batch asks for every licence its rows need, once, before the first row
+    // A batch chooses every weights file its rows need, once, before the first row
     // starts, then fetches what is missing, then starts. Never mid-batch.
     struct BatchFetchPlan {
-        std::vector<std::string> families;                           // unaccepted, each once
         std::vector<std::pair<std::string, std::string>> masks;      // model id, detector id
         std::vector<std::string> geometries;
         std::vector<size_t> fetchers;                                // _batch_fetchers still to run
+        std::vector<std::string> own;                                // weights files to choose
         bool empty() const {
-            return families.empty() && masks.empty() && geometries.empty() && fetchers.empty();
+            return masks.empty() && geometries.empty() && fetchers.empty() && own.empty();
         }
     };
     // A download a batch needs beyond the masking and geometry checkpoints. A
     // feature registers one; the plan and the pump know no feature by name.
     struct BatchFetcher {
-        // True when `needs` calls for a download that is not on disk yet; the
-        // licence families it would ask about are appended to `families`.
-        std::function<bool(const BatchModelNeeds& needs, std::vector<std::string>& families)> due;
+        // True when `needs` calls for a download that is not on disk yet.
+        std::function<bool(const BatchModelNeeds& needs)> due;
         std::function<FileDownload*()> active;   // its download while it runs, else null
-        std::function<void()> start;             // begins it (consent was given first)
+        std::function<void()> start;             // begins it
     };
     void add_batch_fetcher(BatchFetcher f) { _batch_fetchers.push_back(std::move(f)); }
     std::vector<BatchFetcher> _batch_fetchers;
@@ -387,8 +458,60 @@ private:
     void begin_batch(bool skip_invalid);
     void pump_batch_fetch();
 
-    // ---- screens ----
+    // ---- the frame around every screen (Shell.cpp) ----
     void draw_menu_bar();
+    // The workspaces down the left edge, and the settings button under them.
+    void draw_rail(float height);
+    // Where a workspace's rail button goes: its screen, or a picker first
+    // when there is nothing for it to show yet.
+    void open_workspace(Screen s);
+    bool workspace_working(Screen s) const;
+    // A run that holds the device cannot be joined by a new dataset run, and a
+    // run being prepared cannot be left.
+    bool workspace_blocked(Screen s) const;
+    // The workspaces in rail order, for the rail, the palette and Cmd+1..6.
+    struct WorkspaceDef {
+        Screen screen;
+        const spirula::i18n::Msg* name;
+        Icon icon;
+    };
+    static const std::vector<WorkspaceDef>& workspaces();
+    // The Settings window (SettingsWindow.cpp): the View, language and GPU
+    // menus' choices, and the interface's look.
+    void draw_settings_window();
+    void draw_cpu_threads();
+    int _settings_section = 0;
+    bool _settings_shown = false;
+    // gui.conf's cpu_threads=; --cpu-threads or SS_CPU_THREADS can override it until changed here.
+    unsigned _cpu_threads = 0;
+    // What is running and how far it has got, the GPU, and the log switch.
+    void draw_status_bar();
+    float status_bar_height() const;
+
+    // ---- the command palette and keyboard shortcuts (Commands.cpp) ----
+    // The window-wide keys; none of them while a popup or dialog is up.
+    void handle_shortcuts();
+    std::vector<PaletteEntry> palette_entries();
+    void draw_shortcuts_help();
+    void draw_shortcut_table();
+    // The panels back to their first sizes, both shown.
+    void reset_panel_sizes();
+    CommandPalette _palette;
+    bool _shortcuts_open = false;
+    bool _open_settings = false;   // asked for this frame; opened by draw_settings_window
+
+    // ---- notes when work ends, and the Activity list (Activity.cpp) ----
+    // Dataset, mesh and render ends; training's is in frame(), the batch's
+    // in finish_batch(). A batch's own jobs make no notes.
+    void poll_toasts();
+    void draw_activity_popup();
+    bool toasts_quiet() const;
+    Toasts _toasts;
+    bool _toast_dataset_busy = false;
+    uint64_t _toast_mesh_run = 0;
+    double _batch_quiet_until = 0.0;
+
+    // ---- screens ----
     void draw_home();
     void draw_home_banner(float avail, float indent);
     // The recent list under its tabs. `scroll`: in a scrolling child of its
@@ -399,6 +522,17 @@ private:
     void draw_recent_menu(const RecentItem& item, int tab_kind);
     // An entry's own action. By value: every one of them reorders the list.
     void open_recent(RecentItem item);
+    // A workspace with nothing in it: what belongs here, the `ways` to fill
+    // it (the first leads), and the recent items of `kinds`, which open there.
+    struct EmptyWay {
+        const spirula::i18n::Msg* label;
+        Icon icon;
+        std::function<void()> go;
+        bool disabled = false;
+    };
+    void draw_empty_workspace(Icon icon, const spirula::i18n::Msg& title,
+                              const spirula::i18n::Msg& body, const std::vector<EmptyWay>& ways,
+                              std::initializer_list<RecentKind> kinds);
     // A reconstruction while something else holds the device -- unless it is
     // the one running, whose screen it already is.
     bool recent_blocked(const RecentItem& item) const;
@@ -411,17 +545,16 @@ private:
     void probe_recent();
     void draw_new_dataset();
     void draw_dataset_source();       // input list / output / resume
-    bool draw_source_lut(size_t input);
+    void draw_source_lut(size_t input);
     void draw_sensor_toggles(PrepInput& s);
     void draw_dataset_basics();       // the four or five knobs a beginner needs
     void draw_source_cameras();       // one lens per input, when there are several
     void draw_rig_kinds(const std::vector<CameraGroup>& groups,
                         const std::vector<std::string>& names);
-    // The line under a lens picker when the input contradicts the model --
-    // a panorama model on frames that are not 2:1, an ordinary lens on a
-    // dual-fisheye capture. Silent unless it is sure: an input whose size
-    // could not be measured is not a complaint.
-    void draw_lens_warning(const std::string& path, bool is_video,
+    // The line under a lens picker when the input contradicts the model, a
+    // panorama model on frames that are not 2:1 or an ordinary lens on dual
+    // fisheye; silent unless it is sure. True when it drew one.
+    bool draw_lens_warning(const std::string& path, bool is_video,
                            const std::string& model, bool builtin);
     // First photograph in a folder, or one frame of a video. Probed once per
     // path (an image header, or one `ffmpeg -i`) and remembered.
@@ -446,6 +579,8 @@ private:
     void open_segment(const PreviewSource& src,
                       std::optional<PreviewFrame> initial = std::nullopt);
     void draw_masking_options(const MaskingPanel& p);
+    // A class model's settings, which are boxes to tick: no polarity, words or clicks.
+    void draw_class_masking();
     // The job's mask_* fields from the shared settings; `mask_enable` excepted.
     void fill_masking(PrepJob& prep) const;
     std::string resolved_worker_devices() const;
@@ -457,15 +592,17 @@ private:
     // reconstruction -- the only case where the real cameras are known -- and
     // on the input the mask combo points at otherwise.
     void open_geometry_preview();
-    // Fetch the selected checkpoint. No consent gate: the Metric3D exports are
-    // CC0 and BSD (src/metric3d/model/Fetch.h), unlike the SAM weights. The
-    // largest is two files, so what is pending is a queue.
+    // Choose the selected model's weights file, or fetch Marigold's install.
     void request_geometry_download();
     bool geometry_model_missing() const;
-    // The same for the learned frontend, whose detector and matcher are two
-    // downloads of their own (src/aliked/model/Fetch.h).
+    // How a file chosen for `own` may move the model selection; empty for
+    // Marigold's anchor.
+    OwnWeightsSwitch geometry_weights_switch(const std::string& own);
+    // The same for the learned frontend: ALIKED's detector and matcher are
+    // downloads (src/aliked/model/Fetch.h), LoMa's and FlexGlue's the user's files.
     void request_feature_download();
     bool feature_model_missing() const;
+    OwnWeightsSwitch feature_weights_switch();
     // The step list and its bars, in place of the one stage line.
     void draw_dataset_steps();
     void draw_scan_view(float h);
@@ -478,13 +615,26 @@ private:
     // says", which is what the one-column layout uses.
     void draw_dataset_preview(float height);
     bool preview_has_content() const;
+    // Points the run's views at the output folder: at the run making it, or
+    // else at what is on disk there.
+    void sync_run_views();
+    void load_stored_views();
+    void show_model(LiveModel m, const std::string& key);
+    // The files the match map and its pair view read.
+    struct ViewPaths {
+        std::string images, masks, features, matches, live_matches;
+    };
+    ViewPaths view_paths();
     void poll_sfm_progress();
     void poll_dense_progress();
     // Which of the three the running step implies, or -1 for none.
     int preview_for_stage();
     // Release everything the preview holds -- GL buffers, the watcher thread,
     // the snapshot. Called when the screen is left and at shutdown.
-    void reset_dataset_preview(bool sweep = true);
+    // `keep_tracks` leaves the camera tracks to a run over the same frames.
+    void reset_dataset_preview(bool sweep = true, bool keep_tracks = false);
+    // The views alone: an open mask or geometry preview stays.
+    void clear_run_views(bool keep_tracks = false);
     // "Re-run masking only" and friends: what probe_workspace already knows,
     // as the actions it implies.
     void draw_dataset_rerun(const WorkspaceState& prior);
@@ -501,6 +651,7 @@ private:
     // panel as it stands; the runner asks the same question of the same job.
     const DatasetPlan& dataset_plan();
     void draw_dataset_plan(const DatasetPlan& plan);
+    bool draw_plan_rows(const DatasetPlan& plan, bool interactive);
     // A rebuild nobody asked for -- the frames or the reconstruction differ
     // from the panel -- is confirmed first, with the option to keep them.
     void draw_rebuild_confirm_modal();
@@ -521,8 +672,8 @@ private:
     // Every option back to what a freshly picked input would have given it.
     // The inputs, the output folder and the mask prompt are not options.
     void reset_recon_options();
-    // What one input's images are fitted with, resolved down the row list.
-    void source_lens(size_t input, std::string& model, float& focal) const;
+    // What one input's lenses are fitted with and start from, for the geometry preview.
+    PreviewLenses preview_lenses(size_t input);
     // What the output folder holds, at 1 Hz rather than per frame: the answer
     // now costs a directory scan (a Metashape export is found by extension).
     const WorkspaceState& workspace_state();
@@ -535,12 +686,17 @@ private:
     // input whose clicks and stencil it edits.
     void open_mask_preview();
     void draw_color_space_options(bool with_point_color);
-    void draw_sfm_advanced();
+    void draw_sfm_advanced(bool locked);
+    void draw_lens_table();
+    std::vector<LensResolved> resolve_lens_table(const std::vector<LensRow>& rows);
+    // The table's rows, a photo folder split as the run will split it.
+    std::vector<LensRow> lens_table_rows();
+    void draw_dataset_finish_command();
     void draw_feature_download();
-    void draw_colmap_options();
+    void draw_colmap_options(bool locked);
     void draw_tool_locations();
-    void draw_license_modal();
     void draw_language_menu();       // the picker, and the CJK font prompt
+    void draw_font_offer(float wrap);   // that prompt, wrapped at `wrap` (0: the window)
     void draw_train();
     void draw_viewer();
     void draw_mesh();
@@ -580,6 +736,9 @@ private:
     // preview panels. No-op (mesh side only) while training holds the engine.
     void open_mesh_preview();
     void close_mesh_preview();
+    // On the viewer over a finished mesh: what the run made, and which of its
+    // files are shown.
+    void draw_mesh_result();
     void draw_batch();
     void draw_batch_rows();
     void draw_batch_row(BatchRow& row, int index, int& remove, int& move);
@@ -609,13 +768,14 @@ private:
     // running task belongs to, so neither has to be guessed from the other.
     void draw_batch_progress();
     void draw_batch_stop_buttons();
-    // How far through the running task its own runner says it is, -1 when it
-    // cannot say, and how long it has been going.
-    float batch_task_fraction();
+    // Stop the queue and cancel the task it is running.
+    void stop_batch_now();
+    // The runner's progress and ETA. Negative values indicate unknowns.
+    float batch_task_fraction(double& remaining);
     double batch_task_elapsed() const;
     ProgressClock _batch_queue_clock, _batch_task_clock;
     ProgressClock _train_clock, _eval_clock;
-    void tick_train_clock();
+    double tick_train_clock(TrainRunner::Phase phase, const spirula::TrainerProgress& p);
     int _batch_clock_task = -1;
     // The row the running task belongs to, null when nothing is running.
     // `_batch_current` indexes the TASKS, which outnumber the rows.
@@ -632,6 +792,7 @@ private:
     void draw_train_settings();      // left panel
     void draw_device_issue_banner();
     // Native picker and frozen identity, available from shared settings/View menu.
+    void draw_engine_device_picker(bool busy);
     void draw_device_picker(bool as_menu = false);
     // Lists the native devices once per session. Enumeration is side-effect
     // free (a throwaway Vulkan instance) and never creates a logical device.
@@ -650,6 +811,7 @@ private:
     void draw_basic_options();
     void draw_train_controls();
     void draw_metrics();
+    void draw_train_hud();
     void draw_status_strip();
     // Right-aligned VRAM readout on the status strip; x0/avail describe the
     // strip's content region (window-local left edge and width).
@@ -672,6 +834,10 @@ private:
     // A stopped run, continued: its own config.json, as `spirula train --resume` builds it.
     void open_resume(const std::string& path);
     void draw_resume_error();
+    // Start pressed with a run name whose folder exists: overwrite, _2, or back.
+    void draw_run_dir_exists();
+    std::string _run_dir_taken, _run_dir_free;
+    bool _open_run_dir_exists = false;
     void draw_data_error_modal();
     void handle_dialog_result(const std::vector<std::string>& paths);
     // Take paths onto the input list; `replace` clears a fresh pick's inputs.
@@ -682,13 +848,14 @@ private:
     // images go into, and the default workspace.
     void refresh_sources();
     void pump_source_probes();
+    // A bag's scan into its row: its lens count, frame size and first rig.
+    void adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag::BagScan> scan);
     void mark_source_metadata_dirty();
     void rescan_found_masks();
     // Did any input arrive with masks of its own?
     bool any_found_masks() const;
     // Adopt the EXR colour space when the pictures are EXRs, unless the user
     // has already set one by hand.
-    void adopt_file_color_space();
     void run_pending_if_stopped();
     void append_logs();
     void log(const std::string& s, bool detail = false);
@@ -700,16 +867,48 @@ private:
     void clear_log();
 
     Screen _screen = Screen::Home;
+    // A new screen fades in; the rail's highlight slides to it (pixels from
+    // the rail's top, -1 before the first frame).
+    Screen _shown_screen = Screen::Home;
+    float _screen_fade = 1.0f;
+    float _rail_mark_y = -1.0f, _rail_mark_h = 0.0f;
+    // The way back: the screens that led here, the most recent last.
+    std::vector<Screen> _nav_back;
+    // What the viewer was opened into; Back steps out of anything deeper.
+    ViewMode _viewer_base_mode = ViewMode::View;
+    // What the viewer showed when a link or Back left it.
+    struct ViewerReopen {
+        std::vector<std::string> paths;
+        bool mesh = false;
+    } _viewer_reopen;
+    // The leave confirmation for work other than training, and the one at quit.
+    struct LeaveAsk {
+        Work work = Work::None;
+        std::function<void()> go;
+        bool open = false, shown = false;
+    } _leave_ask;
+    bool _quit_ask = false, _quit_shown = false;
+    // What one of the train screen's links needs to know about its dataset,
+    // probed at most once a second.
+    struct DatasetProbe {
+        std::string key;
+        double at = -1.0;
+        bool sparse = false, masks = false;
+    } _train_probe;
+    const DatasetProbe& train_dataset_probe();
+    // The dataset behind the viewer's main pane, cached by the path it opened.
+    struct ViewerDataset {
+        std::string asked;
+        DatasetFolders f;
+        bool sparse = false;
+    } _viewer_ds;
+    const ViewerDataset& viewer_dataset();
     // Which save target the editor's file picker was armed for, and whether
     // the next model opened is being opened in order to edit it.
     int _edit_save_target = 0;
     bool _edit_after_open = false;
     // The dataset screen's run behind a sparse edit it opened: its photos and
     // masks may live outside the dataset, and training the edit needs them.
-    struct DatasetFolders {
-        std::string dir, image_dir, mask_dir;
-        bool mask_flipped = false;
-    };
     DatasetFolders _sparse_edit_src;
     // Progressive splat budget: the mode and one box per resolution stage.
     void draw_splat_budget(float w);
@@ -719,8 +918,9 @@ private:
     std::filesystem::file_time_type _seed_count_time{};
     // A dataset already in the output folder, read the way a run would read it.
     DatasetFolders workspace_folders(const WorkspaceState& prior) const;
-    // Open in trainer / edit reconstruction / correct masks, for one dataset.
-    void draw_dataset_open_buttons(const DatasetFolders& f, bool model);
+    // The dataset the screen's run made or found, and which links it offers;
+    // 0 when there is none yet.
+    unsigned dataset_screen_links(DatasetFolders& f);
     // A saved edit on its way to the trainer: the dataset to open, the one it
     // was edited from, and the cloud to start from. Taken up at the top of the
     // next frame, outside the edit session that asked for it.
@@ -734,23 +934,24 @@ private:
     // one, because the answer decides whether anything is written at all.
     bool _edit_exit_confirm = false;
     void draw_edit_exit_modal();
-    // The same for the render's camera move; "discard" lets it go for good.
+    // The same for the render's camera move, at quit or on leaving the viewer:
+    // `_render_exit_then` is what continues once it is settled. "Discard" lets
+    // the move go until the viewer closes.
     bool _render_exit_confirm = false, _render_discarded = false;
+    std::function<void()> _render_exit_then;
     bool _quit_after_render_save = false;
     void draw_render_exit_modal();
     bool _quit = false;
     bool _open_confirm = false;      // arm the stop-training modal
     bool _confirm_shown = false;     // modal currently expected open
-    bool _stop_confirmed = false;    // user chose one of the two stops
+    bool _stop_confirmed = false;    // user chose one of the stops
     bool _data_error_shown = false;  // unreadable-file modal currently open
     // Training is paused for as long as the modal is up -- deciding should not
     // cost GPU time. This is what it goes back to if the user keeps training.
     bool _confirm_was_paused = false;
     Pending _pending = Pending::None;
-    std::string _pending_path;       // dataset dir for Pending::OpenDataset
-    bool _pending_batch_skip = false;  // Pending::StartBatch's argument
+    std::function<void()> _pending_then;   // runs once the stop has landed
     bool _parse_dirty = false;       // dataparser option edited -> reload
-    bool _color_space_touched = false;  // see adopt_file_color_space
 
     // ---- the one frozen native GPU choice ----
     // Typed request, including explicit Auto; frozen flag makes it immutable.
@@ -826,17 +1027,26 @@ private:
     // released together with the viewport (detach_session_views).
     ImageCompare _images;
     bool _preview_images = false;    // which of the two the trainer screen shows
-    // Finished models opened for looking at, up to four side by side. The one
-    // object, shared by the viewer screen and the meshing preview: it owns the
-    // engine while it is open, and the engine is a singleton.
+    // Finished models opened for looking at, up to four side by side: the
+    // viewer screen. It owns the engine while it is open, and the engine is a
+    // singleton.
     CompareView _compare;
+    ExportDialog _export;
+    // What the File menu's Export writes: the viewer's splat model while its
+    // edits are saved, or a finished training run. "" when there is none.
+    std::string export_source();
+    // The Export dialog for `path`, or for export_source() when it is "".
+    void open_export(const std::string& path = {});
 
     // ---- meshing ----
-    // The extraction runs as a child process (MeshRunner); the preview after
-    // it is _compare holding the splats it came from and the surface.
+    // The extraction runs as a child process (MeshRunner); the viewer shows
+    // the result, _compare holding the surface and the splats it came from.
     MeshRunner _mesh;
     MeshJob _mesh_job;
-    bool _mesh_preview_open = false; // _compare is showing this screen's result
+    MeshMonitor _mesh_monitor;
+    std::string _mesh_search;
+    int _mesh_tier = 0;
+    bool _mesh_preview_open = false; // _compare is showing the mesh run's result
     // The MeshRunner::run_id() whose result has already been opened. The
     // runner stays Done for the rest of the session, so without this the
     // screen would reopen the preview the frame after it is closed -- which
@@ -887,8 +1097,10 @@ private:
     ColmapJob _colmap_job;
     SfmRunner _sfm;
     SfmJob _sfm_job;
+    bool _dataset_run_builtin = false;
+    std::string _dataset_finish_command, _pending_dataset_finish_command;
     struct DatasetTraining {
-        bool enabled = false, pending = false, builtin = false;
+        bool enabled = false, pending = false;
         BatchRun run;
         TrainPreset preset;
         std::string error;
@@ -910,6 +1122,19 @@ private:
     // Every frame a run chose and what the rule made of it (the Sharpness view).
     PickSheet _picks;
     PickSheetView _picks_view;
+    TrackViews _track_views;   // each video's camera-tracking pass, as it runs
+    // All of these again from what runs left on disk. Below the reels and the
+    // tracks its worker writes to, so that it is destroyed first.
+    StoredViews _stored;
+    ViewPaths _stored_at;
+    bool _stored_model_asked = false;
+    std::string _stored_model_error;
+    std::string _views_ws;        // the output folder the views are of; "" for none
+    bool _views_live = false;     // ... filled by a run of this session
+    bool _views_busy = false;     // dataset_busy(), the frame before
+    std::string _views_next;      // the folder being settled on, and since when
+    double _views_next_at = 0.0;
+    std::string _run_ws;          // the folder dataset_steps() is about
     bool _picks_pictures = false;
     std::string _picks_workspace;    // the output folder _picks was measured for
     float _picks_size = 48.0f;       // a thumbnail's width, unscaled
@@ -953,6 +1178,7 @@ private:
     // Which view the panel shows: -1 follows the running step, otherwise the
     // one the user picked and wants to keep.
     int _preview_tab = -1;
+    int _preview_shown = -1;   // the view on screen, whoever picked it
     // The last step a run was on, so a finished run keeps showing its result.
     int _preview_last_stage = -1;
     // Stages a re-run is to redo rather than reuse, set by draw_dataset_rerun
@@ -981,6 +1207,7 @@ private:
     // Video headers are read off the UI thread; the results are applied in
     // pump_source_probes().
     SourceProbe _source_probe;
+    mutable BagProbe _bag_probe;   // a ROS bag's scan, kept for the session; asking queues it
     bool _source_probes_ready = true;
     // The rate box's text per row, kept while it is being typed into: what is
     // in the model is a number or nothing, and the box shows a caret for the
@@ -994,9 +1221,16 @@ private:
     // have to read -- an input's LUT, starting focal, rig -- shows in place only
     // while it is open, so the input list is never drawn twice.
     bool _ds_advanced = false;
+    SfmOptionFilter _detector_filter, _matcher_filter, _mapper_filter;
     // What each input's IMU / GPS holds, read on its own thread and keyed by
     // path, so re-choosing a file already read costs nothing.
-    TelemetryProbe _telemetry;
+    mutable TelemetryProbe _telemetry;   // a cache: asking queues the read
+    FactoryLensProbe _factory_lenses;   // factory calibrations fitted per lens model
+    PhotoGroupProbe _photo_groups;      // each photo folder's camera groups
+    std::map<std::string, std::string> _packed_first;   // an .insp folder's first photo
+    std::set<std::string> _lens_groups_open;   // folders whose many groups are shown
+    // The lens table's first focal while it is typed and not yet a number.
+    std::string _lens_focal_typed;
     // The input the right-hand column previews: a row of _sources, or of
     // _lidar when `_source_sel_scan`. Kept by path, so a row removed or moved
     // above it does not move the selection onto another file.
@@ -1011,6 +1245,7 @@ private:
     std::string _ffmpeg_checked;
     bool _ffmpeg_found = false;
     bool _source_gpu_asked = false;   // a video preview froze the device, or tried to
+    bool _lost_device_pending = false; // the inference device is lost and not yet freed
     void select_source(const std::string& path, bool scan);
     // -1 when nothing is selected, or the selection names no row.
     int selected_source() const;
@@ -1021,6 +1256,9 @@ private:
     // Who may decode video on the inference device now, and the ffmpeg that
     // can stand in for it.
     void update_source_preview_gpu();
+    // Logs why the inference device was lost; update_source_preview_gpu()
+    // frees it once nothing runs on it, so the next GPU task opens a new one.
+    void note_lost_device(const std::string& detail);
     // The run's preview or the input's, in the column or under the form.
     void draw_dataset_right(float height);
     void draw_source_preview(float height);
@@ -1087,6 +1325,8 @@ private:
     int panel_owner(const StencilTable& t) const;
     void refresh_frame_shapes(const std::vector<PrepInput>& inputs, std::string& frame_shapes);
     void draw_stencil_rows(const MaskingPanel& p);
+    // The border column's header: a menu changing every row.
+    void draw_border_header_menu(const StencilTable& t);
     // Try the mask on a scan's photographs, extracted first on a worker. A
     // capture's come one camera at a time: `camera`, "" its first one taken.
     // With `edit_camera`, the panel then edits that camera's stencil.
@@ -1119,10 +1359,6 @@ private:
     // The mask correction editor (app/gui/mask/). Opened from the dataset
     // screen and the train screen; drawn from frame() so both can reach it.
     mask::MaskSession _mask_editor;
-    // draw_train()'s mask-folder probe: what it last checked, and when.
-    std::string _train_masks_key;
-    double _train_masks_at = -1.0;
-    bool _train_has_masks = false;
     // Which input "Try the mask" runs on: which input a new clicked object
     // prompts (MaskClick::source) and which one's stencil the panel edits.
     int _mask_preview_input = 0;
@@ -1132,7 +1368,6 @@ private:
     // that tries it on one frame, and the checkpoint fetch.
     GeometryJob _geometry;
     DenseJob _dense;
-    FileDownload _dense_download;
     // Starting points the app chose for one dataset rather than the user:
     // dropped again when another dataset opens.
     std::string _app_seed;
@@ -1140,7 +1375,12 @@ private:
     void draw_dense_options();
     void draw_dense_advanced();
     void draw_train_mask_mode(float width);
-    void draw_seed_cloud(TrainRunner::Phase ph);
+    void draw_background_warning();
+    // Whether a few of the dataset's masks hold a segment; keyed by what
+    // decides it, so a frame redraw does not decode them again.
+    std::string _bg_segment_probe_key;
+    bool _bg_segment_probe_found = true;
+    void draw_seed_cloud();
     void edit_dense_cloud(const DatasetFolders& folders);
     void refresh_dense_versions(const std::string& dataset, bool force = false);
     void draw_dense_versions();
@@ -1160,13 +1400,17 @@ private:
     double _seed_files_time = -1.0;
     void draw_dataset_aux(float width);
     bool dense_cloud_present();
+    // The loaded dataset has no points, so random_init=auto draws random ones.
+    bool seeds_at_random();
     std::string _dense_probe_data;     // dense_cloud_present()'s cache
     double _dense_probe_time = -1.0;
     bool _dense_probe_found = false;
     bool _seed_other = false;          // "Other PLY file" picked, no file yet
-    // RoMa's licence and its batch fetcher. Once, before anything asks either.
-    void init_dense();
+    // Choose the RoMa v2 weights file.
     void request_dense_download();
+    std::pair<std::string, OwnWeightsSwitch> first_missing_own_weights(bool mask, bool feat,
+                                                                       bool geom, bool dense);
+    WeightsChoice first_missing_fetched(bool mask, bool feat, bool geom);
     bool dense_model_missing() const;
     GeometryPanel _geometry_panel;
     PartitionPanel _partition_panel;
@@ -1175,7 +1419,8 @@ private:
     // row that picks which saved region a run uses.
     RoiEditor _roi_editor;
     void open_roi_editor(const std::string& dataset, const std::string& file = "");
-    void draw_roi_row(bool busy);
+    // Which saved region the run trains in, among the basic options.
+    void draw_roi_row(float width);
     std::vector<std::string> _roi_files;
     std::string _roi_files_for;
     // Queueing a partition's parts: the modal with the run's settings, the
@@ -1194,7 +1439,7 @@ private:
     int add_batch_partition_rows(const DatasetFolders& f, const std::string& partition,
                                  int num_parts);
     void open_partition_queue(const DatasetFolders& f, const std::string& partition,
-                              int num_parts);
+                              int num_parts, const std::string& roi_region);
     void draw_partition_queue_modal();
     int queue_partition_rows(bool clear_pending);
     // A Merge task runs on its own thread: the parts' models found beside
@@ -1226,12 +1471,14 @@ private:
     // input_pixel_size()'s cache, keyed by input path. A zero pair is a
     // remembered "could not tell", so nothing is probed twice.
     std::map<std::string, std::pair<int, int>> _input_size;
+    // Each probed video's camera; one not here is still being read.
+    std::map<std::string, LensCamera> _input_lens;
 
     // The dataset run's checkpoint and the mask editor's (clicks, so the fast
     // one). Not persisted, like every masking setting: a fresh session never
     // runs a model the last one happened to pick.
     std::string _model_id = "sam2.1-base-plus";
-    std::string _mask_detector_id = "gdino-tiny";   // its words (TextDetector)
+    std::string _mask_detector_id = "gdino-base";   // its words (TextDetector)
     std::string _mask_editor_model_id = "sam2.1-base-plus";
     ModelDownload _download;
     // The pick _download is fetching: with a detector it is three files,
@@ -1244,17 +1491,10 @@ private:
     FontSet _fonts;
     FileDownload _font_download;
     const CjkFace* _font_fetching = nullptr;
-    std::string _license_notice;      // what a cancelled dialog left undone
     BatchFetchPlan _batch_fetch;      // what the batch is fetching before it starts
     bool _batch_fetching = false;
     bool _batch_fetch_skip = false;
-    std::string _license_prompt;      // family whose modal is open
-    std::vector<std::string> _license_queue;
-    std::function<void()> _license_then;
-    std::function<void()> _license_declined;
-    std::string _license_model_id;    // the pick it downloads
-    std::string _license_detector_id;
-    bool _license_tick = false;
+    OwnWeightsPicker _own_weights;    // weights files Spirula does not download
 
     // Batch processing. The queue is data; the driver is advance_batch(), so a
     // running task is an ordinary dataset / training / meshing job, shown by
@@ -1264,7 +1504,7 @@ private:
     // start_batch() and by the plan preview. Only the running copy carries
     // results, so the preview may be rebuilt whenever the list changes.
     std::vector<BatchTask> _batch_tasks;
-    bool _batch_dirty = false;        // edited -> persist once the widget is idle
+    BatchSaveState _batch_save;
     bool _batch_checked = false;      // a pre-flight has run since the last edit
     // When it ran. The list is re-checked on a timer as well as on an edit:
     // a preset file or a dataset folder can go missing while the screen is up.
@@ -1300,13 +1540,18 @@ private:
 
     // Settings (persisted).
     RecentList _recent;
+    std::string _recent_filter;   // the home screen's search over it
     double _recent_probed_at = -1.0;
     // Last frame's phase: a run is recorded, and its --finish-command started,
     // as it ends.
     TrainRunner::Phase _seen_phase = TrainRunner::Phase::Idle;
+    // Last frame's TrainRunner::loads_ready(): each finished parse records its folders.
+    unsigned _seen_loads = 0;
     // Where a pick of each kind last landed, so a session opens where the last
     // one left off rather than at the home directory.
     std::map<std::string, std::string> _dialog_dirs;
+    static constexpr size_t kMaxDatasetFolders = 50;
+    std::vector<DatasetFolders> _dataset_folders;
     std::string _colmap_exe = "colmap";
     std::string _ffmpeg_exe = "ffmpeg";
 
@@ -1328,6 +1573,8 @@ private:
     bool _log_details = false;
     size_t _log_dropped = 0;
     bool _log_follow = true;
+    bool _log_unfollow = false;   // the Follow button turned off: step off the bottom
+    std::string _log_filter;
     // Set from the jump button and the context menu, which are both drawn in
     // windows of their own -- ImGui's scroll calls act on the current window,
     // so neither can move the panel directly.
@@ -1347,10 +1594,12 @@ private:
     // The New Dataset screen's own column width; the trainer's _panel_w is a
     // different screen with a different sensible size.
     float _ds_panel_w = kDefaultDsPanelW;
+    float _mesh_panel_w = 560.0f;
     // The editing panel's own width, dragged like the other two.
     float _edit_panel_w = kEditPanelW;
     bool _show_settings = true;
     bool _layout_dirty = false;      // a splitter moved -> persist once idle
+    float _train_footer_h = 0.0f;    // the Train screen's run card, as tall as last frame
     // The New Dataset screen's run/status band, measured last frame: the form
     // above it is sized against this, and how tall it is depends on what the
     // run is saying.
@@ -1365,8 +1614,7 @@ private:
     // in the wild. Declared once here; the run normalizes what it writes.
     bool _flip_found_masks = false;
     // What a folder of photos does on its way into the dataset. The default
-    // gives the dataset an images/ of its own, which is what makes it open
-    // again without image_dir being named by hand.
+    // keeps an images/ copy inside the dataset so it stays self-contained.
     PhotoImport _photo_import = PhotoImport::ConvertJpeg;
 
     // "Clear this project's data": what the modal is about to delete, listed

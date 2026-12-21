@@ -112,8 +112,8 @@ progressive-resolution stages):
 | training images, fixed, unaccounted | 1 |
 
 and then scaled together so the remainder is the ETA's
-(docs/notes/train-forecast.md) minus its checkpoint saves, which are added
-as they are forecast there. So the run's total is always elapsed plus the
+(docs/notes/train-forecast.md) minus its checkpoint saves and validation
+checks, which are added as they are forecast there. So the run's total is always elapsed plus the
 ETA; the breakdown only says how it divides.
 
 ## What the time grows with, measured
@@ -127,14 +127,14 @@ schedule, so it is the same at every step).
 | pixels column, `r^q` | q = 0.91-0.92 | q = 0.99-1.00 |
 | splats x pixels column, `r^q` | 0.52 at 169k splats, 0.38 at 1M | 0.53 at 251k, 0.39 at 1M |
 | splats column | unchanged | unchanged |
-| splat x img bytes, `r^q` | 0.30-0.50 | 0.09-0.45 |
+| splat x pixel bytes, `r^q` | 0.30-0.50 | 0.09-0.45 |
 
 Within a run, from ~200k to 1M splats: the splats column is linear (garden
 1/4: 0.59 -> 3.42 ms for 5.9x the splats); the splats x pixels column grows
 as `N^0.36-0.58` -- splats shrink as they multiply, so each covers fewer
-tiles -- and splat x img bytes as `N^0.3-0.5`. Hence
+tiles -- and splat x pixel bytes as `N^0.3-0.5`. Hence
 `kSplatPixelTimeExp = 0.45`, `kSplatPixelSplatExp = 0.5` and
-`kSplatXImgVramExp = 0.35` (`app/TrainForecast.h`). The splats x pixels
+`kSplatXPixVramExp = 0.35` (`app/TrainForecast.h`). The splats x pixels
 column falls toward `r^0.4` as a run goes on; the constant is the run's mean.
 The ETA does not use the constant for the count: it filters the two splat
 columns themselves and fits the exponent as the count moves
@@ -170,11 +170,13 @@ within ~5%):
 | accurate | 0.99 / 0.99 | 0.99 / 0.99 | | | 1.44 / 1.47 |
 | primitive mip | 0.99 / 1.10 | 0.99 / 1.08 | | | |
 | 3dgut | 1.60 / 1.62 | 1.88 / 1.86 | | | |
+| 2dgs | 1.73 / 1.35 | 1.96 / 1.48 | | | |
 | SH degree 2 | | | 0.83 / 0.84 | 0.74 / 0.75 | |
 | 1 | | | 0.64 / 0.65 | 0.56 / 0.56 | |
 | 0 | | | 0.55 / 0.55 | 0.28 / 0.28 | |
 
-garden at 1/4 / bonsai at 1/2; blank is within noise of 1. The distortion
+garden at 1/4 / bonsai at 1/2; blank is within noise of 1. The 2dgs row is
+a later pair of runs of each, 3dgs alongside (docs/notes/2dgs.md). The distortion
 terms floater suppression adds weigh on the raster backward; its forward
 gets cheaper as `max_screen_size` caps how large a splat may grow, and strong
 adds the local-PCA regularizer. Calibration correction does not move the
@@ -193,10 +195,13 @@ and shown when it saves at least 5%, the three largest:
 - a Basic Options switch's row: the colour corrections (bilateral grid and
   PPISP together), the dataset's depth and normal maps;
 - a Basic Options dropdown one step down, through the factors above:
-  calibration correction, floater suppression, the SH degree, and 3dgs for
-  another primitive;
+  calibration correction, floater suppression, the SH degree, and mip for
+  3dgut or 2dgs (closer in quality than 3dgs, at about the same cost);
 - the viewport's *live* refresh, the checkpoint interval, a faster disk for
   the image wait, half the training images.
+
+Under the meshing preset the primitive, floater suppression and the dataset's
+depth and normal maps are left out: the preset picks them for the mesh.
 
 A run that split its frames into views is listed whatever its rank, since
 with appearance correction on it is often the largest thing to try: every
@@ -208,10 +213,11 @@ column x `1 - frames / views`. On a mixed fisheye and pinhole indoor capture
 (428 frames, 1208 views, 3000 steps) appearance correction was the largest
 row, 2.0 of 9.2 ms a step, and the training-images column 1.6 ms of it.
 
-The VRAM card's: half the resolution takes x 3/4 of the Image category and
-of the arena's per-pixel slices in the projected splat x img peak, and x `1 -
-0.25^0.35` of the rest of that peak; half the cap takes the Splat category
-(sized for `cap_max`) x 1/2 and that rest x `1 - 0.5^p`, `p` the VRAM
+The VRAM card's: half the resolution takes x 3/4 of the Pixel category at
+its finest stage still to come and of the arena's per-pixel slices in the
+projected splat x pixel peak, and x `1 - 0.25^0.35` of the rest of that
+peak; half the cap takes the Splat category (sized for `cap_max`) x 1/2
+and that rest x `1 - 0.5^p`, `p` the VRAM
 forecast's fitted exponent; one SH degree less takes the SH rows and
 their optimizer state x `1 - K(d-1) / K(d)`, `K(d) = (d+1)^2 - 1`, read off
 the pool's SH buffers (3 -> 2 -> 1 -> 0 freed 84 / 53 / 38 MiB of 176 at 1M

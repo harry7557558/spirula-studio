@@ -3,7 +3,7 @@
 #include "app/FrameLook.h"
 #include "app/WriterPool.h"
 #include "core/ImageFile.h"
-#include "core/Sha256.h"
+#include "core/FileStamp.h"
 #include "data/JsonWrite.h"
 #include "external/stb_image_write.h"
 #include "nn/Device.h"
@@ -54,19 +54,20 @@ void write_mask_manifest_record(std::ostream& output, const std::string& record)
 std::string mask_worker_recipe(const sam::MaskOptions& o, const std::string& gamut,
                                std::optional<bool> linear, const std::string& exposure) {
     JsonWriter w;
-    const std::string model_hash = spirula::sha256_file(o.model);
-    const std::string detector_hash = o.detector.empty() ? "" : spirula::sha256_file(o.detector);
-    if (model_hash.empty() || (!o.detector.empty() && detector_hash.empty()))
+    const std::string model_stamp = spirula::size_time_stamp(o.model);
+    const std::string detector_stamp = o.detector.empty() ? "" : spirula::size_time_stamp(o.detector);
+    if (model_stamp.empty() || (!o.detector.empty() && detector_stamp.empty()))
         throw std::runtime_error("Mask worker requires resolved local model files");
     w.object().field("model", o.model).field("detector", o.detector)
-        .field("model_sha256", model_hash).field("detector_sha256", detector_hash)
+        .field("model_stamp", model_stamp).field("detector_stamp", detector_stamp)
         .field("detector_threshold", o.detector_threshold).field("text", o.text)
         .field("neg_text", o.neg_text).field("feature_text", o.feature_text)
-        .field("video", o.video).field("keep_prompted", o.keep_prompted)
+        .field("video", o.video).field("track_text", o.track_text)
+        .field("keep_prompted", o.keep_prompted)
         .field("dilate_ratio", o.dilate_ratio).field("threshold", o.threshold)
         .field("nms", o.nms).field("detect_every", o.detect_every)
         .field("memory_frames", o.memory_frames).field("max_size", o.max_size)
-        .field("gamut", gamut).field("exposure", exposure)
+        .field("img_size", o.img_size).field("gamut", gamut).field("exposure", exposure)
         .field("linear", linear ? (*linear ? 1 : 0) : -1).key("seeds").array();
     for (const auto& seed : o.seeds) {
         w.object().field("object", seed.object).field("frame", std::to_string(seed.frame));
@@ -110,6 +111,7 @@ int mask_worker_main(const std::string& device) {
                 o.neg_text = required(config, "neg_text").as_string();
                 o.feature_text = required(config, "feature_text").as_string();
                 o.video = temporal;
+                o.track_text = required(config, "track_text").as_bool();
                 o.keep_prompted = required(config, "keep_prompted").as_bool();
                 o.dilate_ratio = (float)required(config, "dilate_ratio").as_double();
                 o.threshold = (float)required(config, "threshold").as_double();
@@ -117,6 +119,7 @@ int mask_worker_main(const std::string& device) {
                 o.detect_every = (int)required(config, "detect_every").as_int();
                 o.memory_frames = (int)required(config, "memory_frames").as_int();
                 o.max_size = (int)required(config, "max_size").as_int();
+                o.img_size = (int)required(config, "img_size").as_int();
                 for (const auto& value : required(config, "seeds").arr) {
                     sam::SeedPrompt seed;
                     seed.object = (int)required(value, "object").as_int();
@@ -131,9 +134,9 @@ int mask_worker_main(const std::string& device) {
                     points("negative", seed.prompt.neg_points);
                     o.seeds.push_back(std::move(seed));
                 }
-                if (spirula::sha256_file(o.model) != required(config, "model_sha256").as_string() ||
-                    (!o.detector.empty() && spirula::sha256_file(o.detector) !=
-                        required(config, "detector_sha256").as_string()))
+                if (spirula::size_time_stamp(o.model) != required(config, "model_stamp").as_string() ||
+                    (!o.detector.empty() && spirula::size_time_stamp(o.detector) !=
+                        required(config, "detector_stamp").as_string()))
                     throw std::runtime_error("Mask model identity changed before initialization");
                 std::string error;
                 if (!masker.init(o, error)) throw std::runtime_error(error);
@@ -162,8 +165,8 @@ int mask_worker_main(const std::string& device) {
                     throw std::runtime_error("Incomplete mask input manifest");
                 Prepared p;
                 p.item = json_parse(record);
-                if (spirula::sha256_file(required(p.item, "source").as_string()) !=
-                    required(p.item, "source_sha256").as_string())
+                if (spirula::size_time_stamp(required(p.item, "source").as_string()) !=
+                    required(p.item, "source_stamp").as_string())
                     throw std::runtime_error("Mask source identity changed before inference");
                 p.image = load_upright(required(p.item, "source").as_string(),
                     required(config, "gamut").as_string(), linear, exposure, p.turn);

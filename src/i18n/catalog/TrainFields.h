@@ -23,6 +23,7 @@
 // counted by tools/check_i18n.sh. Translating one is a matter of turning it
 // into SS_MSG with the thirteen tags.
 
+#include "i18n/catalog/Dataset.h"
 #include "i18n/BeginCatalog.h"
 
 #include <cstddef>
@@ -125,34 +126,19 @@ SS_MSG(output_dir_name,
     IT("Nome dell'esecuzione"), NL("Runnaam"), RU("Имя запуска"),
     TR("Çalıştırma adı"));
 SS_MSG(output_dir_name_help,
-    EN("Name of this run's folder inside the output prefix. Leave empty to get "
-       "a name built from the dataset name and the current time."),
-    JA("出力フォルダの中に作られる、この実行のフォルダ名です。空にすると、デー"
-       "タセット名と現在時刻から名前が作られます。"),
-    ZH_HANS("本次运行在输出文件夹中的目录名。留空则根据数据集名称和当前时间自"
-            "动生成。"),
-    ZH_HANT("本次執行在輸出資料夾中的目錄名。留空則依資料集名稱和目前時間自動"
-            "產生。"),
-    KO("출력 폴더 안에 만들어지는 이번 실행의 폴더 이름입니다. 비워 두면 데이"
-       "터셋 이름과 현재 시각으로 이름을 만듭니다."),
-    DE("Name des Ordners dieses Laufs im Ausgabeordner. Leer lassen, um einen "
-       "Namen aus Datensatzname und aktueller Zeit zu erhalten."),
-    FR("Nom du dossier de cette exécution dans le dossier de sortie. Laisser "
-       "vide pour un nom construit à partir du nom du jeu de données et de l'heure."),
-    ES("Nombre de la carpeta de esta ejecución dentro de la carpeta de salida. "
-       "Déjelo vacío para obtener un nombre formado por el nombre del conjunto "
-       "de datos y la hora actual."),
-    PT("Nome da pasta desta execução dentro da pasta de saída. Deixe vazio para "
-       "obter um nome formado pelo nome do conjunto de dados e a hora atual."),
-    IT("Nome della cartella di questa esecuzione dentro la cartella di output. "
-       "Lasciare vuoto per un nome costruito dal nome del set di dati e dall'ora "
-       "attuale."),
-    NL("Naam van de map van deze run in de uitvoermap. Laat leeg voor een naam "
-       "die uit de datasetnaam en de huidige tijd wordt opgebouwd."),
-    RU("Имя папки этого запуска внутри папки вывода. Оставьте пустым, чтобы имя "
-       "составилось из названия набора данных и текущего времени."),
-    TR("Bu çalıştırmanın çıktı klasörü içindeki klasör adı. Veri kümesi adı ve "
-       "o anki saatten oluşan bir ad için boş bırakın."));
+    EN("Subfolder for this run; empty gives <dataset>_<time>. Wildcards:\n- <dataset>: dataset folder; <time>: start time\n- <seed>: starting points, sparse, dense, random or ply\n- <max>: max splats, as 10M; <steps>: training steps, as 30K\n- Any setting's flag name, such as <primitive> or <quality>"),
+    JA("この実行のサブフォルダ名。空欄なら <dataset>_<time>。ワイルドカード:\n- <dataset>: データセットのフォルダー、<time>: 開始時刻\n- <seed>: 初期点群（sparse、dense、random、ply）\n- <max>: 最大スプラット数（例 10M）、<steps>: 学習ステップ数（例 30K）\n- 各設定のフラグ名（<primitive>、<quality> など）"),
+    ZH_HANS("本次运行的子文件夹名，留空则为 <dataset>_<time>。通配符：\n- <dataset>：数据集文件夹；<time>：开始时间\n- <seed>：初始点云（sparse、dense、random 或 ply）\n- <max>：最大 splat 数（如 10M）；<steps>：训练步数（如 30K）\n- 任一设置的参数名，如 <primitive> 或 <quality>"),
+    ZH_HANT("本次執行的子資料夾名，留空則為 <dataset>_<time>。萬用字元：\n- <dataset>：資料集資料夾；<time>：開始時間\n- <seed>：初始點雲（sparse、dense、random 或 ply）\n- <max>：最大 splat 數（如 10M）；<steps>：訓練步數（如 30K）\n- 任一設定的參數名，如 <primitive> 或 <quality>"),
+    KO("이번 실행의 하위 폴더. 비우면 <dataset>_<time>. 와일드카드:\n- <dataset>: 데이터셋 폴더, <time>: 시작 시각\n- <seed>: 시작 점(sparse, dense, random 또는 ply)\n- <max>: 최대 스플랫 수(예: 10M), <steps>: 학습 단계(예: 30K)\n- 설정의 플래그 이름(예: <primitive>, <quality>)"),
+    DE("Unterordner dieses Laufs; leer ergibt <dataset>_<time>. Platzhalter:\n- <dataset>: Datensatzordner; <time>: Startzeit\n- <seed>: Startpunkte, sparse, dense, random oder ply\n- <max>: max. Splats, etwa 10M; <steps>: Trainingsschritte, etwa 30K\n- Flag-Name einer Einstellung, etwa <primitive> oder <quality>"),
+    FR("Sous-dossier de l’exécution ; vide donne <dataset>_<time>. Jokers :\n- <dataset> : dossier de données ; <time> : heure de début\n- <seed> : points de départ, sparse, dense, random ou ply\n- <max> : splats max, ex. 10M ; <steps> : étapes, ex. 30K\n- Nom d’option d’un réglage, comme <primitive> ou <quality>"),
+    ES("Subcarpeta de la ejecución; vacío da <dataset>_<time>. Comodines:\n- <dataset>: carpeta de datos; <time>: hora de inicio\n- <seed>: puntos iniciales, sparse, dense, random o ply\n- <max>: splats máximos, p. ej. 10M; <steps>: pasos, p. ej. 30K\n- Nombre de opción de un ajuste, como <primitive> o <quality>"),
+    PT("Subpasta da execução; vazio dá <dataset>_<time>. Curingas:\n- <dataset>: pasta de dados; <time>: hora de início\n- <seed>: pontos iniciais, sparse, dense, random ou ply\n- <max>: splats máximos, ex. 10M; <steps>: passos, ex. 30K\n- Nome da opção de uma configuração, como <primitive> ou <quality>"),
+    IT("Sottocartella dell’esecuzione; vuoto dà <dataset>_<time>. Segnaposto:\n- <dataset>: cartella dei dati; <time>: ora di inizio\n- <seed>: punti iniziali, sparse, dense, random o ply\n- <max>: splat massimi, es. 10M; <steps>: passi, es. 30K\n- Nome dell’opzione di un’impostazione, come <primitive> o <quality>"),
+    NL("Submap van deze run; leeg geeft <dataset>_<time>. Jokertekens:\n- <dataset>: datasetmap; <time>: starttijd\n- <seed>: startpunten, sparse, dense, random of ply\n- <max>: max. splats, bijv. 10M; <steps>: trainingsstappen, bijv. 30K\n- Optienaam van een instelling, zoals <primitive> of <quality>"),
+    RU("Подпапка запуска; пусто даёт <dataset>_<time>. Шаблоны:\n- <dataset>: папка данных; <time>: время запуска\n- <seed>: начальные точки, sparse, dense, random или ply\n- <max>: макс. сплатов, напр. 10M; <steps>: шаги, напр. 30K\n- Имя флага любого параметра, напр. <primitive> или <quality>"),
+    TR("Çalıştırmanın alt klasörü; boşsa <dataset>_<time>. Joker karakterler:\n- <dataset>: veri klasörü; <time>: başlangıç saati\n- <seed>: başlangıç noktaları, sparse, dense, random veya ply\n- <max>: en fazla splat, ör. 10M; <steps>: adımlar, ör. 30K\n- Bir ayarın bayrak adı, ör. <primitive> veya <quality>"));
 
 SS_MSG(num_iterations,
     EN("Training steps"), JA("学習ステップ数"), ZH_HANS("训练步数"),
@@ -269,6 +255,28 @@ SS_MSG(export_y_up_help,
     RU("Сохраняет PLY по соглашению Y-up SuperSplat. При загрузке Spirula восстанавливает исходные оси."),
     TR("PLY dosyasını SuperSplat Y-up kuralıyla kaydeder. Spirula yüklerken özgün eksenleri geri yükler."));
 
+SS_MSG(export_refinement_score,
+    EN("Export refinement score"), JA("精細化スコアを出力"),
+    ZH_HANS("导出细化分数"), ZH_HANT("匯出細化分數"), KO("정제 점수 내보내기"),
+    DE("Verfeinerungswert exportieren"), FR("Exporter le score de raffinement"),
+    ES("Exportar puntuación de refinamiento"), PT("Exportar pontuação de refinamento"),
+    IT("Esporta il punteggio di raffinamento"), NL("Verfijningsscore exporteren"),
+    RU("Экспортировать оценку уточнения"), TR("İyileştirme puanını dışa aktar"));
+SS_MSG(export_refinement_score_help,
+    EN("Adds the current per-splat refinement score to training PLY saves. Values depend on the training step and settings."),
+    JA("学習中の PLY に各スプラットの現在の精細化スコアを追加します。値はステップと設定によって変わります。"),
+    ZH_HANS("在训练保存的 PLY 中添加每个泼溅的当前细化分数。数值取决于训练步数和设置。"),
+    ZH_HANT("在訓練儲存的 PLY 中加入每個潑濺目前的細化分數。數值取決於訓練步數和設定。"),
+    KO("학습 PLY에 각 스플랫의 현재 정제 점수를 추가합니다. 값은 학습 단계와 설정에 따라 달라집니다."),
+    DE("Fügt dem Trainings-PLY den aktuellen Verfeinerungswert je Splat hinzu. Werte hängen von Schritt und Einstellungen ab."),
+    FR("Ajoute le score actuel de raffinement par splat aux PLY d'entraînement. Il dépend de l'étape et des réglages."),
+    ES("Añade la puntuación actual de refinamiento por splat al PLY del entrenamiento. Depende del paso y los ajustes."),
+    PT("Adiciona a pontuação atual de refinamento por splat ao PLY do treinamento. Depende do passo e das opções."),
+    IT("Aggiunge al PLY di addestramento il punteggio corrente per splat. Dipende dal passo e dalle impostazioni."),
+    NL("Voegt de huidige verfijningsscore per splat toe aan de trainings-PLY. De waarde hangt af van stap en instellingen."),
+    RU("Добавляет текущую оценку уточнения каждого сплата в PLY обучения. Она зависит от шага и настроек."),
+    TR("Eğitim PLY dosyasına her splat için geçerli iyileştirme puanını ekler. Değer adım ve ayarlara bağlıdır."));
+
 SS_MSG(save_full_checkpoint,
     EN("Save resumable checkpoints"), JA("再開できるチェックポイントを保存"),
     ZH_HANS("保存可继续训练的检查点"), ZH_HANT("儲存可繼續訓練的檢查點"),
@@ -375,6 +383,33 @@ SS_MSG(eval_align_help,
     NL("Worden aanzichten achtergehouden, ze dan ook scoren nadat elke render met een gladde, aangepaste stroming op zijn foto is vervormd, als metrieken al_ (uitgelijnd) en alcc_ (uitgelijnd, daarna kleurgecorrigeerd) in metrics.json, en als masked_al_ en masked_alcc_ waar er maskers zijn.\n- Een achtergehouden camera heeft een eigen kalibratiefout die geen getrainde vervorming kan kennen;\n- deze waarden zeggen dus hoe goed de reconstructie eruitziet, niet hoe precies hij aansluit.\n- `auto` scoort ze wanneer de kalibratiecorrectie aan staat."),
     RU("Когда виды отложены для оценки, оценивать их также после того, как каждый рендер наложен на свой снимок подобранным гладким потоком, — как метрики al_ (совмещено) и alcc_ (совмещено, затем скорректирован цвет) в metrics.json, а при наличии масок ещё и как masked_al_ и masked_alcc_.\n- У отложенной камеры своя ошибка калибровки, которую не может знать ни одна обученная деформация, поэтому эти метрики говорят о том, насколько хорошо выглядит реконструкция, а не насколько точно она совпадает.\n- `auto` вычисляет их, когда включена коррекция калибровки."),
     TR("Görünümler ayrıldığında, her işlemeyi uydurulmuş yumuşak bir akışla fotoğrafının üzerine büktükten sonra da puanlar;\n- metrics.json'a al_ (hizalı) ve alcc_ (hizalı, sonra renk düzeltilmiş) metrikleri olarak, maske olan yerlerde de masked_al_ ve masked_alcc_ olarak yazar.\n- Ayrılan bir kameranın, hiçbir eğitilmiş bükmenin bilemeyeceği kendi kalibrasyon hatası vardır;\n- bu yüzden bu metrikler yeniden yapılandırmanın ne kadar iyi göründüğünü söyler, ne kadar iyi oturduğunu değil.\n- `auto`, kalibrasyon düzeltmesi açıkken bunları puanlar."));
+
+SS_MSG(eval_on_faces,
+    EN("Score split views per face"), JA("分割したビューを面ごとに採点"),
+    ZH_HANS("按面为拆分视图评分"), ZH_HANT("按面為拆分視圖評分"),
+    KO("분할한 뷰를 면별로 채점"),
+    DE("Geteilte Ansichten je Fläche bewerten"),
+    FR("Noter les vues découpées par face"),
+    ES("Puntuar las vistas divididas por cara"),
+    PT("Pontuar vistas divididas por face"),
+    IT("Valutare le viste divise per faccia"),
+    NL("Gesplitste aanzichten per vlak scoren"),
+    RU("Оценивать разделённые виды по граням"),
+    TR("Bölünmüş görünümleri yüz başına puanla"));
+SS_MSG(eval_on_faces_help,
+    EN("Validation and eval score a fisheye or panorama the run splits into faces as its original image, so scores compare across split settings.\nTurn on to score the faces training renders instead."),
+    JA("分割して学習する魚眼やパノラマも、検証と評価では元の画像として採点し、分割の設定が違っても比べられるようにします。\nオンにすると、学習で描画する面ごとに採点します。"),
+    ZH_HANS("训练时拆成多个面的鱼眼或全景图，验证和评估默认按原图评分，不同拆分设置的分数可以直接比较。\n打开后改为按训练渲染的各个面评分。"),
+    ZH_HANT("訓練時拆成多個面的魚眼或全景影像，驗證與評估預設按原圖評分，不同拆分設定的分數可直接比較。\n開啟後改為按訓練算繪的各個面評分。"),
+    KO("학습 때 면으로 나누는 어안·파노라마도 검증과 평가에서는 원본 이미지로 채점해, 분할 설정이 달라도 점수를 비교할 수 있습니다.\n켜면 학습이 렌더링하는 면별로 채점합니다."),
+    DE("Validierung und Auswertung bewerten ein in Flächen geteiltes Fisheye- oder Panoramabild als Originalbild, damit Werte über Teilungseinstellungen vergleichbar bleiben.\nEinschalten, um stattdessen die Flächen zu bewerten, die das Training rendert."),
+    FR("La validation et l'évaluation notent un fisheye ou un panorama découpé en faces comme son image d'origine, pour comparer les scores entre réglages de découpe.\nActiver pour noter plutôt les faces que rend l'entraînement."),
+    ES("La validación y la evaluación puntúan un ojo de pez o panorama dividido en caras como su imagen original, para comparar puntuaciones entre ajustes de división.\nActívalo para puntuar en su lugar las caras que renderiza el entrenamiento."),
+    PT("A validação e a avaliação pontuam um olho de peixe ou panorama dividido em faces como a imagem original, para comparar pontuações entre ajustes de divisão.\nAtive para pontuar as faces que o treino renderiza."),
+    IT("Validazione e valutazione misurano un fisheye o un panorama diviso in facce come immagine originale, così i punteggi restano confrontabili tra impostazioni di divisione.\nAttivare per valutare invece le facce che l'addestramento renderizza."),
+    NL("Validatie en evaluatie scoren een in vlakken gesplitste fisheye of panorama als het originele beeld, zodat scores vergelijkbaar blijven.\nZet aan om de vlakken van de training te scoren."),
+    RU("Проверка и оценка считают «рыбий глаз» или панораму, разделённые на грани, по исходному изображению, чтобы оценки сравнивались при разных настройках деления.\nВключите, чтобы оценивать грани, которые рисует обучение."),
+    TR("Doğrulama ve değerlendirme, yüzlere bölünen balıkgözü veya panoramayı özgün görüntü olarak puanlar; böylece puanlar bölme ayarları arasında karşılaştırılabilir.\nEğitimin işlediği yüzleri puanlamak için açın."));
 
 SS_MSG(lpips_checkpoints,
     EN("LPIPS checkpoints folder"),
@@ -592,32 +627,32 @@ SS_MSG(data_format_help,
        "bırakın."));
 
 SS_MSG(image_dir,
-    EN("Image subfolder"), JA("画像のサブフォルダ"), ZH_HANS("图像子文件夹"),
-    ZH_HANT("影像子資料夾"), KO("이미지 하위 폴더"),
-    DE("Bilder-Unterordner"), FR("Sous-dossier des images"),
-    ES("Subcarpeta de imágenes"), PT("Subpasta de imagens"),
-    IT("Sottocartella delle immagini"), NL("Submap met beelden"),
-    RU("Подпапка изображений"), TR("Görüntü alt klasörü"));
+    EN("Image folder"), JA("画像フォルダ"), ZH_HANS("图像文件夹"),
+    ZH_HANT("影像資料夾"), KO("이미지 폴더"),
+    DE("Bilderordner"), FR("Dossier des images"),
+    ES("Carpeta de imágenes"), PT("Pasta de imagens"),
+    IT("Cartella delle immagini"), NL("Map met beelden"),
+    RU("Папка изображений"), TR("Görüntü klasörü"));
 SS_MSG(image_dir_help,
-    EN("Subfolder holding the training images, for COLMAP and Metashape datasets."),
-    JA("学習画像が入っているサブフォルダです。COLMAP と Metashape のデータセッ"
+    EN("Folder holding the training images, for COLMAP and Metashape datasets."),
+    JA("学習画像が入っているフォルダです。COLMAP と Metashape のデータセッ"
        "トで使います。"),
-    ZH_HANS("存放训练图像的子文件夹，用于 COLMAP 和 Metashape 数据集。"),
-    ZH_HANT("存放訓練影像的子資料夾，用於 COLMAP 和 Metashape 資料集。"),
-    KO("학습 이미지가 들어 있는 하위 폴더입니다. COLMAP과 Metashape 데이터셋에"
+    ZH_HANS("存放训练图像的文件夹，用于 COLMAP 和 Metashape 数据集。"),
+    ZH_HANT("存放訓練影像的資料夾，用於 COLMAP 和 Metashape 資料集。"),
+    KO("학습 이미지가 들어 있는 폴더입니다. COLMAP과 Metashape 데이터셋에"
        "서 씁니다."),
-    DE("Unterordner mit den Trainingsbildern, bei COLMAP- und Metashape-Datensätzen."),
-    FR("Sous-dossier contenant les images d'entraînement, pour les jeux de données "
+    DE("Ordner mit den Trainingsbildern, bei COLMAP- und Metashape-Datensätzen."),
+    FR("Dossier contenant les images d'entraînement, pour les jeux de données "
        "COLMAP et Metashape."),
-    ES("Subcarpeta con las imágenes de entrenamiento, para conjuntos de datos "
+    ES("Carpeta con las imágenes de entrenamiento, para conjuntos de datos "
        "COLMAP y Metashape."),
-    PT("Subpasta com as imagens de treinamento, para conjuntos de dados COLMAP "
+    PT("Pasta com as imagens de treinamento, para conjuntos de dados COLMAP "
        "e Metashape."),
-    IT("Sottocartella con le immagini di addestramento, per i set di dati COLMAP "
+    IT("Cartella con le immagini di addestramento, per i set di dati COLMAP "
        "e Metashape."),
-    NL("Submap met de trainingsbeelden, voor COLMAP- en Metashape-datasets."),
-    RU("Подпапка с обучающими изображениями — для наборов COLMAP и Metashape."),
-    TR("Eğitim görüntülerini içeren alt klasör; COLMAP ve Metashape veri kümeleri "
+    NL("Map met de trainingsbeelden, voor COLMAP- en Metashape-datasets."),
+    RU("Папка с обучающими изображениями — для наборов COLMAP и Metashape."),
+    TR("Eğitim görüntülerini içeren klasör; COLMAP ve Metashape veri kümeleri "
        "için."));
 
 SS_MSG(mask_dir,
@@ -654,6 +689,29 @@ SS_MSG(mask_dir_help,
        "означает маска, задаёт apply_loss_for_mask."),
     TR("Görüntü maskelerini içeren alt klasör; COLMAP ve Metashape veri kümeleri "
        "için. Maskenin ne anlama geldiğini apply_loss_for_mask belirler."));
+
+SS_MSG(mask_mode,
+    EN("Mask mode"), JA("マスクモード"),
+    ZH_HANS("蒙版模式"), ZH_HANT("遮罩模式"),
+    KO("마스크 모드"), DE("Maskenmodus"),
+    FR("Mode de masque"), ES("Modo de máscara"),
+    PT("Modo de máscara"), IT("Modalità maschera"),
+    NL("Maskermodus"), RU("Режим маски"),
+    TR("Maske kipi"));
+SS_MSG(mask_mode_help,
+    EN("How image masks control the loss.\n- auto — uses load_masks and apply_loss_for_mask.\n- ignore / segment — binary keep vs. ignore or empty.\n- segment_and_ignore — 0-127 ignore, 128-250 empty, 251-255 keep."),
+    JA("マスクの損失への適用方法です。\n- auto — load_masks と apply_loss_for_mask に従います。\n- ignore / segment — 除外または空として学習します。\n- segment_and_ignore — 0-127無視、128-250空、251-255保持。"),
+    ZH_HANS("图像蒙版如何控制损失。\n- auto — 沿用 load_masks 与 apply_loss_for_mask。\n- ignore / segment — 二值忽略或训练为空。\n- segment_and_ignore — 0-127忽略，128-250空，251-255保留。"),
+    ZH_HANT("影像遮罩如何控制損失。\n- auto — 沿用 load_masks 與 apply_loss_for_mask。\n- ignore / segment — 二值忽略或訓練為空。\n- segment_and_ignore — 0-127忽略，128-250空，251-255保留。"),
+    KO("마스크의 손실 적용 방식입니다.\n- auto — load_masks 및 apply_loss_for_mask를 따릅니다.\n- ignore / segment — 무시 또는 빈 공간으로 학습합니다.\n- segment_and_ignore — 0-127 무시, 128-250 빈 공간, 251-255 유지."),
+    DE("Steuert die Maskenwirkung im Loss.\n- auto — nutzt load_masks und apply_loss_for_mask.\n- ignore / segment — auslassen oder als leer trainieren.\n- segment_and_ignore — 0-127 ignorieren, 128-250 leer, 251-255 behalten."),
+    FR("Contrôle l’effet des masques sur la perte.\n- auto — suit load_masks et apply_loss_for_mask.\n- ignore / segment — exclure ou entraîner comme vide.\n- segment_and_ignore — 0-127 ignorer, 128-250 vide, 251-255 garder."),
+    ES("Controla el efecto de las máscaras en la pérdida.\n- auto — usa load_masks y apply_loss_for_mask.\n- ignore / segment — omitir o entrenar como vacío.\n- segment_and_ignore — 0-127 ignorar, 128-250 vacío, 251-255 conservar."),
+    PT("Controla o efeito das máscaras na perda.\n- auto — usa load_masks e apply_loss_for_mask.\n- ignore / segment — omitir ou treinar como vazio.\n- segment_and_ignore — 0-127 ignorar, 128-250 vazio, 251-255 manter."),
+    IT("Controlla l’effetto delle maschere sulla perdita.\n- auto — usa load_masks e apply_loss_for_mask.\n- ignore / segment — esclude o addestra come vuoto.\n- segment_and_ignore — 0-127 ignora, 128-250 vuoto, 251-255 mantieni."),
+    NL("Bepaalt hoe maskers het verlies sturen.\n- auto — volgt load_masks en apply_loss_for_mask.\n- ignore / segment — overslaan of als leeg trainen.\n- segment_and_ignore — 0-127 negeren, 128-250 leeg, 251-255 behouden."),
+    RU("Определяет действие масок в функции потерь.\n- auto — использует load_masks и apply_loss_for_mask.\n- ignore / segment — исключить или обучать как пустоту.\n- segment_and_ignore — 0-127 игнор, 128-250 пусто, 251-255 сохранить."),
+    TR("Maskelerin kayba etkisini belirler.\n- auto — load_masks ve apply_loss_for_mask ayarını izler.\n- ignore / segment — yok say veya boş olarak eğit.\n- segment_and_ignore — 0-127 yok say, 128-250 boş, 251-255 tut."));
 
 SS_MSG(load_masks,
     EN("Use dataset masks"), JA("データセットのマスクを使う"),
@@ -708,6 +766,35 @@ SS_MSG(apply_loss_for_mask_help,
     NL("Oningesteld alleen aan bij uitsluitend alfamaskers.\n- Uit — gemaskeerde pixels tellen niet mee in het verlies.\n- Aan — leert gemaskeerde pixels als lege ruimte."),
     RU("Если не задано, включено только для масок из альфа-канала.\n- Выкл. — исключает пиксели маски из потерь.\n- Вкл. — обучает пиксели маски как пустые."),
     TR("Ayarlanmazsa yalnız alfa maskeleri için açıktır.\n- Kapalı — maskeli pikselleri kayıptan çıkarır.\n- Açık — maskeli pikselleri boş alan olarak eğitir."));
+
+SS_MSG(preserve_background,
+    EN("Train the background behind segments"),
+    JA("セグメントの背後の背景も学習"),
+    ZH_HANS("在分割区域训练背景"),
+    ZH_HANT("在分割區域訓練背景"),
+    KO("분할 영역의 배경도 학습"),
+    DE("Hintergrund hinter Segmenten trainieren"),
+    FR("Entraîner l’arrière-plan derrière les segments"),
+    ES("Entrenar el fondo tras los segmentos"),
+    PT("Treinar o fundo atrás dos segmentos"),
+    IT("Addestrare lo sfondo dietro i segmenti"),
+    NL("Achtergrond achter segmenten trainen"),
+    RU("Обучать фон за сегментами"),
+    TR("Bölütlerin arkasındaki arka planı eğit"));
+SS_MSG(preserve_background_help,
+    EN("Segments keep their color loss, so a skybox learns there. Unset: on with a skybox; `segment` also needs transparency suppression."),
+    JA("セグメントにも色の損失を残し、そこでスカイボックスを学習します。未設定ならスカイボックスのときオン。`segment` は透明度抑制も必要。"),
+    ZH_HANS("分割区域保留颜色损失，让天空盒在此学习。未设置时仅在使用天空盒时开启；`segment` 还需透明抑制。"),
+    ZH_HANT("分割區域保留顏色損失，讓天空盒在此學習。未設定時僅在使用天空盒時開啟；`segment` 還需透明抑制。"),
+    KO("분할 영역에 색 손실을 남겨 스카이박스가 그곳에서 학습합니다. 미설정이면 스카이박스일 때만 켜짐. `segment`는 투명도 억제도 필요."),
+    DE("Segmente behalten ihren Farbverlust, damit dort eine Skybox lernt. Ohne Wert nur mit Skybox an; `segment` braucht zudem Transparenzunterdrückung."),
+    FR("Les segments gardent leur perte de couleur : un skybox y apprend. Par défaut actif avec un skybox ; `segment` exige aussi la suppression de transparence."),
+    ES("Los segmentos conservan la pérdida de color y un skybox aprende ahí. Sin ajuste, activo con skybox; `segment` además requiere supresión de transparencia."),
+    PT("Os segmentos mantêm a perda de cor e um skybox aprende ali. Sem definição, ativo com skybox; `segment` também exige supressão de transparência."),
+    IT("I segmenti mantengono la perdita di colore e lì uno skybox impara. Senza valore attivo con skybox; `segment` richiede anche la soppressione trasparenza."),
+    NL("Segmenten houden hun kleurverlies, zodat een skybox daar leert. Oningesteld aan met een skybox; `segment` vereist ook transparantieonderdrukking."),
+    RU("Сегменты сохраняют потерю цвета, и там обучается скайбокс. Не задано: вкл. со скайбоксом; для `segment` нужно и подавление прозрачности."),
+    TR("Bölütler renk kaybını korur; gökyüzü kutusu orada öğrenir. Ayarlanmazsa gökyüzü kutusuyla açık; `segment` saydamlık bastırma da ister."));
 
 SS_MSG(flip_mask,
     EN("Flip masks"), JA("マスクを反転"),
@@ -1164,19 +1251,19 @@ SS_MSG(progressive_resolution,
     RU("Постепенное разрешение"),
     TR("Kademeli çözünürlük"));
 SS_MSG(progressive_resolution_help,
-    EN("Starts with smaller images and increases resolution between dataset passes. Each image gets equal training at each size. Off uses full resolution."),
-    JA("小さい画像から始め、データセットを一巡するごとに解像度を上げます。各サイズで全画像を同じ回数学習します。無効時は常にフル解像度です。"),
-    ZH_HANS("从小图像开始，在数据集轮次之间提高分辨率。每种尺寸下所有图像的训练次数相同。关闭后始终使用完整分辨率。"),
-    ZH_HANT("從小影像開始，在資料集輪次之間提高解析度。每種尺寸下所有影像的訓練次數相同。關閉後始終使用完整解析度。"),
-    KO("작은 이미지로 시작해 데이터셋 순회 사이에 해상도를 높입니다. 각 크기에서 모든 이미지를 같은 횟수로 학습합니다. 끄면 전체 해상도를 씁니다."),
-    DE("Beginnt mit kleinen Bildern und erhöht die Auflösung zwischen Datensatzdurchläufen. Alle Bilder werden je Größe gleich oft trainiert. Aus: volle Auflösung."),
-    FR("Augmente la résolution entre les passes, à partir d’images réduites. Toutes les images sont entraînées autant à chaque taille. Désactivé : pleine résolution."),
-    ES("Empieza con imágenes pequeñas y sube la resolución entre pasadas. Todas se entrenan igual en cada tamaño. Desactivado: resolución completa."),
-    PT("Começa com imagens menores e aumenta a resolução entre passagens. Todas recebem o mesmo treino por tamanho. Desativado: resolução completa."),
-    IT("Inizia con immagini ridotte e aumenta la risoluzione tra i passaggi. Ogni immagine riceve lo stesso addestramento per dimensione. Disattivato: piena risoluzione."),
-    NL("Begint met kleine beelden en verhoogt de resolutie tussen rondes. Elk beeld wordt per formaat even vaak getraind. Uit: volledige resolutie."),
-    RU("Начинает с малых изображений, повышая разрешение между проходами. На каждом размере все кадры обучаются поровну. Выкл.: полное разрешение."),
-    TR("Küçük görüntülerle başlar; veri kümesi turları arasında çözünürlüğü artırır. Her boyutta görüntüler eşit eğitilir. Kapalı: tam çözünürlük."));
+    EN("Starts with smaller images and increases resolution between dataset passes. Each image gets equal training at each size. Auto turns it on for large images."),
+    JA("小さい画像から始め、データセットを一巡するごとに解像度を上げます。各サイズで全画像を同じ回数学習します。自動では大きな画像のときだけ使います。"),
+    ZH_HANS("从小图像开始，在数据集轮次之间提高分辨率。每种尺寸下所有图像的训练次数相同。自动时仅对大图像启用。"),
+    ZH_HANT("從小影像開始，在資料集輪次之間提高解析度。每種尺寸下所有影像的訓練次數相同。自動時僅對大影像啟用。"),
+    KO("작은 이미지로 시작해 데이터셋 순회 사이에 해상도를 높입니다. 각 크기에서 모든 이미지를 같은 횟수로 학습합니다. 자동이면 큰 이미지에만 씁니다."),
+    DE("Beginnt mit kleinen Bildern und erhöht die Auflösung zwischen Datensatzdurchläufen. Alle Bilder werden je Größe gleich oft trainiert. Auto: nur bei großen Bildern."),
+    FR("Augmente la résolution entre les passes, à partir d’images réduites. Toutes les images sont entraînées autant à chaque taille. Auto : seulement pour les grandes images."),
+    ES("Empieza con imágenes pequeñas y sube la resolución entre pasadas. Todas se entrenan igual en cada tamaño. Auto: solo con imágenes grandes."),
+    PT("Começa com imagens menores e aumenta a resolução entre passagens. Todas recebem o mesmo treino por tamanho. Auto: só com imagens grandes."),
+    IT("Inizia con immagini ridotte e aumenta la risoluzione tra i passaggi. Ogni immagine riceve lo stesso addestramento per dimensione. Auto: solo con immagini grandi."),
+    NL("Begint met kleine beelden en verhoogt de resolutie tussen rondes. Elk beeld wordt per formaat even vaak getraind. Auto: alleen bij grote beelden."),
+    RU("Начинает с малых изображений, повышая разрешение между проходами. На каждом размере все кадры обучаются поровну. Авто: только для больших изображений."),
+    TR("Küçük görüntülerle başlar; veri kümesi turları arasında çözünürlüğü artırır. Her boyutta görüntüler eşit eğitilir. Otomatik: yalnız büyük görüntülerde."));
 SS_MSG(progressive_resolution_start,
     EN("Starting resolution divisor"),
     JA("開始時の解像度の分母"),
@@ -1205,6 +1292,34 @@ SS_MSG(progressive_resolution_start_help,
     NL("Eerste fasedeler, vermenigvuldigd met de trainingsdeler. Een macht van twee vanaf 2; bij 4 volgen de fases 4, 2, 1."),
     RU("Начальный делитель этапа умножается на делитель обучения. Степень двойки от 2; при 4 этапы идут с делителями 4, 2, 1."),
     TR("Eğitim böleniyle çarpılan ilk aşama böleni. En az 2 olan bir ikinin kuvveti; 4 için aşamalar 4, 2, 1 olur."));
+SS_MSG(progressive_resolution_min_pixels,
+    EN("Auto start size, in pixels"),
+    JA("自動時の開始サイズ（画素）"),
+    ZH_HANS("自动起始尺寸（像素）"),
+    ZH_HANT("自動起始尺寸（像素）"),
+    KO("자동 시작 크기(픽셀)"),
+    DE("Automatische Startgröße in Pixeln"),
+    FR("Taille de départ auto, en pixels"),
+    ES("Tamaño inicial automático, en píxeles"),
+    PT("Tamanho inicial automático, em pixels"),
+    IT("Dimensione iniziale automatica, in pixel"),
+    NL("Automatische startgrootte, in pixels"),
+    RU("Начальный размер для авто, в пикселях"),
+    TR("Otomatik başlangıç boyutu, piksel"));
+SS_MSG(progressive_resolution_min_pixels_help,
+    EN("For progressive resolution on auto: halves images until the short side drops below this, to pick the first stage. Smaller images train at full size; 0 never starts smaller."),
+    JA("段階的な解像度が自動のとき、短辺がこの値を下回るまで画像を半分にして最初の段階を決めます。これより小さい画像はフル解像度のままです。0 は縮小しません。"),
+    ZH_HANS("渐进分辨率为自动时，将图像逐次减半直到短边低于此值，以确定第一阶段。更小的图像始终用完整分辨率；0 表示从不缩小。"),
+    ZH_HANT("漸進解析度為自動時，將影像逐次減半直到短邊低於此值，以決定第一階段。更小的影像始終用完整解析度；0 表示從不縮小。"),
+    KO("점진적 해상도가 자동일 때 짧은 변이 이 값보다 작아질 때까지 이미지를 반으로 줄여 첫 단계를 정합니다. 더 작은 이미지는 전체 해상도로, 0은 줄이지 않습니다."),
+    DE("Bei automatischer schrittweiser Auflösung: halbiert Bilder, bis die kurze Seite darunter fällt, für die erste Stufe. Kleinere Bilder bleiben voll groß; 0 verkleinert nie."),
+    FR("Résolution progressive en auto : divise les images par deux jusqu’à ce que le petit côté passe sous ce seuil. Plus petites : pleine taille ; 0 ne réduit jamais."),
+    ES("Con resolución progresiva en auto: divide las imágenes a la mitad hasta que el lado corto baje de este valor. Las menores van completas; 0 nunca reduce."),
+    PT("Com resolução progressiva em auto: reduz as imagens à metade até o lado curto ficar abaixo deste valor, para a primeira etapa. As menores usam tamanho completo; 0 nunca reduz."),
+    IT("Con risoluzione progressiva in auto: dimezza le immagini finché il lato corto scende sotto questo valore, per la prima fase. Le più piccole restano intere; 0 non riduce mai."),
+    NL("Bij oplopende resolutie op auto: halveert beelden tot de korte zijde hieronder zakt, voor de eerste fase. Kleinere beelden blijven op volle grootte; 0 verkleint nooit."),
+    RU("Для постепенного разрешения в режиме авто: делит изображения пополам, пока короткая сторона не станет меньше, выбирая первый этап. Меньшие — в полном размере; 0 не уменьшает."),
+    TR("Kademeli çözünürlük otomatikken: kısa kenar bunun altına inene dek görüntüleri yarıya indirip ilk aşamayı seçer. Daha küçükler tam boyutta kalır; 0 hiç küçültmez."));
 SS_MSG(progressive_resolution_full_at,
     EN("Full resolution from"),
     JA("元の解像度に達する時点"),
@@ -1479,19 +1594,19 @@ SS_MSG(cache_downscaled_images,
     RU("Кэшировать уменьшенные изображения"),
     TR("Küçültülmüş görüntüleri önbelleğe al"));
 SS_MSG(cache_downscaled_images_help,
-    EN("Caches reduced JPEG/PNG files for integer training divisors in images_2, images_4, etc.\n- Later runs reuse matching-size files to avoid decoding large images.\n- Existing files are never overwritten."),
-    JA("整数の学習用除数で縮小したJPEG/PNGを images_2、images_4 などに保存します。\n- 次回以降はサイズが一致するファイルを再利用し、大きな画像の復号を省きます。\n- 既存ファイルは上書きしません。"),
-    ZH_HANS("整数训练除数下，将缩小的 JPEG/PNG 缓存到 images_2、images_4 等目录。\n- 后续运行复用尺寸匹配的文件，避免解码大图像。\n- 从不覆盖现有文件。"),
-    ZH_HANT("整數訓練除數下，將縮小的 JPEG/PNG 快取到 images_2、images_4 等目錄。\n- 後續執行重用尺寸匹配的檔案，避免解碼大影像。\n- 從不覆寫現有檔案。"),
-    KO("정수 학습 나눗값의 축소 JPEG/PNG를 images_2, images_4 등에 저장합니다.\n- 이후 실행은 크기가 맞는 파일을 재사용해 큰 이미지 디코딩을 피합니다.\n- 기존 파일은 덮어쓰지 않습니다."),
-    DE("Speichert verkleinerte JPEG/PNG bei ganzzahligen Teilern in images_2, images_4 usw.\n- Folgeläufe nutzen passende Dateien statt große Bilder neu zu dekodieren.\n- Bestehende Dateien werden nie überschrieben."),
-    FR("Cache les JPEG/PNG réduits pour diviseurs entiers dans images_2, images_4, etc.\n- Réutilise ensuite les fichiers de taille adaptée au lieu de décoder de grandes images.\n- N’écrase jamais les fichiers existants."),
-    ES("Guarda JPEG/PNG reducidos para divisores enteros en images_2, images_4, etc.\n- Las siguientes ejecuciones reutilizan tamaños coincidentes para evitar decodificar imágenes grandes.\n- Nunca sobrescribe archivos existentes."),
-    PT("Guarda JPEG/PNG reduzidos para divisores inteiros em images_2, images_4 etc.\n- Próximas execuções reusam arquivos de tamanho igual, evitando decodificar imagens grandes.\n- Nunca sobrescreve arquivos existentes."),
-    IT("Salva JPEG/PNG ridotti per divisori interi in images_2, images_4 ecc.\n- Le sessioni successive riusano file di dimensioni adatte, evitando di decodificare immagini grandi.\n- Non sovrascrive mai i file esistenti."),
-    NL("Bewaart verkleinde JPEG/PNG voor gehele delers in images_2, images_4 enz.\n- Latere runs hergebruiken passende bestanden om grote beelden niet opnieuw te decoderen.\n- Bestaande bestanden worden nooit overschreven."),
-    RU("Кэширует уменьшенные JPEG/PNG при целых делителях в images_2, images_4 и т.д.\n- Следующие запуски используют файлы нужного размера без декодирования больших кадров.\n- Существующие файлы не перезаписываются."),
-    TR("Tam sayı bölenlerde küçük JPEG/PNG’leri images_2, images_4 vb. içine önbellekler.\n- Sonraki çalıştırmalar büyük görüntüleri çözmek yerine uygun boyutlu dosyaları kullanır.\n- Var olan dosyaları asla üzerine yazmaz."));
+    EN("Saves reduced copies in images_2, images_4... beside the images, 8-bit as JPEG.\nAlso for progressive stages; reuses existing files without overwriting."),
+    JA("縮小コピーを画像の隣の images_2、images_4… に保存します（8ビットはJPEG）。\n段階的解像度にも使い、既存ファイルは上書きせず再利用します。"),
+    ZH_HANS("将缩小副本保存到图像旁的 images_2、images_4…（8 位为 JPEG）。\n也用于渐进分辨率阶段；复用现有文件，不覆盖。"),
+    ZH_HANT("將縮小副本儲存到影像旁的 images_2、images_4…（8 位元為 JPEG）。\n也用於漸進解析度階段；重用現有檔案，不覆寫。"),
+    KO("축소 사본을 이미지 옆 images_2, images_4…에 저장합니다(8비트는 JPEG).\n점진적 해상도 단계에도 쓰이며 기존 파일은 덮어쓰지 않고 재사용합니다."),
+    DE("Speichert verkleinerte Kopien in images_2, images_4… neben den Bildern, 8 Bit als JPEG.\nAuch für progressive Stufen; vorhandene Dateien werden nicht überschrieben."),
+    FR("Enregistre des copies réduites dans images_2, images_4… près des images, 8 bits en JPEG.\nAussi pour les étapes progressives ; réutilise les fichiers existants sans les écraser."),
+    ES("Guarda copias reducidas en images_2, images_4… junto a las imágenes, 8 bits en JPEG.\nTambién en etapas progresivas; reutiliza archivos existentes sin sobrescribirlos."),
+    PT("Guarda cópias reduzidas em images_2, images_4… junto às imagens, 8 bits em JPEG.\nTambém nas etapas progressivas; reutiliza arquivos existentes sem sobrescrever."),
+    IT("Salva copie ridotte in images_2, images_4… accanto alle immagini, 8 bit in JPEG.\nAnche per le fasi progressive; riusa i file esistenti senza sovrascriverli."),
+    NL("Bewaart verkleinde kopieën in images_2, images_4… naast de beelden, 8-bit als JPEG.\nOok voor progressieve stappen; hergebruikt bestaande bestanden zonder overschrijven."),
+    RU("Сохраняет уменьшенные копии в images_2, images_4… рядом с изображениями, 8 бит в JPEG.\nТакже для прогрессивных этапов; использует существующие файлы без перезаписи."),
+    TR("Küçültülmüş kopyaları görüntülerin yanındaki images_2, images_4… içine kaydeder; 8 bit JPEG.\nAşamalı çözünürlükte de kullanılır; mevcut dosyaları üzerine yazmadan kullanır."));
 
 SS_MSG(eval_mode,
     EN("Evaluation split"), JA("評価用の分け方"), ZH_HANS("评估集划分方式"),
@@ -1595,19 +1710,206 @@ SS_MSG(validation_fraction,
     IT("Quota per la validazione"), NL("Aandeel voor de validatie"),
     RU("Доля для проверки"), TR("Doğrulama için ayrılan oran"));
 SS_MSG(validation_fraction_help,
-    EN("Share of the training images set aside to watch for overfitting.\n- Training can then stop before quality starts to drop.\n- Early stopping is not active yet: the images are held out but the run always goes to the end."),
-    JA("過学習の監視用に取り分ける学習画像の割合です。\n早期終了は未対応です。画像は取り分けますが、実行は最後まで進みます。"),
-    ZH_HANS("为监视过拟合而从训练图像中留出的比例。\n- 这样可以在质量开始下降前停止训练。\n- 早停目前尚未启用：图像会被留出，但训练始终会跑到最后。"),
-    ZH_HANT("為監視過擬合而從訓練影像中留出的比例。\n- 這樣可以在品質開始下降前停止訓練。\n- 早停目前尚未啟用：影像會被留出，但訓練始終會跑到最後。"),
-    KO("과적합 감시용으로 따로 둘 학습 이미지의 비율입니다.\n조기 종료는 미지원입니다. 이미지는 따로 두지만 실행은 끝까지 진행됩니다."),
-    DE("Anteil der Trainingsbilder, der zurückgelegt wird, um Überanpassung zu beobachten.\n- Das Training kann dann enden, bevor die Qualität abzufallen beginnt.\n- Frühes Stoppen ist noch nicht aktiv: Die Bilder werden zurückgehalten, aber der Lauf geht immer bis zum Ende."),
-    FR("Part des images d'entraînement mise de côté pour surveiller le surapprentissage.\n- L'entraînement peut alors s'arrêter avant que la qualité ne baisse.\n- L'arrêt anticipé n'est pas encore actif : les images sont mises de côté, mais l'exécution va toujours jusqu'au bout."),
-    ES("Proporción de las imágenes de entrenamiento apartada para vigilar el sobreajuste.\n- El entrenamiento puede así detenerse antes de que la calidad empiece a caer.\n- La parada temprana todavía no está activa: las imágenes se apartan, pero la ejecución siempre llega al final."),
-    PT("Proporção das imagens de treinamento reservada para vigiar o sobreajuste.\n- O treinamento pode então parar antes de a qualidade começar a cair.\n- A parada antecipada ainda não está ativa: as imagens são reservadas, mas a execução vai sempre até o fim."),
-    IT("Quota di immagini riservate al controllo del sovradattamento.\nArresto anticipato non ancora attivo: la sessione prosegue fino alla fine."),
-    NL("Aandeel van de trainingsbeelden dat apart wordt gezet om overfitting in de gaten te houden.\n- De training kan dan stoppen voordat de kwaliteit begint te dalen.\n- Vroegtijdig stoppen werkt nog niet: de beelden worden apart gezet, maar de run loopt altijd tot het eind."),
-    RU("Доля обучающих изображений, отложенная, чтобы следить за переобучением.\n- Тогда обучение можно остановить до того, как качество начнёт падать.\n- Ранняя остановка пока не работает: снимки откладываются, но запуск всегда идёт до конца."),
-    TR("Aşırı öğrenmeyi izlemek için eğitim görüntülerinden ayrılan oran.\n- Böylece kalite düşmeye başlamadan eğitim durdurulabilir.\n- Erken durdurma henüz etkin değil: görüntüler ayrılır ama çalıştırma hep sonuna kadar gider."));
+    EN("Share of training images held out to check PSNR/SSIM and stop before overfitting. 0 disables validation."),
+    JA("過学習の監視に使う取り分け画像の割合です。PSNR/SSIM を測って早期終了できます。0 で無効です。"),
+    ZH_HANS("留出用于检测 PSNR/SSIM 并在过拟合前早停的训练图像比例。设为 0 则禁用验证。"),
+    ZH_HANT("留出用於偵測 PSNR/SSIM 並在過擬合前早停的訓練影像比例。設為 0 則停用驗證。"),
+    KO("과적합 전 PSNR/SSIM 측정과 조기 종료를 위해 따로 두는 학습 이미지 비율입니다. 0이면 끕니다."),
+    DE("Anteil der Trainingsbilder für PSNR/SSIM-Prüfungen und frühes Stoppen vor Überanpassung. 0 schaltet dies aus."),
+    FR("Part des images d'entraînement réservée pour suivre PSNR/SSIM et arrêter avant le surapprentissage. 0 désactive."),
+    ES("Proporción de imágenes de entrenamiento apartada para medir PSNR/SSIM y parar antes de sobreajustar. 0 desactiva."),
+    PT("Fração de imagens de treino reservada para medir PSNR/SSIM e parar antes do sobreajuste. 0 desativa."),
+    IT("Quota di immagini tenute da parte per controllare PSNR/SSIM e fermarsi prima del sovradattamento. 0 disattiva."),
+    NL("Deel van de trainingsbeelden apart gezet voor PSNR/SSIM-controles en vroeg stoppen. 0 zet validatie uit."),
+    RU("Доля обучающих снимков для проверки PSNR/SSIM и ранней остановки до переобучения. 0 отключает проверку."),
+    TR("Aşırı uyumu izlemek, PSNR/SSIM ölçmek ve erken durdurmak için ayrılan eğitim görüntüsü oranı. 0 kapatır."));
+
+SS_MSG(validation_every,
+    EN("Validation interval"), JA("検証の間隔"), ZH_HANS("验证间隔"),
+    ZH_HANT("驗證間隔"), KO("검증 간격"),
+    DE("Validierungsintervall"), FR("Intervalle de validation"),
+    ES("Intervalo de validación"), PT("Intervalo de validação"),
+    IT("Intervallo di validazione"), NL("Validatie-interval"),
+    RU("Интервал проверки"), TR("Doğrulama aralığı"));
+SS_MSG(validation_every_help,
+    EN("Steps between held-out validation checks when validation_fraction is above 0. 0 holds images out without checks."),
+    JA("validation_fraction が 0 超のときに検証を行う間隔（ステップ数）です。0 なら画像は除外しつつ検証は行いません。"),
+    ZH_HANS("当 validation_fraction 大于 0 时两次验证间的步数。设为 0 则仅留出图像但不定期验证。"),
+    ZH_HANT("當 validation_fraction 大於 0 時兩次驗證間的步數。設為 0 則僅留出影像但不定期驗證。"),
+    KO("validation_fraction이 0보다 클 때 검증을 실행할 스텝 간격입니다. 0이면 이미지만 빼고 검증은 끕니다."),
+    DE("Schritte zwischen Validierungen bei validation_fraction > 0. 0 hält Bilder zurück, ohne periodisch zu prüfen."),
+    FR("Nombre d'étapes entre deux validations si validation_fraction > 0. 0 écarte les vues sans évaluation périodique."),
+    ES("Pasos entre validaciones cuando validation_fraction > 0. 0 aparta las vistas sin comprobaciones periódicas."),
+    PT("Passos entre validações quando validation_fraction > 0. 0 separa as vistas sem checagens periódicas."),
+    IT("Passi tra le verifiche di validazione con validation_fraction > 0. 0 esclude le viste senza controlli periodici."),
+    NL("Stappen tussen validaties als validation_fraction > 0 is. 0 houdt beelden apart zonder periodieke controles."),
+    RU("Число шагов между проверками при validation_fraction > 0. 0 откладывает снимки без периодической оценки."),
+    TR("validation_fraction 0'dan büyükken doğrulama adımı aralığı. 0, görüntüleri ayırır ama periyodik ölçüm yapmaz."));
+
+SS_MSG(validation_color_correct,
+    EN("Color-correct validation views"), JA("検証の視点を色補正"),
+    ZH_HANS("对验证视角校色"), ZH_HANT("對驗證視角校色"),
+    KO("검증 시점 색 보정"),
+    DE("Validierungsansichten farbkorrigieren"),
+    FR("Corriger la couleur des vues de validation"),
+    ES("Corregir el color de las vistas de validación"),
+    PT("Corrigir a cor das vistas de validação"),
+    IT("Correggere il colore delle viste di validazione"),
+    NL("Kleur van validatieaanzichten corrigeren"),
+    RU("Корректировать цвет видов проверки"),
+    TR("Doğrulama görünümlerinin rengini düzelt"));
+SS_MSG(validation_color_correct_help,
+    EN("Score validation views after fitting each render's colors to its photo, as eval's cc_ metrics do.\nauto turns it on with the bilateral grid or PPISP, whose per-image colors a held-out view lacks."),
+    JA("各描画の色を写真に合わせてから検証の視点を採点します（評価の cc_ 指標と同じ）。\nauto ではバイラテラルグリッドか PPISP があるとき有効です。取り分けた視点には画像ごとの色補正がないためです。"),
+    ZH_HANS("先把每幅渲染的颜色拟合到照片，再为验证视角评分，同评估的 cc_ 指标。\nauto 在启用双边网格或 PPISP 时打开：留出视角没有逐图像的颜色。"),
+    ZH_HANT("先把每幅算繪的顏色擬合到照片，再為驗證視角評分，同評估的 cc_ 指標。\nauto 在啟用雙邊網格或 PPISP 時開啟：保留視角沒有逐影像的顏色。"),
+    KO("각 렌더의 색을 사진에 맞춘 뒤 검증 시점을 채점합니다(평가의 cc_ 지표와 같음).\nauto는 양방향 그리드나 PPISP가 켜져 있을 때 켜집니다. 떼어 둔 시점에는 이미지별 색이 없기 때문입니다."),
+    DE("Bewertet Validierungsansichten, nachdem die Farben jedes Renderings an sein Foto angepasst wurden, wie die cc_-Metriken der Auswertung.\nauto schaltet es mit bilateralem Gitter oder PPISP ein, deren Farben je Bild einer zurückgehaltenen Ansicht fehlen."),
+    FR("Note les vues de validation après avoir ajusté les couleurs de chaque rendu sur sa photo, comme les métriques cc_ de l'évaluation.\nauto l'active avec la grille bilatérale ou PPISP, dont les couleurs par image manquent à une vue réservée."),
+    ES("Puntúa las vistas de validación tras ajustar los colores de cada renderizado a su foto, como las métricas cc_ de la evaluación.\nauto lo activa con la rejilla bilateral o PPISP, cuyos colores por imagen faltan en una vista apartada."),
+    PT("Pontua as vistas de validação depois de ajustar as cores de cada renderização à sua foto, como as métricas cc_ da avaliação.\nauto ativa com a grade bilateral ou PPISP, cujas cores por imagem faltam a uma vista reservada."),
+    IT("Valuta le viste di validazione dopo aver adattato i colori di ogni rendering alla sua foto, come le metriche cc_ della valutazione.\nauto lo attiva con la griglia bilaterale o PPISP, i cui colori per immagine mancano a una vista esclusa."),
+    NL("Scoort validatieaanzichten nadat de kleuren van elke render op de foto zijn afgestemd, zoals de cc_-metrieken van de evaluatie.\nauto zet het aan met het bilaterale raster of PPISP, waarvan de kleuren per beeld een apart aanzicht ontbreken."),
+    RU("Оценивает виды проверки, подогнав цвета каждого рендера к снимку, как метрики cc_ в оценке.\nauto включает её с билатеральной сеткой или PPISP: у отложенного вида нет их поправок цвета."),
+    TR("Doğrulama görünümlerini, her işlemenin renkleri fotoğrafına uydurulduktan sonra puanlar; değerlendirmenin cc_ metrikleri gibi.\nauto, iki taraflı ızgara veya PPISP açıkken açar: ayrılan görünümde görüntü başına renk yoktur."));
+
+SS_MSG(validation_align,
+    EN("Align validation views"), JA("検証の視点を位置合わせ"),
+    ZH_HANS("对齐验证视角"), ZH_HANT("對齊驗證視角"),
+    KO("검증 시점 정렬"),
+    DE("Validierungsansichten ausrichten"),
+    FR("Aligner les vues de validation"),
+    ES("Alinear las vistas de validación"),
+    PT("Alinhar as vistas de validação"),
+    IT("Allineare le viste di validazione"),
+    NL("Validatieaanzichten uitlijnen"),
+    RU("Совмещать виды проверки"),
+    TR("Doğrulama görünümlerini hizala"));
+SS_MSG(validation_align_help,
+    EN("Score validation views after warping each render onto its photo, as eval's al_ metrics do; with color correction too, alcc_.\nauto turns it on with calibration correction."),
+    JA("各描画を写真に重ねるようワープしてから検証の視点を採点します（評価の al_ 指標、色補正もあれば alcc_）。\nauto ではキャリブレーション補正が有効なとき有効です。"),
+    ZH_HANS("先把每幅渲染形变对到照片，再为验证视角评分，同评估的 al_ 指标；同时校色时为 alcc_。\nauto 在开启标定校正时打开。"),
+    ZH_HANT("先把每幅算繪形變對到照片，再為驗證視角評分，同評估的 al_ 指標；同時校色時為 alcc_。\nauto 在開啟校準修正時開啟。"),
+    KO("각 렌더를 사진에 맞게 워프한 뒤 검증 시점을 채점합니다(평가의 al_ 지표, 색 보정도 하면 alcc_).\nauto는 캘리브레이션 보정이 켜져 있을 때 켜집니다."),
+    DE("Bewertet Validierungsansichten, nachdem jedes Rendering auf sein Foto verzerrt wurde, wie die al_-Metriken der Auswertung; mit Farbkorrektur alcc_.\nauto schaltet es mit der Kalibrierkorrektur ein."),
+    FR("Note les vues de validation après avoir déformé chaque rendu sur sa photo, comme les métriques al_ de l'évaluation ; avec correction des couleurs, alcc_.\nauto l'active avec la correction d'étalonnage."),
+    ES("Puntúa las vistas de validación tras deformar cada renderizado sobre su foto, como las métricas al_ de la evaluación; con corrección de color, alcc_.\nauto lo activa con la corrección de calibración."),
+    PT("Pontua as vistas de validação depois de deformar cada renderização sobre sua foto, como as métricas al_ da avaliação; com correção de cor, alcc_.\nauto ativa com a correção de calibração."),
+    IT("Valuta le viste di validazione dopo aver deformato ogni rendering sulla sua foto, come le metriche al_ della valutazione; con correzione colore, alcc_.\nauto lo attiva con la correzione della calibrazione."),
+    NL("Scoort validatieaanzichten nadat elke render op de foto is vervormd, zoals de al_-metrieken van de evaluatie; met kleurcorrectie alcc_.\nauto zet het aan met kalibratiecorrectie."),
+    RU("Оценивает виды проверки, наложив каждый рендер на снимок, как метрики al_ в оценке; с коррекцией цвета — alcc_.\nauto включает его с коррекцией калибровки."),
+    TR("Doğrulama görünümlerini, her işleme fotoğrafının üzerine büküldükten sonra puanlar; değerlendirmenin al_ metrikleri gibi, renk düzeltmesiyle alcc_.\nauto, kalibrasyon düzeltmesi açıkken açar."));
+
+SS_MSG(early_stop_patience,
+    EN("Early stop patience"), JA("早期終了の猶予回数"), ZH_HANS("早停耐心次数"),
+    ZH_HANT("早停耐心次數"), KO("조기 종료 인내 횟수"),
+    DE("Geduld bis zum Frühstopp"), FR("Patience d'arrêt anticipé"),
+    ES("Paciencia de parada temprana"), PT("Paciência de parada antecipada"),
+    IT("Pazienza arresto anticipato"), NL("Geduld voor vroeg stoppen"),
+    RU("Терпение ранней остановки"), TR("Erken durdurma sabrı"));
+SS_MSG(early_stop_patience_help,
+    EN("Validation checks without PSNR gain before stopping early. 0 logs validation metrics without stopping."),
+    JA("PSNR の改善が見られなくなってから早期終了するまでの検証回数です。0 なら記録のみ行い停止しません。"),
+    ZH_HANS("连续多少次验证 PSNR 未提升后提前停止训练。设为 0 则只记录验证指标而不触发早停。"),
+    ZH_HANT("連續多少次驗證 PSNR 未提升後提前停止訓練。設為 0 則只記錄驗證指標而不觸發早停。"),
+    KO("PSNR 개선이 없을 때 조기 종료까지 기다릴 검증 횟수입니다. 0이면 지표만 기록하고 멈추지 않습니다."),
+    DE("Validierungsprüfungen ohne PSNR-Gewinn vor vorzeitigem Stopp. 0 protokolliert nur, ohne zu stoppen."),
+    FR("Nombre de validations sans gain de PSNR avant l'arrêt anticipé. 0 journalise sans jamais arrêter."),
+    ES("Validaciones seguidas sin mejora de PSNR antes de detenerse. 0 registra las métricas sin detener el curso."),
+    PT("Validações seguidas sem ganho de PSNR antes de parar cedo. 0 registra as métricas sem interromper o treino."),
+    IT("Verifiche consecutive senza aumento di PSNR prima dello stop anticipato. 0 registra le metriche senza fermare."),
+    NL("Validaties zonder PSNR-winst voordat het trainen vroeg stopt. 0 logt alleen cijfers zonder te stoppen."),
+    RU("Число проверок подряд без роста PSNR до остановки. 0 сохраняет журнал проверок без ранней остановки."),
+    TR("PSNR artışı olmadan erken durdurma öncesi beklenecek kontrol sayısı. 0 yalnızca ölçer, eğitimi durdurmaz."));
+
+SS_MSG(early_stop_metric,
+    EN("Early stop metric"), JA("早期終了の指標"), ZH_HANS("早停指标"),
+    ZH_HANT("早停指標"), KO("조기 종료 지표"),
+    DE("Metrik für Frühstopp"), FR("Métrique d'arrêt anticipé"),
+    ES("Métrica de parada temprana"), PT("Métrica de parada antecipada"),
+    IT("Metrica di arresto anticipato"), NL("Maatstaf voor vroeg stoppen"),
+    RU("Метрика ранней остановки"), TR("Erken durdurma ölçütü"));
+SS_MSG(early_stop_metric_help,
+    EN("Which validation scores must stall for a check to count as no gain.\n- psnr or ssim — that score alone.\n- both — only when both stall. Trains longer.\n- either — when either stalls. Stops sooner."),
+    JA("検証のどのスコアが伸びないと「改善なし」と数えるかです。\n- psnr / ssim — そのスコアだけで判定します。\n- both — 両方が伸びないときだけ。長く学習します。\n- either — どちらかが伸びないとき。早く止まります。"),
+    ZH_HANS("哪些验证分数停滞时，本次检查才算未提升。\n- psnr 或 ssim — 只看该分数。\n- both — 两者都停滞才算，训练更久。\n- either — 任一停滞即算，停得更早。"),
+    ZH_HANT("哪些驗證分數停滯時，本次檢查才算未提升。\n- psnr 或 ssim — 只看該分數。\n- both — 兩者都停滯才算，訓練更久。\n- either — 任一停滯即算，停得更早。"),
+    KO("어떤 검증 점수가 정체되어야 무향상으로 셀지 정합니다.\n- psnr 또는 ssim — 그 점수만 봅니다.\n- both — 둘 다 정체될 때만. 더 오래 학습합니다.\n- either — 하나라도 정체되면. 더 일찍 멈춥니다."),
+    DE("Welche Validierungswerte stagnieren müssen, damit eine Prüfung als ohne Gewinn zählt.\n- psnr oder ssim — nur dieser Wert.\n- both — nur wenn beide stagnieren. Trainiert länger.\n- either — wenn einer stagniert. Stoppt früher."),
+    FR("Quels scores de validation doivent stagner pour qu'un contrôle compte sans gain.\n- psnr ou ssim — ce score seul.\n- both — seulement si les deux stagnent. Entraîne plus longtemps.\n- either — si l'un stagne. S'arrête plus tôt."),
+    ES("Qué puntuaciones de validación deben estancarse para que una prueba cuente sin mejora.\n- psnr o ssim — solo esa puntuación.\n- both — solo si ambas se estancan. Entrena más.\n- either — si alguna se estanca. Para antes."),
+    PT("Quais pontuações de validação devem estagnar para uma checagem contar sem ganho.\n- psnr ou ssim — só essa pontuação.\n- both — só quando ambas estagnam. Treina mais.\n- either — quando qualquer uma estagna. Para mais cedo."),
+    IT("Quali punteggi di validazione devono fermarsi perché un controllo conti senza guadagno.\n- psnr o ssim — solo quel punteggio.\n- both — solo se entrambi si fermano. Addestra più a lungo.\n- either — se uno dei due si ferma. Si arresta prima."),
+    NL("Welke validatiescores moeten stilstaan voordat een controle als geen winst telt.\n- psnr of ssim — alleen die score.\n- both — alleen als beide stilstaan. Traint langer.\n- either — als een van beide stilstaat. Stopt eerder."),
+    RU("Какие оценки проверки должны застыть, чтобы проверка считалась без роста.\n- psnr или ssim — только эта оценка.\n- both — только когда застыли обе. Обучение дольше.\n- either — когда застыла любая. Остановка раньше."),
+    TR("Bir kontrolün artışsız sayılması için hangi doğrulama skorlarının durması gerektiği.\n- psnr veya ssim — yalnızca o skor.\n- both — yalnızca ikisi de durunca. Daha uzun eğitir.\n- either — biri durunca. Daha erken durur."));
+
+SS_MSG(early_stop_min_delta,
+    EN("Early stop min PSNR gain"), JA("改善とみなす最小 PSNR 差"), ZH_HANS("早停最小 PSNR 增益"),
+    ZH_HANT("早停最小 PSNR 增益"), KO("조기 종료 최소 PSNR 향상폭"),
+    DE("Mindest-PSNR-Gewinn für Frühstopp"), FR("Gain PSNR minimal d'arrêt anticipé"),
+    ES("Mejora mínima de PSNR"), PT("Ganho mínimo de PSNR"),
+    IT("Incremento minimo PSNR"), NL("Minimale PSNR-winst"),
+    RU("Мин. прирост PSNR"), TR("Erken durdurma min PSNR artışı"));
+SS_MSG(early_stop_min_delta_help,
+    EN("Minimum validation PSNR increase in dB needed to reset patience and update the best checkpoint."),
+    JA("改善とみなして猶予回数をリセットし、最良チェックポイントを更新するのに必要な最小の PSNR 上昇幅（dB）です。"),
+    ZH_HANS("重置早停计数并更新最佳检查点所需的最小验证 PSNR 提升量（dB）。"),
+    ZH_HANT("重置早停計數並更新最佳檢查點所需的最小驗證 PSNR 提升量（dB）。"),
+    KO("인내 횟수를 초기화하고 최고 체크포인트를 갱신하는 데 필요한 최소 검증 PSNR 상승폭(dB)입니다."),
+    DE("Minimaler Anstieg des Validierungs-PSNR in dB zum Zurücksetzen der Geduld und Aktualisieren des besten Modells."),
+    FR("Hausse minimale du PSNR de validation en dB requise pour réinitialiser la patience et sauver le meilleur modèle."),
+    ES("Subida mínima del PSNR de validación en dB para reiniciar la paciencia y guardar el mejor modelo."),
+    PT("Aumento mínimo no PSNR de validação em dB para zerar a paciência e atualizar o melhor ponto de verificação."),
+    IT("Incremento minimo del PSNR di validazione in dB per azzerare la pazienza e aggiornare il miglior modello."),
+    NL("Minimale stijging van validatie-PSNR in dB om het geduld te resetten en het beste model bij te werken."),
+    RU("Минимальный рост PSNR на проверке (в дБ) для сброса счётчика терпения и обновления лучшей модели."),
+    TR("Sabır sayacını sıfırlamak ve en iyi denetim noktasını güncellemek için gereken minimum dB cinsinden PSNR artışı."));
+
+SS_MSG(early_stop_min_delta_ssim,
+    EN("Early stop min SSIM gain"), JA("改善とみなす最小 SSIM 差"), ZH_HANS("早停最小 SSIM 增益"),
+    ZH_HANT("早停最小 SSIM 增益"), KO("조기 종료 최소 SSIM 향상폭"),
+    DE("Mindest-SSIM-Gewinn für Frühstopp"), FR("Gain SSIM minimal d'arrêt anticipé"),
+    ES("Mejora mínima de SSIM"), PT("Ganho mínimo de SSIM"),
+    IT("Incremento minimo SSIM"), NL("Minimale SSIM-winst"),
+    RU("Мин. прирост SSIM"), TR("Erken durdurma min SSIM artışı"));
+SS_MSG(early_stop_min_delta_ssim_help,
+    EN("Minimum rise in validation SSIM (0 to 1 scale) that counts as a gain when the early stop metric uses SSIM."),
+    JA("早期終了の指標に SSIM を使うとき、改善とみなす検証 SSIM の最小上昇幅（0〜1 の尺度）です。"),
+    ZH_HANS("早停指标用到 SSIM 时，算作提升所需的最小验证 SSIM 增量（0 到 1 的尺度）。"),
+    ZH_HANT("早停指標用到 SSIM 時，算作提升所需的最小驗證 SSIM 增量（0 到 1 的尺度）。"),
+    KO("조기 종료 지표가 SSIM을 쓸 때 향상으로 보는 검증 SSIM의 최소 상승폭(0~1 척도)입니다."),
+    DE("Minimaler Anstieg des Validierungs-SSIM (Skala 0 bis 1), der als Gewinn zählt, wenn die Frühstopp-Metrik SSIM nutzt."),
+    FR("Hausse minimale du SSIM de validation (échelle 0 à 1) comptée comme gain quand la métrique d'arrêt utilise le SSIM."),
+    ES("Subida mínima del SSIM de validación (escala de 0 a 1) que cuenta como mejora si la métrica de parada usa SSIM."),
+    PT("Aumento mínimo do SSIM de validação (escala de 0 a 1) que conta como ganho quando a métrica de parada usa SSIM."),
+    IT("Aumento minimo dello SSIM di validazione (scala da 0 a 1) che conta come guadagno se la metrica di arresto usa SSIM."),
+    NL("Minimale stijging van validatie-SSIM (schaal 0 tot 1) die als winst telt als de stopmaatstaf SSIM gebruikt."),
+    RU("Минимальный рост SSIM на проверке (шкала от 0 до 1), который считается приростом, если метрика остановки использует SSIM."),
+    TR("Erken durdurma ölçütü SSIM kullandığında artış sayılan en küçük doğrulama SSIM yükselişi (0-1 ölçeği)."));
+
+SS_MSG(early_stop_restore_best,
+    EN("Restore best validation model"), JA("最良の検証モデルを復元"),
+    ZH_HANS("恢复最佳验证模型"), ZH_HANT("還原最佳驗證模型"),
+    KO("최고 검증 모델 복원"), DE("Bestes Validierungsmodell laden"),
+    FR("Restaurer le meilleur modèle"), ES("Restaurar el mejor modelo"),
+    PT("Restaurar o melhor modelo"), IT("Ripristina modello migliore"),
+    NL("Beste validatiemodel herstellen"), RU("Восстановить лучшую модель"),
+    TR("En iyi doğrulama modelini yükle"));
+SS_MSG(early_stop_restore_best_help,
+    EN("Keep a copy of the best validation model and restore it at the end, unless the final model scores at least as well."),
+    JA("検証で最良のモデルの写しを保持し、最後に戻します。最終モデルが同等以上なら最終モデルを残します。"),
+    ZH_HANS("保留验证最佳模型的副本，结束时恢复；若最终模型不差于它，则保留最终模型。"),
+    ZH_HANT("保留驗證最佳模型的副本，結束時還原；若最終模型不差於它，則保留最終模型。"),
+    KO("검증 최고 모델의 사본을 두었다가 끝에 복원합니다. 최종 모델이 그만큼 좋으면 최종 모델을 남깁니다."),
+    DE("Behält eine Kopie des besten Validierungsmodells und stellt sie am Ende wieder her, außer das Endmodell schneidet mindestens gleich gut ab."),
+    FR("Garde une copie du meilleur modèle de validation et la restaure à la fin, sauf si le modèle final fait au moins aussi bien."),
+    ES("Guarda una copia del mejor modelo de validación y la restaura al final, salvo que el modelo final puntúe igual o mejor."),
+    PT("Guarda uma cópia do melhor modelo de validação e a restaura no fim, a menos que o modelo final pontue igual ou melhor."),
+    IT("Conserva una copia del miglior modello di validazione e la ripristina alla fine, salvo che il modello finale sia almeno pari."),
+    NL("Bewaart een kopie van het beste validatiemodel en zet die aan het eind terug, tenzij het eindmodel minstens even goed scoort."),
+    RU("Хранит копию лучшей по проверке модели и восстанавливает её в конце, если итоговая модель оценивается хуже."),
+    TR("En iyi doğrulama modelinin bir kopyasını tutar ve sonda geri yükler; son model en az onun kadar iyiyse son model kalır."));
 
 SS_MSG(warp_to_pinhole,
     EN("Split fisheye into perspective views"),
@@ -1932,19 +2234,19 @@ SS_MSG(primitive,
     PT("Forma dos splats"), IT("Forma degli splat"), NL("Splatvorm"),
     RU("Форма сплатов"), TR("Splat biçimi"));
 SS_MSG(primitive_help,
-    EN("- 3dgs: standard Gaussians, widest viewer compatibility.\n- mip: less aliasing across different distances or resolutions.\n- 3dgut: more accurate wide/distorted lenses and cleaner mesh geometry."),
-    JA("- 3dgs：標準ガウス。ビューアとの互換性が最も高い方式。\n- mip：距離や解像度の差によるエイリアシングを軽減。\n- 3dgut：広角・歪みのあるレンズを正確に扱い、メッシュ形状を改善。"),
-    ZH_HANS("- 3dgs：标准高斯，查看器兼容性最广。\n- mip：减少不同距离或分辨率之间的锯齿。\n- 3dgut：更准确处理广角及畸变镜头，生成更干净的网格几何。"),
-    ZH_HANT("- 3dgs：標準高斯，檢視器相容性最廣。\n- mip：減少不同距離或解析度之間的鋸齒。\n- 3dgut：更準確處理廣角及畸變鏡頭，產生更乾淨的網格幾何。"),
-    KO("- 3dgs: 표준 가우시안으로 뷰어 호환성이 가장 넓습니다.\n- mip: 거리나 해상도 차이에 따른 앨리어싱을 줄입니다.\n- 3dgut: 광각/왜곡 렌즈를 정확하게 다루고 메시 형상을 개선합니다."),
-    DE("- 3dgs: Standardgauß, breiteste Viewer-Kompatibilität.\n- mip: weniger Aliasing bei verschiedenen Entfernungen oder Auflösungen.\n- 3dgut: genauere Weitwinkel-/Verzerrungslinsen und sauberere Mesh-Geometrie."),
-    FR("- 3dgs : gaussiennes standard, compatibilité maximale avec les visionneuses.\n- mip : moins d’aliasing selon la distance ou la résolution.\n- 3dgut : grand-angle et distorsion plus précis, géométrie de maillage plus propre."),
-    ES("- 3dgs: gaussianas estándar, máxima compatibilidad con visores.\n- mip: menos aliasing al cambiar distancia o resolución.\n- 3dgut: lentes anchas/distorsionadas más precisas y geometría de malla más limpia."),
-    PT("- 3dgs: gaussianas padrão, maior compatibilidade com visores.\n- mip: menos aliasing em distâncias ou resoluções diferentes.\n- 3dgut: lentes amplas/distorcidas mais precisas e geometria de malha mais limpa."),
-    IT("- 3dgs: gaussiane standard, massima compatibilità con i visualizzatori.\n- mip: meno aliasing a distanze o risoluzioni diverse.\n- 3dgut: più preciso per lenti larghe/distorte e geometria mesh più pulita."),
-    NL("- 3dgs: standaard Gauss, breedste viewercompatibiliteit.\n- mip: minder aliasing bij andere afstanden of resoluties.\n- 3dgut: nauwkeuriger voor groothoek/vervormde lenzen en schonere mesh-geometrie."),
-    RU("- 3dgs: стандартные гауссианы, самая широкая совместимость с просмотрщиками.\n- mip: меньше алиасинга при смене расстояния или разрешения.\n- 3dgut: точнее для широких/искажённых линз, чище геометрия сетки."),
-    TR("- 3dgs: standart Gauss, en geniş görüntüleyici uyumluluğu.\n- mip: farklı uzaklık veya çözünürlükte daha az örtüşme.\n- 3dgut: geniş/bozuk lenslerde daha doğru, ağ geometrisi daha temiz."));
+    EN("- 3dgs: standard Gaussians, widest viewer compatibility.\n- mip: less aliasing across different distances or resolutions.\n- 3dgut: more accurate wide/distorted lenses and cleaner mesh geometry.\n- 2dgs: flat discs; sharper surfaces, normals and meshes."),
+    JA("- 3dgs：標準ガウス。ビューアとの互換性が最も高い方式。\n- mip：距離や解像度の差によるエイリアシングを軽減。\n- 3dgut：広角・歪みのあるレンズを正確に扱い、メッシュ形状を改善。\n- 2dgs：平らな円盤。表面・法線・メッシュがより鮮明。"),
+    ZH_HANS("- 3dgs：标准高斯，查看器兼容性最广。\n- mip：减少不同距离或分辨率之间的锯齿。\n- 3dgut：更准确处理广角及畸变镜头，生成更干净的网格几何。\n- 2dgs：扁平圆盘，表面、法线与网格更清晰。"),
+    ZH_HANT("- 3dgs：標準高斯，檢視器相容性最廣。\n- mip：減少不同距離或解析度之間的鋸齒。\n- 3dgut：更準確處理廣角及畸變鏡頭，產生更乾淨的網格幾何。\n- 2dgs：扁平圓盤，表面、法線與網格更清晰。"),
+    KO("- 3dgs: 표준 가우시안으로 뷰어 호환성이 가장 넓습니다.\n- mip: 거리나 해상도 차이에 따른 앨리어싱을 줄입니다.\n- 3dgut: 광각/왜곡 렌즈를 정확하게 다루고 메시 형상을 개선합니다.\n- 2dgs: 평평한 원반으로 표면, 법선, 메시가 더 선명합니다."),
+    DE("- 3dgs: Standardgauß, breiteste Viewer-Kompatibilität.\n- mip: weniger Aliasing bei verschiedenen Entfernungen oder Auflösungen.\n- 3dgut: genauere Weitwinkel-/Verzerrungslinsen und sauberere Mesh-Geometrie.\n- 2dgs: flache Scheiben, schärfere Oberflächen, Normalen und Meshes."),
+    FR("- 3dgs : gaussiennes standard, compatibilité maximale avec les visionneuses.\n- mip : moins d’aliasing selon la distance ou la résolution.\n- 3dgut : grand-angle et distorsion plus précis, géométrie de maillage plus propre.\n- 2dgs : disques plats, surfaces, normales et maillages plus nets."),
+    ES("- 3dgs: gaussianas estándar, máxima compatibilidad con visores.\n- mip: menos aliasing al cambiar distancia o resolución.\n- 3dgut: lentes anchas/distorsionadas más precisas y geometría de malla más limpia.\n- 2dgs: discos planos; superficies, normales y mallas más nítidas."),
+    PT("- 3dgs: gaussianas padrão, maior compatibilidade com visores.\n- mip: menos aliasing em distâncias ou resoluções diferentes.\n- 3dgut: lentes amplas/distorcidas mais precisas e geometria de malha mais limpa.\n- 2dgs: discos planos; superfícies, normais e malhas mais nítidas."),
+    IT("- 3dgs: gaussiane standard, massima compatibilità con i visualizzatori.\n- mip: meno aliasing a distanze o risoluzioni diverse.\n- 3dgut: più preciso per lenti larghe/distorte e geometria mesh più pulita.\n- 2dgs: dischi piatti; superfici, normali e mesh più nitide."),
+    NL("- 3dgs: standaard Gauss, breedste viewercompatibiliteit.\n- mip: minder aliasing bij andere afstanden of resoluties.\n- 3dgut: nauwkeuriger voor groothoek/vervormde lenzen en schonere mesh-geometrie.\n- 2dgs: platte schijven; scherpere oppervlakken, normalen en meshes."),
+    RU("- 3dgs: стандартные гауссианы, самая широкая совместимость с просмотрщиками.\n- mip: меньше алиасинга при смене расстояния или разрешения.\n- 3dgut: точнее для широких/искажённых линз, чище геометрия сетки.\n- 2dgs: плоские диски; чётче поверхности, нормали и сетки."),
+    TR("- 3dgs: standart Gauss, en geniş görüntüleyici uyumluluğu.\n- mip: farklı uzaklık veya çözünürlükte daha az örtüşme.\n- 3dgut: geniş/bozuk lenslerde daha doğru, ağ geometrisi daha temiz.\n- 2dgs: düz diskler; daha net yüzeyler, normaller ve ağlar."));
 
 SS_MSG(sh_degree,
     EN("Color detail (SH)"), JA("色の細かさ（SH）"),
@@ -1978,19 +2280,19 @@ SS_MSG(sb_lobes,
     NL("Glanslobben (SB)"), RU("Лепестки бликов (SB)"),
     TR("Parlama lobları (SB)"));
 SS_MSG(sb_lobes_help,
-    EN("Spherical-beta lobes per splat, from Deformable Beta Splatting: each adds a sharp highlight that follows the camera, for six numbers.\n- 2 is the published setting. Unless the SH degree is set as well it drops to 0, so the lobes replace the SH bands.\n- Vulkan builds only; viewers that do not know the lobes show the base color."),
-    JA("Deformable Beta Splatting の球面ベータのローブを、スプラットごとにいくつ持たせるかです。\n- ローブ1つは6つの数値で、カメラに合わせて動く鋭いハイライトを加えます。 論文の設定は 2 です。\n- SH の次数も指定しない限り次数は 0 になり、ローブが SH の帯を置き換えます。 Vulkan 版のみ。\n- ローブに対応しないビューアでは基本色だけが表示されます。"),
-    ZH_HANS("每个泼溅带多少个球面 Beta 波瓣（来自 Deformable Beta Splatting）：每个波瓣用六个数，加上一处随相机移动的锐利高光。\n- 论文的设置是 2。 除非同时设置了 SH 阶数，否则它会降为 0，由波瓣取代 SH 频带。 仅限 Vulkan 版本；\n- 不认识波瓣的查看器只显示基础颜色。"),
-    ZH_HANT("每個潑濺帶多少個球面 Beta 波瓣（來自 Deformable Beta Splatting）：每個波瓣用六個數，加上一處隨相機移動的銳利高光。\n- 論文的設定是 2。 除非同時設定了 SH 階數，否則它會降為 0，由波瓣取代 SH 頻帶。 僅限 Vulkan 版本；\n- 不認得波瓣的檢視器只顯示基礎顏色。"),
-    KO("스플랫마다 둘 구면 베타 로브의 수입니다(Deformable Beta Splatting).\n- 로브 하나는 숫자 여섯 개로 카메라를 따라 움직이는 날카로운 하이라이트를 더합니다. 논문의 설정은 2입니다.\n- SH 차수도 지정하지 않으면 차수는 0이 되어 로브가 SH 대역을 대신합니다.\n- Vulkan 빌드 전용이며, 로브를 모르는 뷰어는 기본 색만 보여 줍니다."),
-    DE("Sphärische Beta-Keulen je Splat, aus Deformable Beta Splatting: jede fügt für sechs Zahlen ein scharfes Glanzlicht hinzu, das der Kamera folgt.\n- 2 ist die veröffentlichte Einstellung.\n- Sofern der SH-Grad nicht ebenfalls gesetzt ist, sinkt er auf 0, und die Keulen ersetzen die SH-Bänder.\n- Nur Vulkan-Builds; Betrachter, die die Keulen nicht kennen, zeigen die Grundfarbe."),
-    FR("Lobes bêta sphériques par splat, issus de Deformable Beta Splatting : chacun ajoute, pour six nombres, un reflet net qui suit la caméra.\n- 2 est le réglage publié. Sauf si le degré SH est aussi fixé, il passe à 0 et les lobes remplacent les bandes SH.\n- Builds Vulkan uniquement ; les visionneuses qui ignorent les lobes montrent la couleur de base."),
-    ES("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada uno añade, por seis números, un brillo nítido que sigue a la cámara.\n- 2 es el ajuste publicado.\n- Salvo que también se fije el grado SH, este baja a 0 y los lóbulos sustituyen a las bandas SH.\n- Solo en las compilaciones Vulkan; los visores que no conocen los lóbulos muestran el color base."),
-    PT("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada um acrescenta, por seis números, um brilho nítido que acompanha a câmera.\n- 2 é a configuração publicada.\n- A menos que o grau SH também seja definido, ele cai para 0 e os lóbulos substituem as bandas SH.\n- Apenas nas compilações Vulkan; visualizadores que não conhecem os lóbulos mostram a cor base."),
-    IT("Lobi beta sferici per splat, da Deformable Beta Splatting: ognuno aggiunge, per sei numeri, un riflesso netto che segue la fotocamera.\n- 2 è l'impostazione pubblicata.\n- Se non si imposta anche il grado SH, questo scende a 0 e i lobi sostituiscono le bande SH. Solo nelle build Vulkan;\n- i visualizzatori che non conoscono i lobi mostrano il colore base."),
-    NL("Sferische bètalobben per splat, uit Deformable Beta Splatting: elke lob voegt voor zes getallen een scherpe glans toe die de camera volgt.\n- 2 is de gepubliceerde instelling.\n- Tenzij de SH-graad ook is ingesteld, zakt die naar 0 en vervangen de lobben de SH-banden. Alleen in Vulkan-builds;\n- viewers die de lobben niet kennen tonen de basiskleur."),
-    RU("Сферические бета-лепестки на сплат из Deformable Beta Splatting: каждый за шесть чисел добавляет резкий блик, следующий за камерой.\n- В статье используется 2. Если порядок SH не задан явно, он падает до 0, и лепестки заменяют полосы SH.\n- Только в сборках Vulkan; просмотрщики, не знающие лепестков, показывают базовый цвет."),
-    TR("Deformable Beta Splatting'ten splat başına küresel beta lobları: her biri altı sayı karşılığında kamerayı izleyen keskin bir parlama ekler.\n- Yayımlanan ayar 2'dir. SH derecesi de ayarlanmadıkça 0'a düşer ve loblar SH bantlarının yerini alır.\n- Yalnızca Vulkan derlemeleri; lobları tanımayan görüntüleyiciler temel rengi gösterir."));
+    EN("Spherical-beta lobes per splat, from Deformable Beta Splatting: each adds a sharp highlight that follows the camera, for six numbers.\n- 2 is the published setting. Unless the SH degree is set as well it drops to 0, so the lobes replace the SH bands.\n- Viewers that do not know the lobes show the base color."),
+    JA("Deformable Beta Splatting の球面ベータのローブを、スプラットごとにいくつ持たせるかです。\n- ローブ1つは6つの数値で、カメラに合わせて動く鋭いハイライトを加えます。 論文の設定は 2 です。\n- SH の次数も指定しない限り次数は 0 になり、ローブが SH の帯を置き換えます。\n- ローブに対応しないビューアでは基本色だけが表示されます。"),
+    ZH_HANS("每个泼溅带多少个球面 Beta 波瓣（来自 Deformable Beta Splatting）：每个波瓣用六个数，加上一处随相机移动的锐利高光。\n- 论文的设置是 2。 除非同时设置了 SH 阶数，否则它会降为 0，由波瓣取代 SH 频带。\n- 不认识波瓣的查看器只显示基础颜色。"),
+    ZH_HANT("每個潑濺帶多少個球面 Beta 波瓣（來自 Deformable Beta Splatting）：每個波瓣用六個數，加上一處隨相機移動的銳利高光。\n- 論文的設定是 2。 除非同時設定了 SH 階數，否則它會降為 0，由波瓣取代 SH 頻帶。\n- 不認得波瓣的檢視器只顯示基礎顏色。"),
+    KO("스플랫마다 둘 구면 베타 로브의 수입니다(Deformable Beta Splatting).\n- 로브 하나는 숫자 여섯 개로 카메라를 따라 움직이는 날카로운 하이라이트를 더합니다. 논문의 설정은 2입니다.\n- SH 차수도 지정하지 않으면 차수는 0이 되어 로브가 SH 대역을 대신합니다.\n- 로브를 모르는 뷰어는 기본 색만 보여 줍니다."),
+    DE("Sphärische Beta-Keulen je Splat, aus Deformable Beta Splatting: jede fügt für sechs Zahlen ein scharfes Glanzlicht hinzu, das der Kamera folgt.\n- 2 ist die veröffentlichte Einstellung.\n- Sofern der SH-Grad nicht ebenfalls gesetzt ist, sinkt er auf 0, und die Keulen ersetzen die SH-Bänder.\n- Betrachter, die die Keulen nicht kennen, zeigen die Grundfarbe."),
+    FR("Lobes bêta sphériques par splat, issus de Deformable Beta Splatting : chacun ajoute, pour six nombres, un reflet net qui suit la caméra.\n- 2 est le réglage publié. Sauf si le degré SH est aussi fixé, il passe à 0 et les lobes remplacent les bandes SH.\n- Les visionneuses qui ignorent les lobes montrent la couleur de base."),
+    ES("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada uno añade, por seis números, un brillo nítido que sigue a la cámara.\n- 2 es el ajuste publicado.\n- Salvo que también se fije el grado SH, este baja a 0 y los lóbulos sustituyen a las bandas SH.\n- Los visores que no conocen los lóbulos muestran el color base."),
+    PT("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada um acrescenta, por seis números, um brilho nítido que acompanha a câmera.\n- 2 é a configuração publicada.\n- A menos que o grau SH também seja definido, ele cai para 0 e os lóbulos substituem as bandas SH.\n- Visualizadores que não conhecem os lóbulos mostram a cor base."),
+    IT("Lobi beta sferici per splat, da Deformable Beta Splatting: ognuno aggiunge, per sei numeri, un riflesso netto che segue la fotocamera.\n- 2 è l'impostazione pubblicata.\n- Se non si imposta anche il grado SH, questo scende a 0 e i lobi sostituiscono le bande SH.\n- I visualizzatori che non conoscono i lobi mostrano il colore base."),
+    NL("Sferische bètalobben per splat, uit Deformable Beta Splatting: elke lob voegt voor zes getallen een scherpe glans toe die de camera volgt.\n- 2 is de gepubliceerde instelling.\n- Tenzij de SH-graad ook is ingesteld, zakt die naar 0 en vervangen de lobben de SH-banden.\n- Viewers die de lobben niet kennen tonen de basiskleur."),
+    RU("Сферические бета-лепестки на сплат из Deformable Beta Splatting: каждый за шесть чисел добавляет резкий блик, следующий за камерой.\n- В статье используется 2. Если порядок SH не задан явно, он падает до 0, и лепестки заменяют полосы SH.\n- Просмотрщики, не знающие лепестков, показывают базовый цвет."),
+    TR("Deformable Beta Splatting'ten splat başına küresel beta lobları: her biri altı sayı karşılığında kamerayı izleyen keskin bir parlama ekler.\n- Yayımlanan ayar 2'dir. SH derecesi de ayarlanmadıkça 0'a düşer ve loblar SH bantlarının yerini alır.\n- Lobları tanımayan görüntüleyiciler temel rengi gösterir."));
 SS_MSG(sh_degree_warmup_every,
     EN("Color detail warm-up interval"), JA("色の細かさを上げる間隔"),
     ZH_HANS("颜色细节提升间隔"), ZH_HANT("顏色細節提升間隔"),
@@ -2022,19 +2324,19 @@ SS_MSG(background_mode,
     KO("배경"), DE("Hintergrund"), FR("Arrière-plan"), ES("Fondo"),
     PT("Fundo"), IT("Sfondo"), NL("Achtergrond"), RU("Фон"), TR("Arka plan"));
 SS_MSG(background_mode_help,
-    EN("Fill pixels that splats do not cover.\n- color uses one chosen color. Black adds no cost.\n- noise, pseudorandom and random change pixels, tiles or the whole frame each step to discourage translucency.\n- sh learns a skybox for distant background."),
-    JA("スプラットが覆わない画素を何で埋めるかです。 `color` が通常の選択で、選んだ一つの色を使います。\n- 黒なら何の処理もしません。 `noise` と `pseudorandom` と `random` はどれも、覆われていない画素の色が毎ステップ変わるようにして半透明な面を抑えます。色のまとまりの大きさが違い、画素ごと、鮮やかなタイル、画面全体と大きくなります。\n- 大きいほど損失に平均化されず効き目が強くなります。 `sh` は空を学習し、遠くの背景を無視せず表現します。"),
-    ZH_HANS("用什么填充没有泼溅覆盖的像素。 `color` 是通常的选择，用你指定的一种颜色；黑色则完全不做处理。\n- `noise`、`pseudorandom` 和 `random` 都通过让未覆盖像素的颜色每步都变来抑制半透明表面；\n- 区别在于色块的大小，从逐像素到鲜艳的色块再到整帧一色，越大损失越难把它平均掉，压得也越狠。\n- `sh` 会学习一个天空盒，让远处背景被表示而不是被忽略。"),
-    ZH_HANT("用什麼填充沒有潑濺覆蓋的像素。 `color` 是通常的選擇，用你指定的一種顏色；黑色則完全不做處理。\n- `noise`、`pseudorandom` 和 `random` 都透過讓未覆蓋像素的顏色每步都變來抑制半透明表面；\n- 區別在於色塊的大小，從逐像素到鮮豔的色塊再到整幀一色，越大損失越難把它平均掉，壓得也越狠。\n- `sh` 會學習一個天空盒，讓遠處背景被表示而不是被忽略。"),
-    KO("스플랫이 덮지 않은 픽셀을 무엇으로 채울지입니다. `color`가 보통의 선택으로, 직접 고른 한 가지 색을 씁니다. 검정이면 아무 처리도 하지 않습니다.\n- `noise`와 `pseudorandom`과 `random`은 모두 덮이지 않은 픽셀의 색이 매 스텝 바뀌게 해서 반투명한 표면을 억제합니다.\n- 색 덩어리의 크기가 다른데, 픽셀 단위에서 선명한 타일, 화면 전체 한 색으로 커집니다.\n- 클수록 손실이 평균으로 지워 버리지 못해 더 세게 누릅니다.\n- `sh`는 스카이박스를 학습해 먼 배경을 무시하지 않고 표현합니다."),
-    DE("Was Pixel füllt, die kein Splat bedeckt. `color` ist die übliche Wahl: eine Farbe nach Wahl, und Schwarz kostet gar nichts. `noise`, `pseudorandom` und `random` entmutigen alle halbdurchsichtige Flächen, indem ein unbedecktes Pixel auf einer Farbe landet, die sich jeden Schritt ändert;\n- sie unterscheiden sich in der Fleckengröße -- pro Pixel, kräftige Kacheln oder eine Farbe für das ganze Bild -- und je größer, desto weniger kann der Verlust sie wegmitteln.\n- `sh` lernt eine Skybox, damit ferner Hintergrund dargestellt statt ignoriert wird."),
-    FR("Ce qui remplit les pixels qu'aucun splat ne couvre. `color` est le choix habituel : une couleur de votre choix, et le noir ne coûte rien.\n- `noise`, `pseudorandom` et `random` découragent tous les surfaces à demi transparentes en faisant tomber un pixel non couvert sur une couleur qui change à chaque étape ;\n- ils diffèrent par la taille des taches -- par pixel, tuiles vives, ou une seule couleur pour toute l'image -- et plus elles sont grandes, moins la perte peut les moyenner.\n- `sh` apprend une skybox pour que l'arrière-plan lointain soit représenté au lieu d'être ignoré."),
-    ES("Qué rellena los píxeles que ningún splat cubre. `color` es la elección habitual: un color que eliges, y el negro no cuesta nada.\n- `noise`, `pseudorandom` y `random` desincentivan las superficies semitransparentes haciendo que un píxel sin cubrir caiga sobre un color que cambia en cada paso;\n- se diferencian en el tamaño de las manchas -- por píxel, baldosas vivas o un solo color para todo el fotograma -- y cuanto mayores, menos puede promediarlas la pérdida.\n- `sh` aprende un cielo para que el fondo lejano quede representado en vez de ignorado."),
-    PT("O que preenche os pixels que nenhum splat cobre. `color` é a escolha habitual: uma cor à sua escolha, e o preto não custa nada. `noise`, `pseudorandom` e `random` desencorajam superfícies semitransparentes fazendo um pixel descoberto cair sobre uma cor que muda a cada passo;\n- diferem no tamanho das manchas -- por pixel, ladrilhos vivos ou uma só cor para o quadro inteiro -- e quanto maiores, menos a perda consegue mediá-las.\n- `sh` aprende um céu para que o fundo distante seja representado em vez de ignorado."),
-    IT("Che cosa riempie i pixel che nessuno splat copre. `color` è la scelta abituale: un colore a tua scelta, e il nero non costa nulla. `noise`, `pseudorandom` e `random` scoraggiano le superfici semitrasparenti facendo cadere un pixel scoperto su un colore che cambia a ogni passo;\n- differiscono per la dimensione delle chiazze -- per pixel, piastrelle vivaci o un solo colore per l'intero fotogramma -- e più sono grandi, meno la perdita può mediarle.\n- `sh` impara un cielo perché lo sfondo lontano sia rappresentato invece che ignorato."),
-    NL("Wat pixels vult die geen splat bedekt. `color` is de gebruikelijke keuze: een kleur naar keuze, en zwart kost helemaal niets.\n- `noise`, `pseudorandom` en `random` ontmoedigen allemaal halfdoorzichtige oppervlakken doordat een onbedekte pixel op een kleur valt die elke stap verandert;\n- ze verschillen in de grootte van de vlekken -- per pixel, felle tegels of één kleur voor het hele beeld -- en hoe groter, hoe minder het verlies ze kan wegmiddelen.\n- `sh` leert een skybox zodat verre achtergrond wordt weergegeven in plaats van genegeerd."),
-    RU("Чем заполняются пиксели, которые не покрыл ни один сплат. `color` — обычный выбор: любой заданный вами цвет, а чёрный не стоит ничего. `noise`, `pseudorandom` и `random` мешают полупрозрачным поверхностям: непокрытый пиксель попадает на цвет, меняющийся каждый шаг; они отличаются размером пятен — на пиксель, яркие плитки или один цвет на весь кадр — и чем крупнее, тем хуже функция потерь их усредняет.\n`sh` обучает скайбокс, чтобы дальний фон был представлен, а не проигнорирован."),
-    TR("Hiçbir splat'ın kaplamadığı pikselleri neyin dolduracağı. `color` alışılmış seçimdir: seçtiğiniz bir renk, siyah ise hiçbir şeye mal olmaz. `noise`, `pseudorandom` ve `random` yarı saydam yüzeyleri caydırır:\n- kaplanmamış bir piksel her adımda değişen bir renge düşer;\n- benek boyutlarıyla ayrılırlar -- piksel başına, canlı karolar ya da tüm kare için tek renk -- ve büyüdükçe kayıp bunları ortalamayla silemez. `sh` bir gökyüzü öğrenir, böylece uzak arka plan yok sayılmak yerine temsil edilir."));
+    EN("What fills pixels no splat covers.\n- `black` adds no cost.\n- `color` uses the color set below.\n- `skybox` learns a sky for distant background."),
+    JA("スプラットが覆わない画素を何で埋めるかです。\n- `black` は処理を追加しません。\n- `color` は下で選ぶ色を使います。\n- `skybox` は遠景用に空を学習します。"),
+    ZH_HANS("用什么填充没有泼溅覆盖的像素。\n- `black` 不增加开销。\n- `color` 使用下方设置的颜色。\n- `skybox` 为远景学习一个天空。"),
+    ZH_HANT("用什麼填充沒有潑濺覆蓋的像素。\n- `black` 不增加開銷。\n- `color` 使用下方設定的顏色。\n- `skybox` 為遠景學習一個天空。"),
+    KO("스플랫이 덮지 않은 픽셀을 무엇으로 채울지입니다.\n- `black`은 비용이 없습니다.\n- `color`는 아래에서 고른 색을 씁니다.\n- `skybox`는 먼 배경용 하늘을 학습합니다."),
+    DE("Was Pixel füllt, die kein Splat bedeckt.\n- `black` kostet nichts.\n- `color` nutzt die darunter gewählte Farbe.\n- `skybox` lernt einen Himmel für fernen Hintergrund."),
+    FR("Ce qui remplit les pixels qu'aucun splat ne couvre.\n- `black` ne coûte rien.\n- `color` utilise la couleur choisie dessous.\n- `skybox` apprend un ciel pour l'arrière-plan lointain."),
+    ES("Qué rellena los píxeles que ningún splat cubre.\n- `black` no cuesta nada.\n- `color` usa el color elegido debajo.\n- `skybox` aprende un cielo para el fondo lejano."),
+    PT("O que preenche os pixels que nenhum splat cobre.\n- `black` não custa nada.\n- `color` usa a cor escolhida abaixo.\n- `skybox` aprende um céu para o fundo distante."),
+    IT("Che cosa riempie i pixel che nessuno splat copre.\n- `black` non costa nulla.\n- `color` usa il colore scelto sotto.\n- `skybox` impara un cielo per lo sfondo lontano."),
+    NL("Wat pixels vult die geen splat bedekt.\n- `black` kost niets.\n- `color` gebruikt de kleur hieronder.\n- `skybox` leert een lucht voor verre achtergrond."),
+    RU("Чем заполняются пиксели, не покрытые сплатами.\n- `black` ничего не стоит.\n- `color` использует цвет, выбранный ниже.\n- `skybox` обучает небо для дальнего фона."),
+    TR("Hiçbir splat'ın kaplamadığı pikselleri neyin dolduracağı.\n- `black` ek maliyet getirmez.\n- `color` aşağıda seçilen rengi kullanır.\n- `skybox` uzak arka plan için bir gökyüzü öğrenir."));
 
 SS_MSG(background_color,
     EN("Background color"), JA("背景色"), ZH_HANS("背景颜色"),
@@ -2078,6 +2380,35 @@ SS_MSG(background_color_help,
        "bedavadır: harmanlamayı tümüyle atlar. Yalnızca "
        "`color` arka planıyla kullanılır."));
 
+SS_MSG(background_transparency_suppression,
+    EN("Transparency suppression"),
+    JA("半透明の抑制"),
+    ZH_HANS("抑制半透明"),
+    ZH_HANT("抑制半透明"),
+    KO("반투명 억제"),
+    DE("Transparenz unterdrücken"),
+    FR("Suppression de la transparence"),
+    ES("Supresión de transparencia"),
+    PT("Supressão de transparência"),
+    IT("Soppressione della trasparenza"),
+    NL("Transparantie onderdrukken"),
+    RU("Подавление прозрачности"),
+    TR("Saydamlık bastırma"));
+SS_MSG(background_transparency_suppression_help,
+    EN("A background that changes every step, so half-transparent splats cost more. Not drawn on segments.\n- `noise`: per pixel\n- `pseudorandom`: bright tiles, stronger than `noise`\n- `random`: one color per frame, gentler than `noise`"),
+    JA("毎ステップ変わる背景で、半透明なスプラットの損失を大きくします。セグメントには描きません。\n- `noise`：画素ごと\n- `pseudorandom`：鮮やかなタイル。`noise` より強く抑制\n- `random`：フレーム全体で一色。`noise` より穏やか"),
+    ZH_HANS("每步变化的背景，使半透明泼溅代价更大。分割区域不绘制。\n- `noise`：逐像素\n- `pseudorandom`：鲜艳色块，比 `noise` 抑制更强\n- `random`：整帧一色，比 `noise` 更温和"),
+    ZH_HANT("每步變化的背景，使半透明潑濺代價更大。分割區域不繪製。\n- `noise`：逐像素\n- `pseudorandom`：鮮豔色塊，比 `noise` 抑制更強\n- `random`：整幀一色，比 `noise` 更溫和"),
+    KO("매 스텝 바뀌는 배경으로 반투명 스플랫의 손실을 키웁니다. 분할 영역에는 그리지 않습니다.\n- `noise`: 픽셀 단위\n- `pseudorandom`: 선명한 타일, `noise`보다 강함\n- `random`: 프레임 전체 한 색, `noise`보다 약함"),
+    DE("Ein Hintergrund, der sich jeden Schritt ändert, damit halbtransparente Splats mehr kosten. Nicht auf Segmenten.\n- `noise`: pro Pixel\n- `pseudorandom`: kräftige Kacheln, stärker als `noise`\n- `random`: eine Farbe pro Bild, sanfter als `noise`"),
+    FR("Un fond qui change à chaque étape, pour pénaliser les splats semi-transparents. Absent des segments.\n- `noise` : par pixel\n- `pseudorandom` : tuiles vives, plus fort que `noise`\n- `random` : une couleur par image, plus doux que `noise`"),
+    ES("Un fondo que cambia en cada paso para que los splats semitransparentes cuesten más. No en los segmentos.\n- `noise`: por píxel\n- `pseudorandom`: baldosas vivas, más fuerte que `noise`\n- `random`: un color por fotograma, más suave que `noise`"),
+    PT("Um fundo que muda a cada passo encarece splats semitransparentes. Ausente dos segmentos.\n- `noise`: por pixel\n- `pseudorandom`: ladrilhos vivos, mais forte que `noise`\n- `random`: uma cor por quadro, mais suave que `noise`"),
+    IT("Uno sfondo che cambia a ogni passo, così gli splat semitrasparenti costano di più. Non sui segmenti.\n- `noise`: per pixel\n- `pseudorandom`: tessere vivaci, più forte di `noise`\n- `random`: un colore per fotogramma, più mite di `noise`"),
+    NL("Een achtergrond die elke stap verandert, zodat halfdoorzichtige splats meer kosten. Niet op segmenten.\n- `noise`: per pixel\n- `pseudorandom`: felle tegels, sterker dan `noise`\n- `random`: één kleur per beeld, milder dan `noise`"),
+    RU("Фон, меняющийся каждый шаг, чтобы полупрозрачные сплаты обходились дороже. Не рисуется на сегментах.\n- `noise`: по пикселям\n- `pseudorandom`: яркие плитки, сильнее `noise`\n- `random`: один цвет на кадр, мягче `noise`"),
+    TR("Her adımda değişen bir arka plan; yarı saydam splatların bedeli artar. Bölütlere çizilmez.\n- `noise`: piksel başına\n- `pseudorandom`: canlı karolar, `noise`'dan güçlü\n- `random`: kare başına tek renk, `noise`'dan yumuşak"));
+
 SS_MSG(background_export_height,
     EN("Background export height"), JA("背景の出力高さ"), ZH_HANS("背景导出高度"),
     ZH_HANT("背景匯出高度"), KO("배경 내보내기 높이"), DE("Höhe des Hintergrundexports"),
@@ -2085,19 +2416,39 @@ SS_MSG(background_export_height,
     PT("Altura de exportação do fundo"), IT("Altezza di esportazione dello sfondo"),
     NL("Hoogte van de achtergrondexport"), RU("Высота экспорта фона"), TR("Arka plan dışa aktarma yüksekliği"));
 SS_MSG(background_export_height_help,
-    EN("Height in pixels of background.webp saved with SH checkpoints (1–8192). Width is twice the height."),
-    JA("SHチェックポイントと保存する background.webp の高さ（ピクセル、1–8192）。幅は高さの2倍です。"),
-    ZH_HANS("随 SH 检查点保存的 background.webp 的像素高度（1–8192）。宽度为高度的两倍。"),
-    ZH_HANT("隨 SH 檢查點儲存的 background.webp 的像素高度（1–8192）。寬度為高度的兩倍。"),
-    KO("SH 체크포인트와 함께 저장되는 background.webp의 픽셀 높이(1–8192). 너비는 높이의 두 배입니다."),
-    DE("Höhe der mit SH-Checkpoints gespeicherten background.webp in Pixeln (1–8192). Die Breite ist doppelt so groß."),
-    FR("Hauteur en pixels de background.webp enregistré avec les checkpoints SH (1–8192). La largeur est le double."),
-    ES("Altura en píxeles de background.webp guardado con los checkpoints SH (1–8192). El ancho es el doble."),
-    PT("Altura em pixels de background.webp salvo com os checkpoints SH (1–8192). A largura é o dobro."),
-    IT("Altezza in pixel di background.webp salvato con i checkpoint SH (1–8192). La larghezza è il doppio."),
-    NL("Hoogte in pixels van background.webp bij SH-checkpoints (1–8192). De breedte is tweemaal de hoogte."),
-    RU("Высота background.webp, сохраняемого с контрольными точками SH, в пикселях (1–8192). Ширина вдвое больше высоты."),
-    TR("SH kontrol noktalarıyla kaydedilen background.webp dosyasının piksel yüksekliği (1–8192). Genişlik yüksekliğin iki katıdır."));
+    EN("Height in pixels of background.webp saved with skybox checkpoints (1–8192). Width is twice the height."),
+    JA("スカイボックス付きチェックポイントと保存する background.webp の高さ（ピクセル、1–8192）。幅は高さの2倍です。"),
+    ZH_HANS("随带天空盒的检查点保存的 background.webp 的像素高度（1–8192）。宽度为高度的两倍。"),
+    ZH_HANT("隨帶天空盒的檢查點儲存的 background.webp 的像素高度（1–8192）。寬度為高度的兩倍。"),
+    KO("스카이박스 체크포인트와 함께 저장되는 background.webp의 픽셀 높이(1–8192). 너비는 높이의 두 배입니다."),
+    DE("Höhe der mit Skybox-Checkpoints gespeicherten background.webp in Pixeln (1–8192). Die Breite ist doppelt so groß."),
+    FR("Hauteur en pixels de background.webp enregistré avec les checkpoints à skybox (1–8192). La largeur est le double."),
+    ES("Altura en píxeles de background.webp guardado con los checkpoints con skybox (1–8192). El ancho es el doble."),
+    PT("Altura em pixels de background.webp salvo com os checkpoints com skybox (1–8192). A largura é o dobro."),
+    IT("Altezza in pixel di background.webp salvato con i checkpoint con skybox (1–8192). La larghezza è il doppio."),
+    NL("Hoogte in pixels van background.webp bij skybox-checkpoints (1–8192). De breedte is tweemaal de hoogte."),
+    RU("Высота background.webp, сохраняемого с контрольными точками скайбокса, в пикселях (1–8192). Ширина вдвое больше высоты."),
+    TR("Gökyüzü kutulu kontrol noktalarıyla kaydedilen background.webp dosyasının piksel yüksekliği (1–8192). Genişlik yüksekliğin iki katıdır."));
+SS_MSG(background_export_y_up,
+    EN("Export Y-up background"), JA("Y-up 背景を出力"), ZH_HANS("导出 Y-up 背景"),
+    ZH_HANT("匯出 Y-up 背景"), KO("Y-up 배경 내보내기"), DE("Y-up-Hintergrund exportieren"),
+    FR("Exporter un arrière-plan Y-up"), ES("Exportar fondo Y-up"),
+    PT("Exportar fundo Y-up"), IT("Esporta sfondo Y-up"),
+    NL("Y-up-achtergrond exporteren"), RU("Экспорт фона с осью Y вверх"), TR("Y-up arka plan dışa aktar"));
+SS_MSG(background_export_y_up_help,
+    EN("Saves background.webp upright, lined up with a Y-up PLY in SuperSplat. Off: saves it in the model's training axes."),
+    JA("background.webp を正立で保存し、SuperSplat で Y-up PLY と向きを合わせます。無効：モデルの学習時の座標軸で保存します。"),
+    ZH_HANS("将 background.webp 按正立方向保存，在 SuperSplat 中与 Y-up PLY 对齐。关闭：按模型训练时的坐标轴保存。"),
+    ZH_HANT("將 background.webp 按正立方向儲存，在 SuperSplat 中與 Y-up PLY 對齊。關閉：按模型訓練時的座標軸儲存。"),
+    KO("background.webp를 똑바로 세워 저장해 SuperSplat에서 Y-up PLY와 방향을 맞춥니다. 끄면 모델의 학습 좌표축으로 저장합니다."),
+    DE("Speichert background.webp aufrecht, passend zu einer Y-up-PLY in SuperSplat. Aus: in den Trainingsachsen des Modells."),
+    FR("Enregistre background.webp à l'endroit, aligné sur un PLY Y-up dans SuperSplat. Désactivé : dans les axes d'entraînement du modèle."),
+    ES("Guarda background.webp derecho, alineado con un PLY Y-up en SuperSplat. Desactivado: en los ejes de entrenamiento del modelo."),
+    PT("Salva background.webp em pé, alinhado a um PLY Y-up no SuperSplat. Desativado: nos eixos de treino do modelo."),
+    IT("Salva background.webp dritto, allineato a un PLY Y-up in SuperSplat. Disattivato: negli assi di addestramento del modello."),
+    NL("Slaat background.webp rechtop op, uitgelijnd met een Y-up-PLY in SuperSplat. Uit: in de trainingsassen van het model."),
+    RU("Сохраняет background.webp вертикально, совмещая с PLY Y-up в SuperSplat. Выкл.: в осях обучения модели."),
+    TR("background.webp dosyasını dik kaydeder; SuperSplat'te Y-up PLY ile hizalanır. Kapalı: modelin eğitim eksenlerinde kaydeder."));
 
 SS_MSG(background_sh_degree,
     EN("Skybox detail"), JA("スカイボックスの細かさ"), ZH_HANS("天空盒细节"),
@@ -2107,33 +2458,79 @@ SS_MSG(background_sh_degree,
     NL("Detail van de skybox"), RU("Детальность скайбокса"),
     TR("Gökyüzü kutusu ayrıntısı"));
 SS_MSG(background_sh_degree_help,
-    EN("How detailed the learned skybox may be. Higher captures finer sky and "
-       "distant scenery. Only used with the `sh` background."),
-    JA("学習するスカイボックスをどこまで細かくするかです。高いほど空や遠景を細"
-       "かく捉えます。背景が `sh` のときだけ使われます。"),
-    ZH_HANS("学习到的天空盒可以有多细。数值越高，天空和远景越细腻。仅在背景为"
-            " `sh` 时使用。"),
-    ZH_HANT("學習到的天空盒可以有多細。數值越高，天空和遠景越細緻。僅在背景為"
-            " `sh` 時使用。"),
-    KO("학습한 스카이박스가 얼마나 세밀할 수 있는지입니다. 값이 클수록 하늘과"
-       " 먼 풍경을 더 곱게 담습니다. 배경이 `sh`일 때만 쓰입니다."),
-    DE("Wie fein die gelernte Skybox sein darf. Höher erfasst Himmel und ferne "
-       "Kulisse feiner. Wird nur mit dem Hintergrund `sh` verwendet."),
-    FR("Niveau de détail du skybox appris. Plus haut capte un ciel et des lointains "
-       "plus fins. Utilisé uniquement avec l'arrière-plan `sh`."),
-    ES("Cuánto detalle puede tener el skybox aprendido. Más alto capta un cielo "
-       "y un paisaje lejano más finos. Solo se usa con el fondo `sh`."),
-    PT("Quanto detalhe o skybox aprendido pode ter. Mais alto capta um céu e "
-       "um cenário distante mais finos. Só é usado com o fundo `sh`."),
-    IT("Quanto può essere dettagliato lo skybox appreso. Più alto cattura cielo "
-       "e paesaggio lontano più fini. Usato solo con lo sfondo `sh`."),
-    NL("Hoe gedetailleerd de geleerde skybox mag zijn. Hoger legt fijnere lucht "
-       "en verre omgeving vast. Wordt alleen bij achtergrond `sh` gebruikt."),
-    RU("Насколько подробным может быть обученный скайбокс. Больше — тоньше передаётся "
-       "небо и дальний план. Используется только с фоном `sh`."),
-    TR("Öğrenilen gökyüzü kutusunun ne kadar ayrıntılı olabileceği. Yüksek değerler "
-       "gökyüzünü ve uzak manzarayı daha ince yakalar. Yalnızca `sh` arka planıyla "
-       "kullanılır."));
+    EN("How detailed the learned skybox may be. Higher captures finer sky and distant scenery. Only used with the `sh` skybox format."),
+    JA("学習するスカイボックスをどこまで細かくするかです。高いほど空や遠景を細かく捉えます。スカイボックスの形式が `sh` のときだけ使われます。"),
+    ZH_HANS("学习到的天空盒可以有多细。数值越高，天空和远景越细腻。仅在天空盒格式为 `sh` 时使用。"),
+    ZH_HANT("學習到的天空盒可以有多細。數值越高，天空和遠景越細緻。僅在天空盒格式為 `sh` 時使用。"),
+    KO("학습한 스카이박스가 얼마나 세밀할 수 있는지입니다. 값이 클수록 하늘과 먼 풍경을 더 곱게 담습니다. 스카이박스 형식이 `sh`일 때만 쓰입니다."),
+    DE("Wie fein die gelernte Skybox sein darf. Höher erfasst Himmel und ferne Kulisse feiner. Nur mit dem Skybox-Format `sh`."),
+    FR("Niveau de détail du skybox appris. Plus haut capte un ciel et des lointains plus fins. Utilisé uniquement avec le format de skybox `sh`."),
+    ES("Cuánto detalle puede tener el skybox aprendido. Más alto capta un cielo y un paisaje lejano más finos. Solo se usa con el formato de skybox `sh`."),
+    PT("Quanto detalhe o skybox aprendido pode ter. Mais alto capta um céu e um cenário distante mais finos. Só é usado com o formato de skybox `sh`."),
+    IT("Quanto può essere dettagliato lo skybox appreso. Più alto cattura cielo e paesaggio lontano più fini. Usato solo con il formato di skybox `sh`."),
+    NL("Hoe gedetailleerd de geleerde skybox mag zijn. Hoger legt fijnere lucht en verre omgeving vast. Alleen bij skyboxindeling `sh`."),
+    RU("Насколько подробным может быть обученный скайбокс. Больше — тоньше передаётся небо и дальний план. Используется только с форматом скайбокса `sh`."),
+    TR("Öğrenilen gökyüzü kutusunun ne kadar ayrıntılı olabileceği. Yüksek değerler gökyüzünü ve uzak manzarayı daha ince yakalar. Yalnızca `sh` gökyüzü kutusu biçimiyle kullanılır."));
+
+SS_MSG(background_skybox_format,
+    EN("Skybox format"),
+    JA("スカイボックスの形式"),
+    ZH_HANS("天空盒格式"),
+    ZH_HANT("天空盒格式"),
+    KO("스카이박스 형식"),
+    DE("Skybox-Format"),
+    FR("Format du skybox"),
+    ES("Formato del skybox"),
+    PT("Formato do skybox"),
+    IT("Formato dello skybox"),
+    NL("Indeling van de skybox"),
+    RU("Формат скайбокса"),
+    TR("Gökyüzü kutusu biçimi"));
+
+SS_MSG(background_skybox_format_help,
+    EN("How the skybox represents the sky. Only used with the `skybox` background.\n- `sh`: smooth spherical harmonics, slower to train\n- `sv`: blended cells as in the paper; a sharper cell can swallow its neighbors\n- `sv_1`: `sv` with each cell strongest at its own site, keeping finer detail"),
+    JA("スカイボックスが空をどう表すかです。背景が `skybox` のときだけ使われます。\n- `sh`：滑らかな球面調和関数。学習は遅め\n- `sv`：論文どおりの混ざり合うセル。鋭いセルが隣を飲み込むことがあります\n- `sv_1`：各セルが自分の位置で最も強い `sv`。細部を保ちます"),
+    ZH_HANS("天空盒如何表示天空。仅在背景为 `skybox` 时使用。\n- `sh`：平滑的球谐函数，训练较慢\n- `sv`：论文中的融合单元；较锐的单元可能吞并相邻单元\n- `sv_1`：每个单元在自身位置最强的 `sv`，保留更多细节"),
+    ZH_HANT("天空盒如何表示天空。僅在背景為 `skybox` 時使用。\n- `sh`：平滑的球諧函數，訓練較慢\n- `sv`：論文中的融合單元；較銳的單元可能吞併相鄰單元\n- `sv_1`：每個單元在自身位置最強的 `sv`，保留更多細節"),
+    KO("스카이박스가 하늘을 표현하는 방식입니다. 배경이 `skybox`일 때만 쓰입니다.\n- `sh`: 매끄러운 구면 조화 함수, 학습이 느림\n- `sv`: 논문의 섞이는 셀, 더 선명한 셀이 이웃을 삼킬 수 있음\n- `sv_1`: 각 셀이 자기 위치에서 가장 강한 `sv`, 세부를 유지함"),
+    DE("Wie die Skybox den Himmel darstellt. Nur mit dem Hintergrund `skybox`.\n- `sh`: glatte Kugelflächenfunktionen, langsamer im Training\n- `sv`: Zellen wie im Paper; eine schärfere Zelle kann Nachbarn verdrängen\n- `sv_1`: `sv`, jede Zelle am eigenen Ort am stärksten; feinere Details"),
+    FR("Comment le skybox représente le ciel. Uniquement avec l'arrière-plan `skybox`.\n- `sh` : harmoniques sphériques lisses, entraînement plus lent\n- `sv` : cellules de l'article ; une cellule plus nette peut absorber ses voisines\n- `sv_1` : `sv`, chaque cellule domine à son site ; détails plus fins"),
+    ES("Cómo representa el skybox el cielo. Solo se usa con el fondo `skybox`.\n- `sh`: armónicos esféricos suaves, entrena más lento\n- `sv`: celdas del artículo; una celda más nítida puede absorber a sus vecinas\n- `sv_1`: `sv` con cada celda más fuerte en su sitio; detalle más fino"),
+    PT("Como o skybox representa o céu. Só é usado com o fundo `skybox`.\n- `sh`: harmônicos esféricos suaves, treina mais devagar\n- `sv`: células do artigo; uma célula mais nítida pode engolir as vizinhas\n- `sv_1`: `sv` com cada célula mais forte no próprio sítio; detalhe mais fino"),
+    IT("Come lo skybox rappresenta il cielo. Usato solo con lo sfondo `skybox`.\n- `sh`: armoniche sferiche morbide, addestramento più lento\n- `sv`: celle dell'articolo; una cella più netta può inglobare le vicine\n- `sv_1`: `sv` con ogni cella più forte nel proprio sito; dettagli più fini"),
+    NL("Hoe de skybox de lucht weergeeft. Alleen bij achtergrond `skybox`.\n- `sh`: gladde bolfuncties, trager te trainen\n- `sv`: cellen zoals in het artikel; een scherpere cel kan buren opslokken\n- `sv_1`: `sv` met elke cel het sterkst op zijn eigen plek; fijner detail"),
+    RU("Как скайбокс представляет небо. Используется только с фоном `skybox`.\n- `sh`: гладкие сферические гармоники, обучение медленнее\n- `sv`: ячейки, как в статье; более резкая ячейка может поглотить соседей\n- `sv_1`: `sv`, где ячейка сильнее всего в своей точке; детали тоньше"),
+    TR("Gökyüzü kutusunun gökyüzünü nasıl temsil ettiği. Yalnızca `skybox` arka planıyla.\n- `sh`: yumuşak küresel harmonikler, eğitim daha yavaş\n- `sv`: makaledeki hücreler; daha keskin bir hücre komşularını yutabilir\n- `sv_1`: her hücrenin kendi yerinde en güçlü olduğu `sv`; daha ince ayrıntı"));
+
+SS_MSG(background_sv_cells,
+    EN("Skybox cells"),
+    JA("スカイボックスのセル数"),
+    ZH_HANS("天空盒单元数"),
+    ZH_HANT("天空盒單元數"),
+    KO("스카이박스 셀 수"),
+    DE("Skybox-Zellen"),
+    FR("Cellules du skybox"),
+    ES("Celdas del skybox"),
+    PT("Células do skybox"),
+    IT("Celle dello skybox"),
+    NL("Cellen van de skybox"),
+    RU("Ячейки скайбокса"),
+    TR("Gökyüzü kutusu hücreleri"));
+
+SS_MSG(background_sv_cells_help,
+    EN("How many cells an `sv` or `sv_1` skybox has (1–65536). More cells hold finer sky detail and add a little time per step."),
+    JA("`sv` または `sv_1` スカイボックスのセル数です（1–65536）。多いほど空の細部を捉えますが、1ステップの時間が少し増えます。"),
+    ZH_HANS("`sv` 或 `sv_1` 天空盒的单元数量（1–65536）。单元越多，天空细节越细，每步耗时略增。"),
+    ZH_HANT("`sv` 或 `sv_1` 天空盒的單元數量（1–65536）。單元越多，天空細節越細，每步耗時略增。"),
+    KO("`sv` 또는 `sv_1` 스카이박스의 셀 수입니다(1–65536). 많을수록 하늘의 세부를 더 곱게 담지만 스텝마다 시간이 조금 늘어납니다."),
+    DE("Wie viele Zellen eine `sv`- oder `sv_1`-Skybox hat (1–65536). Mehr Zellen erfassen feinere Himmelsdetails und kosten pro Schritt etwas mehr Zeit."),
+    FR("Nombre de cellules d'un skybox `sv` ou `sv_1` (1–65536). Plus de cellules captent un ciel plus fin, pour un peu plus de temps par étape."),
+    ES("Cuántas celdas tiene un skybox `sv` o `sv_1` (1–65536). Más celdas captan un cielo más fino y añaden algo de tiempo por paso."),
+    PT("Quantas células um skybox `sv` ou `sv_1` tem (1–65536). Mais células captam um céu mais fino e somam um pouco de tempo por passo."),
+    IT("Quante celle ha uno skybox `sv` o `sv_1` (1–65536). Più celle catturano un cielo più fine e aggiungono un po' di tempo per passo."),
+    NL("Hoeveel cellen een `sv`- of `sv_1`-skybox heeft (1–65536). Meer cellen leggen fijner luchtdetail vast en kosten per stap iets meer tijd."),
+    RU("Сколько ячеек у скайбокса `sv` или `sv_1` (1–65536). Больше ячеек — тоньше детали неба и чуть дольше каждый шаг."),
+    TR("Bir `sv` veya `sv_1` gökyüzü kutusunun hücre sayısı (1–65536). Daha çok hücre gökyüzünü daha ince yakalar ve her adıma biraz süre ekler."));
 
 SS_MSG(background_noise_warmup,
     EN("Background noise warm-up"), JA("背景ノイズの立ち上がり"),
@@ -2144,34 +2541,19 @@ SS_MSG(background_noise_warmup,
     NL("Opbouw van de achtergrondruis"), RU("Разгон фонового шума"),
     TR("Arka plan gürültüsü ısınması"));
 SS_MSG(background_noise_warmup_help,
-    EN("How many steps the background noise takes to reach full strength. Only "
-       "used with the `noise` / `pseudorandom` / `random` backgrounds."),
-    JA("背景ノイズが最大の強さになるまでのステップ数です。背景が `noise` / "
-       "`pseudorandom` / `random` のときだけ使われます。"),
-    ZH_HANS("背景噪声达到最大强度所需的步数。仅在背景为 `noise` / "
-            "`pseudorandom` / `random` 时使用。"),
-    ZH_HANT("背景雜訊達到最大強度所需的步數。僅在背景為 `noise` / "
-            "`pseudorandom` / `random` 時使用。"),
-    KO("배경 노이즈가 최대 세기에 이르기까지의 스텝 수입니다. 배경이 `noise` /"
-       " `pseudorandom` / `random`일 때만 쓰입니다."),
-    DE("Wie viele Schritte das Hintergrundrauschen braucht, um volle Stärke zu "
-       "erreichen. Wird nur mit den Hintergründen `noise` / `pseudorandom` / "
-       "`random` verwendet."),
-    FR("Combien d'étapes le bruit de fond met à atteindre sa pleine force. Utilisé "
-       "uniquement avec les arrière-plans `noise` / `pseudorandom` / `random`."),
-    ES("Cuántos pasos tarda el ruido de fondo en alcanzar toda su fuerza. Solo "
-       "se usa con los fondos `noise` / `pseudorandom` / `random`."),
-    PT("Quantos passos o ruído de fundo leva para atingir força total. Só é usado "
-       "com os fundos `noise` / `pseudorandom` / `random`."),
-    IT("Quanti passi impiega il rumore di fondo a raggiungere la piena forza. "
-       "Usato solo con gli sfondi `noise` / `pseudorandom` / `random`."),
-    NL("Hoeveel stappen de achtergrondruis nodig heeft om op volle sterkte te "
-       "komen. Wordt alleen bij de achtergronden `noise` / `pseudorandom` / "
-       "`random` gebruikt."),
-    RU("За сколько шагов фоновый шум набирает полную силу. Используется только "
-       "с фонами `noise` / `pseudorandom` / `random`."),
-    TR("Arka plan gürültüsünün tam güce ulaşması için gereken adım sayısı. Yalnızca "
-       "`noise` / `pseudorandom` / `random` arka planlarıyla kullanılır."));
+    EN("How many steps the background noise takes to reach full strength. Only used with transparency suppression on."),
+    JA("背景ノイズが最大の強さになるまでのステップ数です。半透明の抑制がオンのときだけ使われます。"),
+    ZH_HANS("背景噪声达到最大强度所需的步数。仅在开启抑制半透明时使用。"),
+    ZH_HANT("背景雜訊達到最大強度所需的步數。僅在開啟抑制半透明時使用。"),
+    KO("배경 노이즈가 최대 세기에 이르기까지의 스텝 수입니다. 반투명 억제가 켜져 있을 때만 쓰입니다."),
+    DE("Wie viele Schritte das Hintergrundrauschen braucht, um volle Stärke zu erreichen. Nur bei aktiver Transparenzunterdrückung."),
+    FR("Combien d'étapes le bruit de fond met à atteindre sa pleine force. Utilisé uniquement avec la suppression de la transparence."),
+    ES("Cuántos pasos tarda el ruido de fondo en alcanzar toda su fuerza. Solo se usa con la supresión de transparencia activa."),
+    PT("Quantos passos o ruído de fundo leva para atingir força total. Só é usado com a supressão de transparência ativa."),
+    IT("Quanti passi impiega il rumore di fondo a raggiungere la piena forza. Usato solo con la soppressione della trasparenza attiva."),
+    NL("Hoeveel stappen de achtergrondruis nodig heeft om op volle sterkte te komen. Alleen gebruikt als transparantie onderdrukt wordt."),
+    RU("За сколько шагов фоновый шум набирает полную силу. Используется только при включённом подавлении прозрачности."),
+    TR("Arka plan gürültüsünün tam güce ulaşması için gereken adım sayısı. Yalnızca saydamlık bastırma açıkken kullanılır."));
 
 SS_MSG(background_match_luminance,
     EN("Match background to image brightness"), JA("背景を画像の明るさに合わせる"),
@@ -2185,19 +2567,19 @@ SS_MSG(background_match_luminance,
     RU("Подогнать фон под яркость снимка"),
     TR("Arka planı görüntü parlaklığına uydur"));
 SS_MSG(background_match_luminance_help,
-    EN("Matches random background brightness to each photo’s exposure-corrected mean, reducing haze. Applies only to noise, pseudorandom and random backgrounds."),
-    JA("ランダム背景の明るさを写真ごとの露出補正済み平均に合わせ、かすみを抑えます。noise、pseudorandom、random の背景だけに適用します。"),
-    ZH_HANS("将随机背景亮度匹配到各照片经曝光校正后的平均值，减少雾状伪影。仅用于 noise、pseudorandom 和 random 背景。"),
-    ZH_HANT("將隨機背景亮度匹配到各照片經曝光校正後的平均值，減少霧狀偽影。僅用於 noise、pseudorandom 和 random 背景。"),
-    KO("무작위 배경 밝기를 각 사진의 노출 보정된 평균에 맞춰 안개를 줄입니다. noise, pseudorandom, random 배경에만 적용됩니다."),
-    DE("Passt die Helligkeit zufälliger Hintergründe an den belichtungskorrigierten Fotomittelwert an, gegen Dunst. Nur für noise, pseudorandom und random."),
-    FR("Adapte le fond aléatoire à la luminosité moyenne corrigée d’exposition de chaque photo pour réduire la brume. Fonds noise, pseudorandom et random seulement."),
-    ES("Ajusta el brillo del fondo aleatorio a la media corregida por exposición de cada foto para reducir neblina. Solo noise, pseudorandom y random."),
-    PT("Ajusta o brilho do fundo aleatório à média corrigida pela exposição de cada foto para reduzir névoa. Só noise, pseudorandom e random."),
-    IT("Adatta il fondo casuale alla luminosità media corretta per esposizione di ogni foto, riducendo la foschia. Solo noise, pseudorandom e random."),
-    NL("Stemt willekeurig achtergrondlicht af op de belichtingsgecorrigeerde fotogemiddelden, tegen nevel. Alleen bij noise, pseudorandom en random."),
-    RU("Согласует яркость случайного фона со средней яркостью фото с учётом экспозиции, уменьшая дымку. Только для noise, pseudorandom и random."),
-    TR("Rastgele arka plan parlaklığını fotoğrafın pozlama düzeltilmiş ortalamasına uydurarak sisi azaltır. Yalnız noise, pseudorandom ve random için."));
+    EN("Matches random background brightness to each photo’s exposure-corrected mean, reducing haze. Applies only with transparency suppression on."),
+    JA("ランダム背景の明るさを写真ごとの露出補正済み平均に合わせ、かすみを抑えます。半透明の抑制がオンのときだけ適用します。"),
+    ZH_HANS("将随机背景亮度匹配到各照片经曝光校正后的平均值，减少雾状伪影。仅在开启抑制半透明时使用。"),
+    ZH_HANT("將隨機背景亮度匹配到各照片經曝光校正後的平均值，減少霧狀偽影。僅在開啟抑制半透明時使用。"),
+    KO("무작위 배경 밝기를 각 사진의 노출 보정된 평균에 맞춰 안개를 줄입니다. 반투명 억제가 켜져 있을 때만 적용됩니다."),
+    DE("Passt die Helligkeit zufälliger Hintergründe an den belichtungskorrigierten Fotomittelwert an, gegen Dunst. Nur bei aktiver Transparenzunterdrückung."),
+    FR("Adapte le fond aléatoire à la luminosité moyenne corrigée d’exposition de chaque photo pour réduire la brume. Seulement avec la suppression de la transparence."),
+    ES("Ajusta el brillo del fondo aleatorio a la media corregida por exposición de cada foto para reducir neblina. Solo con la supresión de transparencia."),
+    PT("Ajusta o brilho do fundo aleatório à média corrigida pela exposição de cada foto para reduzir névoa. Só com a supressão de transparência."),
+    IT("Adatta il fondo casuale alla luminosità media corretta per esposizione di ogni foto, riducendo la foschia. Solo con la soppressione della trasparenza."),
+    NL("Stemt willekeurig achtergrondlicht af op de belichtingsgecorrigeerde fotogemiddelden, tegen nevel. Alleen als transparantie onderdrukt wordt."),
+    RU("Согласует яркость случайного фона со средней яркостью фото с учётом экспозиции, уменьшая дымку. Только при подавлении прозрачности."),
+    TR("Rastgele arka plan parlaklığını fotoğrafın pozlama düzeltilmiş ortalamasına uydurarak sisi azaltır. Yalnız saydamlık bastırma açıkken."));
 SS_MSG(noise_gate_peak_weight,
     EN("Hidden splats explore"), JA("隠れたスプラットも探索"),
     ZH_HANS("被遮挡的泼溅也探索"), ZH_HANT("被遮擋的潑濺也探索"),
@@ -2289,19 +2671,19 @@ SS_MSG(seed_pointcloud,
     IT("Nuvola di punti iniziale PLY"), NL("Startpuntenwolk PLY"),
     RU("Начальное облако точек PLY"), TR("Başlangıç nokta bulutu PLY"));
 SS_MSG(seed_pointcloud_help,
-    EN("Choose the point cloud used for training seeds.\n- Empty uses dense/roma.ply if available, otherwise dataset points. sparse always uses dataset points.\n- A path selects an XYZ + RGB point cloud PLY in the same source frame as the cameras. Relative paths start at the dataset folder.\n- Centering and scaling apply. random_init=always overrides the cloud. init_ply uses it with init_ply_add_points.\n- Resume restores checkpoint splats."),
-    JA("空欄では、データセットに完成した高密度点群（dense/roma.ply）があればそれを、なければ自身の点群を使います。 `sparse` は常に自身の点群です。パスを指定した場合：カメラと同じ元の座標系の XYZ + RGB PLY で初期点群を置き換えます。\n- 相対パスはデータセット基準です。中心移動とスケールは両方に適用されます。学習済みスプラットではなく点群です。\n- random_init=always はこれを上書きし、init_ply は init_ply_add_points の場合のみ使用します。\n- 再開時はチェックポイントを復元します。"),
-    ZH_HANS("留空时，若数据集有已完成的稠密点云（dense/roma.ply）则使用它，否则使用自带点云； `sparse` 始终使用自带点云。\n- 指定路径时：用与相机处于同一原始坐标系的 XYZ + RGB PLY 替换数据集的初始化点云。相对路径以数据集目录为基准，居中和缩放同时作用于点云与相机。\n- 这是普通点云，不是训练好的高斯 PLY。 random_init=always 会覆盖它； init_ply 仅在 init_ply_add_points 开启时使用它。\n- 恢复训练使用检查点中的高斯。"),
-    ZH_HANT("留空時，若資料集有已完成的稠密點雲（dense/roma.ply）則使用它，否則使用自帶點雲； `sparse` 始終使用自帶點雲。\n- 指定路徑時：用與相機處於同一原始座標系的 XYZ + RGB PLY 取代資料集的初始化點雲。相對路徑以資料集目錄為基準，置中和縮放同時作用於點雲與相機。\n- 這是普通點雲，不是訓練好的高斯 PLY。 random_init=always 會覆蓋它； init_ply 僅在 init_ply_add_points 開啟時使用它。\n- 恢復訓練使用檢查點中的高斯。"),
-    KO("비워 두면 데이터셋에 완성된 고밀도 점 구름(dense/roma.ply)이 있을 때 그것을, 없으면 자체 점 구름을 씁니다. `sparse`는 항상 자체 점 구름입니다. 경로를 주면: 카메라와 같은 원본 좌표계의 XYZ + RGB PLY로 초기 점 구름을 교체합니다. 상대 경로는 데이터셋 기준이며 중심 이동과 배율은 둘 다에 적용됩니다.\n- 학습된 스플랫이 아닌 점 구름입니다. random_init=always가 덮어쓰며 init_ply는 init_ply_add_points일 때만 사용합니다.\n- 재개 시 체크포인트를 복원합니다."),
-    DE("Leer nimmt die fertige dichte Punktwolke des Datensatzes (dense/roma.ply), sonst dessen eigene Punkte; `sparse` nimmt immer die eigenen Punkte.\n- Ein Pfad: Ersetzt die Startpunktwolke durch ein XYZ + RGB PLY im Quellkoordinatensystem der Kameras.\n- Relative Pfade beginnen im Datensatzordner.\n- Zentrierung und Skalierung gelten für beide. Kein trainiertes Splat-PLY. random_init=always überschreibt es;\n- init_ply nutzt es nur mit init_ply_add_points. Fortsetzen stellt Checkpoint-Splats wieder her."),
-    FR("Vide : le nuage dense terminé du jeu de données (dense/roma.ply) s'il existe, sinon ses propres points ; `sparse` prend toujours ses propres points.\n- Un chemin : Remplace le nuage initial par un PLY XYZ + RGB dans le repère source des caméras.\n- Les chemins relatifs partent du dossier du jeu de données.\n- Centrage et échelle s'appliquent aux deux. Ce n'est pas un PLY de splats entraîné. random_init=always le remplace ;\n- init_ply l'utilise uniquement avec init_ply_add_points. La reprise restaure les splats du checkpoint."),
-    ES("Vacío usa la nube densa terminada del conjunto de datos (dense/roma.ply) si existe, si no sus propios puntos; `sparse` usa siempre sus propios puntos.\n- Una ruta: Sustituye la nube inicial por un PLY XYZ + RGB en el sistema de origen de las cámaras.\n- Las rutas relativas parten del conjunto de datos. Centrado y escala se aplican a ambos.\n- No es un PLY de splats entrenado. random_init=always lo sustituye; init_ply solo lo usa con init_ply_add_points.\n- Reanudar restaura los splats del checkpoint."),
-    PT("Vazio usa a nuvem densa concluída do conjunto de dados (dense/roma.ply) quando existe, senão os próprios pontos; `sparse` usa sempre os próprios pontos.\n- Um caminho: Substitui a nuvem inicial por um PLY XYZ + RGB no sistema de origem das câmeras.\n- Caminhos relativos partem da pasta do conjunto de dados. Centralização e escala se aplicam a ambos.\n- Não é um PLY de splats treinado. random_init=always o substitui; init_ply só o usa com init_ply_add_points.\n- Retomar restaura os splats do checkpoint."),
-    IT("Vuoto usa la nuvola densa completata del set di dati (dense/roma.ply) se c'è, altrimenti i suoi punti; `sparse` usa sempre i suoi punti.\n- Un percorso: Sostituisce la nuvola iniziale con un PLY XYZ + RGB nel sistema originale delle camere.\n- I percorsi relativi partono dalla cartella del set di dati. Centratura e scala si applicano a entrambi.\n- Non è un PLY di splat addestrati. random_init=always lo sostituisce; init_ply lo usa solo con init_ply_add_points.\n- La ripresa ripristina gli splat del checkpoint."),
-    NL("Leeg gebruikt de voltooide dichte puntenwolk van de dataset (dense/roma.ply) als die er is, anders de eigen punten; `sparse` gebruikt altijd de eigen punten.\n- Een pad: Vervangt de startpuntenwolk door een XYZ + RGB PLY in het bronstelsel van de camera's.\n- Relatieve paden beginnen bij de datasetmap. Centrering en schaal gelden voor beide.\n- Geen getraind splat-PLY. random_init=always vervangt het; init_ply gebruikt het alleen met init_ply_add_points.\n- Hervatten herstelt de checkpoint-splats."),
-    RU("Пусто — готовое плотное облако набора данных (dense/roma.ply), если оно есть, иначе его собственные точки; `sparse` — всегда собственные точки.\n- Путь: Заменяет начальное облако файлом XYZ + RGB PLY в исходной системе координат камер.\n- Относительные пути идут от каталога данных. Центрирование и масштаб применяются к обоим.\n- Это не обученный PLY сплатов. random_init=always заменяет его; init_ply использует его только с init_ply_add_points.\n- Возобновление восстанавливает сплаты контрольной точки."),
-    TR("Boş bırakılırsa veri kümesinin tamamlanmış yoğun bulutu (dense/roma.ply) varsa o, yoksa kendi noktaları kullanılır; `sparse` her zaman kendi noktalarını kullanır.\n- Bir yol: Başlangıç bulutunu kameralarla aynı kaynak koordinat sistemindeki XYZ + RGB PLY ile değiştirir.\n- Göreli yollar veri kümesi klasöründen başlar.\n- Merkezleme ve ölçek ikisine de uygulanır. Eğitilmiş splat PLY değildir. random_init=always bunun yerine geçer;\n- init_ply yalnızca init_ply_add_points ile kullanır. Devam etme kontrol noktası splatlarını geri yükler."));
+    EN("Choose the point cloud used for training seeds.\n- Leave empty to use the newest cloud under dense/ (by modification time) if complete, otherwise dataset points. sparse always uses dataset points.\n- A path selects an XYZ + RGB point cloud PLY in the same source frame as the cameras. Relative paths start at the dataset folder.\n- Centering and scaling apply. random_init=always overrides the cloud. init_ply uses it with init_ply_add_points.\n- Resume restores checkpoint splats."),
+    JA("空欄では、dense/ 内で更新日時が最新の点群が完成していればそれを、なければデータセットの点群を使います。`sparse` は常にデータセットの点群を使います。パスを指定した場合：カメラと同じ元の座標系の XYZ + RGB PLY で初期点群を置き換えます。\n- 相対パスはデータセット基準です。中心移動とスケールは両方に適用されます。学習済みスプラットではなく点群です。\n- random_init=always はこれを上書きし、init_ply は init_ply_add_points の場合のみ使用します。\n- 再開時はチェックポイントを復元します。"),
+    ZH_HANS("留空时，若 dense/ 下修改时间最新的点云已完成，则使用该点云，否则使用数据集自带的点云。`sparse` 始终使用自带点云。\n- 指定路径时：用与相机处于同一原始坐标系的 XYZ + RGB PLY 替换数据集的初始化点云。相对路径以数据集目录为基准，居中和缩放同时作用于点云与相机。\n- 这是普通点云，不是训练好的高斯 PLY。 random_init=always 会覆盖它； init_ply 仅在 init_ply_add_points 开启时使用它。\n- 恢复训练使用检查点中的高斯。"),
+    ZH_HANT("留空時，若 dense/ 下修改時間最新的點雲已完成，則使用該點雲，否則使用資料集自帶的點雲。`sparse` 始終使用自帶點雲。\n- 指定路徑時：用與相機處於同一原始座標系的 XYZ + RGB PLY 取代資料集的初始化點雲。相對路徑以資料集目錄為基準，置中和縮放同時作用於點雲與相機。\n- 這是普通點雲，不是訓練好的高斯 PLY。 random_init=always 會覆蓋它； init_ply 僅在 init_ply_add_points 開啟時使用它。\n- 恢復訓練使用檢查點中的高斯。"),
+    KO("비워 두면 dense/ 아래에서 마지막으로 수정된 점 구름이 완성된 경우 그 점 구름을 쓰고, 그렇지 않으면 데이터셋의 점을 씁니다. `sparse`는 항상 데이터셋의 점을 씁니다. 경로를 주면: 카메라와 같은 원본 좌표계의 XYZ + RGB PLY로 초기 점 구름을 교체합니다. 상대 경로는 데이터셋 기준이며 중심 이동과 배율은 둘 다에 적용됩니다.\n- 학습된 스플랫이 아닌 점 구름입니다. random_init=always가 덮어쓰며 init_ply는 init_ply_add_points일 때만 사용합니다.\n- 재개 시 체크포인트를 복원합니다."),
+    DE("Bleibt das Feld leer, wird die zuletzt geänderte Punktwolke unter dense/ verwendet, sofern sie vollständig ist, sonst die Punkte des Datensatzes. `sparse` verwendet immer die Punkte des Datensatzes.\n- Ein Pfad: Ersetzt die Startpunktwolke durch ein XYZ + RGB PLY im Quellkoordinatensystem der Kameras.\n- Relative Pfade beginnen im Datensatzordner.\n- Zentrierung und Skalierung gelten für beide. Kein trainiertes Splat-PLY. random_init=always überschreibt es;\n- init_ply nutzt es nur mit init_ply_add_points. Fortsetzen stellt Checkpoint-Splats wieder her."),
+    FR("Si le champ est vide, le dernier nuage modifié sous dense/ est utilisé s'il est complet, sinon ce sont les points du jeu de données. `sparse` utilise toujours les points du jeu de données.\n- Un chemin : Remplace le nuage initial par un PLY XYZ + RGB dans le repère source des caméras.\n- Les chemins relatifs partent du dossier du jeu de données.\n- Centrage et échelle s'appliquent aux deux. Ce n'est pas un PLY de splats entraîné. random_init=always le remplace ;\n- init_ply l'utilise uniquement avec init_ply_add_points. La reprise restaure les splats du checkpoint."),
+    ES("Si se deja vacío, se usa la nube de dense/ modificada más recientemente si está completa; de lo contrario, se usan los puntos del conjunto de datos. `sparse` siempre usa los puntos del conjunto de datos.\n- Una ruta: Sustituye la nube inicial por un PLY XYZ + RGB en el sistema de origen de las cámaras.\n- Las rutas relativas parten del conjunto de datos. Centrado y escala se aplican a ambos.\n- No es un PLY de splats entrenado. random_init=always lo sustituye; init_ply solo lo usa con init_ply_add_points.\n- Reanudar restaura los splats del checkpoint."),
+    PT("Em branco, usa a nuvem modificada mais recentemente em dense/ se ela estiver completa; caso contrário, usa os pontos do conjunto de dados. `sparse` sempre usa os pontos do conjunto de dados.\n- Um caminho: Substitui a nuvem inicial por um PLY XYZ + RGB no sistema de origem das câmeras.\n- Caminhos relativos partem da pasta do conjunto de dados. Centralização e escala se aplicam a ambos.\n- Não é um PLY de splats treinado. random_init=always o substitui; init_ply só o usa com init_ply_add_points.\n- Retomar restaura os splats do checkpoint."),
+    IT("Se il campo è vuoto, si usa la nuvola modificata per ultima in dense/ se è completa, altrimenti i punti del set di dati. `sparse` usa sempre i punti del set di dati.\n- Un percorso: Sostituisce la nuvola iniziale con un PLY XYZ + RGB nel sistema originale delle camere.\n- I percorsi relativi partono dalla cartella del set di dati. Centratura e scala si applicano a entrambi.\n- Non è un PLY di splat addestrati. random_init=always lo sostituisce; init_ply lo usa solo con init_ply_add_points.\n- La ripresa ripristina gli splat del checkpoint."),
+    NL("Laat dit veld leeg om de laatst gewijzigde puntenwolk onder dense/ te gebruiken als die compleet is, en anders de punten van de dataset. `sparse` gebruikt altijd de punten van de dataset.\n- Een pad: Vervangt de startpuntenwolk door een XYZ + RGB PLY in het bronstelsel van de camera's.\n- Relatieve paden beginnen bij de datasetmap. Centrering en schaal gelden voor beide.\n- Geen getraind splat-PLY. random_init=always vervangt het; init_ply gebruikt het alleen met init_ply_add_points.\n- Hervatten herstelt de checkpoint-splats."),
+    RU("Если поле пусто, используется последнее по времени изменения облако из dense/, если оно готово. Иначе используются точки набора данных. `sparse` всегда выбирает точки набора данных.\n- Путь: Заменяет начальное облако файлом XYZ + RGB PLY в исходной системе координат камер.\n- Относительные пути идут от каталога данных. Центрирование и масштаб применяются к обоим.\n- Это не обученный PLY сплатов. random_init=always заменяет его; init_ply использует его только с init_ply_add_points.\n- Возобновление восстанавливает сплаты контрольной точки."),
+    TR("Boş bırakılırsa dense/ altında en son değiştirilen nokta bulutu tamamlanmışsa o bulut, aksi halde veri kümesinin noktaları kullanılır. `sparse` her zaman veri kümesinin noktalarını kullanır.\n- Bir yol: Başlangıç bulutunu kameralarla aynı kaynak koordinat sistemindeki XYZ + RGB PLY ile değiştirir.\n- Göreli yollar veri kümesi klasöründen başlar.\n- Merkezleme ve ölçek ikisine de uygulanır. Eğitilmiş splat PLY değildir. random_init=always bunun yerine geçer;\n- init_ply yalnızca init_ply_add_points ile kullanır. Devam etme kontrol noktası splatlarını geri yükler."));
 
 SS_MSG(init_ply,
     EN("Initial splat PLY"), JA("初期スプラットの PLY"),
@@ -3256,53 +3638,6 @@ SS_MSG(noise_lr_final_help,
     TR("Eğitimin sonunda ne kadar konum titreşimi kaldığı. Düşük değerler son "
        "adımlarda ayrıntının oturup keskinleşmesini sağlar."));
 
-SS_MSG(use_revised_densification,
-    EN("Revised densification rule"), JA("改良版の増やし方を使う"),
-    ZH_HANS("使用改进的加密规则"), ZH_HANT("使用改良的加密規則"),
-    KO("개선된 밀집화 규칙 사용"), DE("Überarbeitete Verdichtungsregel"),
-    FR("Règle de densification révisée"),
-    ES("Regla de densificación revisada"),
-    PT("Regra de densificação revisada"),
-    IT("Regola di densificazione rivista"), NL("Herziene verdichtingsregel"),
-    RU("Уточнённое правило уплотнения"),
-    TR("Gözden geçirilmiş yoğunlaştırma kuralı"));
-SS_MSG(use_revised_densification_help,
-    EN("Use the improved rule for deciding where new splats go. It usually recovers "
-       "missing detail faster; turn off to match the original method."),
-    JA("新しいスプラットの置き場所を決める、改良された規則を使います。ふつうは"
-       "足りない細部を早く取り戻せます。オリジナルの方法に合わせたいときはオフ"
-       "にしてください。"),
-    ZH_HANS("采用改进的规则来决定新泼溅放在哪里。通常能更快补回缺失的细节；想"
-            "复现原始方法就关闭它。"),
-    ZH_HANT("採用改良的規則來決定新潑濺放在哪裡。通常能更快補回缺失的細節；想"
-            "重現原始方法就關閉它。"),
-    KO("새 스플랫을 어디에 놓을지 정하는 개선된 규칙을 씁니다. 보통 부족한 디"
-       "테일을 더 빨리 되찾습니다. 원래 방식과 맞추려면 끄십시오."),
-    DE("Die verbesserte Regel dafür verwenden, wohin neue Splats kommen. Sie "
-       "holt fehlendes Detail meist schneller zurück; abschalten, um dem ursprünglichen "
-       "Verfahren zu entsprechen."),
-    FR("Utiliser la règle améliorée qui décide où vont les nouveaux splats. Elle "
-       "récupère en général plus vite le détail manquant ; décocher pour retrouver "
-       "la méthode d'origine."),
-    ES("Usar la regla mejorada que decide dónde van los splats nuevos. Suele "
-       "recuperar antes el detalle que falta; desactívela para igualar el método "
-       "original."),
-    PT("Usar a regra melhorada que decide para onde vão os splats novos. Costuma "
-       "recuperar mais depressa o detalhe que falta; desligue para igualar o "
-       "método original."),
-    IT("Usare la regola migliorata che decide dove vanno i nuovi splat. Di solito "
-       "recupera più in fretta il dettaglio mancante; disattivare per riprodurre "
-       "il metodo originale."),
-    NL("De verbeterde regel gebruiken die bepaalt waar nieuwe splats komen. Die "
-       "haalt ontbrekend detail meestal sneller terug; zet uit om de oorspronkelijke "
-       "methode te evenaren."),
-    RU("Использовать улучшенное правило выбора мест для новых сплатов. Обычно "
-       "оно быстрее возвращает недостающие детали; выключите, чтобы совпасть "
-       "с исходным методом."),
-    TR("Yeni splat'ların nereye gideceğine karar veren geliştirilmiş kuralı kullanır. "
-       "Eksik ayrıntıyı genelde daha çabuk geri getirir; özgün yöntemle eşleşmek "
-       "için kapatın."));
-
 SS_MSG(densify_score_mode,
     EN("Detail score mode"), JA("詳細スコアの取り方"),
     ZH_HANS("细节评分方式"), ZH_HANT("細節評分方式"), KO("디테일 점수 방식"),
@@ -3626,19 +3961,19 @@ SS_MSG(densify_learned_score,
     RU("Обучаемые оценки сплатов"),
     TR("Öğrenilen splat puanları"));
 SS_MSG(densify_learned_score_help,
-    EN("Fit one score per splat so the blended scores reproduce the detail error map.\n- Assigns error to splats that explain the pixel, on the same scale as averaged scores.\n- Requires revised densification and a detail error measure."),
-    JA("各スプラットが覆う誤差を平均する代わりに、点数を色と同じように重ねたものが誤差マップを再現するように、スプラットごとの点数を学習します。\n- 画素の誤差はそれを説明できるスプラットに割り当てられるので、再現の悪い境目に接しているだけの大きなスプラットは、その境目の誤差を負わなくなります。\n- 点数の大きさは平均したものと同じです。改良版の増やし方と誤差の測り方が必要です。"),
-    ZH_HANS("不再对每个泼溅覆盖范围内的误差取平均，而是为每个泼溅学习一个分数，使这些分数像颜色一样混合后能重现误差图。\n- 像素的误差因此会分给能够解释它的泼溅：只是挨着一处重建很差的边缘的大泼溅，不再为那条边缘的误差负责。\n- 分数的大小与取平均时相同。需要开启改进的加密规则和误差度量方式。"),
-    ZH_HANT("不再對每個潑濺覆蓋範圍內的誤差取平均，而是為每個潑濺學習一個分數，使這些分數像顏色一樣混合後能重現誤差圖。\n- 像素的誤差因此會分給能夠解釋它的潑濺：只是挨著一處重建很差的邊緣的大潑濺，不再為那條邊緣的誤差負責。\n- 分數的大小與取平均時相同。需要開啟改良的加密規則和誤差度量方式。"),
-    KO("각 스플랫이 덮은 오차를 평균하는 대신, 점수를 색처럼 섞었을 때 오차 맵이 재현되도록 스플랫마다 점수를 학습합니다.\n- 화소의 오차는 그것을 설명할 수 있는 스플랫에 돌아가므로, 잘못 재구성된 경계에 맞닿아 있을 뿐인 큰 스플랫은 그 경계의 오차를 떠안지 않게 됩니다.\n- 점수의 크기는 평균할 때와 같습니다. 개선된 밀집화 규칙과 오차 측정 방식이 필요합니다."),
-    DE("Statt den Fehler unter jedem Splat zu mitteln, je Splat eine Punktzahl lernen, sodass die wie Farben überblendeten Punktzahlen die Fehlerkarte nachbilden. Der Fehler eines Pixels geht dann an die Splats, die ihn erklären können:\n- Ein großer Splat, der nur an eine schlecht rekonstruierte Kante grenzt, trägt deren Fehler nicht mehr.\n- Die Punktzahlen behalten den Maßstab der gemittelten.\n- Setzt die überarbeitete Verdichtungsregel und ein Fehlermaß voraus."),
-    FR("Au lieu de moyenner l'erreur sous chaque splat, apprendre une note par splat de sorte que les notes, mélangées comme les couleurs, reproduisent la carte d'erreur.\n- L'erreur d'un pixel revient alors aux splats capables de l'expliquer : un gros splat qui ne fait que border une arête mal reconstruite n'en porte plus l'erreur.\n- Les notes gardent l'échelle des notes moyennées. Requiert la règle de densification révisée et une mesure d'erreur."),
-    ES("En lugar de promediar el error bajo cada splat, aprender una puntuación por splat de modo que las puntuaciones, mezcladas como los colores, reproduzcan el mapa de error.\n- El error de un píxel va entonces a los splats que pueden explicarlo: un splat grande que solo bordea una arista mal reconstruida deja de cargar con su error.\n- Las puntuaciones conservan la escala de las promediadas.\n- Requiere la regla de densificación revisada y una medida de error."),
-    PT("Em vez de calcular a média do erro sob cada splat, aprender uma pontuação por splat de modo que as pontuações, misturadas como as cores, reproduzam o mapa de erro.\n- O erro de um pixel vai então para os splats que o podem explicar: um splat grande que apenas faz fronteira com uma aresta mal reconstruída deixa de carregar o seu erro.\n- As pontuações mantêm a escala das calculadas pela média. Exige a regra de densificação revisada e uma medida de erro."),
-    IT("Invece di fare la media dell'errore sotto ogni splat, apprendere un punteggio per splat in modo che i punteggi, miscelati come i colori, riproducano la mappa d'errore.\n- L'errore di un pixel va allora agli splat che possono spiegarlo: uno splat grande che confina soltanto con un bordo ricostruito male smette di prenderne l'errore.\n- I punteggi mantengono la scala di quelli mediati.\n- Richiede la regola di densificazione rivista e una misura dell'errore."),
-    NL("In plaats van de fout onder elke splat te middelen, per splat een score leren zodat de scores, gemengd zoals kleuren, de foutkaart nabootsen. De fout van een pixel gaat dan naar de splats die hem kunnen verklaren:\n- een grote splat die alleen grenst aan een slecht gereconstrueerde rand krijgt die fout niet meer.\n- De scores houden de schaal van de gemiddelde. Vereist de herziene verdichtingsregel en een foutmaat."),
-    RU("Вместо усреднения ошибки под каждым сплатом обучать для каждого сплата оценку так, чтобы оценки, смешанные как цвета, воспроизводили карту ошибки.\n- Ошибка пикселя тогда достаётся сплатам, которые могут её объяснить: крупный сплат, лишь граничащий с плохо восстановленным краем, перестаёт брать на себя его ошибку.\n- Оценки сохраняют масштаб усреднённых. Требует уточнённого правила уплотнения и меры ошибки."),
-    TR("Her splat'ın altındaki hatanın ortalamasını almak yerine, puanlar renkler gibi karıştırıldığında hata haritasını yeniden üretecek şekilde splat başına bir puan öğrenir.\n- Bir pikselin hatası böylece onu açıklayabilen splat'lara gider: kötü yeniden kurulmuş bir kenara yalnızca komşu olan büyük bir splat artık o kenarın hatasını üstlenmez.\n- Puanlar, ortalaması alınanlarla aynı ölçeği korur.\n- Gözden geçirilmiş yoğunlaştırma kuralını ve bir hata ölçüsünü gerektirir."));
+    EN("Fit one score per splat so the blended scores reproduce the detail error map.\n- Assigns error to splats that explain the pixel, on the same scale as averaged scores.\n- Requires a detail error measure."),
+    JA("各スプラットが覆う誤差を平均する代わりに、点数を色と同じように重ねたものが誤差マップを再現するように、スプラットごとの点数を学習します。\n- 画素の誤差はそれを説明できるスプラットに割り当てられるので、再現の悪い境目に接しているだけの大きなスプラットは、その境目の誤差を負わなくなります。\n- 点数の大きさは平均したものと同じです。誤差の測り方が必要です。"),
+    ZH_HANS("不再对每个泼溅覆盖范围内的误差取平均，而是为每个泼溅学习一个分数，使这些分数像颜色一样混合后能重现误差图。\n- 像素的误差因此会分给能够解释它的泼溅：只是挨着一处重建很差的边缘的大泼溅，不再为那条边缘的误差负责。\n- 分数的大小与取平均时相同。需要一种误差度量方式。"),
+    ZH_HANT("不再對每個潑濺覆蓋範圍內的誤差取平均，而是為每個潑濺學習一個分數，使這些分數像顏色一樣混合後能重現誤差圖。\n- 像素的誤差因此會分給能夠解釋它的潑濺：只是挨著一處重建很差的邊緣的大潑濺，不再為那條邊緣的誤差負責。\n- 分數的大小與取平均時相同。需要一種誤差度量方式。"),
+    KO("각 스플랫이 덮은 오차를 평균하는 대신, 점수를 색처럼 섞었을 때 오차 맵이 재현되도록 스플랫마다 점수를 학습합니다.\n- 화소의 오차는 그것을 설명할 수 있는 스플랫에 돌아가므로, 잘못 재구성된 경계에 맞닿아 있을 뿐인 큰 스플랫은 그 경계의 오차를 떠안지 않게 됩니다.\n- 점수의 크기는 평균할 때와 같습니다. 오차 측정 방식이 필요합니다."),
+    DE("Statt den Fehler unter jedem Splat zu mitteln, je Splat eine Punktzahl lernen, sodass die wie Farben überblendeten Punktzahlen die Fehlerkarte nachbilden. Der Fehler eines Pixels geht dann an die Splats, die ihn erklären können:\n- Ein großer Splat, der nur an eine schlecht rekonstruierte Kante grenzt, trägt deren Fehler nicht mehr.\n- Die Punktzahlen behalten den Maßstab der gemittelten.\n- Setzt ein Fehlermaß voraus."),
+    FR("Au lieu de moyenner l'erreur sous chaque splat, apprendre une note par splat de sorte que les notes, mélangées comme les couleurs, reproduisent la carte d'erreur.\n- L'erreur d'un pixel revient alors aux splats capables de l'expliquer : un gros splat qui ne fait que border une arête mal reconstruite n'en porte plus l'erreur.\n- Les notes gardent l'échelle des notes moyennées. Requiert une mesure d'erreur."),
+    ES("En lugar de promediar el error bajo cada splat, aprender una puntuación por splat de modo que las puntuaciones, mezcladas como los colores, reproduzcan el mapa de error.\n- El error de un píxel va entonces a los splats que pueden explicarlo: un splat grande que solo bordea una arista mal reconstruida deja de cargar con su error.\n- Las puntuaciones conservan la escala de las promediadas.\n- Requiere una medida de error."),
+    PT("Em vez de calcular a média do erro sob cada splat, aprender uma pontuação por splat de modo que as pontuações, misturadas como as cores, reproduzam o mapa de erro.\n- O erro de um pixel vai então para os splats que o podem explicar: um splat grande que apenas faz fronteira com uma aresta mal reconstruída deixa de carregar o seu erro.\n- As pontuações mantêm a escala das calculadas pela média. Exige uma medida de erro."),
+    IT("Invece di fare la media dell'errore sotto ogni splat, apprendere un punteggio per splat in modo che i punteggi, miscelati come i colori, riproducano la mappa d'errore.\n- L'errore di un pixel va allora agli splat che possono spiegarlo: uno splat grande che confina soltanto con un bordo ricostruito male smette di prenderne l'errore.\n- I punteggi mantengono la scala di quelli mediati.\n- Richiede una misura dell'errore."),
+    NL("In plaats van de fout onder elke splat te middelen, per splat een score leren zodat de scores, gemengd zoals kleuren, de foutkaart nabootsen. De fout van een pixel gaat dan naar de splats die hem kunnen verklaren:\n- een grote splat die alleen grenst aan een slecht gereconstrueerde rand krijgt die fout niet meer.\n- De scores houden de schaal van de gemiddelde. Vereist een foutmaat."),
+    RU("Вместо усреднения ошибки под каждым сплатом обучать для каждого сплата оценку так, чтобы оценки, смешанные как цвета, воспроизводили карту ошибки.\n- Ошибка пикселя тогда достаётся сплатам, которые могут её объяснить: крупный сплат, лишь граничащий с плохо восстановленным краем, перестаёт брать на себя его ошибку.\n- Оценки сохраняют масштаб усреднённых. Требует меры ошибки."),
+    TR("Her splat'ın altındaki hatanın ortalamasını almak yerine, puanlar renkler gibi karıştırıldığında hata haritasını yeniden üretecek şekilde splat başına bir puan öğrenir.\n- Bir pikselin hatası böylece onu açıklayabilen splat'lara gider: kötü yeniden kurulmuş bir kenara yalnızca komşu olan büyük bir splat artık o kenarın hatasını üstlenmez.\n- Puanlar, ortalaması alınanlarla aynı ölçeği korur.\n- Bir hata ölçüsü gerektirir."));
 SS_MSG(densify_oversize_split_fraction,
     EN("Split share for oversized splats"),
     JA("大きすぎるスプラットに回す分割の割合"),
@@ -4394,19 +4729,19 @@ SS_MSG(loss_saturation_threshold,
     RU("Порог выбитых светов"),
     TR("Yanmış parlaklık eşiği"));
 SS_MSG(loss_saturation_threshold_help,
-    EN("Ignores a pixel when both photo and render exceed this brightness in all RGB channels. Negative (default) keeps every pixel."),
-    JA("写真とレンダーのRGB全成分がこの明るさを超えたピクセルを損失から除きます。負の値（既定）はすべてのピクセルを使います。"),
-    ZH_HANS("照片与渲染的 RGB 各通道都超过此亮度时，损失忽略该像素。负值（默认）保留所有像素。"),
-    ZH_HANT("照片與算繪的 RGB 各通道都超過此亮度時，損失忽略該像素。負值（預設）保留所有像素。"),
-    KO("사진과 렌더의 모든 RGB 채널이 이 밝기를 넘으면 해당 픽셀을 손실에서 제외합니다. 음수(기본값)는 모두 유지합니다."),
-    DE("Ignoriert Pixel, wenn Foto und Render in allen RGB-Kanälen heller als dieser Wert sind. Negativ (Vorgabe) behält alle Pixel."),
-    FR("Ignore un pixel si photo et rendu dépassent ce seuil dans tous les canaux RVB. Négatif (par défaut) conserve tous les pixels."),
-    ES("Ignora un píxel si foto y render superan este brillo en todos los canales RGB. Negativo (predeterminado) conserva todos los píxeles."),
-    PT("Ignora um pixel se foto e render excedem este brilho em todos os canais RGB. Negativo (padrão) mantém todos os pixels."),
-    IT("Ignora un pixel se foto e render superano questa luminosità in tutti i canali RGB. Negativo (predefinito) conserva ogni pixel."),
-    NL("Negeert een pixel als foto en render in alle RGB-kanalen helderder zijn dan deze grens. Negatief (standaard) behoudt alle pixels."),
-    RU("Исключает пиксель, если фото и рендер ярче порога во всех каналах RGB. Отрицательное значение (по умолчанию) сохраняет все пиксели."),
-    TR("Fotoğraf ve render tüm RGB kanallarında bu parlaklığı aşarsa pikseli kayıptan çıkarır. Negatif (varsayılan) tüm pikselleri korur."));
+    EN("A photo channel at or above this brightness only bounds the render from below, and so do the pixels right next to it. Negative (default) compares every pixel exactly."),
+    JA("写真のチャンネルがこの明るさ以上なら、レンダーはそれ以上であればよいとみなします。隣接するピクセルも同様です。負の値（既定）はすべてのピクセルを厳密に比較します。"),
+    ZH_HANS("照片通道达到或超过此亮度时，只要求渲染不低于它，紧邻的像素也是如此。负值（默认）对所有像素做精确比较。"),
+    ZH_HANT("照片通道達到或超過此亮度時，只要求算繪不低於它，緊鄰的像素也是如此。負值（預設）對所有像素做精確比較。"),
+    KO("사진 채널이 이 밝기 이상이면 렌더가 그보다 어둡지만 않으면 됩니다. 바로 옆 픽셀도 마찬가지입니다. 음수(기본값)는 모든 픽셀을 정확히 비교합니다."),
+    DE("Erreicht ein Fotokanal diese Helligkeit, muss der Render nur mindestens so hell sein, ebenso bei Nachbarpixeln. Negativ (Vorgabe) vergleicht jeden Pixel exakt."),
+    FR("Si un canal de la photo atteint ce seuil, le rendu doit juste être au moins aussi clair, comme pour les pixels voisins. Négatif (par défaut) compare tout exactement."),
+    ES("Si un canal de la foto alcanza este brillo, el render solo debe ser al menos igual de claro, como los píxeles vecinos. Negativo (por defecto) compara todo exactamente."),
+    PT("Se um canal da foto atinge este brilho, o render só precisa ser pelo menos tão claro, tal como os pixels vizinhos. Negativo (padrão) compara cada pixel exatamente."),
+    IT("Se un canale della foto raggiunge questa soglia, il render deve solo essere almeno altrettanto chiaro, come i pixel vicini. Negativo (predefinito) confronta tutto esattamente."),
+    NL("Bereikt een fotokanaal deze helderheid, dan hoeft de render alleen minstens zo helder te zijn, net als bij buurpixels. Negatief (standaard) vergelijkt elke pixel exact."),
+    RU("Если канал фото достигает этой яркости, рендер должен быть лишь не темнее; то же для соседних пикселей. Отрицательное значение (по умолчанию) сравнивает каждый пиксель точно."),
+    TR("Fotoğraf kanalı bu parlaklığa ulaşırsa render'ın yalnızca en az o kadar parlak olması gerekir; bitişik pikseller için de öyle. Negatif (varsayılan) her pikseli tam karşılaştırır."));
 
 SS_MSG(loss_luminance_normalization,
     EN("Brightness normalization of color error"), JA("色の誤差の明るさ正規化"),
@@ -4593,6 +4928,35 @@ SS_MSG(distortion_reg_warmup_help,
     RU("За сколько шагов штрафы согласованности набирают полную силу.\nПостепенное включение даёт сложиться грубой структуре, прежде чем геометрию затянут."),
     TR("Tutarlılık cezalarının tam güce ulaşması için gereken adım sayısı.\nKademeli devreye girmek, geometri sıkılmadan önce kaba yapının oluşmasını sağlar."));
 
+SS_MSG(distortion_reg_warmup_schedule,
+    EN("Consistency warm-up curve"),
+    JA("一貫性ペナルティの立ち上がり方"),
+    ZH_HANS("一致性惩罚预热曲线"),
+    ZH_HANT("一致性懲罰預熱曲線"),
+    KO("일관성 페널티 워밍업 곡선"),
+    DE("Anlaufkurve der Konsistenzstrafen"),
+    FR("Courbe de montée des pénalités de cohérence"),
+    ES("Curva de arranque de las penalizaciones de coherencia"),
+    PT("Curva de aquecimento das penalidades de coerência"),
+    IT("Curva di avvio delle penalità di coerenza"),
+    NL("Opbouwcurve van de consistentiestraffen"),
+    RU("Кривая разгона штрафов согласованности"),
+    TR("Tutarlılık cezaları ısınma eğrisi"));
+SS_MSG(distortion_reg_warmup_schedule_help,
+    EN("`cosine` eases into full strength; `quadratic` and `quartic` start slow and end steep; `step` waits, then switches on."),
+    JA("`cosine` は最後になめらかに最大へ、`quadratic` と `quartic` は始めがゆっくりで終わりが急、`step` は待ってから一度に効かせます。"),
+    ZH_HANS("`cosine` 在末尾平滑地达到最大；`quadratic` 和 `quartic` 开始慢、结尾快；`step` 先等待，再一次开启。"),
+    ZH_HANT("`cosine` 在末尾平滑地達到最大；`quadratic` 和 `quartic` 開始慢、結尾快；`step` 先等待，再一次開啟。"),
+    KO("`cosine`은 끝에서 부드럽게 최대에 이르고, `quadratic`과 `quartic`은 처음엔 느리고 끝이 가파르며, `step`은 기다렸다가 한 번에 켜집니다."),
+    DE("`cosine` läuft sanft in die volle Stärke, `quadratic` und `quartic` beginnen langsam und enden steil, `step` wartet und schaltet dann ein."),
+    FR("`cosine` atteint la pleine force en douceur ; `quadratic` et `quartic` démarrent lentement et finissent raides ; `step` attend puis s'active."),
+    ES("`cosine` llega con suavidad a toda su fuerza; `quadratic` y `quartic` empiezan lento y acaban rápido; `step` espera y luego se activa."),
+    PT("`cosine` chega suavemente à força total; `quadratic` e `quartic` começam devagar e terminam íngremes; `step` espera e então liga."),
+    IT("`cosine` arriva dolcemente alla piena forza; `quadratic` e `quartic` partono lenti e finiscono ripidi; `step` attende e poi si attiva."),
+    NL("`cosine` loopt zacht op naar volle sterkte; `quadratic` en `quartic` beginnen langzaam en eindigen steil; `step` wacht en schakelt dan in."),
+    RU("`cosine` плавно выходит на полную силу; `quadratic` и `quartic` начинают медленно и заканчивают круто; `step` ждёт, затем включается сразу."),
+    TR("`cosine` tam güce yumuşakça ulaşır; `quadratic` ve `quartic` yavaş başlar, dik biter; `step` bekler, sonra birden devreye girer."));
+
 SS_MSG(normal_reg_weight,
     EN("Flatten splats onto surfaces"), JA("スプラットを面に沿わせる"),
     ZH_HANS("让泼溅贴合表面"), ZH_HANT("讓潑濺貼合表面"),
@@ -4639,39 +5003,6 @@ SS_MSG(normal_reg_weight_help,
     TR("Splat'ları temsil ettikleri yüzeyler boyunca yatmaya teşvik eder. Yüksek "
        "değerler daha temiz geometri ve daha iyi ağ verir; aşırısı ince ayrıntıyı "
        "düzleştirir."));
-
-SS_MSG(normal_reg_warmup,
-    EN("Surface alignment warm-up"), JA("面沿わせの立ち上がり"),
-    ZH_HANS("表面对齐预热"), ZH_HANT("表面對齊預熱"), KO("표면 정렬 워밍업"),
-    DE("Anlauf der Oberflächenausrichtung"),
-    FR("Montée de l'alignement aux surfaces"),
-    ES("Arranque de la alineación con las superficies"),
-    PT("Aquecimento do alinhamento às superfícies"),
-    IT("Avvio dell'allineamento alle superfici"),
-    NL("Opbouw van de oppervlakte-uitlijning"),
-    RU("Разгон выравнивания по поверхности"),
-    TR("Yüzeye hizalamanın ısınması"));
-SS_MSG(normal_reg_warmup_help,
-    EN("How many steps the surface-alignment penalty takes to reach full strength."),
-    JA("面沿わせのペナルティが最大になるまでのステップ数です。"),
-    ZH_HANS("表面对齐惩罚达到最大强度所需的步数。"),
-    ZH_HANT("表面對齊懲罰達到最大強度所需的步數。"),
-    KO("표면 정렬 페널티가 최대 강도에 이르기까지의 스텝 수입니다."),
-    DE("Wie viele Schritte die Oberflächenausrichtungsstrafe braucht, um volle "
-       "Stärke zu erreichen."),
-    FR("Combien d'étapes la pénalité d'alignement aux surfaces met à atteindre "
-       "sa pleine force."),
-    ES("Cuántos pasos tarda la penalización de alineación con las superficies "
-       "en alcanzar toda su fuerza."),
-    PT("Quantos passos a penalidade de alinhamento às superfícies leva para atingir "
-       "força total."),
-    IT("Quanti passi impiega la penalità di allineamento alle superfici a raggiungere "
-       "la piena forza."),
-    NL("Hoeveel stappen de straf voor oppervlakte-uitlijning nodig heeft om op "
-       "volle sterkte te komen."),
-    RU("За сколько шагов штраф за выравнивание по поверхности набирает полную "
-       "силу."),
-    TR("Yüzeye hizalama cezasının tam güce ulaşması için gereken adım sayısı."));
 
 SS_MSG(alpha_reg_weight,
     EN("Solid-or-empty coverage"), JA("被覆を不透明か空かに寄せる"),
@@ -4724,51 +5055,34 @@ SS_MSG(alpha_reg_warmup_help,
     RU("За сколько шагов штраф за покрытие набирает полную силу."),
     TR("Kaplama cezasının tam güce ulaşması için gereken adım sayısı."));
 
-SS_MSG(reg_warmup_length,
-    EN("Geometry penalty delay"), JA("ジオメトリのペナルティを遅らせる長さ"),
-    ZH_HANS("几何惩罚延迟步数"), ZH_HANT("幾何懲罰延遲步數"),
-    KO("지오메트리 페널티 지연"), DE("Verzögerung der Geometriestrafen"),
-    FR("Retard des pénalités de géométrie"),
-    ES("Retraso de las penalizaciones de geometría"),
-    PT("Atraso das penalidades de geometria"),
-    IT("Ritardo delle penalità di geometria"),
-    NL("Vertraging van de geometriestraffen"),
-    RU("Задержка геометрических штрафов"),
-    TR("Geometri cezalarının gecikmesi"));
-SS_MSG(reg_warmup_length_help,
-    EN("Hold the depth, normal and coverage penalties off for this many steps. "
-       "Lets the scene take shape before geometry constraints start pulling on "
-       "it."),
-    JA("深度・法線・被覆のペナルティを、このステップ数のあいだ効かせません。ジ"
-       "オメトリの制約が引っ張り始める前に、シーンの形ができあがります。"),
-    ZH_HANS("在这么多步内先不施加深度、法线和覆盖惩罚。让场景先成形，几何约束"
-            "再开始拉扯。"),
-    ZH_HANT("在這麼多步內先不施加深度、法線和覆蓋懲罰。讓場景先成形，幾何約束"
-            "再開始拉扯。"),
-    KO("깊이·노멀·커버리지 페널티를 이 스텝 수 동안 걸지 않습니다. 지오메트리"
-       " 제약이 잡아당기기 전에 장면이 먼저 모양을 갖춥니다."),
-    DE("Die Tiefen-, Normalen- und Deckungsstrafen für so viele Schritte aussetzen. "
-       "So nimmt die Szene Gestalt an, bevor Geometriebeschränkungen an ihr ziehen."),
-    FR("Suspendre les pénalités de profondeur, de normales et de couverture pendant "
-       "ce nombre d'étapes. La scène prend forme avant que les contraintes de "
-       "géométrie ne tirent dessus."),
-    ES("Suspender las penalizaciones de profundidad, normales y cobertura durante "
-       "este número de pasos. La escena toma forma antes de que las restricciones "
-       "de geometría tiren de ella."),
-    PT("Suspender as penalidades de profundidade, normais e cobertura durante "
-       "este número de passos. A cena toma forma antes que as restrições de geometria "
-       "puxem por ela."),
-    IT("Sospendere le penalità di profondità, normali e copertura per questo "
-       "numero di passi. La scena prende forma prima che i vincoli di geometria "
-       "comincino a tirarla."),
-    NL("De diepte-, normalen- en dekkingsstraffen dit aantal stappen uitstellen. "
-       "Zo krijgt de scène vorm voordat geometriebeperkingen eraan gaan trekken."),
-    RU("Не включать штрафы по глубине, нормалям и покрытию столько шагов. Сцена "
-       "успевает обрести форму, прежде чем геометрические ограничения начнут "
-       "её тянуть."),
-    TR("Derinlik, normal ve kaplama cezalarını bu kadar adım boyunca devre dışı "
-       "bırakır. Böylece geometri kısıtları çekiştirmeye başlamadan önce sahne "
-       "biçimlenir."));
+SS_MSG(alpha_reg_warmup_schedule,
+    EN("Coverage warm-up curve"),
+    JA("被覆ペナルティの立ち上がり方"),
+    ZH_HANS("覆盖惩罚预热曲线"),
+    ZH_HANT("覆蓋懲罰預熱曲線"),
+    KO("커버리지 페널티 워밍업 곡선"),
+    DE("Anlaufkurve der Deckungsstrafe"),
+    FR("Courbe de montée de la pénalité de couverture"),
+    ES("Curva de arranque de la penalización de cobertura"),
+    PT("Curva de aquecimento da penalidade de cobertura"),
+    IT("Curva di avvio della penalità di copertura"),
+    NL("Opbouwcurve van de dekkingsstraf"),
+    RU("Кривая разгона штрафа за покрытие"),
+    TR("Kaplama cezası ısınma eğrisi"));
+SS_MSG(alpha_reg_warmup_schedule_help,
+    EN("`cosine` eases into full strength; `quadratic` and `quartic` start slow and end steep; `step` waits, then switches on."),
+    JA("`cosine` は最後になめらかに最大へ、`quadratic` と `quartic` は始めがゆっくりで終わりが急、`step` は待ってから一度に効かせます。"),
+    ZH_HANS("`cosine` 在末尾平滑地达到最大；`quadratic` 和 `quartic` 开始慢、结尾快；`step` 先等待，再一次开启。"),
+    ZH_HANT("`cosine` 在末尾平滑地達到最大；`quadratic` 和 `quartic` 開始慢、結尾快；`step` 先等待，再一次開啟。"),
+    KO("`cosine`은 끝에서 부드럽게 최대에 이르고, `quadratic`과 `quartic`은 처음엔 느리고 끝이 가파르며, `step`은 기다렸다가 한 번에 켜집니다."),
+    DE("`cosine` läuft sanft in die volle Stärke, `quadratic` und `quartic` beginnen langsam und enden steil, `step` wartet und schaltet dann ein."),
+    FR("`cosine` atteint la pleine force en douceur ; `quadratic` et `quartic` démarrent lentement et finissent raides ; `step` attend puis s'active."),
+    ES("`cosine` llega con suavidad a toda su fuerza; `quadratic` y `quartic` empiezan lento y acaban rápido; `step` espera y luego se activa."),
+    PT("`cosine` chega suavemente à força total; `quadratic` e `quartic` começam devagar e terminam íngremes; `step` espera e então liga."),
+    IT("`cosine` arriva dolcemente alla piena forza; `quadratic` e `quartic` partono lenti e finiscono ripidi; `step` attende e poi si attiva."),
+    NL("`cosine` loopt zacht op naar volle sterkte; `quadratic` en `quartic` beginnen langzaam en eindigen steil; `step` wacht en schakelt dan in."),
+    RU("`cosine` плавно выходит на полную силу; `quadratic` и `quartic` начинают медленно и заканчивают круто; `step` ждёт, затем включается сразу."),
+    TR("`cosine` tam güce yumuşakça ulaşır; `quadratic` ve `quartic` yavaş başlar, dik biter; `step` bekler, sonra birden devreye girer."));
 
 SS_MSG(depth_supervision_weight,
     EN("Predicted depth guidance"), JA("推定深度による誘導"),
@@ -4879,48 +5193,6 @@ SS_MSG(input_depth_is_ray_depth_help,
     NL("Diepte langs de camerastraal in plaats van recht vooruit. Leeg: straaldiepte bij door spirula geometry gesplitste groothoeken, anders vooruitdiepte."),
     RU("Глубина вдоль луча, а не прямо вперёд. Не задано: вдоль луча для широких линз, разделённых spirula geometry, иначе вперёд."),
     TR("Derinlik ileri yönde değil kamera ışını boyuncadır. Boşsa: spirula geometry’nin böldüğü geniş lenslerde ışın derinliği, diğerlerinde ileri derinlik."));
-
-SS_MSG(supervision_warmup,
-    EN("Predicted-geometry guidance start"), JA("推定ジオメトリの誘導開始"),
-    ZH_HANS("预测几何引导起始步"), ZH_HANT("預測幾何引導起始步"),
-    KO("예측 지오메트리 안내 시작"),
-    DE("Beginn der Führung durch geschätzte Geometrie"),
-    FR("Début du guidage par la géométrie estimée"),
-    ES("Inicio de la guía por la geometría estimada"),
-    PT("Início da orientação pela geometria estimada"),
-    IT("Inizio della guida dalla geometria stimata"),
-    NL("Start van de sturing door de voorspelde geometrie"),
-    RU("Начало направления по предсказанной геометрии"),
-    TR("Tahmini geometri rehberliğinin başlangıcı"));
-SS_MSG(supervision_warmup_help,
-    EN("Step at which AI-predicted depth and normals start guiding training. "
-       "Waiting lets photometric detail establish itself first."),
-    JA("AI が推定した深度と法線が学習を導き始めるステップです。待つことで、ま"
-       "ず写真から得られる細部が定着します。"),
-    ZH_HANS("AI 预测的深度和法线开始引导训练的步数。先等一等，可以让来自照片本"
-            "身的细节先立住。"),
-    ZH_HANT("AI 預測的深度和法線開始引導訓練的步數。先等一等，可以讓來自照片本"
-            "身的細節先立住。"),
-    KO("AI가 예측한 깊이와 노멀이 학습을 이끌기 시작하는 스텝입니다. 기다리면"
-       " 사진에서 얻는 디테일이 먼저 자리를 잡습니다."),
-    DE("Schritt, ab dem KI-geschätzte Tiefe und Normalen das Training führen. "
-       "Zu warten lässt zuerst das photometrische Detail Fuß fassen."),
-    FR("Étape à partir de laquelle la profondeur et les normales estimées par "
-       "l'IA guident l'entraînement. Attendre laisse d'abord le détail photométrique "
-       "s'installer."),
-    ES("Paso a partir del cual la profundidad y las normales estimadas por la "
-       "IA guían el entrenamiento. Esperar deja que primero se afiance el detalle "
-       "fotométrico."),
-    PT("Passo a partir do qual a profundidade e as normais estimadas pela IA "
-       "guiam o treinamento. Esperar deixa o detalhe fotométrico se firmar primeiro."),
-    IT("Passo dal quale profondità e normali stimate dall'IA guidano l'addestramento. "
-       "Aspettare lascia prima consolidarsi il dettaglio fotometrico."),
-    NL("Stap vanaf welke door AI voorspelde diepte en normalen de training sturen. "
-       "Wachten laat eerst het fotometrische detail zich vestigen."),
-    RU("Шаг, с которого предсказанные ИИ глубина и нормали начинают направлять "
-       "обучение. Ожидание даёт сначала закрепиться фотометрическим деталям."),
-    TR("Yapay zekânın kestirdiği derinlik ve normallerin eğitimi yönlendirmeye "
-       "başladığı adım. Beklemek, önce fotometrik ayrıntının yerleşmesini sağlar."));
 
 SS_MSG(mean_median_depth_weight,
     EN("Average-to-solid depth agreement"), JA("平均深度と最密深度の一致"),
@@ -5098,6 +5370,35 @@ SS_MSG(median_warmup_help,
        "полную силу."),
     TR("En dolu derinlikle ilgili dört cezanın tam güce ulaşması için gereken "
        "adım sayısı."));
+
+SS_MSG(median_warmup_schedule,
+    EN("Solid-depth warm-up curve"),
+    JA("最密深度ペナルティの立ち上がり方"),
+    ZH_HANS("最实深度惩罚预热曲线"),
+    ZH_HANT("最實深度懲罰預熱曲線"),
+    KO("최밀 깊이 페널티 워밍업 곡선"),
+    DE("Anlaufkurve der Strafen an der dichtesten Tiefe"),
+    FR("Courbe de montée des pénalités à la profondeur pleine"),
+    ES("Curva de arranque de la profundidad sólida"),
+    PT("Curva de aquecimento da profundidade sólida"),
+    IT("Curva di avvio delle penalità alla profondità piena"),
+    NL("Opbouwcurve van de straffen op de dichtste diepte"),
+    RU("Кривая разгона штрафов на плотной глубине"),
+    TR("En dolu derinlik cezaları ısınma eğrisi"));
+SS_MSG(median_warmup_schedule_help,
+    EN("`cosine` eases into full strength; `quadratic` and `quartic` start slow and end steep; `step` waits, then switches on."),
+    JA("`cosine` は最後になめらかに最大へ、`quadratic` と `quartic` は始めがゆっくりで終わりが急、`step` は待ってから一度に効かせます。"),
+    ZH_HANS("`cosine` 在末尾平滑地达到最大；`quadratic` 和 `quartic` 开始慢、结尾快；`step` 先等待，再一次开启。"),
+    ZH_HANT("`cosine` 在末尾平滑地達到最大；`quadratic` 和 `quartic` 開始慢、結尾快；`step` 先等待，再一次開啟。"),
+    KO("`cosine`은 끝에서 부드럽게 최대에 이르고, `quadratic`과 `quartic`은 처음엔 느리고 끝이 가파르며, `step`은 기다렸다가 한 번에 켜집니다."),
+    DE("`cosine` läuft sanft in die volle Stärke, `quadratic` und `quartic` beginnen langsam und enden steil, `step` wartet und schaltet dann ein."),
+    FR("`cosine` atteint la pleine force en douceur ; `quadratic` et `quartic` démarrent lentement et finissent raides ; `step` attend puis s'active."),
+    ES("`cosine` llega con suavidad a toda su fuerza; `quadratic` y `quartic` empiezan lento y acaban rápido; `step` espera y luego se activa."),
+    PT("`cosine` chega suavemente à força total; `quadratic` e `quartic` começam devagar e terminam íngremes; `step` espera e então liga."),
+    IT("`cosine` arriva dolcemente alla piena forza; `quadratic` e `quartic` partono lenti e finiscono ripidi; `step` attende e poi si attiva."),
+    NL("`cosine` loopt zacht op naar volle sterkte; `quadratic` en `quartic` beginnen langzaam en eindigen steil; `step` wacht en schakelt dan in."),
+    RU("`cosine` плавно выходит на полную силу; `quadratic` и `quartic` начинают медленно и заканчивают круто; `step` ждёт, затем включается сразу."),
+    TR("`cosine` tam güce yumuşakça ulaşır; `quadratic` ve `quartic` yavaş başlar, dik biter; `step` bekler, sonra birden devreye girer."));
 
 SS_MSG(pca_reg_neighbors,
     EN("Local-PCA neighbours"),
@@ -5500,19 +5801,19 @@ SS_MSG(pca_reg_erank_weight,
     IT("Peso del rango della covarianza locale"), NL("Gewicht lokale covariantierang"),
     RU("Вес ранга локальной ковариации"), TR("Yerel kovaryans rank ağırlığı"));
 SS_MSG(pca_reg_erank_weight_help,
-    EN("Weight of max(erank(C)-2, 0)², using covariance eigenvalue entropy independently of scene scale. Starts at pca_reg_start_iter; 0 disables."),
-    JA("シーン尺度に依存しない共分散固有値エントロピーによる max(erank(C)-2, 0)² の重み。pca_reg_start_iter から有効。0で無効です。"),
-    ZH_HANS("max(erank(C)-2, 0)² 的权重，使用与场景尺度无关的协方差特征值熵。从 pca_reg_start_iter 启用；0 关闭。"),
-    ZH_HANT("max(erank(C)-2, 0)² 的權重，使用與場景尺度無關的共變異數特徵值熵。從 pca_reg_start_iter 啟用；0 關閉。"),
-    KO("장면 배율과 무관한 공분산 고윳값 엔트로피 기반 max(erank(C)-2, 0)²의 가중치입니다. pca_reg_start_iter부터 적용하며 0은 끄기입니다."),
-    DE("Gewicht von max(erank(C)-2, 0)² über Kovarianz-Eigenwertentropie, unabhängig vom Szenenmaßstab. Ab pca_reg_start_iter; 0 schaltet ab."),
-    FR("Poids de max(erank(C)-2, 0)² via l’entropie des valeurs propres, sans effet d’échelle. Actif dès pca_reg_start_iter ; 0 désactive."),
-    ES("Peso de max(erank(C)-2, 0)² mediante entropía de autovalores, independiente de escala. Desde pca_reg_start_iter; 0 desactiva."),
-    PT("Peso de max(erank(C)-2, 0)² por entropia dos autovalores, independente da escala. A partir de pca_reg_start_iter; 0 desativa."),
-    IT("Peso di max(erank(C)-2, 0)² tramite entropia degli autovalori, indipendente dalla scala. Da pca_reg_start_iter; 0 disattiva."),
-    NL("Gewicht van max(erank(C)-2, 0)² via entropie van eigenwaarden, onafhankelijk van schaal. Vanaf pca_reg_start_iter; 0 schakelt uit."),
-    RU("Вес max(erank(C)-2, 0)² по энтропии собственных значений ковариации, без влияния масштаба. С pca_reg_start_iter; 0 отключает."),
-    TR("Ölçekten bağımsız kovaryans özdeğer entropisiyle max(erank(C)-2, 0)² ağırlığı. pca_reg_start_iter’de başlar; 0 kapatır."));
+    EN("Weight on the squared share of the smallest local covariance eigenvalue, flattening neighborhoods into planes. Scale-independent. Starts at pca_reg_start_iter; 0 disables."),
+    JA("局所共分散の最小固有値の割合の二乗に対する重み。近傍を平面に近づけます。シーン尺度に依存しません。pca_reg_start_iter から有効。0で無効です。"),
+    ZH_HANS("局部协方差最小特征值占比平方的权重，使邻域趋于平面。与场景尺度无关。从 pca_reg_start_iter 启用；0 关闭。"),
+    ZH_HANT("局部共變異數最小特徵值占比平方的權重，使鄰域趨於平面。與場景尺度無關。從 pca_reg_start_iter 啟用；0 關閉。"),
+    KO("로컬 공분산의 최소 고윳값 비율 제곱에 대한 가중치로, 이웃을 평면으로 만듭니다. 장면 배율과 무관합니다. pca_reg_start_iter부터 적용하며 0은 끄기입니다."),
+    DE("Gewicht des quadrierten Anteils des kleinsten lokalen Kovarianz-Eigenwerts; flacht Nachbarschaften zu Ebenen ab. Maßstabsunabhängig. Ab pca_reg_start_iter; 0 schaltet ab."),
+    FR("Poids du carré de la part de la plus petite valeur propre de la covariance locale ; aplatit les voisinages en plans. Sans effet d’échelle. Actif dès pca_reg_start_iter ; 0 désactive."),
+    ES("Peso del cuadrado de la fracción del menor autovalor de la covarianza local; aplana los vecindarios. Independiente de escala. Desde pca_reg_start_iter; 0 desactiva."),
+    PT("Peso do quadrado da fração do menor autovalor da covariância local; achata as vizinhanças em planos. Independente da escala. A partir de pca_reg_start_iter; 0 desativa."),
+    IT("Peso del quadrato della quota del minimo autovalore della covarianza locale; appiattisce gli intorni. Indipendente dalla scala. Da pca_reg_start_iter; 0 disattiva."),
+    NL("Gewicht op het kwadraat van het aandeel van de kleinste lokale eigenwaarde; vlakt buurten af. Schaalonafhankelijk. Vanaf pca_reg_start_iter; 0 schakelt uit."),
+    RU("Вес квадрата доли наименьшего собственного значения локальной ковариации; сплющивает окрестности в плоскости. Не зависит от масштаба. С pca_reg_start_iter; 0 отключает."),
+    TR("Yerel kovaryansın en küçük özdeğer payının karesine verilen ağırlık; komşulukları düzleme yassılaştırır. Ölçekten bağımsızdır. pca_reg_start_iter’de başlar; 0 kapatır."));
 SS_MSG(pca_reg_transparency_weight,
     EN("Normal transparency weight"), JA("法線方向の透明度の重み"),
     ZH_HANS("法线方向透明度权重"), ZH_HANT("法線方向透明度權重"), KO("법선 방향 투명도 가중치"),
@@ -5836,6 +6137,63 @@ SS_MSG(erank_reg_help,
     TR("İğne gibi splat'ları caydırıp daha yuvarlak olanları destekler. Sivri "
        "bozulmaları ve kamera hareket ederken oluşan titremeyi azaltır."));
 
+SS_MSG(erank_reg_warmup,
+    EN("Roundness warm-up"),
+    JA("丸さペナルティの立ち上がり"),
+    ZH_HANS("圆度惩罚预热"),
+    ZH_HANT("圓度懲罰預熱"),
+    KO("둥글기 페널티 워밍업"),
+    DE("Anlauf der Rundheitsstrafe"),
+    FR("Montée de la pénalité de rondeur"),
+    ES("Arranque de la penalización de redondez"),
+    PT("Aquecimento da penalidade de arredondamento"),
+    IT("Avvio della penalità di rotondità"),
+    NL("Opbouw van de rondheidsstraf"),
+    RU("Разгон штрафа за округлость"),
+    TR("Yuvarlaklık cezasının ısınması"));
+SS_MSG(erank_reg_warmup_help,
+    EN("How many steps the roundness penalty takes to reach full strength. 0 applies it from the first step."),
+    JA("丸さのペナルティが最大になるまでのステップ数です。0 なら最初から効かせます。"),
+    ZH_HANS("圆度惩罚达到最大强度所需的步数。0 表示从第一步起就施加。"),
+    ZH_HANT("圓度懲罰達到最大強度所需的步數。0 表示從第一步起就施加。"),
+    KO("둥글기 페널티가 최대 강도에 이르기까지의 스텝 수입니다. 0이면 처음부터 적용합니다."),
+    DE("Wie viele Schritte die Rundheitsstrafe braucht, um volle Stärke zu erreichen. 0 wendet sie ab dem ersten Schritt an."),
+    FR("Combien d'étapes la pénalité de rondeur met à atteindre sa pleine force. 0 l'applique dès la première étape."),
+    ES("Cuántos pasos tarda la penalización de redondez en alcanzar toda su fuerza. 0 la aplica desde el primer paso."),
+    PT("Quantos passos a penalidade de arredondamento leva para atingir força total. 0 a aplica desde o primeiro passo."),
+    IT("Quanti passi impiega la penalità di rotondità a raggiungere la piena forza. 0 la applica dal primo passo."),
+    NL("Hoeveel stappen de rondheidsstraf nodig heeft om op volle sterkte te komen. 0 past hem vanaf de eerste stap toe."),
+    RU("За сколько шагов штраф за округлость набирает полную силу. 0 — действует с первого шага."),
+    TR("Yuvarlaklık cezasının tam güce ulaşması için gereken adım sayısı. 0 ilk adımdan uygular."));
+SS_MSG(erank_reg_warmup_schedule,
+    EN("Roundness warm-up curve"),
+    JA("丸さペナルティの立ち上がり方"),
+    ZH_HANS("圆度惩罚预热曲线"),
+    ZH_HANT("圓度懲罰預熱曲線"),
+    KO("둥글기 페널티 워밍업 곡선"),
+    DE("Anlaufkurve der Rundheitsstrafe"),
+    FR("Courbe de montée de la pénalité de rondeur"),
+    ES("Curva de arranque de la penalización de redondez"),
+    PT("Curva de aquecimento da penalidade de arredondamento"),
+    IT("Curva di avvio della penalità di rotondità"),
+    NL("Opbouwcurve van de rondheidsstraf"),
+    RU("Кривая разгона штрафа за округлость"),
+    TR("Yuvarlaklık cezası ısınma eğrisi"));
+SS_MSG(erank_reg_warmup_schedule_help,
+    EN("`cosine` eases into full strength; `quadratic` and `quartic` start slow and end steep; `step` waits, then switches on."),
+    JA("`cosine` は最後になめらかに最大へ、`quadratic` と `quartic` は始めがゆっくりで終わりが急、`step` は待ってから一度に効かせます。"),
+    ZH_HANS("`cosine` 在末尾平滑地达到最大；`quadratic` 和 `quartic` 开始慢、结尾快；`step` 先等待，再一次开启。"),
+    ZH_HANT("`cosine` 在末尾平滑地達到最大；`quadratic` 和 `quartic` 開始慢、結尾快；`step` 先等待，再一次開啟。"),
+    KO("`cosine`은 끝에서 부드럽게 최대에 이르고, `quadratic`과 `quartic`은 처음엔 느리고 끝이 가파르며, `step`은 기다렸다가 한 번에 켜집니다."),
+    DE("`cosine` läuft sanft in die volle Stärke, `quadratic` und `quartic` beginnen langsam und enden steil, `step` wartet und schaltet dann ein."),
+    FR("`cosine` atteint la pleine force en douceur ; `quadratic` et `quartic` démarrent lentement et finissent raides ; `step` attend puis s'active."),
+    ES("`cosine` llega con suavidad a toda su fuerza; `quadratic` y `quartic` empiezan lento y acaban rápido; `step` espera y luego se activa."),
+    PT("`cosine` chega suavemente à força total; `quadratic` e `quartic` começam devagar e terminam íngremes; `step` espera e então liga."),
+    IT("`cosine` arriva dolcemente alla piena forza; `quadratic` e `quartic` partono lenti e finiscono ripidi; `step` attende e poi si attiva."),
+    NL("`cosine` loopt zacht op naar volle sterkte; `quadratic` en `quartic` beginnen langzaam en eindigen steil; `step` wacht en schakelt dan in."),
+    RU("`cosine` плавно выходит на полную силу; `quadratic` и `quartic` начинают медленно и заканчивают круто; `step` ждёт, затем включается сразу."),
+    TR("`cosine` tam güce yumuşakça ulaşır; `quadratic` ve `quartic` yavaş başlar, dik biter; `step` bekler, sonra birden devreye girer."));
+
 SS_MSG(erank_reg_s3,
     EN("Flatness (erank)"), JA("平坦さ（erank）"), ZH_HANS("扁平度（erank）"),
     ZH_HANT("扁平度（erank）"), KO("납작함(erank)"), DE("Flachheit (erank)"),
@@ -5867,6 +6225,63 @@ SS_MSG(erank_reg_s3_help,
        "ложились на поверхности."),
     TR("Splat'ları düz levhalara çökmeye özendirir, böylece yüzeylere daha "
        "iyi otururlar."));
+
+SS_MSG(erank_reg_s3_warmup,
+    EN("Flatness warm-up"),
+    JA("平坦さペナルティの立ち上がり"),
+    ZH_HANS("扁平度惩罚预热"),
+    ZH_HANT("扁平度懲罰預熱"),
+    KO("납작함 페널티 워밍업"),
+    DE("Anlauf der Flachheitsstrafe"),
+    FR("Montée de la pénalité d'aplatissement"),
+    ES("Arranque de la penalización de aplanamiento"),
+    PT("Aquecimento da penalidade de achatamento"),
+    IT("Avvio della penalità di appiattimento"),
+    NL("Opbouw van de vlakheidsstraf"),
+    RU("Разгон штрафа за плоскостность"),
+    TR("Yassılık cezasının ısınması"));
+SS_MSG(erank_reg_s3_warmup_help,
+    EN("How many steps the flatness penalty takes to reach full strength. 0 applies it from the first step."),
+    JA("平坦さのペナルティが最大になるまでのステップ数です。0 なら最初から効かせます。"),
+    ZH_HANS("扁平度惩罚达到最大强度所需的步数。0 表示从第一步起就施加。"),
+    ZH_HANT("扁平度懲罰達到最大強度所需的步數。0 表示從第一步起就施加。"),
+    KO("납작함 페널티가 최대 강도에 이르기까지의 스텝 수입니다. 0이면 처음부터 적용합니다."),
+    DE("Wie viele Schritte die Flachheitsstrafe braucht, um volle Stärke zu erreichen. 0 wendet sie ab dem ersten Schritt an."),
+    FR("Combien d'étapes la pénalité d'aplatissement met à atteindre sa pleine force. 0 l'applique dès la première étape."),
+    ES("Cuántos pasos tarda la penalización de aplanamiento en alcanzar toda su fuerza. 0 la aplica desde el primer paso."),
+    PT("Quantos passos a penalidade de achatamento leva para atingir força total. 0 a aplica desde o primeiro passo."),
+    IT("Quanti passi impiega la penalità di appiattimento a raggiungere la piena forza. 0 la applica dal primo passo."),
+    NL("Hoeveel stappen de vlakheidsstraf nodig heeft om op volle sterkte te komen. 0 past hem vanaf de eerste stap toe."),
+    RU("За сколько шагов штраф за плоскостность набирает полную силу. 0 — действует с первого шага."),
+    TR("Yassılık cezasının tam güce ulaşması için gereken adım sayısı. 0 ilk adımdan uygular."));
+SS_MSG(erank_reg_s3_warmup_schedule,
+    EN("Flatness warm-up curve"),
+    JA("平坦さペナルティの立ち上がり方"),
+    ZH_HANS("扁平度惩罚预热曲线"),
+    ZH_HANT("扁平度懲罰預熱曲線"),
+    KO("납작함 페널티 워밍업 곡선"),
+    DE("Anlaufkurve der Flachheitsstrafe"),
+    FR("Courbe de montée de la pénalité d'aplatissement"),
+    ES("Curva de arranque de la penalización de aplanamiento"),
+    PT("Curva de aquecimento da penalidade de achatamento"),
+    IT("Curva di avvio della penalità di appiattimento"),
+    NL("Opbouwcurve van de vlakheidsstraf"),
+    RU("Кривая разгона штрафа за плоскостность"),
+    TR("Yassılık cezası ısınma eğrisi"));
+SS_MSG(erank_reg_s3_warmup_schedule_help,
+    EN("`cosine` eases into full strength; `quadratic` and `quartic` start slow and end steep; `step` waits, then switches on."),
+    JA("`cosine` は最後になめらかに最大へ、`quadratic` と `quartic` は始めがゆっくりで終わりが急、`step` は待ってから一度に効かせます。"),
+    ZH_HANS("`cosine` 在末尾平滑地达到最大；`quadratic` 和 `quartic` 开始慢、结尾快；`step` 先等待，再一次开启。"),
+    ZH_HANT("`cosine` 在末尾平滑地達到最大；`quadratic` 和 `quartic` 開始慢、結尾快；`step` 先等待，再一次開啟。"),
+    KO("`cosine`은 끝에서 부드럽게 최대에 이르고, `quadratic`과 `quartic`은 처음엔 느리고 끝이 가파르며, `step`은 기다렸다가 한 번에 켜집니다."),
+    DE("`cosine` läuft sanft in die volle Stärke, `quadratic` und `quartic` beginnen langsam und enden steil, `step` wartet und schaltet dann ein."),
+    FR("`cosine` atteint la pleine force en douceur ; `quadratic` et `quartic` démarrent lentement et finissent raides ; `step` attend puis s'active."),
+    ES("`cosine` llega con suavidad a toda su fuerza; `quadratic` y `quartic` empiezan lento y acaban rápido; `step` espera y luego se activa."),
+    PT("`cosine` chega suavemente à força total; `quadratic` e `quartic` começam devagar e terminam íngremes; `step` espera e então liga."),
+    IT("`cosine` arriva dolcemente alla piena forza; `quadratic` e `quartic` partono lenti e finiscono ripidi; `step` attende e poi si attiva."),
+    NL("`cosine` loopt zacht op naar volle sterkte; `quadratic` en `quartic` beginnen langzaam en eindigen steil; `step` wacht en schakelt dan in."),
+    RU("`cosine` плавно выходит на полную силу; `quadratic` и `quartic` начинают медленно и заканчивают круто; `step` ждёт, затем включается сразу."),
+    TR("`cosine` tam güce yumuşakça ulaşır; `quadratic` ve `quartic` yavaş başlar, dik biter; `step` bekler, sonra birden devreye girer."));
 
 SS_MSG(scale_regularization_weight,
     EN("Stretched splat penalty"), JA("細長いスプラットのペナルティ"),
@@ -8475,6 +8890,54 @@ SS_MSG(features_sh_lr_help,
     TR("Bakışa bağlı rengin ne kadar hızlı değiştiği. Yansımaların rengi alıp "
        "götürmemesi için temel renk oranının epey altında tutulur."));
 
+SS_MSG(sh_relative_step,
+    EN("Tie view-dependent color to base color"),
+    JA("視点依存色を基本色に連動"),
+    ZH_HANS("视角相关颜色随基础颜色变化"), ZH_HANT("視角相關顏色隨基礎顏色變化"),
+    KO("시점 의존 색을 기본 색에 연동"),
+    DE("Blickabhängige Farbe an Grundfarbe koppeln"),
+    FR("Lier la couleur dépendante de la vue à la couleur de base"),
+    ES("Vincular el color dependiente de la vista al color base"),
+    PT("Vincular a cor dependente da vista à cor base"),
+    IT("Lega il colore dipendente dalla vista al colore base"),
+    NL("Kijkafhankelijke kleur aan basiskleur koppelen"),
+    RU("Связать цвет по ракурсу с базовым цветом"),
+    TR("Bakışa bağlı rengi temel renge bağla"));
+SS_MSG(sh_relative_step_help,
+    EN("Linear splat colors only. Scales view-dependent color steps by base "
+       "color: removes false-color patches on dark surfaces in new views, but "
+       "softens reflections."),
+    JA("リニアのスプラット色のみ。視点依存色の変化を基本色に比例させます。新しい"
+       "視点で暗い面に出る偽色のむらを除きますが、反射は弱まります。"),
+    ZH_HANS("仅用于线性泼溅颜色。视角相关颜色按基础颜色的比例变化：消除新视角下"
+            "暗面的伪色斑块，但反射会变柔和。"),
+    ZH_HANT("僅用於線性潑濺顏色。視角相關顏色按基礎顏色的比例變化：消除新視角下"
+            "暗面的偽色斑塊，但反射會變柔和。"),
+    KO("선형 스플랫 색 전용. 시점 의존 색의 변화를 기본 색에 비례시킵니다. 새 "
+       "시점에서 어두운 면의 거짓 색 얼룩을 없애지만 반사는 부드러워집니다."),
+    DE("Nur bei linearen Splat-Farben. Blickabhängige Farbe ändert sich "
+       "proportional zur Grundfarbe: keine Falschfarbflecken auf dunklen Flächen, "
+       "aber weichere Reflexe."),
+    FR("Couleurs linéaires seulement. La couleur selon la vue varie avec la "
+       "couleur de base : supprime les fausses couleurs sur les surfaces sombres, "
+       "adoucit les reflets."),
+    ES("Solo colores de splat lineales. El color según la vista cambia en "
+       "proporción al color base: quita manchas de falso color en superficies "
+       "oscuras, suaviza reflejos."),
+    PT("Só cores de splat lineares. A cor por vista muda em proporção à cor "
+       "base: remove manchas de cor falsa em superfícies escuras, suaviza reflexos."),
+    IT("Solo colori splat lineari. Il colore secondo la vista varia in "
+       "proporzione al colore base: toglie macchie di falsi colori sulle superfici "
+       "scure, ammorbidisce i riflessi."),
+    NL("Alleen lineaire splatkleuren. Kijkafhankelijke kleur verandert naar "
+       "verhouding van de basiskleur: geen valse kleurvlekken op donkere vlakken, "
+       "wel zachtere reflecties."),
+    RU("Только для линейных цветов сплатов. Цвет по ракурсу меняется "
+       "пропорционально базовому: убирает пятна ложного цвета на тёмных "
+       "поверхностях, смягчает отражения."),
+    TR("Yalnız doğrusal splat renkleri. Bakışa bağlı renk temel renkle orantılı "
+       "değişir: koyu yüzeylerdeki yanlış renk lekelerini giderir, yansımaları "
+       "yumuşatır."));
 SS_MSG(features_sb_lr,
     EN("Highlight lobe rate"), JA("ハイライトのローブの学習率"),
     ZH_HANS("高光波瓣学习率"), ZH_HANT("高光波瓣學習率"),
@@ -8573,6 +9036,96 @@ SS_MSG(background_sh_lr_help,
        "с фоном `sh`."),
     TR("Gökyüzü kutusu ayrıntısının ne kadar hızlı değiştiği. Yalnızca `sh` arka "
        "planıyla kullanılır."));
+
+SS_MSG(background_sv_color_lr,
+    EN("Skybox cell color rate"),
+    JA("スカイボックスのセル色の学習率"),
+    ZH_HANS("天空盒单元颜色学习率"),
+    ZH_HANT("天空盒單元顏色學習率"),
+    KO("스카이박스 셀 색 학습률"),
+    DE("Lernrate der Skybox-Zellfarben"),
+    FR("Taux de la couleur des cellules du skybox"),
+    ES("Tasa del color de las celdas del skybox"),
+    PT("Taxa da cor das células do skybox"),
+    IT("Tasso del colore delle celle dello skybox"),
+    NL("Snelheid van de celkleuren van de skybox"),
+    RU("Скорость цвета ячеек скайбокса"),
+    TR("Gökyüzü kutusu hücre rengi oranı"));
+
+SS_MSG(background_sv_color_lr_help,
+    EN("How fast the colors of `sv`/`sv_1` skybox cells change."),
+    JA("`sv`/`sv_1` スカイボックスのセルの色がどれだけ速く変わるかです。"),
+    ZH_HANS("`sv`/`sv_1` 天空盒单元颜色变化的快慢。"),
+    ZH_HANT("`sv`/`sv_1` 天空盒單元顏色變化的快慢。"),
+    KO("`sv`/`sv_1` 스카이박스 셀의 색이 얼마나 빨리 변하는지입니다."),
+    DE("Wie schnell sich die Farben der Zellen einer `sv`/`sv_1`-Skybox ändern."),
+    FR("À quelle vitesse la couleur des cellules d'un skybox `sv`/`sv_1` change."),
+    ES("Con qué rapidez cambia el color de las celdas de un skybox `sv`/`sv_1`."),
+    PT("Com que rapidez a cor das células de um skybox `sv`/`sv_1` muda."),
+    IT("Con quanta rapidità cambia il colore delle celle di uno skybox `sv`/`sv_1`."),
+    NL("Hoe snel de kleuren van de cellen van een `sv`/`sv_1`-skybox veranderen."),
+    RU("Насколько быстро меняется цвет ячеек скайбокса `sv`/`sv_1`."),
+    TR("Bir `sv`/`sv_1` gökyüzü kutusundaki hücre renklerinin ne kadar hızlı değiştiği."));
+
+SS_MSG(background_sv_site_lr,
+    EN("Skybox cell position rate"),
+    JA("スカイボックスのセル位置の学習率"),
+    ZH_HANS("天空盒单元位置学习率"),
+    ZH_HANT("天空盒單元位置學習率"),
+    KO("스카이박스 셀 위치 학습률"),
+    DE("Lernrate der Skybox-Zellpositionen"),
+    FR("Taux de la position des cellules du skybox"),
+    ES("Tasa de la posición de las celdas del skybox"),
+    PT("Taxa da posição das células do skybox"),
+    IT("Tasso della posizione delle celle dello skybox"),
+    NL("Snelheid van de celposities van de skybox"),
+    RU("Скорость положения ячеек скайбокса"),
+    TR("Gökyüzü kutusu hücre konumu oranı"));
+
+SS_MSG(background_sv_site_lr_help,
+    EN("How fast `sv`/`sv_1` skybox cells move across the sky."),
+    JA("`sv`/`sv_1` スカイボックスのセルが空の上をどれだけ速く動くかです。"),
+    ZH_HANS("`sv`/`sv_1` 天空盒单元在天空中移动的快慢。"),
+    ZH_HANT("`sv`/`sv_1` 天空盒單元在天空中移動的快慢。"),
+    KO("`sv`/`sv_1` 스카이박스 셀이 하늘 위를 얼마나 빨리 움직이는지입니다."),
+    DE("Wie schnell die Zellen einer `sv`/`sv_1`-Skybox über den Himmel wandern."),
+    FR("À quelle vitesse les cellules d'un skybox `sv`/`sv_1` se déplacent dans le ciel."),
+    ES("Con qué rapidez se mueven por el cielo las celdas de un skybox `sv`/`sv_1`."),
+    PT("Com que rapidez as células de um skybox `sv`/`sv_1` se movem pelo céu."),
+    IT("Con quanta rapidità le celle di uno skybox `sv`/`sv_1` si spostano nel cielo."),
+    NL("Hoe snel de cellen van een `sv`/`sv_1`-skybox over de lucht bewegen."),
+    RU("Насколько быстро ячейки скайбокса `sv`/`sv_1` перемещаются по небу."),
+    TR("Bir `sv`/`sv_1` gökyüzü kutusundaki hücrelerin gökyüzünde ne kadar hızlı hareket ettiği."));
+
+SS_MSG(background_sv_sharpness_lr,
+    EN("Skybox cell sharpness rate"),
+    JA("スカイボックスのセルの鋭さの学習率"),
+    ZH_HANS("天空盒单元锐度学习率"),
+    ZH_HANT("天空盒單元銳度學習率"),
+    KO("스카이박스 셀 선명도 학습률"),
+    DE("Lernrate der Skybox-Zellschärfe"),
+    FR("Taux de la netteté des cellules du skybox"),
+    ES("Tasa de la nitidez de las celdas del skybox"),
+    PT("Taxa da nitidez das células do skybox"),
+    IT("Tasso della nitidezza delle celle dello skybox"),
+    NL("Snelheid van de celscherpte van de skybox"),
+    RU("Скорость резкости ячеек скайбокса"),
+    TR("Gökyüzü kutusu hücre keskinliği oranı"));
+
+SS_MSG(background_sv_sharpness_lr_help,
+    EN("How fast the edges between `sv`/`sv_1` skybox cells sharpen or soften."),
+    JA("`sv`/`sv_1` スカイボックスのセル境界がどれだけ速く鋭く、または柔らかくなるかです。"),
+    ZH_HANS("`sv`/`sv_1` 天空盒单元之间的边界变锐或变柔的快慢。"),
+    ZH_HANT("`sv`/`sv_1` 天空盒單元之間的邊界變銳或變柔的快慢。"),
+    KO("`sv`/`sv_1` 스카이박스 셀 사이 경계가 얼마나 빨리 선명해지거나 부드러워지는지입니다."),
+    DE("Wie schnell die Kanten zwischen den Zellen einer `sv`/`sv_1`-Skybox schärfer oder weicher werden."),
+    FR("À quelle vitesse les bords entre les cellules d'un skybox `sv`/`sv_1` s'affinent ou s'adoucissent."),
+    ES("Con qué rapidez los bordes entre las celdas de un skybox `sv`/`sv_1` se afilan o se suavizan."),
+    PT("Com que rapidez as bordas entre as células de um skybox `sv`/`sv_1` ficam mais nítidas ou mais suaves."),
+    IT("Con quanta rapidità i bordi tra le celle di uno skybox `sv`/`sv_1` si affilano o si ammorbidiscono."),
+    NL("Hoe snel de randen tussen de cellen van een `sv`/`sv_1`-skybox scherper of zachter worden."),
+    RU("Насколько быстро границы между ячейками скайбокса `sv`/`sv_1` становятся резче или мягче."),
+    TR("Bir `sv`/`sv_1` gökyüzü kutusundaki hücreler arasındaki sınırların ne kadar hızlı keskinleştiği ya da yumuşadığı."));
 
 SS_MSG(max_steps,
     EN("Learning-rate schedule length"), JA("学習率スケジュールの長さ"),
@@ -8777,6 +9330,141 @@ SS_MSG(choice_none,
     PT("nenhum"),        IT("nessuno"),      NL("geen"),         RU("нет"),
     TR("yok"));
 
+SS_MSG(choice_black,
+    EN("black"),
+    JA("黒"),
+    ZH_HANS("黑色"),
+    ZH_HANT("黑色"),
+    KO("검정"),
+    DE("schwarz"),
+    FR("noir"),
+    ES("negro"),
+    PT("preto"),
+    IT("nero"),
+    NL("zwart"),
+    RU("чёрный"),
+    TR("siyah"));
+
+SS_MSG(choice_color,
+    EN("color"),
+    JA("単色"),
+    ZH_HANS("纯色"),
+    ZH_HANT("純色"),
+    KO("단색"),
+    DE("Farbe"),
+    FR("couleur"),
+    ES("color"),
+    PT("cor"),
+    IT("colore"),
+    NL("kleur"),
+    RU("цвет"),
+    TR("renk"));
+
+SS_MSG(choice_skybox,
+    EN("skybox"),
+    JA("スカイボックス"),
+    ZH_HANS("天空盒"),
+    ZH_HANT("天空盒"),
+    KO("스카이박스"),
+    DE("Skybox"),
+    FR("skybox"),
+    ES("skybox"),
+    PT("skybox"),
+    IT("skybox"),
+    NL("skybox"),
+    RU("скайбокс"),
+    TR("gökyüzü kutusu"));
+
+SS_MSG(choice_spherical_harmonics,
+    EN("spherical harmonics"),
+    JA("球面調和関数"),
+    ZH_HANS("球谐函数"),
+    ZH_HANT("球諧函數"),
+    KO("구면 조화 함수"),
+    DE("Kugelflächenfunktionen"),
+    FR("harmoniques sphériques"),
+    ES("armónicos esféricos"),
+    PT("harmônicos esféricos"),
+    IT("armoniche sferiche"),
+    NL("bolfuncties"),
+    RU("сферические гармоники"),
+    TR("küresel harmonikler"));
+
+SS_MSG(choice_spherical_voronoi,
+    EN("spherical Voronoi"),
+    JA("球面ボロノイ"),
+    ZH_HANS("球面 Voronoi"),
+    ZH_HANT("球面 Voronoi"),
+    KO("구면 보로노이"),
+    DE("sphärisches Voronoi"),
+    FR("Voronoï sphérique"),
+    ES("Voronoi esférico"),
+    PT("Voronoi esférico"),
+    IT("Voronoi sferico"),
+    NL("sferisch Voronoi"),
+    RU("сферический Вороной"),
+    TR("küresel Voronoi"));
+
+SS_MSG(choice_shifted_spherical_voronoi,
+    EN("shifted spherical Voronoi"),
+    JA("シフト版球面ボロノイ"),
+    ZH_HANS("平移球面 Voronoi"),
+    ZH_HANT("平移球面 Voronoi"),
+    KO("이동된 구면 보로노이"),
+    DE("verschobenes sphärisches Voronoi"),
+    FR("Voronoï sphérique décalé"),
+    ES("Voronoi esférico desplazado"),
+    PT("Voronoi esférico deslocado"),
+    IT("Voronoi sferico traslato"),
+    NL("verschoven sferisch Voronoi"),
+    RU("сдвинутый сферический Вороной"),
+    TR("kaydırılmış küresel Voronoi"));
+
+SS_MSG(choice_per_pixel,
+    EN("per pixel"),
+    JA("画素ごと"),
+    ZH_HANS("逐像素"),
+    ZH_HANT("逐像素"),
+    KO("픽셀 단위"),
+    DE("pro Pixel"),
+    FR("par pixel"),
+    ES("por píxel"),
+    PT("por pixel"),
+    IT("per pixel"),
+    NL("per pixel"),
+    RU("по пикселям"),
+    TR("piksel başına"));
+
+SS_MSG(choice_tiles,
+    EN("tiles"),
+    JA("タイル"),
+    ZH_HANS("色块"),
+    ZH_HANT("色塊"),
+    KO("타일"),
+    DE("Kacheln"),
+    FR("tuiles"),
+    ES("baldosas"),
+    PT("ladrilhos"),
+    IT("tessere"),
+    NL("tegels"),
+    RU("плитки"),
+    TR("karolar"));
+
+SS_MSG(choice_whole_frame,
+    EN("whole frame"),
+    JA("画面全体"),
+    ZH_HANS("整帧"),
+    ZH_HANT("整幀"),
+    KO("화면 전체"),
+    DE("ganzes Bild"),
+    FR("image entière"),
+    ES("fotograma entero"),
+    PT("quadro inteiro"),
+    IT("fotogramma intero"),
+    NL("heel beeld"),
+    RU("весь кадр"),
+    TR("tüm kare"));
+
 SS_MSG(choice_point_median,
     EN("point cloud median"), JA("点群の中央値"), ZH_HANS("点云中位数"),
     ZH_HANT("點雲中位數"), KO("점군 중앙값"), DE("Median der Punktwolke"),
@@ -8925,6 +9613,17 @@ SS_MSG(choice_always,
     RU("всегда"),
     TR("her zaman"));
 
+SS_MSG(choice_both_stall,
+    EN("both stall"), JA("両方が停滞"), ZH_HANS("两者都停滞"), ZH_HANT("兩者都停滯"),
+    KO("둘 다 정체"), DE("beide stagnieren"), FR("les deux stagnent"),
+    ES("ambas se estancan"), PT("ambas estagnam"), IT("entrambi fermi"),
+    NL("beide staan stil"), RU("обе застыли"), TR("ikisi de durur"));
+SS_MSG(choice_either_stalls,
+    EN("either stalls"), JA("どちらかが停滞"), ZH_HANS("任一停滞"), ZH_HANT("任一停滯"),
+    KO("하나라도 정체"), DE("einer stagniert"), FR("l'un stagne"),
+    ES("alguna se estanca"), PT("qualquer uma estagna"), IT("uno dei due fermo"),
+    NL("een van beide staat stil"), RU("любая застыла"), TR("biri durur"));
+
 SS_MSG(choice_isotropic_gaussian,
     EN("isotropic Gaussian"),
     JA("等方ガウス分布"),
@@ -9016,6 +9715,19 @@ inline constexpr ChoiceText kChoiceText[] = {
     {"quality", "high",   &choice_high},
     {"quality", "ultra",  &choice_ultra},
 
+    {"background_mode", "black",  &choice_black},
+    {"background_mode", "color",  &choice_color},
+    {"background_mode", "skybox", &choice_skybox},
+
+    {"background_skybox_format", "sh", &choice_spherical_harmonics},
+    {"background_skybox_format", "sv", &choice_spherical_voronoi},
+    {"background_skybox_format", "sv_1", &choice_shifted_spherical_voronoi},
+
+    {"background_transparency_suppression", "none",         &choice_none},
+    {"background_transparency_suppression", "noise",        &choice_per_pixel},
+    {"background_transparency_suppression", "pseudorandom", &choice_tiles},
+    {"background_transparency_suppression", "random",       &choice_whole_frame},
+
     {"floater_suppression", "off",    &choice_off},
     {"floater_suppression", "mild",   &choice_mild},
     {"floater_suppression", "moderate", &choice_moderate},
@@ -9083,6 +9795,9 @@ inline constexpr ChoiceText kChoiceText[] = {
 
     {"random_init_spread", "median", &choice_median},
     {"random_init_spread", "mean",   &choice_mean},
+
+    {"early_stop_metric", "both",   &choice_both_stall},
+    {"early_stop_metric", "either", &choice_either_stalls},
 };
 inline constexpr size_t kNumChoiceText =
     sizeof(kChoiceText) / sizeof(kChoiceText[0]);

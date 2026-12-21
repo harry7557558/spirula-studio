@@ -11,7 +11,7 @@
 
 #include "loma/Common.h"
 #include "loma/model/Dump.h"
-#include "loma/model/Fetch.h"
+#include "loma/model/Variants.h"
 #include "nn/Ops.h"
 #include "nn/vk/Memory.h"
 #include "nn/vk/Stream.h"
@@ -43,7 +43,7 @@ Detector::~Detector() {
 void Detector::load(const std::string& path, vk::Arena* arena) {
     pyr_.arena = arena;
     pyr_.prefix = "det";
-    pyr_.w.load(resolve_model(path, "detector"), "det");
+    pyr_.w.load(resolve_model(path, Role::Detector), "det");
     NN_CHECK(pyr_.hp().head == 1,
              "'%s' emits %lld detector channels; DaD has one prototype",
              pyr_.w.path().c_str(), (long long)pyr_.hp().head);

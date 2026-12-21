@@ -36,6 +36,8 @@ public:
     // Copies go beside the originals, where Starting points in the trainer
     // lists them: a new model in sparse/, another PLY in dense/.
     std::string copy_dir(int target) const override;
+    int dense_to_move(int target) const override;
+    void set_move_dense(bool on) override { _move_dense = on; }
     void revert_display() override;
     bool live_centers(dsparse::CenterTable& out) const override;
     spirula::Sim3 view_frame() const override;
@@ -77,6 +79,7 @@ private:
     spirula::SparseFormat _fmt = spirula::SparseFormat::None;
     // The files as this session found them; every save filters these again.
     spirula::SparseBaseline _baseline;
+    bool _move_dense = false;
     mutable spirula::SparseStats _stats;
     mutable bool _stats_read = false;
     Show _show;

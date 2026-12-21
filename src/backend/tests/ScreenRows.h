@@ -16,7 +16,7 @@
 #include "core/Tensor.h"
 #include "shaders/screen_layout.h"
 
-inline ProjEllipseView ellipse_view(const std::vector<DeviceTensorFloatND>& s,
+inline ProjEllipseView ellipse_view(const std::vector<DeviceTensorFloat2D>& s,
                                     bool eval3d, float max_sigma = 0.0f) {
     ProjEllipseView v = proj_ellipse_view(s[0].data_ptr(), eval3d);
     v.max_sigma = max_sigma;
@@ -42,7 +42,7 @@ inline std::vector<float> interleave_screen(
 // Packed rows -> component-major, appended to a readback accumulator. Each
 // entry is {row offset, component width}.
 inline void readback_screen(
-    std::vector<float>& acc, const DeviceTensorFloatND& t, int stride,
+    std::vector<float>& acc, const DeviceTensorFloat2D& t, int stride,
     std::initializer_list<std::pair<int, int>> comps
 ) {
     const float* d = t.data_ptr();

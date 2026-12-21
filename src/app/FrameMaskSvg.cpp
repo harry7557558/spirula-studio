@@ -3,6 +3,7 @@
 #include "app/FrameMaskSvg.h"
 
 #include "core/CubicBezier.h"
+#include "data/ImageDiscovery.h"
 
 #include <algorithm>
 #include <cctype>
@@ -181,10 +182,10 @@ void apply_style(const Attrs& a, Style& st) {
             props[lower(trim(decl.substr(0, colon)))] = trim(decl.substr(colon + 1));
         }
     }
-    Ink ink;
+    Ink ink{};
     if (props.count("fill") && parse_ink(props["fill"], ink)) st.fill = ink;
     if (props.count("stroke") && parse_ink(props["stroke"], ink)) st.stroke = ink;
-    float w;
+    float w = 0.0f;
     if (props.count("stroke-width") && parse_length(props["stroke-width"], w)) st.stroke_width = w;
     if (lower(props["display"]) == "none" || lower(props["visibility"]) == "hidden")
         st.hidden = true;
@@ -851,7 +852,9 @@ bool load_mask_svg_set(const std::string& path, MaskSet& out, std::string& title
     for (fs::directory_iterator it(self.parent_path().empty() ? fs::path(".") : self.parent_path(), ec),
          end;
          !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() != ".svg" || it->path().lexically_normal() == self) continue;
+        if (image_discovery::is_hidden(it->path()) || it->path().extension() != ".svg" ||
+            it->path().lexically_normal() == self)
+            continue;
         std::string t, c, err;
         std::vector<MaskShape> other;
         // A sibling that does not read is not this set's business.

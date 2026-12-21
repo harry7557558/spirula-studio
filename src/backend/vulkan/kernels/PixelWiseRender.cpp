@@ -150,8 +150,8 @@ void working_to_display_forward(
 void depth_to_normal_forward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
     bool is_ray_depth,
     DeviceTensor3D<float> depths,
     DeviceTensor3D<float3> normals
@@ -161,8 +161,8 @@ void depth_to_normal_forward(
     const uint32_t W = (uint32_t)depths.size<2>();
     if (B * H * W == 0) return;
     DepthToNormalParams p{};
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
     p.depths = (uint64_t)depths.data_ptr();
     p.normals = (uint64_t)normals.data_ptr();
     p.W = W;
@@ -176,17 +176,3 @@ void depth_to_normal_forward(
                   (H + 15) / 16, B, &p, sizeof(p));
 }
 
-void depth_to_normal_forward_tv(
-    std::string camera_model,
-    std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    bool is_ray_depth,
-    TorchTensorView depths,
-    TorchTensorView normals
-) {
-    depth_to_normal_forward(camera_model, distortion, intrins, dist_coeffs,
-                            is_ray_depth,
-                            DeviceTensor3D<float>(depths),
-                            DeviceTensor3D<float3>(normals));
-}

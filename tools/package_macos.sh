@@ -59,8 +59,16 @@ case "$VERSION" in
 esac
 [ -n "$NUMERIC" ] || NUMERIC=0.0.0
 
+# LaunchServices refuses a Mac below the binary's own minimum whatever the
+# plist says, so the plist states that one (CMAKE_OSX_DEPLOYMENT_TARGET).
+MIN_OS=$(otool -l "$EXE" | awk '$1 == "minos" {print $2; exit}')
+if [ -z "$MIN_OS" ]; then
+    echo "package_macos.sh: $EXE has no LC_BUILD_VERSION minos" >&2
+    exit 1
+fi
+
 APP="$OUT_DIR/Spirula Studio.app"
-echo "==> $APP  (version $VERSION)"
+echo "==> $APP  (version $VERSION, macOS $MIN_OS+)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -105,7 +113,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key>          <string>AppIcon</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>LSMinimumSystemVersion</key>    <string>11.0</string>
+    <key>LSMinimumSystemVersion</key>    <string>$MIN_OS</string>
     <key>LSApplicationCategoryType</key> <string>public.app-category.graphics-design</string>
     <key>NSHighResolutionCapable</key>   <true/>
     <key>NSHumanReadableCopyright</key>  <string>GPLv3. See LICENSE.</string>

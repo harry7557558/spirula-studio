@@ -39,12 +39,12 @@ set(SS_NN_SHADER_ROOT ${SS_SRC}/nn/shaders)
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS ss_nn_slangc=1)
 
 # ---------------------------------------------------------------------------
-# ss_nn_shaders(<tag> <shader_dir> <out_embed_cpp>)
+# ss_nn_shaders(<tag> <shader_dir> <out_embed_sources>)
 #
 # Compiles every .slang in <shader_dir> (files starting with '_' are
 # include-only helpers) and emits the generated registration TU.
 # ---------------------------------------------------------------------------
-function(ss_nn_shaders tag shader_dir out_embed_cpp)
+function(ss_nn_shaders tag shader_dir out_embed_sources)
     set(_spv_dir ${CMAKE_CURRENT_BINARY_DIR}/nn_spirv/${tag})
     file(MAKE_DIRECTORY ${_spv_dir})
 
@@ -63,6 +63,8 @@ function(ss_nn_shaders tag shader_dir out_embed_cpp)
         list(APPEND _args -g2)
     endif()
 
+    set(_fp16_modules gemm gemm_coop gemm_coop_fast attention attention_coop
+                      attention_coop2 norm elementwise misc misc_wide)
     set(_blobs "")
     foreach(_src ${_shaders})
         get_filename_component(_stem ${_src} NAME_WE)
@@ -77,17 +79,27 @@ function(ss_nn_shaders tag shader_dir out_embed_cpp)
             JOB_POOL ss_nn_slangc
             VERBATIM)
         list(APPEND _blobs ${_out})
+        if(tag STREQUAL "nn" AND _stem IN_LIST _fp16_modules)
+            set(_fp16 ${_spv_dir}/${_stem}_f16.spv)
+            add_custom_command(OUTPUT ${_fp16}
+                COMMAND ${SS_NN_SLANGC} ${_src} -o ${_fp16} ${_args} -DNN_FP16_ACTIVATIONS
+                DEPENDS ${_shaders} ${_common}
+                COMMENT "SPIR-V ${_stem}_f16"
+                JOB_POOL ss_nn_slangc
+                VERBATIM)
+            list(APPEND _blobs ${_fp16})
+        endif()
     endforeach()
 
     list(LENGTH _blobs _n)
     message(STATUS "Inference SPIR-V (${tag}): ${_n} modules")
 
     set(_embed ${CMAKE_CURRENT_BINARY_DIR}/nn_shaders_${tag}.cpp)
-    ss_embed_spirv(${_embed} ${_spv_dir}/blobs.txt
+    ss_embed_spirv(_embed_sources ${_embed} ${_spv_dir}/blobs.txt
         "Embedding SPIR-V (${tag}: ${_n} modules)"
         BLOBS ${_blobs} FLAGS --nn ${tag})
 
-    set(${out_embed_cpp} ${_embed} PARENT_SCOPE)
+    set(${out_embed_sources} ${_embed_sources} PARENT_SCOPE)
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -112,6 +124,7 @@ add_library(ss_nn STATIC
     ${SS_SRC}/core/MappedFile.cpp
     ${SS_SRC}/core/TiffImage.cpp
     ${SS_SRC}/external/miniz.c
+    ${SS_SRC}/external/zstd/zstd.c
 )
 target_include_directories(ss_nn PUBLIC ${SS_SRC})
 # PUBLIC and on ss_nn, not on ss_video: the flag means "this build
@@ -139,11 +152,11 @@ target_compile_options(ss_nn PRIVATE
 set_property(TARGET ss_nn PROPERTY CXX_STANDARD 17)
 
 # ---------------------------------------------------------------------------
-# ss_swin -- the Swin Transformer backbone BiRefNet and Grounding DINO share;
-# ss_birefnet -- subject masks; ss_gdino -- text-prompted boxes. No shaders of
-# their own: every op they needed was general and went into nn/.
+# ss_swin -- the Swin backbone BiRefNet and Grounding DINO share; ss_birefnet,
+# ss_gdino, ss_ssnet -- subject masks, text boxes, Spirula's own networks.
+# No shaders of their own: every op they needed went into nn/.
 # ---------------------------------------------------------------------------
-foreach(_lib swin birefnet gdino)
+foreach(_lib swin birefnet gdino ssnet)
     file(GLOB_RECURSE _srcs CONFIGURE_DEPENDS ${SS_SRC}/${_lib}/*.cpp)
     list(FILTER _srcs EXCLUDE REGEX "/tests/")
     add_library(ss_${_lib} STATIC ${_srcs})
@@ -154,6 +167,7 @@ endforeach()
 target_link_libraries(ss_swin PUBLIC ss_nn)
 target_link_libraries(ss_birefnet PUBLIC ss_swin)
 target_link_libraries(ss_gdino PUBLIC ss_swin)
+target_link_libraries(ss_ssnet PUBLIC ss_nn)
 
 # ---------------------------------------------------------------------------
 # ss_sam -- SAM 2 / SAM 3
@@ -164,9 +178,9 @@ file(GLOB_RECURSE SS_SAM_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/sam/*.cpp)
 list(FILTER SS_SAM_SOURCES EXCLUDE REGEX "/tests/")
 
 add_library(ss_sam STATIC ${SS_SAM_SOURCES} ${SS_SAM_EMBED})
-# Masking.cpp is the one mask policy, and Grounding DINO and BiRefNet are two
-# of the models it drives.
-target_link_libraries(ss_sam PUBLIC ss_nn ss_gdino ss_birefnet)
+# Masking.cpp is the one mask policy, and Grounding DINO, BiRefNet and the
+# Spirula class masks are models it drives.
+target_link_libraries(ss_sam PUBLIC ss_nn ss_gdino ss_birefnet ss_ssnet)
 target_compile_options(ss_sam PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_sam PROPERTY CXX_STANDARD 17)
@@ -364,7 +378,7 @@ file(GLOB SS_NN_TESTS CONFIGURE_DEPENDS
      ${SS_SRC}/aliked/tests/*.cpp ${SS_SRC}/loma/tests/*.cpp
      ${SS_SRC}/flexglue/tests/*.cpp ${SS_SRC}/metric3d/tests/*.cpp
      ${SS_SRC}/moge/tests/*.cpp ${SS_SRC}/marigold/tests/*.cpp
-     ${SS_SRC}/birefnet/tests/*.cpp
+     ${SS_SRC}/birefnet/tests/*.cpp ${SS_SRC}/ssnet/tests/*.cpp
      ${SS_SRC}/gdino/tests/*.cpp ${SS_SRC}/roma/tests/*.cpp
      ${SS_SRC}/lpips/tests/*.cpp)
 foreach(test_src ${SS_NN_TESTS})
@@ -374,23 +388,20 @@ foreach(test_src ${SS_NN_TESTS})
     # rule here beats a per-directory list that drifts.
     target_link_libraries(${test_name} PRIVATE ss_sam ss_aliked ss_loma ss_metric3d
                                                ss_moge ss_marigold ss_roma ss_lpips
-                                               ss_flexglue)
+                                               ss_flexglue ss_ssnet)
     set_property(TARGET ${test_name} PROPERTY CXX_STANDARD 17)
     target_compile_definitions(${test_name} PRIVATE SS_REPO_ROOT="${SS_ROOT}")
     target_compile_options(${test_name} PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endforeach()
 
-# The licence tests reach outside the inference layer: the app's path logic and
-# terminal prompt, the licence table, and the translation catalogs.
-foreach(t license_paths_test license_text_test fetch_consent_test)
+# These tests reach outside the inference layer: the app's path logic, gui.conf
+# and the GUI's download queue entry.
+foreach(t settings_path_test fetch_cache_test)
     if(TARGET ${t})
         target_link_libraries(${t} PRIVATE ss_license ss_i18n)
     endif()
 endforeach()
-if(TARGET license_paths_test)
-    target_sources(license_paths_test PRIVATE ${SS_SRC}/app/AppPaths.cpp)
-endif()
-if(TARGET fetch_consent_test)
-    target_sources(fetch_consent_test PRIVATE ${SS_SRC}/app/cli/LicenseCli.cpp)
+if(TARGET settings_path_test)
+    target_sources(settings_path_test PRIVATE ${SS_SRC}/app/AppPaths.cpp)
 endif()

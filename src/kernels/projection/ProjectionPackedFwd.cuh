@@ -10,6 +10,7 @@
 
 #include "primitives/Primitive3DGS.cuh"
 #include "primitives/Primitive3DGUT.cuh"
+#include "primitives/Primitive2DGS.cuh"
 #include "shaders/packed_mask.h"
 
 #include <stdexcept>
@@ -34,21 +35,21 @@ inline void packed_check_pair_count(uint32_t C, uint32_t N) {
 
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_3dgs_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -57,21 +58,21 @@ std::tuple<
 
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_mip_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -80,21 +81,44 @@ std::tuple<
 
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_3dgut_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
+    const uint32_t num_sh_buffer,
+    const int sh_value_bits,
+    const int64_t sh_bounds_stride
+);
+
+
+std::tuple<
+    DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
+> projection_2dgs_packed_forward(
+    const int64_t num_splats,
+    const ColorBasis color,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const std::string camera_model,
+    const std::string distortion,
+    const DeviceTensor2D<float>& dist_coeffs,
+    DeviceVector<float> radii,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride

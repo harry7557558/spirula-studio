@@ -23,16 +23,14 @@ Training starts from the finished dense cloud whenever the dataset has one
 and `seed_pointcloud` is empty; `--seed-pointcloud sparse` keeps the sparse
 points. `config.json` records the cloud a run used.
 
-Use the official [RoMa v2 checkpoint](https://github.com/Parskatt/RoMaV2/releases/download/v2.0.1/romav2.0.1.pt).
-The expected SHA-256 is
-`1557dec0d21b62366465f7ff4d5fdf228cc695d0582e196ad2b80e05230828b7`.
-Weights are not bundled. A local checkpoint path is accepted; the default
-`romav2.0.1` identifier requires the checkpoint to be present in
-the existing model cache. The GUI can download and verify it after showing
-the model terms. The CLI does not download weights automatically.
-Review the [RoMa terms](https://github.com/Parskatt/RoMaV2/blob/main/LICENSE)
-and [DINOv3 terms](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md)
-before obtaining or using the weights.
+The checkpoint is a file you bring: Spirula neither bundles nor downloads it,
+and checking that its license allows your use is your responsibility. Choose
+it in the GUI's dense options, or run
+`spirula weights set romav2.0.1 /path/to/romav2.0.1.pt`; the default
+`romav2.0.1` identifier then resolves to it, and `--checkpoint` also takes a
+path. A file whose SHA-256 is not that of the official `v2.0.1/romav2.0.1.pt`
+(`1557dec0d21b62366465f7ff4d5fdf228cc695d0582e196ad2b80e05230828b7`) is used
+with a warning.
 
 The parser supports COLMAP, Nerfstudio, and Metashape. Sparse points are
 optional. `--recon-dir`, `--metashape-xml`, `--metashape-psx`, and
@@ -199,15 +197,18 @@ changes leave camera reconstruction reusable. Rebuilding cameras, frames,
 or applicable masks invalidates the cloud. To force matching again, use
 **Dense cloud again** under **Re-do one step**: that one run ignores saved
 pair predictions (`--rebuild true` on the command line).
-The planner checks output presence and input metadata to offer reuse promptly.
-Before reusing a cloud, the background runner verifies input contents. Changes
-to source inputs that preserve sizes and timestamps still invalidate reuse.
-Edits to the output PLY remain usable without updating the manifest. Processing hashes inputs freshly in every run and verifies
-them again before publication. The fingerprint ledger avoids repeated hashing
-within a run; earlier size/timestamp entries do not establish content validity.
+Reuse is decided by the size and modification time of every input, recorded
+in the manifest as `input_stamp`. The runner checks them again when it reaches
+the dense step. Input contents are not reread for this, so a source replaced
+with an exact-size, exact-timestamp copy goes unnoticed. Use **Dense cloud
+again** after such a replacement. Edits to the output PLY remain usable without
+updating the manifest. Cached pair predictions are named by each input's
+SHA-256. The fingerprint ledger (`fingerprints.txt`) keeps these hashes by size
+and timestamp, so a file is hashed again only when one of them changes. Before
+publication, processing checks the inputs' sizes and timestamps again.
 
 While the step runs, the dataset screen's model view shows the complete growing
-cloud. The child starts with `--progress-dir dense/progress` and appends every
+cloud. The child starts with `--progress-dir dense/.work/progress` and appends every
 accepted reference result to a buffered disk checkpoint. Every 1.5 seconds it
 flushes that file and atomically publishes `model.bin` metadata: the registered
 cameras, checkpoint filename, and committed point count. The GUI reads exactly
@@ -246,32 +247,38 @@ limited each phase. See `tools/perf/README.md`.
 
 Open **Edit Dense Cloud** to clean up a dataset's point cloud before training.
 With one version it opens the editor directly. With multiple versions it opens
-a chooser listing the current cloud, original backups, saved PLY copies and
-earlier reconstructions. Select a version and choose **Edit**, or **Delete
-version** to remove it after confirmation. Deleting the current cloud selects
-another version when available; deleting the last one leaves sparse seeding.
-Deletion removes the selected PLY. Compatibility exports at `dense/roma.ply`
-remain separately accessible by an explicit file path.
+a chooser listing every version, newest first. Select a version and choose
+**Edit**, or **Delete version** to remove it and its manifest after
+confirmation; the next newest becomes the default, and deleting the last one
+leaves sparse seeding.
 
-The first in-place edit keeps the preceding cloud as `roma.original.ply` beside
-it. Later saves preserve that backup until it is edited or deleted explicitly.
-**Save a copy...** keeps another PLY in `dense/`. Versions are also available
-under the trainer's **Starting points**; **Open in trainer** starts from the
-version just edited or last saved in the editing session.
+The first in-place edit keeps the preceding cloud as `<name>.original.ply`
+beside it. Later saves preserve that backup until it is edited or deleted
+explicitly. **Save a copy...** keeps another PLY in `dense/`. Versions are also
+available under the trainer's **Starting points**; **Open in trainer** starts
+from the version just edited or last saved in the editing session.
 
-PLY files can be edited, replaced or renamed in other software. Preview,
-training and dense reuse do not validate output or manifest checksums, and
-stale byte sizes or point counts in the manifest do not reject an edited
-cloud. The PLY parser reads the actual points and still reports invalid files.
-An explicitly selected `dense/roma.ply` is opened as that file, rather than
-redirected to the published generation. The automatic default follows
-`dense/current.json` when present.
+Every PLY anywhere under `dense/` that looks like a point cloud is a version:
+its header names vertices with `x`, it has no faces, and a binary file is
+long enough for its header's counts. Folders starting with a dot are skipped.
+The newest by modification time is the default seed, so the cloud edited or
+saved last trains unless another is chosen. PLY files can be edited, replaced,
+renamed or moved into subfolders in other software; nothing checks their
+contents against the manifest. The PLY parser reads the actual points and
+still reports invalid files. Copying a dataset without preserving modification
+times can change which version is the default.
 
 Dense seed clouds stay in the dataset's camera frame: their editor supports
 point cleanup, but blocks placement edits. Use **Edit Reconstruction** to move
 sparse points and cameras together. Selecting a saved sparse model under
 **Starting points** loads that model's cameras, including camera deletions,
 along with its points. Dense saves preserve double-precision coordinates.
+Saving a moved COLMAP or Nerfstudio reconstruction over the dataset asks
+whether the clouds in `dense/` move with it. The first move keeps each one as
+`<name>.original.ply`; backups and dot folders never move. The save writes
+every file beside its target first, then renames the sparse files and then
+the clouds, and refuses while a dense run holds the dataset. `spirula marker`
+alignment always moves them.
 
 ### Time and memory strip
 
@@ -313,9 +320,13 @@ references may still describe the same surface. After successful fusion and
 outlier filtering, a separate checkpoint holds every exported point. The final
 publication switches the viewport to that file, so the point count can decrease
 as unsupported points and duplicates disappear. Checkpoint files remain under
-`dense/progress`; they are previews rather than resumable reconstruction state.
+`dense/.work/progress`, and a successful run deletes the ones it no longer
+shows; they are previews rather than resumable reconstruction state.
 Verified pair predictions remain the resume mechanism. The progress bar counts
-matched pairs against the planned total.
+matched pairs against the planned total. A restarted run reads saved predictions
+back instead of matching again, and shows **Reading saved matches** until a pair
+needs the model. The count still covers every planned pair: each one's
+observations are rebuilt from its prediction, which is disk work, not GPU work.
 
 Automatic pairing requires `neighbors + 1 >= min_source_images`. For example,
 one neighbor cannot meet three-image support, even when a source has several
@@ -340,10 +351,8 @@ random initialization skip the automatic pick. The trainer's **Starting
 points** choice switches between the dense cloud, the sparse points and
 another PLY.
 
-The official model download uses the existing consent and download UI,
-with pinned size and SHA-256 validation before publication. That dialog shows
-the DINOv3 backbone terms and RoMa's MIT terms in full (licence family `roma`,
-`LICENSES/`). A local path avoids the download step.
+Nothing is downloaded for this step: with no checkpoint file chosen, the GUI
+asks for one before the step starts.
 
 ## Reconstruction controls
 
@@ -477,11 +486,11 @@ check inactive while retaining its saved preference. In a one-direction
 rectified run, target observations are also assigned to target reference pixels so
 that images appearing on either side of a pair can gain multi-view support.
 
-Training masks, image alpha, and feature masks are applied by default.
-Individual switches, mask polarity, threshold, and Euclidean boundary
-offset are adjustable. Invalid lens rays and coordinates near invalid mask
-samples are excluded. Feature masks normally live in `feature_masks/`.
-`--use-masks false` bypasses all three optional mask sources; invalid lens
+Training masks and image alpha are applied by default; a training mask's
+128 band (the sky, `docs/datasets.md`) is excluded too. Individual switches,
+mask polarity, threshold, and Euclidean boundary offset are adjustable.
+Invalid lens rays and coordinates near invalid mask samples are excluded.
+`--use-masks false` bypasses both optional mask sources; invalid lens
 rays are still excluded. The GUI exposes this independently of training.
 
 The dense panel also exposes the trainer's **Mask mode**: **Cut out
@@ -514,12 +523,15 @@ Optional statistical outlier filtering reuses the existing exact kd-tree.
 Its centered query coordinates are floats; exported positions remain
 doubles. This optional pass must fit the host cache budget and otherwise
 fails with an actionable error. It does not silently disable filtering.
-`cpu_workers` bounds fingerprinting, view planning, reference refinement,
-and the outlier queries; zero chooses the hardware thread count.
-`image_cache_bytes=0` uses the smallest of one eighth of physical RAM, a
+`temp_dir` is where the large temporary files go (see **Disk** below).
+`cpu_workers` bounds fingerprinting, view planning, turning each pair's
+matches into observations, reference refinement, fusion, and the outlier
+queries; zero chooses the hardware thread count.
+`image_cache_bytes=0` uses the smallest of one eighth of RAM, a
 third of currently available RAM and a fifth of the available commit (what the
 operating system will still promise; on Windows a small page file puts it well
-below free RAM, and device memory counts against it too); a positive value is
+below free RAM, and device memory counts against it too), each capped by a
+cgroup (Linux) or job object (Windows) memory limit; a positive value is
 an explicit byte budget. The decoder worker count follows the CPU thread count and that budget
 divided by the largest source image's estimated working memory, with at least
 one worker. Decoded source RGB and masks are shared across all of its faces;
@@ -528,13 +540,25 @@ the same byte budget rather than a fixed camera-count cap. Mask projections
 reuse the exact source-pixel indices computed during calibration planning.
 During matching, workers prepare views ahead of the GPU, and a
 separate thread caches each prediction and adds its observations while the
-GPU runs the next pair. Independent references refine on CPU workers with
+GPU runs the next pair. That thread splits a pair into rows and shares them
+with idle CPU workers; rows are appended in order, so the result does not
+depend on the thread count. Independent references refine on the same CPU workers with
 memory-derived concurrency and bounded queues. Completed reference results
 enter the checkpoint in submission order. Large observation groups, sample
-selection, and accepted-point arrays spill to disk. Fusion partitions and
-concurrency follow the host budget and CPU count. Oversized cells spill rather
-than failing at a fixed group limit. Boundary reconciliation uses a bounded
-paged table, and external sorting opens two input runs at a time.
+selection, and accepted-point arrays spill to disk. Fusion's two heavy steps,
+compacting each cell and comparing neighbouring cells, run on every CPU
+worker: the sorted cloud is cut into four partitions per worker, or smaller
+ones when the budget is small against the cloud, and the workers divide half
+the host budget between them, so more workers means smaller tables each and
+never more memory. How the cloud is cut does not change it. Oversized cells
+spill rather than failing at a fixed group limit. Boundary reconciliation
+uses a bounded paged table. External sorts are stable and read and write
+whole blocks.
+A reference's sorts open two runs at a time, because many run side by side.
+Fusion's sorts run alone, so they sort each run on every CPU worker and merge
+up to 64 runs in one pass; the surface sort takes the whole host budget
+(runs of a quarter of it) and assigns voxel cells as it reads, so the
+surfaces are not copied before they are sorted.
 
 Within a run, RoMa also caches the resized RGB inputs and the two FP32 DINO
 descriptor maps for each working view. Both reference and neighbor views can
@@ -640,12 +664,23 @@ them, and with the defaults it differs only by the far isolated points.
 
 ## Outputs, caching, and cancellation
 
-Successful runs publish a cloud and manifest under `dense/generations/`, then
-atomically replace `dense/current.json`. Preview, planning and automatic
-training resolve that record. Published PLYs can also be edited externally.
-Training reads the selected file at load time. Compatibility copies remain at `dense/roma.ply` and
-`dense/manifest.json`; datasets without a generation record still use those
-legacy paths. The cloud
+```
+dense/
+  2026-11-22_143005_balanced.ply    one successful run
+  2026-11-22_143005_balanced.json   its manifest
+  my-cleanup.ply                    any other point-cloud PLY, also in subfolders
+  perf/                             only with Log performance stats
+  .work/                            lock, settings, live preview, pair cache
+```
+
+A successful run moves its cloud to `dense/<local date and time>_<preset>.ply`
+with the manifest beside it as `.json`, the manifest first, so a cloud never
+appears without one. A cloud without a manifest still seeds training, but
+dataset updates do not count it as an up-to-date dense step. Clouds from older
+builds (`dense/roma.ply`, `dense/generations/*/roma.ply`) are found the same
+way and read their `manifest.json`; `current.json` is ignored, and the older
+`dense/cache` moves into `dense/.work` on the next run. Training reads the
+selected file at load time. The cloud
 is binary little endian, with double coordinates and 8-bit sRGB colors.
 The parser's centering is restored before export, including Nerfstudio's
 forward `applied_transform`, so the result is in the source file frame
@@ -676,16 +711,41 @@ when no model is loaded. `feature_cache` records view hits,
 misses, evictions, final and peak bytes, and the effective byte limit. Hits
 count image reuse, not pair-cache reuse. Inference time includes resizing,
 GPU computation and prediction downloads, but excludes waiting for image
-decoding and reconstruction. Both generation files are complete before the
-current record changes, so interrupted publication preserves the preceding
-generation for readers. Compatibility copies are separate replacements;
-external consumers requiring a consistent pair should also resolve the
-current-generation record. The GUI child runner checks that the selected cloud
-exists before reporting success. An exclusive workspace writer lock prevents
-two dense processes from publishing to the same dataset concurrently.
+decoding and reconstruction. The GUI child runner checks that a cloud
+exists before reporting success. An exclusive writer lock,
+`dense/.work/run.lock`, prevents two dense processes from running on the
+same dataset concurrently.
+
+**Disk.** The pair cache, the kept references and the run folder are the
+large files, and together they can be several times the final cloud. They go
+under `dense/.work/cache`, or, with `--temp-dir DIR` (the **Temporary folder**
+setting), under `DIR/spirula-dense-<dataset name>-<id>/cache`: a folder per
+dataset, so one scratch volume serves many. The lock, the settings and the live
+preview stay in the dataset. Changing the folder does not move what an earlier
+run left; move `cache` yourself to keep it.
+
+Before matching, the run estimates what it will hold at its worst from the
+pair plan: cached predictions still to write, the observation tiles of the
+references open together in job order, the refined surfaces, the kept
+references and fusion's sort. The shares of the grid it assumes were measured
+at stride 1 (70% of tested cells become observations, 40% of a reference's
+cells become points), so it is an estimate, not a bound. When it exceeds the
+free space the run says so once (`Disk: work files may need about ... GB`) and
+goes on; `SS_DENSE_PLAN_ONLY` writes the same numbers. The pair cache and the
+kept references only serve a restart, so they are written only while the
+volume has the run's own need to spare. Before fusion the run checks the one
+need it knows exactly, the surfaces file once more for the sort, and stops
+with the amount and the folder if it is not there. Fusion removes the surfaces
+file once it is sorted into runs, so its peak is about twice that file.
+
+A write that fails names the file, the bytes it was writing, how much of the
+file was written, the room left on the volume and the system's reason
+(`No space left on device`). A run that fails after matching started leaves
+its run folder in place and says where and how large; the next run of the
+dataset removes it and resumes from the pair cache and the kept references.
 
 Each run keeps its temporary observation tiles and sorting files in a
-`dense/cache/<settings>/run-<number>` folder and removes it when it finishes;
+`dense/.work/cache/<settings>/run-<number>` folder and removes it when it finishes;
 a reference's tiles go as soon as it is refined, so the folder holds the
 references still in progress rather than every pair matched so far. The cache
 folder is opened in Windows' extended-length form, so its nested names work
@@ -697,9 +757,26 @@ holding the writer lock, by deleting every leftover `run-<number>` folder and
 any settings folder left empty. Prediction caches, `pairs-v4`, the fingerprint
 ledger and anything not named that way are never touched.
 
-Complete pair predictions are stored under `dense/cache/pairs-v4/`, with dimensions,
-format revision, and SHA-256 sidecars. Resume verifies the complete cache
-file before reading it. Corrupt or interrupted pairs are recomputed.
+Refinement resumes as well as matching. Each reference's refined points are
+kept in `dense/.work/cache/<settings>/refined-v1-<identity>/` as soon as it
+completes, so a restarted run publishes them again without redoing the work,
+and a pair between two kept references is skipped outright: it is neither
+decoded nor matched, even if its prediction is no longer cached. The folder is
+named by the reconstruction settings, the input files' contents, the pair plan
+and the filter plan. `image_cache_bytes`, `cpu_workers`, `memory_budget_bytes`,
+`device` and the fusion and export settings are not part of the name, so
+changing them still resumes; changing anything else starts refinement again
+and removes the old folder. References still open when the run stopped are
+rebuilt from their cached predictions. The folder is removed after a
+successful run, also with `--keep-cache true`, and `--rebuild true` or
+`--resume false` empties it first. Like predictions, kept references stop
+being written while the disk has less than 4 GB or 5% free. The manifest's
+`resumed_pairs` and `resumed_references` count what a run took from it.
+
+Complete pair predictions are stored under `dense/.work/cache/pairs-v4/`. A
+prediction is renamed into place once written, and resume reads it only when
+its format revision, dimensions and length match and every value is finite;
+anything else is recomputed. There is no checksum.
 Filtering, density, support, and fusion changes reuse these matches.
 Each view has a content/preprocessing identity and each directed pair has its
 own prediction identity. Editing one source image invalidates its affected
@@ -712,14 +789,17 @@ promoted only from a verified compatible namespace; they are never reused as
 source-image predictions.
 
 Observations are buffered within the host budget and appended to reference-view
-tiles. Reference sorting uses stable external merging; RGB prefetch follows
+tiles. A reference sorts each tile in memory when its share of the budget holds
+it, and by stable external merging when it does not; fewer references are
+refined at once on a small budget so that tiles fit. RGB prefetch follows
 decoder concurrency and estimated image bytes. Source mode retains one decoded
 RGB/mask allocation per cached image instead of copying it into a second view.
 Fusion cells, boundary candidates and reconciliation state also have disk-backed
 paths; available memory controls their working sets rather than the cloud size.
 `--rebuild true` ignores cached predictions. Predictions are written while
-the run goes, so a cancelled or failed run resumes from them, and are removed
-after a successful publication unless `--keep-cache true`. They are large:
+the run goes, so a cancelled or failed run resumes from them. A successful
+publication removes the whole cache, including predictions left by earlier
+runs with other settings, unless `--keep-cache true`. They are large:
 about 10 MB a pair at 640, 80 MB at 1280 in both directions, so a few hundred
 High quality pairs fill tens of gigabytes. A run stops writing new ones while
 the disk has less than 4 GB or 5% free. Settings saved before this default
@@ -727,11 +807,7 @@ changed load with it off.
 Completed and failed temporary observation/sort directories are removed after
 their workers and streams have closed. Cleanup validates the application-owned
 run path and rejects redirected paths; image or dataset junctions are not cleanup
-targets. Verified predictions and the last successful generation remain usable.
-Failed publication removes its unpublished generation. Recovery removes owned
-pending generations after acquiring the writer lock, while retaining published
-generations and unmarked directories. Published generations remain available
-for sessions that selected them explicitly.
+targets. Predictions and published clouds remain usable.
 
 Checkpoint resume and explicit initialization keep precedence over the
 automatic dense seed.

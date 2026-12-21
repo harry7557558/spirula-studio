@@ -6,9 +6,10 @@
 //   Vulkan build: ./render_parity compare ref.bin   (per device)
 //
 // Covers background SH and projection -> intersect -> rasterize (packed or
-// not, per primitive, with distortion / median / score-map variants). Near-tie
-// depth keys may sort differently across backends, so a small violation
-// fraction is allowed.
+// not, per primitive, with distortion / median / score-map variants; the
+// normal and normal distortion of 2DGS and of 3DGUT rendering one too).
+// Near-tie depth keys may sort differently across backends, so a small
+// violation fraction is allowed.
 
 #include <backend/tests/DistortionFixture.h>
 #include <kernels/background/BackgroundSphericalHarmonics.cuh>
@@ -41,8 +42,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback(std::vector<float>& acc, const float* d, int64_t n) {
@@ -72,9 +74,7 @@ int check_error() {
 // static: the engine library these tools link defines the same helper
 // inline (engine/EngineCommon.h), and MSVC refuses the duplicate.
 static DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 int main(int argc, char** argv) {
@@ -127,13 +127,13 @@ int main(int argc, char** argv) {
     float* d_dist = upload(dist);
     float* d_radii = (float*)backend::device_malloc(N * sizeof(float));
 
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-        DeviceTensorFloatND(ttv(d_scales, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_opac, {N, 1, 1})),
-        DeviceTensorFloatND(ttv(d_dc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_sh, {N, NUM_SH * 3, 1})),
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(d_scales, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_opac, {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(d_dc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_sh, {N, NUM_SH * 3, 1})),
     };
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
@@ -164,7 +164,7 @@ int main(int argc, char** argv) {
                                              dist_fixture::kNumTiers[ci]];
                 render_background_sh_forward(
                     W, H, cams[ci], dist_fixture::kTierNames[tier], shd,
-                    ttv(d_vm, {(int64_t)C, 16}),
+                    ttv(d_vm, {(int64_t)C, 4, 4}),
                     ttv(d_intr, {(int64_t)C, 4}), dist_tv(tier),
                     ttv(d_bg_sh, {(shd + 1) * (shd + 1), 3}),
                     ttv(d_bg_out, {(int64_t)C, H, W, 3}));
@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
 
     // === 2. Projection -> intersect -> rasterize pipeline ===
     struct Cfg {
-        int prim;      // 0 = 3dgs, 1 = mip, 2 = 3dgut
+        int prim;      // 0 = 3dgs, 1 = mip, 2 = 3dgut, 3 = 2dgs, 4 = 3dgut + normal
         bool packed;
         int cam;
         int dist;      // distortion tier, index into dist_fixture::kTierNames
@@ -186,8 +186,8 @@ int main(int argc, char** argv) {
         bool median;
         bool score;    // the learned densification score map
     };
-    // Only the 3dgut rasterizer reads the camera, so its rows carry the tier
-    // sweep; for 3dgs/mip the tier reaches the projection alone.
+    // Only the eval3d rasterizers (3dgut, 2dgs) read the camera, so their rows
+    // carry the tier sweep; for 3dgs/mip the tier reaches the projection alone.
     const Cfg cfgs[] = {
         {0, false, 0, 1, DistortionType::RGB_D, true, true},
         {1, false, 0, 0, DistortionType::RGB_D, true, false},
@@ -198,6 +198,15 @@ int main(int argc, char** argv) {
         {0, true, 3, 0, DistortionType::None, false, true},
         {1, true, 0, 2, DistortionType::D, false, false},
         {2, true, 0, 2, DistortionType::None, false, true},
+        {3, false, 0, 1, DistortionType::RGB_DN, true, true},
+        {3, false, 1, 0, DistortionType::DN, false, false},
+        {3, false, 0, 2, DistortionType::D, false, false},
+        {3, true, 3, 0, DistortionType::None, true, false},
+        {3, true, 2, 1, DistortionType::RGB_D, false, true},
+        {4, false, 0, 1, DistortionType::RGB_DN, true, true},
+        {4, false, 1, 0, DistortionType::DN, false, false},
+        {4, true, 3, 0, DistortionType::None, true, false},
+        {4, true, 2, 2, DistortionType::D, false, true},
     };
 
     // Scores as the densify state holds them, (s^p, updates); every fifth
@@ -217,17 +226,18 @@ int main(int argc, char** argv) {
         backend::memset_sync(d_radii, 0, N * sizeof(float));
 
         // --- projection ---
-        std::vector<DeviceTensorFloatND> splats_s;
+        std::vector<DeviceTensorFloat2D> splats_s;
         DeviceVector<int32_t> cam_ids, gauss_ids;
         DeviceTensor2D<uint2> aabb_2d;       // non-packed (or packed view)
         DeviceVector<uint2> aabb_vec;        // packed
-        DeviceTensorFloatND depths_nd;
+        DeviceTensorFloat2D depths_nd;
 
         if (cfg.packed) {
             auto fn = cfg.prim == 0   ? projection_3dgs_packed_forward
                       : cfg.prim == 1 ? projection_mip_packed_forward
+                      : cfg.prim == 3 ? projection_2dgs_packed_forward
                                       : projection_3dgut_packed_forward;
-            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 16}),
+            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 4, 4}),
                           ttv(d_intr, {(int64_t)C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, std::nullopt,
@@ -238,13 +248,14 @@ int main(int argc, char** argv) {
             auto depths_vec = std::get<3>(out);
             splats_s = std::get<4>(out);
             aabb_2d = vec_to_2d_aabb(aabb_vec);
-            depths_nd = DeviceTensorFloatND(depths_vec);
+            depths_nd = DeviceTensorFloat2D(depths_vec);
             acc.push_back((float)cam_ids.size());  // nnz
         } else {
             auto fn = cfg.prim == 0   ? projection_3dgs_forward
                       : cfg.prim == 1 ? projection_mip_forward
+                      : cfg.prim == 3 ? projection_2dgs_forward
                                       : projection_3dgut_forward;
-            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 16}),
+            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 4, 4}),
                           ttv(d_intr, {(int64_t)C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, std::nullopt,
@@ -252,19 +263,25 @@ int main(int argc, char** argv) {
             aabb_2d = std::get<0>(out);
             auto depths_2d = std::get<1>(out);
             splats_s = std::get<2>(out);
-            depths_nd = DeviceTensorFloatND(depths_2d);
+            depths_nd = DeviceTensorFloat2D(depths_2d);
         }
         backend::device_synchronize();
         if (check_error()) return 1;
 
-        // --- tile intersection (ellipse mode) ---
+        // --- tile intersection (ellipse mode; exact footprints for eval3d) ---
         DeviceVector<int32_t>* image_ids_ptr =
             cfg.packed && cam_ids.data_ptr() ? &cam_ids : nullptr;
 
         int macro_log2 = kMacroLog2Default;
 
+        FootprintView footprint;
+        if (cfg.prim >= 2)
+            footprint = footprint_view(
+                in_splats, cfg.packed ? gauss_ids.data_ptr() : nullptr,
+                ttv(d_vm, {(int64_t)C, 4, 4}), dist_tv(cfg.dist), cams[cfg.cam],
+                dist_fixture::kTierNames[cfg.dist], cfg.prim == 3);
         auto intersections = do_intersect_tile_generic(
-            aabb_2d, depths_nd, ellipse_view(splats_s, cfg.prim == 2), C,
+            aabb_2d, depths_nd, ellipse_view(splats_s, cfg.prim >= 2), footprint, C,
             ttv(d_intr, {(int64_t)C, 4}), W, H, image_ids_ptr, /*tile_active=*/nullptr,
         macro_log2);
         auto& flatten_ids = std::get<1>(intersections);
@@ -290,10 +307,13 @@ int main(int argc, char** argv) {
                 sr.exponent = 2.5f;
                 sr.prior = 0.3f;
             }
-            if (cfg.prim == 2) {
-                rout = rasterize_to_pixels_3dgut_fwd(
+            if (cfg.prim >= 2) {
+                auto fn = cfg.prim == 2   ? rasterize_to_pixels_3dgut_fwd
+                          : cfg.prim == 3 ? rasterize_to_pixels_2dgs_fwd
+                                          : rasterize_to_pixels_3dgut_normal_fwd;
+                rout = fn(
                     N, in_splats, splats_s, gauss_ids,
-                    ttv(d_vm, {(int64_t)C, 16}), ttv(d_intr, {(int64_t)C, 4}),
+                    ttv(d_vm, {(int64_t)C, 4, 4}), ttv(d_intr, {(int64_t)C, 4}),
                     cams[cfg.cam], dist_fixture::kTierNames[cfg.dist],
                     dist_tv(cfg.dist), aabb_2d, W, H,
                     tile_offsets, flatten_ids, macro_log2, cfg.dt,
@@ -302,7 +322,7 @@ int main(int argc, char** argv) {
                 auto fn = cfg.prim == 0 ? rasterize_to_pixels_3dgs_fwd
                                         : rasterize_to_pixels_mip_fwd;
                 rout = fn(N, in_splats, splats_s, gauss_ids, W, H, tile_offsets,
-                          flatten_ids, macro_log2, cfg.dt, cfg.median, true, sr, 0.0f);
+                          flatten_ids, macro_log2, cfg.dt, cfg.median, true, sr, 0.0f, 0.0f);
             }
             backend::device_synchronize();
         };
@@ -347,6 +367,12 @@ int main(int argc, char** argv) {
                      n_pix * 3);
         if (dist_has_depth(cfg.dt))
             readback(acc, std::get<1>(distortions).data_ptr(), n_pix);
+        if (cfg.prim >= 3)
+            readback(acc, (const float*)std::get<2>(renders).data_ptr(),
+                     n_pix * 3);
+        if (dist_has_normal(cfg.dt))
+            readback(acc, (const float*)std::get<2>(distortions).data_ptr(),
+                     n_pix * 3);
         readback(acc, d_radii, N);
     }
 

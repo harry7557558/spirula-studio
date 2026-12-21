@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -24,8 +25,9 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-TorchTensorView view(std::vector<float>& data, std::vector<int64_t> shape) {
-    return {(uint64_t)data.data(), 4, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> view(std::vector<float>& data, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(data.data(), 4, shape);
 }
 
 void run(const fs::path& dir, int64_t n, ColorBasis basis, int bits, bool fused, bool verify, bool y_up = false) {
@@ -58,7 +60,7 @@ void run(const fs::path& dir, int64_t n, ColorBasis basis, int bits, bool fused,
         engine_ensure_optim_state(8, bits, 32, false);
     }
     const auto start = std::chrono::steady_clock::now();
-    engine_save_checkpoint(dir.string(), false, 123, 512, "", y_up);
+    engine_save_checkpoint(dir.string(), false, 123, {512, "", y_up});
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("n=%lld degree=%d lobes=%d bits=%d fused=%d y_up=%d: %.3fs, %.1f MiB/s\n",
                 (long long)n, basis.sh_degree, basis.sb_lobes, bits, fused, y_up, seconds,
@@ -68,6 +70,22 @@ void run(const fs::path& dir, int64_t n, ColorBasis basis, int bits, bool fused,
         require(entry.path().extension() != ".tmp", "checkpoint left a temporary file");
     if (verify) {
         const auto saved = spirula::read_splat_ply((dir / "splat.ply").string());
+        const auto sample = spirula::read_splat_ply_sample((dir / "splat.ply").string(), 75);
+        require(sample.num == std::min<int64_t>(saved.num, 75), "wrong preview sample size");
+        require(sample.features_sh.empty(), "preview loaded view-dependent color");
+        const auto colored = spirula::read_splat_ply_sample((dir / "splat.ply").string(), 75, true);
+        require(colored.basis() == saved.basis() && colored.num == sample.num, "preview color basis mismatch");
+        for (int64_t i = 0; i < sample.num; ++i) {
+            const auto block = (i / 32) * 32;
+            const auto source = block * saved.num / sample.num + i - block;
+            for (int64_t k = 0; k < saved.coeffs()*3; ++k)
+                require(colored.features_sh[i*saved.coeffs()*3+k] == saved.features_sh[source*saved.coeffs()*3+k],
+                        "preview coefficient mismatch");
+            for (int axis = 0; axis < 3; ++axis) {
+                require(sample.means[i*3+axis] == saved.means[source*3+axis], "preview position mismatch");
+                require(sample.features_dc[i*3+axis] == saved.features_dc[source*3+axis], "preview color mismatch");
+            }
+        }
         require(saved.basis() == basis, "checkpoint changed the colour basis");
         int64_t row = 0;
         for (int64_t i = 0; i < n; ++i) {
@@ -94,6 +112,98 @@ void run(const fs::path& dir, int64_t n, ColorBasis basis, int bits, bool fused,
                 size_t(row) * spirula::splat_ply_row_floats(basis) * sizeof(float),
                 "checkpoint has extra or missing bytes");
     }
+    fs::remove_all(dir);
+}
+
+void refinement_score_export(const fs::path& dir) {
+    engine_reset();
+    const int64_t n = 4;
+    std::vector<float> means(n*3, 0), quats(n*4, 0), scales(n*3, -2),
+        opacity(n, 0), dc(n*3, 0), sh;
+    for (int i = 0; i < n; ++i) { means[i*3] = float(i); quats[i*4] = 1; }
+    opacity[1] = -6;
+    set_data_3dgs(n, view(means, {n,3}), view(quats, {n,4}), view(scales, {n,3}),
+                  view(opacity, {n,1}), view(dc, {n,3}), view(sh, {n,0,3}), 0);
+    CheckpointExport files;
+    files.refinement_score = true;
+    const auto verify = [&](const fs::path& path, float base, bool zeros = false) {
+        std::ifstream in(path, std::ios::binary);
+        std::string line, header;
+        while (std::getline(in, line)) { header += line + "\n"; if (line == "end_header") break; }
+        require(header.find("property float refinement_score\n") != std::string::npos, "missing score property");
+        const int row_floats = spirula::splat_ply_row_floats({0,0}) + 1;
+        std::vector<float> row(row_floats);
+        for (int i : {0, 2, 3}) {
+            require(bool(in.read(reinterpret_cast<char*>(row.data()), row.size()*sizeof(float))), "short score row");
+            require(row[0] == float(i) && row.back() == (zeros ? 0.f : base + i), "score does not match retained splat");
+        }
+        require(in.peek() == std::char_traits<char>::eof(), "extra score rows");
+        require(spirula::read_splat_ply(path.string()).num == 3, "PLY reader rejected score property");
+    };
+    engine_save_checkpoint((dir / "before-step").string(), true, 0, files);
+    verify(dir / "before-step/splat.ply", 0, true);
+    std::mutex mutex;
+    auto before = engine_try_save_checkpoint_async(mutex, 0, (dir / "before-async").string(), true, 0, files);
+    require(before.pending.valid(), "initial score snapshot was not admitted");
+    before.pending.get();
+    verify(dir / "before-async/splat.ply", 0, true);
+    engine_ensure_optim_state(32, 32, 32, false);
+    auto& optim = engine().optim;
+    optim.densify_sample_score.resize(PoolSlot::EngDensifySampleScore, engine().max_num_splats);
+    const float2 raw[] = {{10, 0}, {11, 0}, {12, 0}, {13, 0}};
+    const float2 transformed[] = {{20, 0}, {21, 0}, {22, 0}, {23, 0}};
+    backend::memcpy_sync(optim.accum_buffer.data_ptr(), raw, sizeof(raw), backend::MemcpyKind::HostToDevice);
+    backend::memcpy_sync(optim.densify_sample_score.data_ptr(), transformed, sizeof(transformed), backend::MemcpyKind::HostToDevice);
+    engine_save_checkpoint((dir / "sync").string(), false, 1, files);
+    verify(dir / "sync/splat.ply", 20);
+    auto submission = engine_try_save_checkpoint_async(mutex, 0, (dir / "async").string(), false, 1, files);
+    require(submission.pending.valid(), "score snapshot was not admitted");
+    backend::memcpy_sync(optim.densify_sample_score.data_ptr(), raw, sizeof(raw), backend::MemcpyKind::HostToDevice);
+    submission.pending.get();
+    verify(dir / "async/splat.ply", 20);
+    EngineModelSnapshot best;
+    engine_capture_model(best, 1, (dir / "best.bin").string(), 0, true);
+    backend::memcpy_sync(optim.densify_sample_score.data_ptr(), transformed, sizeof(transformed), backend::MemcpyKind::HostToDevice);
+    engine_restore_model(best);
+    engine_save_checkpoint((dir / "best").string(), false, 1, files);
+    verify(dir / "best/splat.ply", 10);
+    optim.densify_sample_score = DeviceVector<float2>();
+    engine_save_checkpoint((dir / "raw").string(), false, 1, files);
+    verify(dir / "raw/splat.ply", 10);
+    fs::remove_all(dir);
+}
+
+void refinement_score_chunks(const fs::path& dir) {
+    engine_reset();
+    const int64_t n = 300003;
+    std::vector<float> means(n*3, 0), quats(n*4, 0), scales(n*3, -2),
+        opacity(n, 0), dc(n*3, 0), sh;
+    std::vector<float2> scores(n);
+    for (int64_t i = 0; i < n; ++i) {
+        means[3*i] = float(i);
+        quats[4*i] = 1;
+        scores[i] = {float(i) + 0.25f, 0};
+        if (i % 31 == 0) opacity[i] = -6;
+    }
+    set_data_3dgs(n, view(means, {n,3}), view(quats, {n,4}), view(scales, {n,3}),
+                  view(opacity, {n,1}), view(dc, {n,3}), view(sh, {n,0,3}), 0);
+    engine_ensure_optim_state(32, 32, 32, false);
+    backend::memcpy_sync(engine().optim.accum_buffer.data_ptr(), scores.data(),
+                         scores.size() * sizeof(float2), backend::MemcpyKind::HostToDevice);
+    CheckpointExport files;
+    files.refinement_score = true;
+    engine_save_checkpoint(dir.string(), false, 1, files);
+    std::ifstream in(dir / "splat.ply", std::ios::binary);
+    std::string line;
+    while (std::getline(in, line) && line != "end_header") {}
+    require(line == "end_header", "missing PLY header");
+    std::vector<float> row(spirula::splat_ply_row_floats({0,0}) + 1);
+    for (int64_t i = 0; i < n; ++i) {
+        if (i % 31 == 0) continue;
+        require(bool(in.read(reinterpret_cast<char*>(row.data()), row.size()*sizeof(float))), "short score row");
+        require(row[0] == float(i) && row.back() == scores[i].x, "score mismatch across chunks");
+    }
+    require(in.peek() == std::char_traits<char>::eof(), "extra score rows");
     fs::remove_all(dir);
 }
 
@@ -190,6 +300,8 @@ int main(int argc, char** argv) {
             for (int repeat = 0; repeat < 3; ++repeat) run(dir, n, {3, 0}, bits, fused, false, y_up);
         } else {
             conversion();
+            refinement_score_export(dir);
+            refinement_score_chunks(dir);
             layout(dir);
             run(dir, 1, {0, 0}, 32, false, true);
             run(dir, 140003, {0, 0}, 32, false, true);
@@ -198,10 +310,8 @@ int main(int argc, char** argv) {
             run(dir, 140003, {3, 0}, 8, true, true, true);
             for (bool fused : {false, true})
                 for (int bits : {8, 16}) run(dir, 70003, {3, 0}, bits, fused, true);
-#ifdef SS_BACKEND_VULKAN
             run(dir, 70003, {2, 3}, 32, false, true);
             run(dir, 70003, {2, 3}, 8, true, true);
-#endif
         }
         engine_reset();
     } catch (const std::exception& e) {

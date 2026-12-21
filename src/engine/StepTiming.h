@@ -12,7 +12,8 @@ enum class StepPart : uint8_t {
     Render, Backward, Loss, Optimizer, Densify,
     Appearance, Calibration, Geometry, Masks, Warp, ColorSpace, Background, Regularizer,
     Viewer, Other, Unclassified,
-    Loading, Saving,   // host spans: waiting for images, writing checkpoints
+    Loading, Saving,   // host spans: waiting for images, writing checkpoints,
+    Validation,        //   scoring the held-out views
     Count,
     Scope = Count,     // table only: the enclosing StepTimingScope decides
 };

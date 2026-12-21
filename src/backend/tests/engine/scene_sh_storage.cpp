@@ -18,8 +18,9 @@ void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-TorchTensorView view(std::vector<float>& d, std::vector<int64_t> s) {
-    return {(uint64_t)d.data(), 4, std::move(s)};
+template <size_t R>
+BufferView<(int)R> view(std::vector<float>& d, const int64_t (&s)[R]) {
+    return BufferView<(int)R>(d.data(), 4, s);
 }
 
 constexpr int64_t kN = 20000;
@@ -173,15 +174,13 @@ int main() {
             for (int64_t first = 0; first < kN; first += 256 * 7) {
                 const int64_t n = std::min<int64_t>(256 * 7, kN - first);
                 auto run = [&](std::vector<float>& v, int64_t w) {
-                    return TorchTensorView{(uint64_t)(uintptr_t)(v.data() + first * w), 4,
-                                           {n, w}};
+                    return BufferView<2>(v.data() + first * w, 4, {n, w});
                 };
                 require(!engine_scene_loaded(6), "a slot activated before its last row");
                 engine_scene_upload_3dgs(6, first, run(m.means, 3), run(m.quats, 4),
                                          run(m.scales, 3), run(m.op, 1), run(m.dc, 3),
-                                         TorchTensorView{(uint64_t)(uintptr_t)(m.sh.data() +
-                                                                               first * kK * 3),
-                                                         4, {n, kK, 3}});
+                                         BufferView<3>(m.sh.data() + first * kK * 3,
+                                                       4, {n, kK, 3}));
             }
             require(max_diff(render(5), render(6)) == 0,
                     "a streamed " + std::to_string(bits) + "-bit upload renders differently");
@@ -194,7 +193,7 @@ int main() {
         m2.scales = m.scales;
         m2.op = m.op;
         m2.dc = m.dc;
-        engine_scene_update(1, "features_sh", view(m2.sh, {kN, kK, 3}));
+        engine_scene_update(1, "features_sh", view(m2.sh, {kN, kK * 3}));
         upload(4, m2, 16);
         require(max_diff(render(1), render(4)) == 0, "features_sh update differs from a fresh upload");
         require(max_diff(render(1), ref) > 1e-3, "features_sh update did not change the render");

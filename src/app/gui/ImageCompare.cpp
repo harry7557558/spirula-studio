@@ -167,6 +167,14 @@ void face_layout(const PostSplitCameras& post, int model, int index,
     ch = std::max(1, (int)std::lround(y1 - y0));
 }
 
+// The source texel core/Interpolation.cuh's nearest_sample_u8 reads, so a
+// mask marks exactly the pixels the loss masks.
+int nearest_tap(int64_t d, int64_t n_dst, int64_t n_src) {
+    if (n_dst == n_src) return (int)d;
+    const float u = ((float)d + 0.5f) * (float)n_src / (float)n_dst - 0.5f;
+    return (int)std::clamp<int64_t>((int64_t)std::floor(u + 0.5f), 0, n_src - 1);
+}
+
 // Nearest-resample one view into its rect of the packed texture. `src` is
 // [sh, sw, srcC] and `cvt` turns one source element into a byte; a source of
 // one channel is broadcast, which is what a mask wants.
@@ -175,11 +183,11 @@ void blit(std::vector<uint8_t>& dst, int atlas_w, const AtlasRect& r,
           const T* src, int sh, int sw, int srcC, int dstC, Cvt cvt) {
     if (!src || sh <= 0 || sw <= 0) return;
     for (int y = 0; y < r.h; y++) {
-        const int sy = (sh == r.h) ? y : (int)((int64_t)y * sh / r.h);
+        const int sy = nearest_tap(y, r.h, sh);
         const T* srow = src + (size_t)sy * sw * srcC;
         uint8_t* d = dst.data() + ((size_t)(r.y + y) * atlas_w + r.x) * dstC;
         for (int x = 0; x < r.w; x++) {
-            const int sx = (sw == r.w) ? x : (int)((int64_t)x * sw / r.w);
+            const int sx = nearest_tap(x, r.w, sw);
             for (int c = 0; c < dstC; c++)
                 d[(size_t)x * dstC + c] = cvt(srow[(size_t)sx * srcC +
                                                    (srcC == 1 ? 0 : c)]);
@@ -265,7 +273,7 @@ void ImageCompare::attach(spirula::TrainerSession& session) {
     _shot = Shot{};
     _requested = Job{-1, false, false, false};
     _has_error_map =
-        spirula::build_step_config(session.cfg, session.st, 0).loss.compute_loss_map;
+        spirula::build_step_config(session.cfg, session.st, 0).loss.loss_map_mode != 0;
     if ((!_has_error_map && blends_error(_blend_pair)) ||
         (!session.has_depth && _blend_pair == DepthRender) ||
         (!session.has_normal && _blend_pair == NormalRender))
@@ -343,6 +351,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
     out.step = s.cur_step.load();
 
     const int sh_deg = out.step / std::max(s.cfg.sh_degree_warmup_every, 1);
+    out.mark_segments = !train_mask_is_segment_and_ignore(s.cfg);
     // Members, not locals: a 4K pair is ~200 MB of readback, and freshly
     // mapped scratch is faulted in and zeroed by the kernel on every job.
     std::vector<float>& gt = _wgt;
@@ -398,8 +407,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
         const int64_t B = q.views, H = q.H, W = q.W;
         auto tv = [](std::vector<float>& v, size_t off, int64_t b, int64_t h,
                      int64_t w, int64_t c) {
-            return TorchTensorView{(uint64_t)(uintptr_t)(v.data() + off), 4,
-                                   {b, h, w, c}};
+            return BufferView<4>(v.data() + off, 4, {b, h, w, c});
         };
 
         const size_t n = (size_t)(B * H * W * C);
@@ -408,11 +416,8 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
         gt.resize(q.rgb + n);
         if (want_raw) render_raw.resize(q.rgb + n);
         engine_copy_render_to_host(
-            tv(render, q.rgb, B, H, W, C),
-            TorchTensorView{0, 0, {}}, TorchTensorView{0, 0, {}},
-            want_raw ? tv(render_raw, q.rgb, B, H, W, C)
-                     : TorchTensorView{0, 0, {}},
-            TorchTensorView{0, 0, {}});
+            tv(render, q.rgb, B, H, W, C), {}, {},
+            want_raw ? tv(render_raw, q.rgb, B, H, W, C) : BufferView<4>{}, {});
         engine_copy_gt_rgb_to_host(tv(gt, q.rgb, B, H, W, C));
 
         // The mask keeps its own resolution: the loss samples it rather than
@@ -425,8 +430,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             q.mask = alpha.size();
             alpha.resize(q.mask + (size_t)(B * q.mh * q.mw));
             engine_copy_gt_alpha_to_host(
-                TorchTensorView{(uint64_t)(uintptr_t)(alpha.data() + q.mask), 1,
-                                {B, q.mh, q.mw, 1LL}});
+                BufferView<4>(alpha.data() + q.mask, 1, {B, q.mh, q.mw, 1}));
         }
 
         // The supervision modalities. Only what the run loads: a reference
@@ -443,11 +447,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             }
             q.r_depth = _wr_depth.size();
             _wr_depth.resize(q.r_depth + (size_t)(B * H * W));
-            engine_copy_render_to_host(TorchTensorView{0, 0, {}},
-                                       tv(_wr_depth, q.r_depth, B, H, W, 1),
-                                       TorchTensorView{0, 0, {}},
-                                       TorchTensorView{0, 0, {}},
-                                       TorchTensorView{0, 0, {}});
+            engine_copy_render_to_host({}, tv(_wr_depth, q.r_depth, B, H, W, 1), {}, {}, {});
         }
         if (s.has_normal) {
             auto sh = engine_get_gt_normal_shape();
@@ -468,8 +468,11 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
         if (j.error_map) {
             q.err = _werr.size();
             _werr.resize(q.err + (size_t)(B * H * W));
+            // Allow inspecting the configured error map even after densification stops.
+            LossConfig preview_loss = loss;
+            preview_loss.compute_loss_map = (preview_loss.loss_map_mode != 0);
             got_err = engine_preview_loss_map(
-                          loss, tv(_werr, q.err, B, H, W, 1)) || got_err;
+                          preview_loss, _werr.data() + q.err) || got_err;
         }
 
         // Scored over the pixels the loss is computed on, which is why the
@@ -478,9 +481,9 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             for (int64_t y = 0; y < H; y++)
                 for (int64_t x = 0; x < W; x++) {
                     if (q.mh > 0) {
-                        const int64_t my = q.mh == H ? y : y * q.mh / H;
-                        const int64_t mx = q.mw == W ? x : x * q.mw / W;
-                        if (!alpha[q.mask + (size_t)((b * q.mh + my) * q.mw + mx)])
+                        const int64_t my = nearest_tap(y, H, q.mh);
+                        const int64_t mx = nearest_tap(x, W, q.mw);
+                        if (!(alpha[q.mask + (size_t)((b * q.mh + my) * q.mw + mx)] & 1))
                             continue;
                     }
                     const size_t pix = q.rgb + (size_t)(((b * H + y) * W + x) * C);
@@ -688,7 +691,8 @@ void ImageCompare::rebuild_textures() {
             const int my = (h == ph) ? y : (int)((int64_t)y * ph / h);
             for (int x = 0; x < w; x++) {
                 const int mx = (w == pw) ? x : (int)((int64_t)x * pw / w);
-                if (_shot.mask[(size_t)my * pw + mx]) continue;
+                const uint8_t m = _shot.mask[(size_t)my * pw + mx];
+                if (m == 1 || (m != 0 && !_shot.mark_segments)) continue;
                 uint8_t* p = out.data() + ((size_t)y * w + x) * 3;
                 if (_mask_show == MaskShow::Hide) p[0] = p[1] = p[2] = 0;
                 else for (int c = 0; c < 3; c++) p[c] = (uint8_t)(p[c] / 4);
@@ -798,7 +802,7 @@ void ImageCompare::draw_image_picker() {
         for (int i = 0; i < n; i++)
             if (needle.empty() || lower(base(i)).find(needle) != std::string::npos)
                 hits.push_back(i);
-        ImGui::BeginChild("##imglist", ImVec2(0, 260));
+        ImGui::BeginChild("##imglist", ImVec2(0, px(260.0f)));
         ImGuiListClipper clip;
         clip.Begin((int)hits.size());
         while (clip.Step())
@@ -1257,7 +1261,7 @@ void ImageCompare::draw(bool training, int step) {
     if (_tex_dirty) rebuild_textures();
 
     if (!_error.empty()) {
-        ui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), msg::viewport_render_error,
+        ui::TextColored(kErr, msg::viewport_render_error,
                         {_error});
         return;
     }

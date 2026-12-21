@@ -1,11 +1,14 @@
 #include "app/gui/DatasetRecord.h"
 
+#include "core/RelativePath.h"
 #include "data/JsonWrite.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <random>
 
@@ -86,6 +89,11 @@ JsonValue object() {
     return v;
 }
 
+JsonValue object_at(const JsonValue& root, const char* key) {
+    const JsonValue* value = root.find(key);
+    return value && value->is_object() ? *value : object();
+}
+
 void set(JsonValue& obj, const std::string& key, JsonValue v) {
     for (auto& [k, old] : obj.obj)
         if (k == key) {
@@ -108,7 +116,7 @@ Step settings_step(const std::string& key) {
     if (starts("geometry_")) return Step::Geometry;
     if (starts("dense_")) return Step::Dense;
     if (starts("sfm_") || starts("colmap_") || starts("image_") || key == "engine_colmap" ||
-        key == "point_color_in_image_space")
+        starts("point_color_"))
         return Step::Model;
     return Step::Frames;
 }
@@ -129,6 +137,7 @@ StepRecord decode_step(const JsonValue& v) {
                     {e.arr[0].as_string(), e.arr[1].as_string(), e.arr[2].as_string()});
     if (const JsonValue* m = v.find("made"); m && m->is_array())
         for (const JsonValue& e : m->arr) r.made.push_back(e.as_string());
+    r.replaces = v.find("replaces") && v.find("replaces")->as_bool();
     if (const JsonValue* cs = v.find("captures"); cs && cs->is_array())
         for (const JsonValue& c : cs->arr) {
             PrepCapture pc;
@@ -161,6 +170,7 @@ JsonValue encode_step(const StepRecord& r) {
         for (const std::string& m : r.made) made.arr.push_back(str(m));
         set(v, "made", std::move(made));
     }
+    if (r.replaces) set(v, "replaces", boolean(true));
     if (!r.captures.empty()) {
         JsonValue captures = array();
         for (const PrepCapture& pc : r.captures) {
@@ -190,6 +200,12 @@ DatasetRecord read_dataset_record(const std::string& workspace) {
         for (int k = 0; k < kNumSteps; k++)
             if (const JsonValue* s = steps->find(kStepNames[k]))
                 rec.steps[k] = decode_step(*s);
+    if (const JsonValue* f = root.find("folders"); f && f->is_object()) {
+        rec.folders.image_dir = text(*f, "image_dir");
+        rec.folders.mask_dir = text(*f, "mask_dir");
+        rec.folders.mask_flipped =
+            f->find("mask_flipped") && f->find("mask_flipped")->as_bool();
+    }
     const JsonValue* by_step = root.find("step_settings");
     const JsonValue* inputs_by_step = root.find("step_inputs");
     for (int k = 0; k < kNumSteps; k++)
@@ -206,7 +222,8 @@ DatasetRecord read_dataset_record(const std::string& workspace) {
 void write_record_settings(const std::string& workspace,
                            const std::string& settings_json,
                            const std::string& inputs_json,
-                           const bool makes[kNumSteps]) {
+                           const bool makes[kNumSteps],
+                           RecordSettingsSource source) {
     if (workspace.empty()) return;
     std::lock_guard<std::mutex> lk(record_mutex());
     JsonValue root = read_root(workspace);
@@ -219,15 +236,38 @@ void write_record_settings(const std::string& workspace,
     } catch (const std::exception&) {
         return;
     }
+    const int masks = (int)Step::Masks;
+    const JsonValue* steps = root.find("steps");
+    const JsonValue* mask_step = steps ? steps->find(kStepNames[masks]) : nullptr;
+    const JsonValue* complete = mask_step ? mask_step->find("complete") : nullptr;
+    const JsonValue* marker = root.find("masks_snapshot_by_step");
+    const bool have_completed_masks = complete && complete->as_bool();
+    const bool launch = source == RecordSettingsSource::Launch;
+    const bool upgrade_masks = launch && !(marker && marker->as_bool());
     for (const char* slot : {"step_settings", "step_inputs"}) {
-        JsonValue by_step = object();
-        if (const JsonValue* s = root.find(slot); s && s->is_object()) by_step = *s;
+        JsonValue by_step = object_at(root, slot);
+        const bool input_slot = std::string(slot) == "step_inputs";
+        if (upgrade_masks && !have_completed_masks) {
+            // Older versions could write this snapshot before making masks.
+            auto& entries = by_step.obj;
+            entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const auto& e) {
+                return e.first == kStepNames[masks];
+            }), entries.end());
+        } else if (!launch || upgrade_masks) {
+            // Keep the Masks fallback before updating the top-level values.
+            const JsonValue* snapshot = by_step.find(kStepNames[masks]);
+            if (!snapshot || !snapshot->is_object())
+                if (const JsonValue* old = root.find(input_slot ? "inputs" : "settings");
+                    old && old->is_object())
+                    set(by_step, kStepNames[masks], *old);
+        }
         for (int k = 0; k < kNumSteps; k++)
-            if (makes[k])
-                set(by_step, kStepNames[k],
-                    std::string(slot) == "step_settings" ? settings : inputs);
+            if (k != masks && makes[k])
+                set(by_step, kStepNames[k], input_slot ? inputs : settings);
         set(root, slot, std::move(by_step));
     }
+    if (upgrade_masks && have_completed_masks)
+        set(root, "masks_snapshot_by_step", boolean(true));
     set(root, "settings", std::move(settings));
     set(root, "inputs", std::move(inputs));
     write_root(workspace, root);
@@ -246,27 +286,205 @@ std::string new_step_id() {
 }
 
 void write_step_record(const std::string& workspace, Step step,
-                       const StepRecord& rec) {
+                       const StepRecord& rec, JsonValue mask_inputs,
+                       const std::string& mask_settings_json) {
     if (workspace.empty()) return;
     std::lock_guard<std::mutex> lk(record_mutex());
     JsonValue root = read_root(workspace);
     if (!root.is_object()) root = object();
     set(root, "version", num(1));
-    JsonValue steps = object();
-    if (const JsonValue* s = root.find("steps"); s && s->is_object()) steps = *s;
+    JsonValue steps = object_at(root, "steps");
     set(steps, kStepNames[(int)step], encode_step(rec));
     set(root, "steps", std::move(steps));
+    if (step == Step::Masks && mask_inputs.is_object()) {
+        set(root, "masks_snapshot_by_step", boolean(true));
+        JsonValue inputs = object_at(root, "step_inputs");
+        set(inputs, "masks", std::move(mask_inputs));
+        set(root, "step_inputs", std::move(inputs));
+        if (!mask_settings_json.empty()) {
+            JsonValue settings = object_at(root, "step_settings");
+            set(settings, "masks", json_parse(mask_settings_json));
+            set(root, "step_settings", std::move(settings));
+        }
+    }
     write_root(workspace, root);
 }
 
-std::string encode_record_inputs(const RecordInputs& in) {
+void write_record_folders(const std::string& workspace,
+                          const RecordFolders& folders) {
+    if (workspace.empty()) return;
+    auto encode = [&](const std::string& dir) {
+        if (dir.empty()) return std::string();
+        std::error_code ec;
+        fs::path p = fs::u8path(dir);
+        if (!p.is_absolute() && !p.has_root_name() && !p.has_root_directory())
+            p = fs::absolute(fs::u8path(workspace), ec) / p;
+        return spirula::relative_to_dir(p.u8string(), workspace);
+    };
+    std::lock_guard<std::mutex> lk(record_mutex());
+    JsonValue root = read_root(workspace);
+    if (!root.is_object()) root = object();
+    set(root, "version", num(1));
+    JsonValue f = object();
+    if (!folders.image_dir.empty()) set(f, "image_dir", str(encode(folders.image_dir)));
+    if (!folders.mask_dir.empty()) set(f, "mask_dir", str(encode(folders.mask_dir)));
+    if (folders.mask_flipped) set(f, "mask_flipped", boolean(true));
+    set(root, "folders", std::move(f));
+    write_root(workspace, root);
+}
+
+RecordFolders resolve_record_folders(const DatasetRecord& rec,
+                                     const std::string& workspace) {
+    auto resolve_folder = [&](const std::string& stored) -> std::string {
+        if (stored.empty()) return {};
+        const fs::path norm = fs::u8path(stored).lexically_normal();
+        const bool anchored =
+            norm.is_absolute() || norm.has_root_name() || norm.has_root_directory();
+        // Keep workspace-local folders relative so TrainConfig defaults stay matched.
+        if (!anchored && (norm.empty() || *norm.begin() != "..")) {
+            std::string s = norm.generic_u8string();
+            while (s.size() > 1 && s.back() == '/') s.pop_back();
+            return s;
+        }
+        return spirula::resolve_from_dir(stored, workspace,
+                                         /*fallback_sibling_filename=*/true);
+    };
+    RecordFolders out;
+    if (!rec.folders.image_dir.empty() || !rec.folders.mask_dir.empty() ||
+        rec.folders.mask_flipped) {
+        out.image_dir = resolve_folder(rec.folders.image_dir);
+        out.mask_dir = resolve_folder(rec.folders.mask_dir);
+        out.mask_flipped = rec.folders.mask_flipped;
+        return out;
+    }
+    for (const StepField& f : rec.step(Step::Model).fields) {
+        if (f.key == "image_dir" && !f.value.empty() && f.value != "images") {
+            out.image_dir = resolve_folder(f.value);
+            break;
+        }
+    }
+    if (out.image_dir.empty() && rec.settings.is_object()) {
+        if (const JsonValue* pi = rec.settings.find("photo_import");
+            pi && (int)pi->as_int(-1) == (int)PhotoImport::InPlace) {
+            const RecordInputs in = decode_record_inputs(rec.inputs, workspace);
+            if (in.rows.size() == 1 && !in.rows[0].is_video && !in.rows[0].path.empty())
+                out.image_dir = resolve_folder(in.rows[0].path);
+        }
+    }
+    return out;
+}
+
+namespace {
+
+void write_lens_prior(JsonWriter& w, const LensPrior& p) {
+    w.object();
+    if (!p.focal.empty()) w.field("focal", p.focal);
+    if (!p.distortion.empty()) w.field("distortion", p.distortion);
+    if (!p.centre.empty()) w.field("centre", p.centre);
+    if (p.exact >= 0) w.field("exact", p.exact != 0);
+    if (p.factory == 0) w.field("factory", false);
+    w.end();
+}
+
+LensPrior read_lens_prior(const JsonValue& v) {
+    LensPrior p;
+    p.focal = text(v, "focal");
+    p.distortion = text(v, "distortion");
+    p.centre = text(v, "centre");
+    if (const JsonValue* e = v.find("exact"); e && e->type == JsonValue::Type::Bool)
+        p.exact = e->b ? 1 : 0;
+    if (const JsonValue* e = v.find("factory"); e && e->type == JsonValue::Type::Bool && !e->b)
+        p.factory = 0;
+    return p;
+}
+
+void write_camera_stencil(JsonWriter& w, const app::CameraStencil& s) {
+    if (s.detect_border) w.field("detect_border", true);
+    if (s.shrink != app::CameraStencil{}.shrink) w.field("shrink", s.shrink);
+    if (!s.mask.shapes.empty())
+        w.field("shapes", app::format_mask_shapes(s.mask.shapes, /*exact=*/true));
+    if (!s.mask.image.empty()) w.field("image", s.mask.image);
+}
+
+void write_stencil(JsonWriter& w, const app::FrameStencil& s) {
+    w.object();
+    write_camera_stencil(w, s);
+    if (s.per_camera()) {
+        w.key("cameras").object();
+        for (const auto& [camera, stencil] : s.cameras) {
+            w.key(camera.c_str()).object();
+            write_camera_stencil(w, stencil);
+            w.end();
+        }
+        w.end();
+    }
+    w.end();
+}
+
+app::CameraStencil read_camera_stencil(const JsonValue& v) {
+    app::CameraStencil s;
+    s.detect_border = v.find("detect_border") && v.find("detect_border")->as_bool();
+    s.shrink = (float)v.get_double("shrink", s.shrink);
+    s.mask.image = text(v, "image");
+    std::string error;
+    if (const JsonValue* shapes = v.find("shapes");
+        shapes && !app::parse_mask_shapes(shapes->as_string(), s.mask.shapes, error))
+        s.mask.shapes.clear();
+    return s;
+}
+
+app::FrameStencil read_stencil(const JsonValue& v) {
+    app::FrameStencil s;
+    static_cast<app::CameraStencil&>(s) = read_camera_stencil(v);
+    if (const JsonValue* cams = v.find("cameras"); cams && cams->is_object())
+        for (const auto& [camera, stencil] : cams->obj)
+            if (stencil.is_object()) s.cameras[camera] = read_camera_stencil(stencil);
+    return s;
+}
+
+void write_clicks(JsonWriter& w, const std::vector<MaskClick>& clicks,
+                  const std::string& workspace) {
+    w.array();
+    for (const MaskClick& c : clicks) {
+        w.object();
+        w.field("x", c.x);
+        w.field("y", c.y);
+        w.field("positive", c.positive);
+        w.field("object", c.object);
+        w.field("frame", (long long)c.frame);
+        w.field("position", c.position);
+        w.field("source", spirula::relative_to_dir(c.source, workspace));
+        w.field("camera", c.camera);
+        w.end();
+    }
+    w.end();
+}
+
+}  // namespace
+
+std::string encode_record_inputs(RecordInputView in, const std::string& workspace) {
     JsonWriter w;
     w.object();
     w.key("rows").array();
     for (const PrepInput& s : in.rows) {
+        if (!s.scan.empty()) continue;
         w.object();
-        w.field("path", s.path);
+        w.field("path", spirula::relative_to_dir(s.path, workspace));
         w.field("is_video", s.is_video);
+        if (s.is_bag) {
+            w.key("bag").object();
+            w.key("topics").array();
+            for (const std::string& t : s.bag.topics) w.value(t);
+            w.end();
+            w.field("imu", s.bag.imu).field("gps", s.bag.gps);
+            w.field("calibration", s.bag.calibration).field("rig", s.bag.rig);
+            if (!s.bag.models.empty()) {
+                w.key("models").object();
+                for (const auto& [folder, model] : s.bag.models) w.field(folder.c_str(), model);
+                w.end();
+            }
+            w.end();
+        }
         w.field("subdir", s.subdir);
         w.field("fps", s.fps);
         if (s.clipped()) {
@@ -274,14 +492,47 @@ std::string encode_record_inputs(const RecordInputs& in) {
             w.field("clip_end", s.clip_end);
         }
         if (s.active_lens >= 0) w.field("active_lens", s.active_lens);
+        // Only a 360 row's own choice; following is what a record from before says.
+        if (!s.pano_follows && s.pano_mode != app::Pano360Mode::Off) {
+            w.field("pano_mode", (int)s.pano_mode);
+            w.field("pano_read", (int)s.pano_read);
+        }
+        // A dual fisheye's own stitch, "as recorded" included.
+        if (!s.pano_follows && s.pano_mode == app::Pano360Mode::Off) w.field("stitch", (int)s.stitch);
+        if (s.pano_size > 0) w.field("pano_size", s.pano_size);
         w.field("lut", s.lut);
+        w.key("stencil");
+        write_stencil(w, s.stencil);
+        if (!s.stencil_follow.empty()) {
+            w.key("stencil_follow").object();
+            for (const auto& [camera, follow] : s.stencil_follow)
+                w.key(camera.c_str()).object().field("areas", follow.areas)
+                    .field("share", follow.share).end();
+            w.end();
+        }
+        if (s.color) {
+            w.key("color");
+            spirula::write_image_color(w, *s.color);
+        }
         w.field("sequential", s.sequential);
         w.field("imu", s.use_imu);
         w.field("gps", s.use_gps);
         w.field("camera_model", s.camera_model);
         w.field("focal_factor", s.focal_factor);
+        w.field("lens_exact", s.lens_exact);
         w.field("rig", s.rig);
         w.field("rig_dual_fisheye", s.rig_dual_fisheye);
+        bool any_prior = false;
+        for (const auto& [lens, prior] : s.lens_priors) any_prior = any_prior || !prior.empty();
+        if (any_prior) {
+            w.key("lens_priors").object();
+            for (const auto& [lens, prior] : s.lens_priors) {
+                if (prior.empty()) continue;
+                w.key(lens.c_str());
+                write_lens_prior(w, prior);
+            }
+            w.end();
+        }
         w.key("subcameras").array();
         for (const SubCamera& sc : s.subcameras) {
             w.object();
@@ -290,51 +541,101 @@ std::string encode_record_inputs(const RecordInputs& in) {
             w.field("focal_factor", sc.focal_factor);
             w.field("rig", sc.rig);
             w.field("rig_dual_fisheye", sc.rig_dual_fisheye);
+            if (!sc.lens_prior.empty()) {
+                w.key("lens_prior");
+                write_lens_prior(w, sc.lens_prior);
+            }
             w.end();
         }
         w.end();
         w.end();
     }
     w.end();
-    w.key("clicks").array();
-    for (const MaskClick& c : in.clicks) {
-        w.object();
-        w.field("x", c.x);
-        w.field("y", c.y);
-        w.field("positive", c.positive);
-        w.field("object", c.object);
-        w.field("frame", (long long)c.frame);
-        w.field("position", c.position);
-        w.field("source", c.source);
-        w.field("camera", c.camera);
-        w.end();
-    }
-    w.end();
+    w.key("clicks");
+    write_clicks(w, in.clicks, workspace);
     w.end();
     return w.str();
 }
 
-RecordInputs decode_record_inputs(const JsonValue& v) {
+JsonValue mask_record_inputs(const std::string& draft, const PrepJob& job,
+                             const std::string& workspace) {
+    if (draft.empty()) return {};
+    JsonValue inputs = json_parse(draft);
+    JsonWriter clicks(false);
+    write_clicks(clicks, job.mask_clicks, workspace);
+    set(inputs, "clicks", json_parse(clicks.str()));
+    return inputs;
+}
+
+RecordInputs decode_record_inputs(const JsonValue& v,
+                                  const std::string& workspace) {
     RecordInputs out;
     if (const JsonValue* rows = v.find("rows"); rows && rows->is_array())
         for (const JsonValue& r : rows->arr) {
             PrepInput s;
-            s.path = text(r, "path");
+            s.path = spirula::resolve_from_dir(text(r, "path"), workspace,
+                                              /*fallback_sibling_filename=*/true);
             s.is_video = r.find("is_video") && r.find("is_video")->as_bool();
+            if (const JsonValue* bag = r.find("bag"); bag && bag->is_object()) {
+                s.is_bag = s.is_video = true;
+                if (const JsonValue* topics = bag->find("topics"); topics && topics->is_array())
+                    for (const JsonValue& t : topics->arr)
+                        if (t.type == JsonValue::Type::String) s.bag.topics.push_back(t.str);
+                s.bag.imu = bag->find("imu") ? text(*bag, "imu") : std::string("auto");
+                s.bag.gps = bag->find("gps") ? text(*bag, "gps") : std::string("auto");
+                s.bag.calibration = !bag->find("calibration") || bag->find("calibration")->as_bool();
+                s.bag.rig = !bag->find("rig") || bag->find("rig")->as_bool();
+                if (const JsonValue* models = bag->find("models"); models && models->is_object())
+                    for (const auto& [folder, model] : models->obj)
+                        if (model.type == JsonValue::Type::String) s.bag.models[folder] = model.str;
+            }
             s.subdir = text(r, "subdir");
             s.fps = (float)r.get_double("fps", 0.0);
             s.clip_start = r.get_double("clip_start", 0.0);
             s.clip_end = r.get_double("clip_end", 0.0);
             s.active_lens = (int)r.get_double("active_lens", -1.0);
+            const int pano_mode = (int)r.get_double("pano_mode", 0.0);
+            if (pano_mode > 0 && pano_mode <= (int)app::Pano360Mode::Equirect) {
+                s.pano_mode = (app::Pano360Mode)pano_mode;
+                s.pano_read = (app::Pano360Read)std::clamp(
+                    (int)r.get_double("pano_read", 0.0), 0, (int)app::Pano360Read::Sphere);
+                s.pano_follows = false;
+            }
+            if (r.find("stitch")) {
+                s.stitch = (app::Pano360Mode)std::clamp((int)r.get_double("stitch", 0.0), 0,
+                                                        (int)app::Pano360Mode::Equirect);
+                s.pano_follows = false;
+            }
+            s.pano_size = std::clamp((int)r.get_double("pano_size", 0.0), 0, 16384);
             s.lut = text(r, "lut");
+            const JsonValue* stencil = r.find("stencil");
+            out.has_stencil.push_back(stencil && stencil->is_object());
+            if (out.has_stencil.back()) s.stencil = read_stencil(*stencil);
+            if (const JsonValue* follows = r.find("stencil_follow"); follows && follows->is_object())
+                for (const auto& [camera, f] : follows->obj) {
+                    const double share = f.get_double("share", 0.0);
+                    const JsonValue* areas = f.find("areas");
+                    s.stencil_follow[camera] = {
+                        share > 0 && share < std::numeric_limits<int>::max() ? (int)share : 0,
+                        areas && areas->as_bool()};
+                }
+            if (const auto* color = r.find("color"); color && color->is_object()) {
+                s.color = spirula::ImageColor{text(*color, "gamut"), std::nullopt};
+                if (const auto* linear = color->find("linear"); linear && linear->type == JsonValue::Type::Bool)
+                    s.color->linear = linear->b;
+            }
             s.sequential = r.find("sequential") && r.find("sequential")->as_bool();
             s.use_imu = !r.find("imu") || r.find("imu")->as_bool();
             s.use_gps = !r.find("gps") || r.find("gps")->as_bool();
             s.camera_model = text(r, "camera_model");
             s.focal_factor = (float)r.get_double("focal_factor", 0.0);
+            s.lens_exact = r.find("lens_exact") && r.find("lens_exact")->as_bool();
             s.rig = (int)r.get_double("rig", 0.0);
             s.rig_dual_fisheye =
                 r.find("rig_dual_fisheye") && r.find("rig_dual_fisheye")->as_bool();
+            if (const JsonValue* priors = r.find("lens_priors"); priors && priors->is_object())
+                for (const auto& [lens, prior] : priors->obj)
+                    if (prior.is_object()) s.lens_priors[lens] = read_lens_prior(prior);
             if (const JsonValue* subs = r.find("subcameras"); subs && subs->is_array())
                 for (const JsonValue& c : subs->arr) {
                     SubCamera sc;
@@ -344,6 +645,8 @@ RecordInputs decode_record_inputs(const JsonValue& v) {
                     sc.rig = (int)c.get_double("rig", 0.0);
                     sc.rig_dual_fisheye = c.find("rig_dual_fisheye") &&
                                           c.find("rig_dual_fisheye")->as_bool();
+                    if (const JsonValue* prior = c.find("lens_prior"); prior && prior->is_object())
+                        sc.lens_prior = read_lens_prior(*prior);
                     s.subcameras.push_back(std::move(sc));
                 }
             out.rows.push_back(std::move(s));
@@ -357,7 +660,8 @@ RecordInputs decode_record_inputs(const JsonValue& v) {
             k.object = (int)c.get_double("object", 0.0);
             k.frame = (long long)c.get_double("frame", 0.0);
             k.position = (float)c.get_double("position", 0.0);
-            k.source = text(c, "source");
+            k.source = spirula::resolve_from_dir(text(c, "source"), workspace,
+                                                 /*fallback_sibling_filename=*/true);
             k.camera = text(c, "camera");
             out.clicks.push_back(std::move(k));
         }

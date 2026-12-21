@@ -2,7 +2,10 @@
 // used by every format parser. Also built into the WebAssembly viewer, so
 // nothing here may reach the engine or the host camera math.
 
+#include "core/ColorSpace.h"
+#include "core/HardwareThreads.h"
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 #include "data/SourceCamera.h"
 #include "i18n/catalog/Data.h"
 #include "sfm/core/Exif.h"
@@ -24,9 +27,6 @@
 #include <stdexcept>
 
 namespace fs = std::filesystem;
-
-constexpr double kPi = 3.14159265358979323846;   // MSVC has no M_PI by default
-
 
 namespace dsparse {
 
@@ -59,7 +59,7 @@ std::vector<uint8_t> read_exif_orientations(const std::string& mode,
     if (mode.empty() || mode == "none") return out;
     out.assign(paths.size(), 1);
     const int64_t n = (int64_t)paths.size();
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         std::string ext = fs::path(paths[i]).extension().string();
         for (char& c : ext) c = (char)std::tolower((unsigned char)c);
@@ -667,7 +667,8 @@ std::shared_ptr<const std::vector<std::string>> listed_files(const fs::path& dir
     auto names = std::make_shared<std::vector<std::string>>();
     for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator();
          it.increment(ec))
-        if (it->is_regular_file(ec)) names->push_back(it->path().filename().string());
+        if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()))
+            names->push_back(it->path().filename().string());
     if (cache.size() >= 16) cache.clear();
     cache[dir.string()] = {stamp, names};
     return names;
@@ -681,7 +682,7 @@ std::vector<std::string> find_aux_files(const std::string& aux_dir,
     std::error_code ec;
     if (!fs::is_directory(aux_dir, ec)) return out;
     const int64_t n = (int64_t)rel_names.size();
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++)
         if (!rel_names[i].empty()) out[i] = find_aux_file(aux_dir, rel_names[i], suffix_tag);
     return out;
@@ -786,7 +787,7 @@ template <typename T>
 std::array<double, 3> mean_of(const T* pos, int64_t n, int stride, int64_t step) {
     double sx = 0.0, sy = 0.0, sz = 0.0;
     int64_t cnt = 0;
-#pragma omp parallel for reduction(+:sx,sy,sz,cnt)
+#pragma omp parallel for reduction(+:sx,sy,sz,cnt) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i += step) {
         sx += pos[i*stride]; sy += pos[i*stride+1]; sz += pos[i*stride+2];
         cnt++;
@@ -829,7 +830,7 @@ std::array<double, 3> geometric_median_t(const T* pos, int64_t n, int stride,
     for (int it = 0; it < 8; it++) {
         double Tx = 0.0, Ty = 0.0, Tz = 0.0, Dinvs = 0.0;
         int64_t num_zeros = 0, cnt = 0;
-#pragma omp parallel for reduction(+:Tx,Ty,Tz,Dinvs,num_zeros,cnt)
+#pragma omp parallel for reduction(+:Tx,Ty,Tz,Dinvs,num_zeros,cnt) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i += step) {
             const T* p = pos + i*stride;
             double dx = p[0] - y[0], dy = p[1] - y[1], dz = p[2] - y[2];
@@ -1110,7 +1111,7 @@ std::vector<ImageSize> probe_image_sizes(const DatasetParserConfig& cfg,
     std::vector<ImageSize> out(paths.size());
     if (!cfg.probe_image_size) return out;
     const int64_t n = (int64_t)paths.size();
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         int w = 0, h = 0;
         if (!paths[i].empty() && cfg.probe_image_size(paths[i].c_str(), &w, &h) && w > 0 &&
@@ -1204,6 +1205,12 @@ void read_gauge(const std::string& dir, ParsedDataset& ds) {
         if (!(in >> key >> value) || key[0] == '#') continue;
         if (key == "oriented") ds.gauge_oriented = value == "1";
         else if (key == "metric") ds.gauge_metric = value == "1";
+        else if (key == "point_gamut") {
+            const auto& gamuts = colorspace::kGamuts;
+            if (std::find(std::begin(gamuts), std::end(gamuts), value) != std::end(gamuts))
+                ds.point_color_gamut = value;
+        } else if (key == "point_linear" && (value == "0" || value == "1"))
+            ds.point_color_is_linear = value == "1";
         else if (key == "origin_lat") lat = number(value, geo.lat_deg);
         else if (key == "origin_lon") lon = number(value, geo.lon_deg);
         else if (key == "origin_alt") alt = number(value, geo.alt_m);

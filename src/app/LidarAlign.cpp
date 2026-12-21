@@ -3,6 +3,7 @@
 #include "app/E57Dataset.h"
 #include "app/ScanDepth.h"
 #include "core/CameraModel.h"
+#include "core/HardwareThreads.h"
 
 #include <algorithm>
 #include <array>
@@ -23,8 +24,6 @@ constexpr int kNormalNeighbours = 12;
 // Anchors agree with a hypothesis when their rotation is this close; E57 image
 // poses and SfM rotations agree to ~0.2 deg on the FJD walk.
 constexpr double kAnchorRotTol = 3.0 * kPi / 180.0;
-
-Vec3 col(const Mat3& R, int c) { return {R[c], R[3 + c], R[6 + c]}; }
 
 std::string stem(const std::string& s) {
     const size_t dot = s.find_last_of('.'), slash = s.find_last_of('/');
@@ -145,7 +144,7 @@ AlignCloud make_align_cloud(std::vector<double>& xyz, std::vector<uint8_t>& rgb,
     std::vector<double>().swap(xyz);
     c.tree = std::make_unique<knn::KdTree3>(c.xyz.data(), (int64_t)n);
     c.normal.assign(n * 3, 0.0f);
-#pragma omp parallel for schedule(dynamic, 4096)
+#pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < (int64_t)n; i++) {
         float d2[kNormalNeighbours];
         int32_t idx[kNormalNeighbours];
@@ -372,12 +371,12 @@ sfm::Sim3 refine_icp(const ModelGeometry& m, const AlignCloud& cloud,
         return init;
     }
     for (int it = 0; it < 60; it++) {
-#pragma omp parallel for schedule(dynamic, 2048)
+#pragma omp parallel for schedule(dynamic, 2048) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             const Vec3 X = sfm::mul(R, pts[(size_t)i]) * s + t;
             const float q[3] = {(float)X.x, (float)X.y, (float)X.z};
-            float d2;
-            int32_t j;
+            float d2 = 0.0f;
+            int32_t j = -1;
             nn[(size_t)i] = cloud.tree->query(q, -1, 1, &d2, &j) ? j : -1;
             dist[(size_t)i] = std::sqrt(d2);
             if (nn[(size_t)i] >= 0) {
@@ -448,7 +447,7 @@ std::vector<float> scan_distances(const ModelGeometry& m, const AlignCloud& clou
     const std::vector<Vec3>& pts = m.points;
     const Vec3 o{cloud.origin[0], cloud.origin[1], cloud.origin[2]};
     std::vector<float> out(pts.size(), std::numeric_limits<float>::quiet_NaN());
-#pragma omp parallel for schedule(dynamic, 2048)
+#pragma omp parallel for schedule(dynamic, 2048) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < (int64_t)pts.size(); i++) {
         const Vec3 X = sfm::transformPoint(T, pts[(size_t)i]) - o;
         const float q[3] = {(float)X.x, (float)X.y, (float)X.z};

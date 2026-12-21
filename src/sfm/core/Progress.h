@@ -41,6 +41,10 @@ bool enabled();
 // end drawing it can say whether a unit is a metre (sfm/Pipeline.h ModelGauge).
 void gauge(bool oriented, bool metric);
 
+// How many images the capture holds: a finished model keeps only the ones it
+// placed, and its own count would read "950 of 950".
+void capture_images(uint32_t total);
+
 // model.bin: "VKPM", u32 version=4, flags (1 oriented, 2 metric), images, registered,
 // u64 points; per registered image { u32 id, f32 c2w[12] OpenGL, u32 w, h,
 // colmap_model_id, nparams, f64 params[] }; u32 count, { f32 xyz, u8 rgb }.

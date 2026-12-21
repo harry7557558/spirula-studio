@@ -67,7 +67,10 @@ struct ContextOptions {
 class Context {
 public:
     // Creates the process context if needed and returns it. Thread-safe.
-    static Context& get(const ContextOptions& opts = {});
+    static Context& get(const ContextOptions& opts);
+    // An overload, not a default argument: GCC's -Wdangling-reference flags
+    // `const Context& c = get()` when get() binds a temporary ContextOptions.
+    static Context& get();
     // True once get() has run; lets callers avoid forcing device creation.
     static bool     initialized();
     // Releases the device. Every buffer, pipeline and pool must already be
@@ -111,8 +114,11 @@ public:
     bool     hasSubgroupSizeControl() const { return subgroup_size_control_; }
     uint32_t preferredSubgroupSize()  const { return preferred_subgroup_; }
     uint32_t maxPushConstantsSize()   const { return limits_.maxPushConstantsSize; }
+    uint32_t maxComputeSharedMemory() const { return limits_.maxComputeSharedMemorySize; }
     bool     profiling()              const { return profiling_; }
     float    timestampPeriod()        const { return limits_.timestampPeriod; }
+    bool     hasTimestamps()          const { return timestamps_; }
+    bool     hasFloat16()             const { return float16_; }
 
     // Cooperative matrix (tensor cores), resolved at device creation. Exactly
     // one configuration is ever used -- 16x16x16, fp16 operands, fp32
@@ -123,6 +129,7 @@ public:
     //
     // $SS_NN_COOPMAT=0 forces it off, for bisecting a numerical difference.
     bool               hasCoopMat()    const { return coopmat_; }
+    bool               hasCoopMat2()   const { return coopmat2_; }
     const std::string& coopMatReason() const { return coopmat_reason_; }
 
     // 64-bit integer arithmetic, which only the `*_wide` shader modules use --
@@ -159,6 +166,11 @@ public:
 
     // Human-readable VkResult, used by every VK_CHECK site.
     static const char* resultName(VkResult r);
+
+    // Set by any call that returns VK_ERROR_DEVICE_LOST; cleared when the
+    // context goes, since every later call on this device fails too.
+    static void markLost();
+    static bool lost();
 
 private:
     Context() = default;
@@ -201,11 +213,14 @@ private:
     bool     subgroup_size_control_ = false;
     uint32_t preferred_subgroup_ = 32;
     bool     profiling_ = false;
+    bool     timestamps_ = false;
     bool     memory_budget_ = false;
 
     bool        int64_ = false;
+    bool        float16_ = false;
     bool        metal_objects_ = false;
     bool        coopmat_ = false;
+    bool        coopmat2_ = false;
     std::string coopmat_reason_ = "not probed";
 };
 
@@ -218,6 +233,7 @@ private:
 #define NN_VK_CHECK(expr)                                                    \
     do {                                                                       \
         VkResult _r = (expr);                                                  \
+        if (_r == VK_ERROR_DEVICE_LOST) ::nn::vk::Context::markLost();        \
         if (_r != VK_SUCCESS)                                                  \
             ::nn::fail("%s failed: %s (%d) at %s:%d", #expr,                 \
                          ::nn::vk::Context::resultName(_r), (int)_r,         \

@@ -2,8 +2,8 @@
 
 // How an image buffer stores each channel. A ground-truth image keeps the form
 // it was decoded in, so a full-resolution float copy never exists; the loss
-// kernels read all three. Carried as the element size of the TorchTensorView
-// that holds the buffer.
+// kernels read all three. Carried as the element size of the BufferView that
+// holds the buffer.
 
 #include "core/Tensor.h"
 
@@ -11,13 +11,15 @@
 
 enum class PixelFormat : uint32_t { F32 = 0, U8 = 1, F16 = 2 };
 
-inline PixelFormat pixel_format(const TorchTensorView& tv) {
-    switch (std::get<1>(tv)) {
+inline PixelFormat pixel_format_of_size(uint32_t elem_size) {
+    switch (elem_size) {
         case 1:  return PixelFormat::U8;
         case 2:  return PixelFormat::F16;
         default: return PixelFormat::F32;
     }
 }
+template<int R>
+inline PixelFormat pixel_format(const BufferView<R>& v) { return pixel_format_of_size(v.elem_size); }
 
 inline uint32_t pixel_format_bytes(PixelFormat f) {
     return f == PixelFormat::U8 ? 1u : f == PixelFormat::F16 ? 2u : 4u;

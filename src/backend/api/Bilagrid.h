@@ -10,5 +10,4 @@
 // Implementations: the .cu files next to each header (CUDA) and
 // backend/vulkan/kernels/ (SPIR-V pipeline dispatch). See backend/README.md.
 
-#include "kernels/bilagrid/BilagridUtils.cuh"
 #include "kernels/bilagrid/BilagridBindings.h"

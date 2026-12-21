@@ -70,8 +70,9 @@ T* alloc(size_t n) {
     return (T*)backend::device_malloc(n * sizeof(T));
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback(std::vector<float>& acc, const float* d, int64_t n) {
@@ -269,10 +270,14 @@ int main(int argc, char** argv) {
     // === 3. Point cloud, occupancy, bisection, color ===
     float* d_cloud = alloc<float>((size_t)nk * 21);
     meshing::launch_pointcloud(nk, d_kept, d_mean, d_ax0, d_ax1, d_ax2,
-                               d_invs2, d_k2, d_cloud);
+                               d_invs2, d_k2, meshing::kSampleMinAxisRatio, 7, d_cloud);
+    float* d_cloud_1 = alloc<float>((size_t)nk * 3);
+    meshing::launch_pointcloud(nk, d_kept, d_mean, d_ax0, d_ax1, d_ax2,
+                               d_invs2, d_k2, meshing::kSampleMinAxisRatio, 1, d_cloud_1);
     backend::device_synchronize();
     if (check_error()) return 1;
     readback(acc, d_cloud, (int64_t)nk * 21);
+    readback(acc, d_cloud_1, (int64_t)nk * 3);
 
     // camera centers on a ring above the blob
     std::vector<float> campos(3 * NCAM);
@@ -423,13 +428,13 @@ int main(int argc, char** argv) {
     float* d_radii = alloc<float>(N);
     DeviceVector<float> radii(ttv(d_radii, {(int64_t)N, 1}));
 
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-        DeviceTensorFloatND(ttv(d_logsc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_logit, {N, 1, 1})),
-        DeviceTensorFloatND(ttv(d_fdc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_fdc, {N, 3, 1})),   // dummy f_sh
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(d_logsc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_logit, {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(d_fdc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_fdc, {N, 3, 1})),   // dummy f_sh
     };
 
     const size_t npix = (size_t)W * H;
@@ -444,11 +449,15 @@ int main(int argc, char** argv) {
             ttv(d_dist + dist_fixture::row_offset(2, NCAM, cam),
                 {1, kCameraDistortionParams}),
             radii, std::nullopt, std::nullopt, 0, 32, 0);
-        DeviceTensorFloatND depths_nd(depths_2d);
+        DeviceTensorFloat2D depths_nd(depths_2d);
         int macro_log2 = kMacroLog2Default;
         auto [isect_ids, flatten_ids, tile_offsets] = do_intersect_tile_generic(
-            aabb_2d, depths_nd, ellipse_view(splats_s, true), 1,
-            ttv(d_intr + 4 * cam, {1, 4}), W, H, nullptr, /*tile_active=*/nullptr,
+            aabb_2d, depths_nd, ellipse_view(splats_s, true),
+            footprint_view(in_splats, nullptr, ttv(d_vm + 16 * cam, {1, 4, 4}),
+                           ttv(d_dist + dist_fixture::row_offset(2, NCAM, cam),
+                               {1, kCameraDistortionParams}),
+                           "PINHOLE", "THIN_PRISM", false),
+            1, ttv(d_intr + 4 * cam, {1, 4}), W, H, nullptr, /*tile_active=*/nullptr,
         macro_log2);
         backend::device_synchronize();
         if (check_error()) return 1;
@@ -476,6 +485,16 @@ int main(int argc, char** argv) {
             d_moments, d_rgbimg);
         backend::device_synchronize();
         if (check_error()) return 1;
+        // Meshing samples both renders as one field: a point's occupancy must
+        // not depend on whether its loop over the cameras also wanted colour.
+        std::vector<float> with_color;
+        readback(with_color, (const float*)d_moments, (int64_t)npix * 3);
+        if (std::memcmp(with_color.data(), lacc.data() + lacc.size() - with_color.size(),
+                        with_color.size() * sizeof(float)) != 0) {
+            std::fprintf(stderr, "meshing_parity: the moments change when the colour "
+                                 "image is rendered with them\n");
+            return 1;
+        }
         readback(lacc, (const float*)d_rgbimg, (int64_t)npix * 3);
     }
 
@@ -503,11 +522,14 @@ int main(int argc, char** argv) {
             ttv(d_equi_intr, {1, 4}), equi_W, equi_H, "EQUIRECTANGULAR", "NONE",
             ttv(d_dist, {1, kCameraDistortionParams}),
             radii, std::nullopt, std::nullopt, 0, 32, 0);
-        DeviceTensorFloatND depths_nd(depths_2d);
+        DeviceTensorFloat2D depths_nd(depths_2d);
         int macro_log2 = kMacroLog2Default;
         auto [isect_ids, flatten_ids, tile_offsets] = do_intersect_tile_generic(
-            aabb_2d, depths_nd, ellipse_view(splats_s, true), 1,
-            ttv(d_equi_intr, {1, 4}), equi_W, equi_H, nullptr, /*tile_active=*/nullptr,
+            aabb_2d, depths_nd, ellipse_view(splats_s, true),
+            footprint_view(in_splats, nullptr, ttv(d_equi_vm, {1, 4, 4}),
+                           ttv(d_dist, {1, kCameraDistortionParams}),
+                           "EQUIRECTANGULAR", "NONE", false),
+            1, ttv(d_equi_intr, {1, 4}), equi_W, equi_H, nullptr, /*tile_active=*/nullptr,
             macro_log2);
         backend::device_synchronize();
         if (check_error()) return 1;
@@ -553,16 +575,13 @@ int main(int argc, char** argv) {
         float3* d_mom_s = (float3*)upload(mom);
         float3* d_rgb_s = (float3*)upload(rgbimg);
 
-        const int k = 2;
-        float* d_kmin = alloc<float>((size_t)NQ * k);
-        int* d_cnt = alloc<int>(NQ);
-        {
-            std::vector<float> big((size_t)NQ * k, 1e30f);
-            backend::memcpy_sync(d_kmin, big.data(), big.size() * sizeof(float),
-                                 MemcpyKind::HostToDevice);
-            backend::memset_sync(d_cnt, 0, NQ * sizeof(int));
-        }
-        float* d_occ_k = alloc<float>(NQ);
+        // both fusions: the occupancy vote, and the signed distance
+        meshing::OccFusion fuse[2];
+        fuse[1].tsdf = 1;
+        fuse[1].band_px = 4.0f;
+        float4* d_acc[2] = {alloc<float4>(NQ), alloc<float4>(NQ)};
+        float* d_occ_k[2] = {alloc<float>(NQ), alloc<float>(NQ)};
+        for (int m = 0; m < 2; ++m) backend::memset_sync(d_acc[m], 0, NQ * sizeof(float4));
         float3* d_num = alloc<float3>(NQ);
         float* d_den = alloc<float>(NQ);
         backend::memset_sync(d_num, 0, NQ * sizeof(float3));
@@ -576,9 +595,10 @@ int main(int argc, char** argv) {
             const int td = c == 0 ? 0 : c == 1 ? 1 : 2;
             const float* d_dc =
                 d_dist + dist_fixture::row_offset(td, NCAM, c);
-            meshing::launch_sample_occ(d_q, NQ, d_vm + 16 * c, d_intr + 4 * c,
-                                       d_dc, cm, td, d_mom_s, W, H, k,
-                                       d_kmin, d_cnt);
+            for (int m = 0; m < 2; ++m)
+                meshing::launch_sample_occ(d_q, NQ, d_vm + 16 * c, d_intr + 4 * c,
+                                           d_dc, cm, td, d_mom_s, W, H, fuse[m],
+                                           d_acc[m]);
             meshing::launch_sample_color(d_q, NQ, d_vm + 16 * c,
                                          d_intr + 4 * c, d_dc, cm, td,
                                          d_mom_s, d_rgb_s, W, H, d_num, d_den);
@@ -586,21 +606,25 @@ int main(int argc, char** argv) {
                 d_q, NQ, d_vm + 16 * c, d_intr + 4 * c, d_dc, cm, td,
                 d_mom_s, W, H, d_dens);
         }
-        meshing::launch_finalize_occ(NQ, d_kmin, d_cnt, k, d_occ_k);
+        for (int m = 0; m < 2; ++m)
+            meshing::launch_finalize_occ(NQ, d_acc[m], fuse[m], d_occ_k[m]);
         meshing::launch_finalize_color(NQ, d_num, d_den, d_rgb_out);
         backend::device_synchronize();
         if (check_error()) return 1;
 
-        readback(acc, d_occ_k, NQ);
+        for (int m = 0; m < 2; ++m) {
+            readback(acc, (float*)d_acc[m], 4 * NQ);
+            readback(acc, d_occ_k[m], NQ);
+        }
         readback(acc, d_rgb_out, 3 * NQ);
         readback(acc, d_dens, NQ);
-        readback_i32(codes, d_cnt, NQ);
 
         backend::device_free(d_mom_s);
         backend::device_free(d_rgb_s);
-        backend::device_free(d_kmin);
-        backend::device_free(d_cnt);
-        backend::device_free(d_occ_k);
+        for (int m = 0; m < 2; ++m) {
+            backend::device_free(d_acc[m]);
+            backend::device_free(d_occ_k[m]);
+        }
         backend::device_free(d_num);
         backend::device_free(d_den);
         backend::device_free(d_rgb_out);

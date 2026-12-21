@@ -5,14 +5,18 @@
 // SS_BUILD_SAM uses FrameExtract with native decode or software ffmpeg; builds
 // without it use disk candidates and fixed-area stencils.
 
+#include "app/BagSelect.h"
 #include "app/FfmpegVideo.h"
 #include "app/FrameClip.h"
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
 #include "app/FramePick.h"
 #include "app/Pano360.h"
+#include "app/SphereLenses.h"
+#include "app/Pano360Probe.h"
 #include "app/gui/FilmReel.h"
 #include "app/gui/PrepProgress.h"
+#include "data/ImageColors.h"
 
 #include <cstddef>
 #include <algorithm>
@@ -21,10 +25,16 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace spirula::rosbag {
+struct BagScan;
+struct TopicScan;
+}  // namespace spirula::rosbag
 
 namespace gui {
 
@@ -46,6 +56,28 @@ struct MaskClick {
     std::string camera;
 };
 
+// Whether a lens model name the panel offers is a fisheye, as the camera
+// track's stated lens needs to know it.
+inline bool stated_fisheye(const std::string& camera_model) {
+    return camera_model.find("fisheye") != std::string::npos;
+}
+
+// A lens's starting intrinsics as typed into the Mapping table (LensTable.h).
+// Each box holds text: "" shows the automatic value, "^" the row above's.
+// The table's first row lives in SfmReconSettings instead, as a preset saves it.
+struct LensPrior {
+    std::string focal;        // px
+    std::string distortion;   // the model's coefficients, "k1,k2,..."
+    std::string centre;       // principal point offset from the centre, "dx,dy" px
+    int exact = -1;           // -1 automatic, else 0 / 1
+    int factory = -1;         // -1 the file's calibration where it has one, 0 not
+    bool operator==(const LensPrior& o) const {
+        return focal == o.focal && distortion == o.distortion && centre == o.centre &&
+               exact == o.exact && factory == o.factory;
+    }
+    bool empty() const { return *this == LensPrior{}; }
+};
+
 // One camera folder found INSIDE an input: a capture handed over already split
 // into cam/, cam0/, cam1/ is several cameras in one folder, and one of them
 // being a fisheye does not make the others one.
@@ -55,6 +87,7 @@ struct SubCamera {
     float focal_factor = 0.0f;       // 0 = no focal prior
     int rig = 0;                     // see PrepInput::rig
     bool rig_dual_fisheye = false;   // see PrepInput::rig_dual_fisheye
+    LensPrior lens_prior;
 };
 
 // A row's rig choice: nothing, the lenses of its own input, or one of the
@@ -71,15 +104,16 @@ inline std::string rig_letter(int letter) {
     return s;
 }
 
-// Which parts of a row of the fixed-areas table follow the row above it
-// (StencilRows.h); a part that does not is the row's own choice.
+// A row of the fixed-areas table (StencilRows.h): whether its drawn areas
+// follow the row above, and the lens circle it shares. Rows of a job with one
+// nonzero `share` get one border fit over all their frames; 0 fits its own.
 struct StencilFollow {
-    bool border = false;
+    int share = 0;
     bool areas = false;
 };
 
-// PrepInput::fps for "every frame" -- a 0 there already means "^". Everywhere
-// else, a rate of 0 is every frame.
+// PrepInput::fps for "every frame" -- a 0 there already means "^", the rate
+// and adaptive group of the row above. Everywhere else, a rate of 0 is every frame.
 inline constexpr float kFpsEveryFrame = -1.0f;
 
 // PrepInput::lut for "no LUT", where empty would find one (input_lut).
@@ -115,6 +149,9 @@ struct PrepInput {
     // pixels of a `lens_width` wide image), which then replaces the factor.
     std::vector<double> lens_params;
     int lens_width = 0;
+    // That focal is the lens as measured: the camera track and every solve
+    // hold it. Off, it is where they start.
+    bool lens_exact = false;
     // Which rig this input's lenses belong to (kRig*). A multi-lens video
     // starts on its own; folders sharing a letter form one rig by file name.
     int rig = kRigNone;
@@ -133,6 +170,8 @@ struct PrepInput {
     // The colour LUT baked into this video's frames as they are extracted: a
     // spec (app/CubeLut.h), kLutNone, or empty for automatic (input_lut).
     std::string lut;
+    std::optional<spirula::ImageColor> color;
+    spirula::ImageColor detected_color;
     // The built-in the file's own metadata asks for (app::detect_log_lut).
     // Probed, never saved.
     std::string lut_detected;
@@ -152,16 +191,28 @@ struct PrepInput {
     // The camera folders found under this input, when it arrived with more
     // than one. Empty means the lens above describes all of it.
     std::vector<SubCamera> subcameras;
-    // The 360 packing this file was found to carry, when it carries one: two
-    // EAC tracks that the job's `pano` plan turns into ordinary views. Detected
-    // rather than asked for, so a capture that is not one cannot be warped.
+    // The 360 packing this file is read as, if any. Detected, so a capture
+    // that is not one cannot be warped; where its tags fit both packings, its
+    // read (input_pano) picks one of the probe's two.
     app::Pano360Layout pano360;
+    // What this 360 file is unwrapped into, Off for PrepJob::pano's: the first
+    // 360 row always takes the job's. `pano_follows` is the panel's "same as
+    // above", which settle_source_pano copies down the 360 rows.
+    app::Pano360Mode pano_mode = app::Pano360Mode::Off;
+    app::Pano360Read pano_read = app::Pano360Read::Auto;
+    bool pano_follows = true;
+    // A dual fisheye's stitch, Off for its lenses as recorded: settled, the
+    // first such row's being Pano360Options::stitch, the rest following as above.
+    app::Pano360Mode stitch = app::Pano360Mode::Off;
+    // Its own view width in px, 0 for input_pano_size's.
+    int pano_size = 0;
+    app::Pano360Fit pano360_fit;   // app::Pano360Probe's
     // Set instead when the file says it IS a 360 packing this build cannot
     // place, for the line that says its tracks are being left as they are.
     bool pano360_unsupported = false;
-    // Fisheye circles packed into each frame of a .lrv / .prx / unstitched QooCam
-    // .mp4, or each .insp of a folder (app::packed_lens_count); two become cam0/, cam1/.
-    // 0 = not such an input, or not measured yet.
+    // Fisheye circles packed into each frame of a proxy (.lrv, .lrf) or unstitched
+    // QooCam .mp4, or each .insp of a folder (app::packed_lens_count); two become
+    // cam0/, cam1/. 0 = not such an input, or not measured yet.
     int packed_lenses = 0;
     // The folder holds HEIC photos, which nothing downstream reads: they are
     // converted whatever the import mode, so it cannot be read in place.
@@ -171,12 +222,53 @@ struct PrepInput {
     // resolved per camera folder when it asks for the border to be fitted
     // (app::FrameStencil), which is what gives a dual-fisheye file two circles.
     app::FrameStencil stencil;
-    // Its rows' "same as above", by FrameStencil camera key (settle_follow).
+    // Its rows' "same as above" and shared borders, by FrameStencil camera key
+    // (settle_follow).
     std::map<std::string, StencilFollow> stencil_follow;
     // The laser scan these photographs came out of (LidarStep.h), "" for
     // anything else. Their drawn areas are the scan's, PrepJob::scan_stencils.
     std::string scan;
+    // A ROS bag, a file or a rosbag2 folder: a video whose camera topics are
+    // its lenses, a folder each (bag_folders). `is_video` is set too.
+    bool is_bag = false;
+    app::BagSelect bag;
+    // Not saved: what reading it found (BagProbe), null until then.
+    std::shared_ptr<const spirula::rosbag::BagScan> bag_scan;
+    // Starting intrinsics by lens folder (lens_dirs, "" for a single lens), for
+    // the Mapping table's rows after its first.
+    std::map<std::string, LensPrior> lens_priors;
+    // Not saved: the table's first row of this input as it resolved, which the
+    // camera track starts from (GuiApp::sync_dataset_jobs). 0 = none given.
+    float track_focal_px = 0.0f;
+    bool track_focal_exact = false;
+    // ... and false where the file states a calibration that row does not use.
+    bool track_factory = true;
 };
+
+// The unwrap `in` is read with: the job's, with this file's own mode and
+// packing where it has one. A face side is no panorama width, so a mode other
+// than the job's takes its own default size, unless the file has its own.
+inline app::Pano360Options input_pano(const app::Pano360Options& job,
+                                      const PrepInput& in) {
+    app::Pano360Options o = job;
+    if (in.pano360_fit.fisheye.valid()) {
+        o.mode = in.stitch;
+        o.read = app::Pano360Read::Auto;
+    } else if (in.pano_mode != app::Pano360Mode::Off) {
+        o.mode = in.pano_mode;
+        o.read = in.pano_read;
+    }
+    if (o.mode != job.mode) o.size = 0;
+    if (in.pano_size > 0) o.size = in.pano_size;
+    return o;
+}
+
+// The layout `in` is read with: its read of a 360 file, a dual fisheye's
+// stitch where it is stitched, through the lenses its switches keep.
+app::Pano360Layout input_layout(const app::Pano360Options& job, const PrepInput& in);
+// The width in px its views come out at: its own, else the job's, else what its
+// own packing and mode make, so inputs of different resolutions never share one.
+int input_pano_size(const app::Pano360Options& job, const PrepInput& in);
 
 // One row of the "Camera / lens per input" list. `rel` is the prefix
 // `--camera-model PREFIX=MODEL` matches on, so the panel's rows and the
@@ -221,16 +313,17 @@ inline float group_focal(const std::vector<PrepInput>& in, const CameraGroup& g)
     return f > 0 ? f : in[g.input].focal_factor;
 }
 
-// The model each row is actually fitted with. An EMPTY model means "the same
-// as the row above" -- a dozen clips off one camera are one decision -- and the
-// first row, having none above it, falls back to `fallback`.
+// The model each row is fitted with. EMPTY is "the same as the row above" -- a
+// dozen clips off one camera are one decision -- the first's being `fallback`;
+// a bag's later cameras are rows below its own (bag_folder_lenses).
 std::vector<std::string> camera_group_models(const std::vector<PrepInput>& inputs,
                                              const std::vector<CameraGroup>& groups,
                                              const std::string& fallback);
+// ... input `at`'s own row's.
+std::string input_lens(const std::vector<PrepInput>& inputs, size_t at, const std::string& fallback);
 
 // What a folder of photos does on its way into the dataset. Only `InPlace`
-// leaves it pointing at a folder outside itself, and such a dataset opens
-// again only if `image_dir` is set by hand -- which is why it is not default.
+// leaves it pointing at a folder outside itself, saved in the dataset record.
 enum class PhotoImport {
     ConvertJpeg,   // into images/, re-encoded as JPEG where that loses nothing
     Copy,          // into images/, unchanged
@@ -256,18 +349,25 @@ struct PrepCapture {
     bool source_indices() const { return fps == 0.0 && time_offset == 0.0; }
 };
 
+// Where a tracked video's camera track is written, under the workspace.
+std::string track_file(const std::string& workspace, const std::string& subdir);
+
 // What the blur rule left out of images/, one path a line after a "# rule"
 // line: "- path" as the frames were made (it has no camera), a bare path when
 // moved aside since. A run that keeps the frames takes both out again.
 inline constexpr const char* kSkippedListFile = ".spirula-skipped";
+
+// The frame cap presets and records carried while it was on by default. It
+// never bound in practice, so it reads as no cap.
+inline constexpr int kRetiredMaxFrames = 100000;
 
 struct PrepJob {
     std::vector<PrepInput> inputs;   // in the order the user added them
     // Drawn areas for a laser scan's photographs, by scan file: given to the
     // inputs they become (add_scan_photo_inputs) and recorded under the scan.
     std::map<std::string, app::FrameStencil> scan_stencils;
-    // Frozen by the runner before planning; empty in the panel's cheap preview.
-    std::vector<std::string> source_content;
+    // Each input's frame_source_identity, frozen by the runner before planning.
+    std::vector<std::string> source_identity;
     std::string workspace;           // output dataset dir (created)
     bool resume = true;              // reuse what a previous run completed
     // Steps a re-run is redoing rather than reusing: their output is thrown
@@ -292,8 +392,8 @@ struct PrepJob {
     std::string inference_devices;       // empty = existing serial implementation
 
     // ---- video extraction ----
-    // What a 360 capture (PrepInput::pano360) becomes. Dataset-wide: mixing
-    // panoramas and pinhole faces in one image tree describes no camera rig.
+    // What a 360 capture (PrepInput::pano360) becomes, unless the input says
+    // otherwise (input_pano); size 0 leaves each input its own (input_pano_size).
     app::Pano360Options pano;
 
     // Kept frames per second, 0 = every frame; PrepInput::fps overrides it
@@ -303,6 +403,14 @@ struct PrepJob {
     // rate above becomes the average and stays within `adaptive_range` of it.
     bool  adaptive_fps = false;
     float adaptive_range = 4.0f;
+    // Follow the camera through each video first (app/FrameTrack.h): frames
+    // are kept by view overlap, the rates above unread, and the track is left
+    // in <workspace>/tracks/ for the reconstruction to start from.
+    bool  track_camera = false;
+    float track_overlap = 0.8f;
+    // The lens model the reconstruction is told for the whole capture, which
+    // the camera track takes where an input names none of its own.
+    std::string lens_model;
     int   sharp_window = 3;          // keep the sharpest of N (1 = off)
     // Which chosen frames are left out after all (pick_rule below): blurred
     // across more than `blur_px` pixels, or under `similar_bits` different
@@ -328,7 +436,7 @@ struct PrepJob {
     bool  sort_frames = false;
     // Every track keeps the same instants in the streaming extraction path.
     bool  sync_tracks = true;
-    int   max_frames = 100000;
+    int   max_frames = 0;           // per video track; 0 = no cap
     // Turn every extracted frame by the rotation the capture asks for, so a
     // portrait clip lands upright and the written files need no metadata read
     // to be shown the right way up.
@@ -350,9 +458,9 @@ struct PrepJob {
     bool mask_enable = false;
     std::string mask_prompt;         // "people; cars; ..."
     std::string mask_negative_prompt;
-    // What reconstruction skips and training keeps ("sky; cloud"): its own
-    // tree, feature_masks/, which SfM intersects with masks/. Needs a text
-    // model, and is run even over an input that brought its own masks.
+    // What reconstruction skips ("sky; cloud"): written into masks/ as 128,
+    // the trainer's segment class (app::kMaskSegment). Needs a text model, and
+    // is folded even into a copy of masks an input brought.
     std::string mask_feature_prompt;
     bool mask_keep_subject = false;  // prompt names what to KEEP, not remove
     // Share of its own size every matched object's boundary moves by before
@@ -387,8 +495,13 @@ struct PrepJob {
     float mask_detector_threshold = 0.3f;   // sam::MaskOptions::detector_threshold
 };
 
-// Empty on an unreadable/changing source. Includes photo inventory and LUT bytes.
-std::string frame_source_identity(const PrepJob& job, const PrepInput& in, bool content);
+inline app::Pano360Options input_pano(const PrepJob& job, const PrepInput& in) {
+    return input_pano(job.pano, in);
+}
+
+// Relative names, sizes and modification times of an input's files, its
+// file-backed LUT included. Empty when a source cannot be listed or read.
+std::string frame_source_identity(const PrepJob& job, const PrepInput& in);
 bool snapshot_frame_sources(PrepJob& job, std::string& error);
 
 // The rate a row is actually extracted at (0 = every frame). A row's 0 means
@@ -405,7 +518,7 @@ inline float input_fps(const std::vector<PrepInput>& inputs, float dataset_fps,
 
 // Rows extracted at one rate, named by the one that states it -- so an adaptive
 // plan can spend one budget over all of them and give the clip that moves more
-// the denser frames.
+// the denser frames. A row that states its own rate starts a group of its own.
 inline size_t fps_group(const std::vector<PrepInput>& inputs, size_t at) {
     size_t g = 0;
     for (size_t k = 1; k <= at && k < inputs.size(); k++)
@@ -441,6 +554,10 @@ inline std::string input_lut(const PrepJob& job, const PrepInput& in) {
     return input_lut(job.inputs, input_index(job, in));
 }
 
+inline std::string input_lens(const PrepJob& job, const PrepInput& in) {
+    return input_lens(job.inputs, input_index(job, in), job.lens_model);
+}
+
 // The rule PrepJob's settings make (app/FramePick.h). Similar frames are one
 // of its settings: nothing is left out unless skip_blurry is on.
 inline app::PickRule pick_rule(const PrepJob& job) {
@@ -460,8 +577,9 @@ inline std::string blur_rule_text(const PrepJob& job) {
 }
 
 // No selection happens at all: no sharpness window, no motion plan.
+// Tracked, the rate is not read: frames are kept by overlap whatever it says.
 inline bool every_frame(const PrepJob& job, const PrepInput& in) {
-    return in.is_video && !(input_fps(job, in) > 0.0f);
+    return in.is_video && !job.track_camera && !(input_fps(job, in) > 0.0f);
 }
 
 // Nothing left for adaptive spacing to decide, which the panel warns about.
@@ -499,6 +617,20 @@ inline constexpr bool kStreamingFrameExtraction = false;
 // The numbering that wrote a capture, independent of today's decoder/device.
 PrepCapture video_capture(const PrepJob& job, const PrepInput& in, bool source_indices);
 
+inline bool has_source_colors(const std::vector<PrepInput>& inputs) {
+    return std::any_of(inputs.begin(), inputs.end(),
+                       [](const PrepInput& in) { return in.color.has_value(); });
+}
+
+inline spirula::ImageColors source_colors(const PrepJob& job, bool per_file = false) {
+    spirula::ImageColors colors;
+    if (!per_file && !has_source_colors(job.inputs)) return colors;
+    const spirula::ImageColor fallback{job.image_gamut, job.image_is_linear};
+    for (const PrepInput& in : job.inputs)
+        colors[in.subdir.empty() ? "." : in.subdir] = in.color.value_or(fallback);
+    return colors;
+}
+
 struct PrepResult {
     std::vector<PrepCapture> captures;
     std::string image_dir;           // absolute; what SfM should index
@@ -512,13 +644,16 @@ struct PrepResult {
     // only where the run handed them on untouched; what it wrote itself is in
     // the usual convention and the readers need no flag.
     bool mask_dir_flipped = false;
-    // Absolute, "" when this run asked for none: PrepJob::mask_feature_prompt's
-    // masks, for feature extraction only. Never flipped.
-    std::string feature_mask_dir;
+    // mask_dir carries PrepJob::mask_feature_prompt's 128 band, which SfM and
+    // COLMAP must be told to drop even where 0 is not dropped.
+    bool masks_segment = false;
     int  n_images = 0;
     // images/ came out holding one sub-folder per camera -- several inputs, or
     // a multi-track video -- so intrinsics must not be shared across them.
     bool per_folder_cameras = false;
+    // Of those, a file's own lenses, which differ however alike they look; the
+    // built-in engine shares the rest by lens, size and EXIF (CameraSetup.h).
+    bool lens_folders = false;
     // The frames were extracted again over ones already there, so anything a
     // reconstruction left describes pictures that are no longer in images/.
     bool frames_rebuilt = false;
@@ -543,37 +678,100 @@ const Backends& backends();
 
 // Video container extensions the GUI offers, in the file dialog and for
 // drag-and-drop. Sized here so a range-for over it works from another TU.
-inline constexpr int kNumVideoExtensions = 15;
+inline constexpr int kNumVideoExtensions = 21;
 extern const char* const kVideoExtensions[kNumVideoExtensions];
 
 // Does this path name one of them? (Extension only; the file need not exist.)
 bool is_video_path(const std::string& path);
-// A dual-fisheye Insta360 file: two video tracks, one per lens, and a lens the
-// default camera model does not fit.
+// A ROS bag: a .bag, .mcap or .db3 by its name, or a rosbag2 folder.
+bool is_bag_path(const std::string& path);
+// The folders a bag input's camera topics go to, in order; none before its scan.
+std::vector<std::string> bag_folders(const PrepInput& in);
+// The topic a bag's folder comes from when its CameraInfo is used (the first
+// calibrated one for ""), else nullptr.
+const spirula::rosbag::TopicScan* bag_folder_topic(const PrepInput& in, const std::string& folder);
+// The camera topic a bag's folder comes from, nullptr for none.
+const spirula::rosbag::TopicScan* bag_camera_topic(const PrepInput& in, const std::string& folder);
+// The first camera's model, by its CameraInfo or its name (rosbag::topic_lens_model),
+// which the input's lens starts as; "" when neither says.
+std::string bag_lens_model(const PrepInput& in);
+// The model each camera folder is fitted with, in bag_folders order: the first
+// is the input's row, `own`; a later one its BagSelect::models entry, an empty
+// one being "same as above".
+std::vector<std::string> bag_folder_lenses(const PrepInput& in, const std::string& own);
+std::string bag_folder_lens(const PrepInput& in, const std::string& folder, const std::string& own);
+// Gives each later camera with no entry yet what its topic states, else "same
+// as above", or opencv below one that states a model.
+void bag_start_lenses(PrepInput& in);
+// After the cameras it writes changed from `before`, each keeps its lens.
+void bag_keep_lenses(PrepInput& in, const app::BagSelect& before, const std::string& own);
+// Whether any two of the cameras it writes were triggered together.
+bool bag_has_rig(const PrepInput& in);
+// Its rigs as their folders, when it makes any (app::BagSelect::rig).
+std::vector<std::vector<std::string>> bag_rigs(const PrepInput& in);
+// Where its sensor logs and manifest.yaml go: <ws>/sensors/<subdir or images>.
+std::string bag_sensor_dir(const std::string& workspace, const PrepInput& in);
+
+// A dual-fisheye file (Insta360 .insv, DJI .osv, Xtra .xtv): two video tracks,
+// one per lens, and a lens the default camera model does not fit.
 bool is_dual_fisheye_path(const std::string& path);
 // A GoPro MAX .360 by its name. The packing itself is what probe_pano360
 // confirms; this only decides whether it is worth asking.
 bool is_pano360_path(const std::string& path);
-// An Insta360 .insp photo or .lrv / .prx proxy: one or two fisheye circles packed
-// into each frame, which PrepInput::packed_lenses counts.
+// Whether probe_pano360 is worth asking at all: a .360, or a dual fisheye whose
+// file may calibrate its lenses (tracks, a proxy, a Kandao recording).
+bool may_be_360(const std::string& path);
+// An Insta360 .insp photo or a 360 proxy (.lrv, .prx, .lrf, .xrf): one or two
+// fisheye circles packed into each frame, which PrepInput::packed_lenses counts.
 bool is_packed_lens_path(const std::string& path);
 
-// Two fisheye lenses back to back, as tracks or packed into one frame, both kept.
+// The fisheye circles cut apart out of each frame: none once they are stitched.
+inline int cut_lenses(const PrepInput& in) { return in.pano360.valid() ? 0 : in.packed_lenses; }
+// Two fisheye lenses back to back, as tracks or packed into one frame, both
+// kept as recorded.
 inline bool is_dual_lens(const PrepInput& in) {
-    return in.active_lens < 0 && (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
+    return in.active_lens < 0 && !in.pano360.valid() &&
+           (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
 }
+// What a file says about its camera: the model and serial, and the factory
+// calibration's focal over the frame width, which a lens mode that crops the
+// sensor changes and one that only scales it does not. Empty, 0 when unsaid.
+struct LensCamera {
+    std::string name;
+    double focal = 0;
+};
+LensCamera lens_camera(const std::string& path);
+// The camera and lens mode behind a dual-fisheye input: `cam`, or where its
+// file names none, the type and frame size (0 when not measured). Only inputs
+// of one setup share a lens circle by default (settle_follow). "" for any other.
+std::string lens_setup(const PrepInput& in, int width = 0, int height = 0,
+                       const LensCamera& cam = {});
 // The video track the lens kept is decoded from; -1 for every track, which is
 // also a packed frame's case: its lens is cut out of the picture afterwards.
 inline int kept_track(const PrepInput& in) {
-    return in.packed_lenses >= 2 ? -1 : in.active_lens;
+    return in.packed_lenses >= 2 || in.pano360.valid() ? -1 : in.active_lens;
 }
-// A lens the default camera model does not fit.
+// A lens the default camera model does not fit, kept as recorded.
 inline bool has_fisheye_lens(const PrepInput& in) {
-    return is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) ||
-           in.packed_lenses > 0;
+    return !in.pano360.valid() &&
+           (is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) || in.packed_lenses > 0);
+}
+// Whether the input arrives cutting its lens border, or a probe turns it on.
+inline bool cuts_border_by_default(const PrepInput& in) {
+    return has_fisheye_lens(in) || (!in.pano360.valid() && in.pano360_fit.fisheye.valid());
 }
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
 int probe_packed_lenses(const std::string& dir);
+// The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.
+std::string first_packed_photo(const std::string& dir);
+// The stitch one packed photo's own calibration gives it at its size; invalid
+// for a photo that states none, and in a build without the SfM library.
+app::Pano360Layout packed_photo_stitch(const std::string& photo);
+// A 360 input unwrapped to a panorama with a lens switched off is black over
+// that half: its fixed areas cut it, a lens border known rather than fitted.
+void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Options& pano);
+// The lens border apply_lens_borders gives `in`; nothing for an input it leaves.
+std::optional<app::MaskShape> input_lens_border(const app::Pano360Options& pano, const PrepInput& in);
 
 // ---- the ffmpeg fallback, for callers that are not a preparation run -------
 // A capture's length and one frame of it, without the built-in decoder or a
@@ -610,16 +808,13 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
                            const std::atomic<bool>& cancel,
                            const FfmpegStillOpts& opts = {});
 
-// The 360 packing a video carries, asked of the built-in demuxer where there is
-// one and of ffmpeg otherwise, so the answer does not depend on the decode path
-// the run will take. `unsupported`: app::pano360_unsupported.
-struct Pano360Probe {
-    app::Pano360Layout layout;
-    bool unsupported = false;
-};
+// The 360 packing a video carries (app/Pano360Probe.h). `builtin` lets its
+// frames be decoded in process where a MAX 2's tags fit both packings.
+using Pano360Probe = app::Pano360Probe;
 Pano360Probe probe_pano360(const std::string& ffmpeg_exe,
                            const std::string& path,
-                           const std::atomic<bool>& cancel);
+                           const std::atomic<bool>& cancel,
+                           const app::Pano360BuiltinGate& builtin = {});
 
 // How many video tracks a file carries (0 when it cannot be read).
 int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,
@@ -627,7 +822,10 @@ int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,
 
 // The folders under images/<input> a video's frames go to: one per lens of a
 // dual-fisheye file or per view of a 360 plan, none for a single lens.
-std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in);
+std::vector<std::string> lens_dirs(const app::Pano360Options& pano, const PrepInput& in);
+inline std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in) {
+    return lens_dirs(job.pano, in);
+}
 
 // The cameras the fixed-areas table gives `in` a row each, as FrameStencil
 // keys them: its camera folders or lenses, plus any camera its stencil already
@@ -635,8 +833,8 @@ std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in);
 std::vector<std::string> stencil_cameras(const PrepJob& job, const PrepInput& in);
 
 // The frame sequences a `sequential` input is, as folders under images/: a
-// video's lens folders, or a photo folder -- one per top-level camera folder
-// when they nest (a/cam0, a/cam1, b), as a dataset made from several videos does.
+// video's lens folders, or one per camera folder of a photo folder, where a
+// rig's lenses, or cam0, cam1, ... under one top folder, are one (a/cam0 + a/cam1).
 std::vector<std::vector<std::string>> input_sequences(const PrepJob& job,
                                                       const PrepInput& in);
 
@@ -685,9 +883,16 @@ inline constexpr size_t kMaxCameraFolders = 64;
 bool folder_has_images(const std::string& dir);
 // ... and a HEIC photo, on the same terms.
 bool folder_has_heif(const std::string& dir);
+// The videos an Android capture app's session folder stands for (VideoIMUCapture,
+// AI Capture), or a photo-less folder of sessions; none for any other path.
+std::vector<std::string> capture_session_videos(const std::string& path);
+// The session folder such a video sits in, with how many videos it holds; empty
+// and 0 for any other video.
+std::string capture_session_of(const std::string& video, size_t* videos = nullptr);
 
 // The photo extensions an input folder is indexed for.
 bool is_image_file(const std::filesystem::path& p);
+spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel);
 
 // Is this folder an already-reconstructed dataset -- something the trainer's
 // dataparsers can read -- rather than raw input? True for a Nerfstudio
@@ -709,7 +914,7 @@ bool folder_looks_like_dataset(const std::string& dir);
 struct WorkspaceState {
     bool frames = false;    // images/ this run would extract into
     bool features = false;  // features/, matches.bin, database.db -- reusable
-    bool masks = false;     // masks/ or feature_masks/ this run would generate into
+    bool masks = false;     // masks/ this run would generate into
     bool input_masks = false;  // masks an input came with (PrepInput::mask_dir)
     // A reconstruction any dataset reader can open: this run's own sparse/, or
     // the transforms.json, root-level COLMAP files or Metashape export of a
@@ -752,8 +957,9 @@ bool is_mask_folder(const std::string& path);
 // finished dataset carries beside images/ and masks/ and which holds PNGs.
 bool is_mask_edits_folder(const std::string& path);
 
-// Where PrepJob::mask_feature_prompt's masks go, beside masks/ and mirroring it.
-inline constexpr const char* kFeatureMaskDirName = "feature_masks";
+// Where older runs put PrepJob::mask_feature_prompt's masks. Nothing reads it;
+// it is skipped as a camera and cleared with the project.
+inline constexpr const char* kLegacyFeatureMaskDirName = "feature_masks";
 bool is_feature_mask_folder(const std::string& path);
 
 // One counter for a whole step, rather than one per input: a job with three
@@ -769,6 +975,11 @@ struct StageTally {
     int64_t started = 0;   // `done` when the input now running began
 
     void plan(int64_t estimate) { total += estimate; }
+    // An input's share is known better than it was: a plan's frames counted.
+    void replan(int64_t was, int64_t now) {
+        total += now - was;
+        clamp();
+    }
     void settle(int64_t produced, int64_t estimated) {
         done = std::max(done, started + produced);
         total += produced - estimated;
@@ -858,15 +1069,15 @@ private:
                        const std::string& images, const std::string& masks,
                        bool& have_masks, std::string& error);
     // ONE input's masks, so a memory bank or a click never crosses captures.
-    // `folded`: its stencil went in as they were made, sparing apply_stencil a
-    // re-encode. `train` false writes only `feature_masks` ("" for none).
+    // `folded`: the stencil went in here. `features` adds the sky as 128; with
+    // `train` false, into the input's own masks (`merge_from`, "" = `masks`).
     bool generate_masks(const PrepJob& job, const PrepInput& in,
                         const std::string& images, const std::string& masks,
-                        const std::string& feature_masks, bool train,
+                        const std::string& merge_from, bool features, bool train,
                         bool& folded, std::string& error);
     bool generate_masks_builtin(const PrepJob& job, const PrepInput& in,
                                 const std::string& images, const std::string& masks,
-                                const std::string& feature_masks, bool train,
+                                const std::string& merge_from, bool features, bool train,
                                 bool& folded, std::string& error);
     // The static stencil on its own, for the masks segmentation did not make.
     // `merge_from` names the masks it folds in when they are not the ones it
@@ -874,6 +1085,10 @@ private:
     bool apply_stencil(const PrepJob& job, const PrepInput& in,
                        const std::string& images, const std::string& masks,
                        const std::string& merge_from, std::string& error);
+    // Each lens circle rows share (StencilFollow::share), fitted once over all
+    // their frames and drawn into their stencils. `images`/`masks` by input.
+    void fit_shared_borders(PrepJob& job, const std::vector<std::string>& images,
+                            const std::vector<std::string>& masks);
     int exec(const std::vector<std::string>& argv,
              const std::function<void(const std::string&)>& on_line = {});
     // What this input is expected to put in images/, for the step's bar: the
@@ -895,7 +1110,15 @@ private:
     std::vector<bool> _planned;
     StageTally _frames_tally, _masks_tally;
     int _frame_threads = 0;
-    std::function<void(int64_t)> _frame_progress;
+    // (frames written, where the bar stands): the second is ahead of the
+    // first while a planned video reads through a stretch it keeps nothing of.
+    std::function<void(int64_t, int64_t)> _frame_progress;
+    // An input's plan came out at this many images: the step's total, which
+    // was guessed from the frame rate, takes it. Set while frames are made.
+    std::function<void(size_t row, int64_t images)> _replan;
+    // Two videos read side by side share one bar: where each one's pass over
+    // its clip (following the camera, measuring motion) reports instead.
+    std::function<void(int64_t done)> _scan_hook;
     std::vector<std::string> _left_out;   // kSkippedListFile, as this run sorts
     std::vector<std::string> _unbuilt;    // ... and its "- " lines
     std::vector<bool> _streamed;          // ruled on by streaming extraction as it went

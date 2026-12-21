@@ -9,6 +9,8 @@
 #include "i18n/Locale.h"
 
 #include "app_generated/ui_font.h"      // kUiFont / kUiFontSize
+#include "app_generated/ui_font_bold.h" // kUiFontBold
+#include "app_generated/ui_font_mono.h" // kUiFontMono
 #include "app_generated/cjk_faces.h"    // kCjkFaces, from assets/fonts/cjk_faces.txt
 #include "app_generated/cjk_subsets.h"  // kCjkSubsets, from assets/fonts/SpirulaCJK-*.otf
 
@@ -164,15 +166,33 @@ void FontSet::rebuild() {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     atlas->ClearFonts();
 
+    // Three faces, each the Latin face of its kind with the CJK sources
+    // merged behind it: [0] the UI, [1] its semibold for headings, [2] the
+    // monospace log face, which also falls through to the UI face.
+    add_face(atlas, kUiFont, kUiFontSize, "SpirulaUI", nullptr, 0);
+    add_face(atlas, kUiFontBold, kUiFontBoldSize, "SpirulaUI-Semibold", nullptr, 0);
+    add_face(atlas, kUiFontMono, kUiFontMonoSize, "SpirulaMono", kUiFont, kUiFontSize);
+}
+
+void FontSet::add_face(ImFontAtlas* atlas, const unsigned char* data, size_t size,
+                       const char* name, const unsigned char* fallback,
+                       size_t fallback_size) {
     // Latin/Cyrillic first: with merged sources ImGui takes the glyph from the
     // first source that has it, and this is the face the UI was designed
     // around. The CJK face carries its own Latin, which would otherwise win
     // and quietly change every English string's appearance.
     ImFontConfig base;
     base.FontDataOwnedByAtlas = false;    // static storage, outlives the atlas
-    std::snprintf(base.Name, sizeof base.Name, "SpirulaUI");
-    atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(kUiFont),
-                                (int)kUiFontSize, kBaseSize, &base);
+    std::snprintf(base.Name, sizeof base.Name, "%s", name);
+    atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(data), (int)size, kBaseSize, &base);
+    if (fallback) {
+        ImFontConfig more;
+        more.MergeMode = true;
+        more.FontDataOwnedByAtlas = false;
+        std::snprintf(more.Name, sizeof more.Name, "%s-fallback", name);
+        atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(fallback), (int)fallback_size,
+                                    kBaseSize, &more);
+    }
 
     // The full face for the current language, when one has been fetched. It
     // goes ahead of the subsets because it is the same design with far more

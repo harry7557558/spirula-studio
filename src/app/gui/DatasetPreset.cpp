@@ -2,12 +2,33 @@
 
 #include "app/gui/DatasetPreset.h"
 
+#include "app/gui/SfmOptions.h"
 #include "data/JsonField.h"
 #include "dense/ConfigFields.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <stdexcept>
+
+namespace json_field {
+
+// Flag name to value text, as `spirula sfm` spells both.
+inline std::string emit(const gui::SfmOptionMap& v) {
+    JsonWriter w(/*pretty=*/false);
+    w.object();
+    for (const auto& [flag, value] : v) w.field(flag.c_str(), value);
+    w.end();
+    return w.str();
+}
+inline void assign(gui::SfmOptionMap& out, const JsonValue& v) {
+    if (!v.is_object()) return;
+    out.clear();
+    for (const auto& [flag, value] : v.obj)
+        if (value.type == JsonValue::Type::String) out[flag] = value.str;
+}
+
+}  // namespace json_field
 
 namespace gui {
 
@@ -30,6 +51,8 @@ namespace {
     X("video_fps",                  sfm.prep.video_fps)                       \
     X("adaptive_fps",               sfm.prep.adaptive_fps)                    \
     X("adaptive_range",             sfm.prep.adaptive_range)                  \
+    X("track_camera",               sfm.prep.track_camera)                    \
+    X("track_overlap",              sfm.prep.track_overlap)                   \
     X("sharp_window",               sfm.prep.sharp_window)                    \
     X("skip_blurry",                sfm.prep.skip_blurry)                     \
     X("blur_px",                 sfm.prep.blur_px)                      \
@@ -42,6 +65,8 @@ namespace {
     X("auto_rotate",                sfm.prep.auto_rotate)                     \
     X("force_external_decode",      sfm.prep.force_external_decode)           \
     X("pano_mode",                  sfm.prep.pano.mode)                       \
+    X("pano_read",                  sfm.prep.pano.read)                       \
+    X("pano_stitch",                sfm.prep.pano.stitch)                     \
     X("pano_size",                  sfm.prep.pano.size)                       \
     X("pano_yaw",                   sfm.prep.pano.yaw)                        \
     X("pano_pitch",                 sfm.prep.pano.pitch)                      \
@@ -50,7 +75,8 @@ namespace {
     X("image_gamut",                sfm.image_gamut)                          \
     X("image_is_linear",            sfm.image_is_linear)                      \
     X("image_exposure",             sfm.image_exposure)                       \
-    X("point_color_in_image_space", sfm.point_color_in_image_space)           \
+    X("point_color_gamut",          sfm.point_color.gamut)                    \
+    X("point_color_is_linear",      sfm.point_color.linear)                   \
     /* ---- masking ---- */                                                   \
     X("mask_enable",                sfm.prep.mask_enable)                     \
     X("mask_features",              sfm.mask_features)                        \
@@ -61,6 +87,8 @@ namespace {
     X("mask_prompt",                mask.prompt)                              \
     X("mask_negative_prompt",       mask.negative_prompt)                     \
     X("mask_feature_prompt",        mask.feature_prompt)                      \
+    X("mask_classes",               mask.classes)                             \
+    X("mask_feature_classes",       mask.feature_classes)                     \
     X("mask_keep_subject",          mask.keep_subject)                        \
     X("mask_dilate_ratio",          mask.dilate_ratio)                        \
     X("mask_shrink_ratio",          mask.shrink_ratio)                        \
@@ -87,26 +115,28 @@ namespace {
     X("geometry_overwrite",         sfm.geometry.overwrite)                   \
     /* ---- the built-in reconstruction ---- */                               \
     X("sfm_quality",                sfm.quality)                              \
-    X("sfm_data_type",              sfm.data_type)                            \
+    X("sfm_videos_in_order",        videos_in_order)                          \
     X("sfm_camera_model",           sfm.camera_model)                         \
     X("sfm_camera_mode",            sfm.camera_mode)                          \
     X("sfm_pairs",                  sfm.pairs)                                \
     X("sfm_overlap",                sfm.overlap)                              \
     X("sfm_loop_closure",           sfm.loop_closure)                         \
-    X("sfm_prefilter_sequential",   sfm.prefilter_sequential)                 \
     X("sfm_init_focal_px",          sfm.init_focal_px)                        \
+    X("sfm_init_exact",             sfm.init_focal_exact)                     \
+    X("sfm_init_factory",           sfm.init_factory)                         \
     X("sfm_init_distortion",        sfm.init_distortion)                      \
+    X("sfm_init_centre",            sfm.init_centre)                          \
     X("sfm_distortion_refine",      sfm.distortion_refine)                    \
     X("sfm_final_per_image_intrinsics", sfm.final_per_image_intrinsics)       \
     X("sfm_final_free_rig",         sfm.final_free_rig)                       \
-    X("sfm_max_features",           sfm.max_features)                         \
-    X("sfm_max_image_size",         sfm.max_image_size)                       \
+    X("sfm_options",                sfm.options)                              \
     X("sfm_mapper",                 sfm.mapper)                               \
     X("sfm_features",               sfm.features)                            \
     X("sfm_matcher",                sfm.matcher)                              \
     X("sfm_metric_gps",             sfm.metric_gps)                           \
     X("sfm_sensor_gauge",           sfm.sensor_gauge)                         \
     X("sfm_exif_attitude",          sfm.exif_attitude)                        \
+    X("sfm_track_use",              sfm.track_use)                            \
     X("sfm_keep_intermediate",      sfm.keep_intermediate)                    \
     X("sfm_ba_cpu",                 sfm.ba_cpu)                               \
     X("sfm_subprocess",             sfm.subprocess)                           \
@@ -139,6 +169,29 @@ namespace {
     X("colmap_vocab_tree_path",     colmap.vocab_tree_path)                   \
     /* end */
 
+// Keys and defaults an older build wrote, onto what replaced them.
+// "sfm_data_type" was a template, 1 for ordered video frames; its other
+// settings those files also carry as their own.
+void read_retired_settings(const JsonValue& fields, DatasetSettings& s) {
+    if (!fields.find("point_color_gamut") && !fields.find("point_color_is_linear"))
+        if (const auto* v = fields.find("point_color_in_image_space"))
+            s.sfm.point_color = v->as_bool() ? spirula::ImageColor{}
+                                           : spirula::ImageColor{"Rec.709", false};
+    if (const JsonValue* v = fields.find("sfm_data_type")) s.videos_in_order = v->as_int() == 1;
+    // The frame cap every file carried before it was off by default.
+    if (s.sfm.prep.max_frames == kRetiredMaxFrames) s.sfm.prep.max_frames = 0;
+    // Off was also what an untouched box wrote, so only a tick carries over.
+    if (const JsonValue* v = fields.find("sfm_init_focal_exact"); v && v->as_bool())
+        s.sfm.init_focal_exact = 1;
+    const std::pair<const char*, const char*> counts[] = {
+        {"sfm_max_features", sfm_feature_count_flag(s.sfm.features)},
+        {"sfm_max_image_size", "max-image-size"},
+    };
+    for (const auto& [key, flag] : counts)
+        if (const JsonValue* v = fields.find(key); v && v->as_int() > 0)
+            s.sfm.options[flag] = std::to_string(v->as_int());
+}
+
 template <typename T>
 void clamp_to(T& v, T lo, T hi) { v = std::clamp(v, lo, hi); }
 
@@ -156,6 +209,26 @@ void clamp_choice(std::string& v, const char* const* options, int n) {
     for (int i = 0; i < n; i++)
         if (v == options[i]) return;
     v = options[0];
+}
+
+// The terms of a "; " list that `allowed` holds, in its order and spelling.
+template <size_t N>
+std::string known_classes(const std::string& picks, const char* const (&allowed)[N]) {
+    std::vector<std::string> have;
+    for (size_t at = 0; at <= picks.size();) {
+        const size_t end = std::min(picks.find(';', at), picks.size());
+        std::string t = picks.substr(at, end - at);
+        t.erase(0, t.find_first_not_of(" \t"));
+        t.erase(t.find_last_not_of(" \t") + 1);
+        for (char& c : t) c = (char)std::tolower((unsigned char)c);
+        have.push_back(t);
+        at = end + 1;
+    }
+    std::string out;
+    for (const char* a : allowed)
+        if (std::find(have.begin(), have.end(), a) != have.end())
+            out += (out.empty() ? "" : "; ") + std::string(a);
+    return out;
 }
 
 }  // namespace
@@ -192,8 +265,10 @@ bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
         // People that are pictures or carvings of people, which the
         // role terms above would otherwise take.
         s.mask.negative_prompt = "painting; statue; poster";
-        // Clouds and moving water yield feature points that drift.
-        s.mask.feature_prompt = "sky; cloud; water; wave";
+        // Clouds yield feature points that drift.
+        s.mask.feature_prompt = "sky; cloud";
+        s.mask.classes = "person; border";
+        s.mask.feature_classes = "sky";
         s.sfm.mask_features = true;
         s.border_enable = true;
         return true;
@@ -201,7 +276,6 @@ bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
     if (name == "internet-photos") {
         // Photographs from everywhere: no two share a lens, so no two share a
         // camera, and the wide baselines are what the learned frontend is for.
-        s.sfm.data_type = 2;
         s.sfm.camera_mode = 2;
         s.colmap.camera_mode = 2;
         s.sfm.features = 2;              // ALIKED-n32
@@ -227,17 +301,23 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     PrepJob& p = s.sfm.prep;
     clamp_enum(p.photo_import, 0, kNumPhotoImports - 1);
     clamp_enum(p.pano.mode, 0, (int)app::Pano360Mode::Equirect);
+    clamp_enum(p.pano.read, 0, (int)app::Pano360Read::Sphere);
+    clamp_enum(p.pano.stitch, 0, (int)app::Pano360Mode::Equirect);
     clamp_to(p.pano.size, 0, 16384);
     p.video_fps = std::clamp(p.video_fps, 0.0f, 240.0f);
     p.adaptive_range = std::clamp(p.adaptive_range, 1.0f, 64.0f);
+    p.track_overlap = std::clamp(p.track_overlap, 0.5f, 0.95f);
     clamp_to(p.sharp_window, 1, 1000);
     p.blur_px = std::clamp(p.blur_px, 1.0f, 40.0f);
     clamp_to(p.similar_bits, 0, 32);
-    clamp_to(p.max_frames, 1, 1000000);
+    clamp_to(p.max_frames, 0, 1000000);
     clamp_to(p.mask_detect_every, 1, 1000);
     clamp_to(p.mask_memory_frames, 0, 64);
 
     MaskSettings& m = s.mask;
+    // A hand-edited word no box offers could never be unticked.
+    m.classes = known_classes(m.classes, kRemovableClasses);
+    m.feature_classes = known_classes(m.feature_classes, kFeatureClasses);
     clamp_to(m.max_image_size, 64, 8192);
     m.dilate_ratio = std::clamp(m.dilate_ratio, 0.0f, 1.0f);
     m.shrink_ratio = std::clamp(m.shrink_ratio, 0.0f, 1.0f);
@@ -255,9 +335,8 @@ void sanitize_dataset_settings(DatasetSettings& s) {
 
     SfmJob& j = s.sfm;
     clamp_index(j.quality, kSfmQuality);
-    clamp_index(j.data_type, kSfmDataType);
     clamp_index(j.camera_mode, kSfmCameraMode);
-    clamp_index(j.pairs, kSfmPairs);
+    j.pairs = sfm_pairs(j.pairs);
     clamp_to(j.overlap, 1, 1000);
     clamp_to(j.distortion_refine, 0, 2);
     clamp_index(j.mapper, kSfmMapper);
@@ -266,9 +345,10 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     clamp_index(j.metric_gps, kSfmMetricGps);
     clamp_index(j.sensor_gauge, kSfmSensorGauge);
     clamp_index(j.exif_attitude, kSfmExifAttitude);
-    clamp_to(j.max_features, 0, 1000000);
-    clamp_to(j.max_image_size, 0, 32768);
+    clamp_index(j.track_use, kSfmTrackUse);
+    sanitize_sfm_options(j.options);
     j.init_focal_px = std::max(0.0f, j.init_focal_px);
+    clamp_to(j.init_focal_exact, -1, 1);
     clamp_choice(j.camera_model, kSfmCameraModels, kNumSfmCameraModels);
     // LightGlue only means something with a learned frontend, and the CLI
     // refuses the combination rather than quietly ignoring it.
@@ -310,6 +390,7 @@ void read_dataset_settings_json(const JsonValue& fields, DatasetSettings& s) {
     if (const JsonValue* v = fields.find(key)) json_field::assign(s.member, *v);
     SS_DATASET_PRESET_FIELDS(SS_DS_LOAD)
 #undef SS_DS_LOAD
+    read_retired_settings(fields, s);
     sanitize_dataset_settings(s);
 }
 
@@ -342,6 +423,7 @@ DatasetPreset load_dataset_preset(const std::string& path) {
         json_field::assign(p.s.member, *v);
     SS_DATASET_PRESET_FIELDS(SS_DS_LOAD)
 #undef SS_DS_LOAD
+    read_retired_settings(*fields, p.s);
     sanitize_dataset_settings(p.s);
     if (p.name.empty()) p.name = std::filesystem::path(path).stem().string();
     return p;

@@ -46,7 +46,7 @@ struct Pen {
 
 void draw_world_grid(ImDrawList* dl, const ImVec2& origin,
                      const ViewProjection& cam, const spirula::Sim3& to_shared,
-                     double cell, const double focus[3]) {
+                     double cell, const double focus[3], bool light) {
     if (!(cell > 0.0)) return;
     const Pen pen{dl, &cam, &to_shared, origin};
     double f[3];
@@ -66,13 +66,19 @@ void draw_world_grid(ImDrawList* dl, const ImVec2& origin,
             const double b0 = (gx + j) * cell, b1 = (gx + j + 1) * cell;
             const double pa[3] = {x, a0, 0}, pb[3] = {x, a1, 0};
             const double qa[3] = {b0, y, 0}, qb[3] = {b1, y, 0};
-            pen.line(pa, pb, IM_COL32(200, 205, 215, major_x ? alpha : alpha / 2), thin);
-            pen.line(qa, qb, IM_COL32(200, 205, 215, major_y ? alpha : alpha / 2), thin);
+            const int a = light ? alpha * 2 / 3 : alpha;
+            auto col = [&](bool major) {
+                return light ? IM_COL32(60, 66, 80, major ? a : a / 2)
+                             : IM_COL32(200, 205, 215, major ? a : a / 2);
+            };
+            pen.line(pa, pb, col(major_x), thin);
+            pen.line(qa, qb, col(major_y), thin);
         }
     }
 
-    const ImU32 axis_col[3] = {IM_COL32(250, 51, 79, 230), IM_COL32(140, 219, 0, 230),
-                               IM_COL32(41, 140, 250, 230)};
+    const ImU32 axis_col[3] = {light ? IM_COL32(217, 28, 56, 230) : IM_COL32(250, 51, 79, 230),
+                               light ? IM_COL32(77, 158, 0, 230) : IM_COL32(140, 219, 0, 230),
+                               light ? IM_COL32(20, 107, 219, 230) : IM_COL32(41, 140, 250, 230)};
     for (int a = 0; a < 3; a++)
         for (int j = 0; j < kHalf; j++) {
             double p0[3] = {0, 0, 0}, p1[3] = {0, 0, 0};

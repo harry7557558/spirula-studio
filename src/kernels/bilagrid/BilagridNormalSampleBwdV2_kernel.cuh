@@ -7,6 +7,7 @@
 // chain. Reads grid VALUES from the g_id slot; scatters grad into the per-batch
 // buffer indexed by ni. Transform-backward is the hand-written Rodrigues form
 // (axis_angle_rotate_bwd), mirroring BilagridNormalSampleBwdV1_kernel.cuh.
+template <bool Wide = false>
 __global__ void bilagrid_normal_uniform_sample_backward_v2_kernel(
     BilagridReader bilagrid,              // [N_grids,L,H,W,3]
     const float* __restrict__ normal_in,  // [N,h,w,3]
@@ -45,7 +46,7 @@ __global__ void bilagrid_normal_uniform_sample_backward_v2_kernel(
     int z1 = min(z0 + 1, L - 1);
     float fx = x - x0, fy = y - y0, fz = z - z0;
 
-    int grid_base = g_id * L * H * W * 3;
+    const auto grid_base = BilagridIndex<Wide>(g_id) * L * H * W * 3;
     int out_base  = ni  * L * H * W * 3;
     const int cc[8] = {
         ((z0 * H + y0) * W + x0) * 3, ((z0 * H + y0) * W + x1) * 3,

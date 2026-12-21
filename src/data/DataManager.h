@@ -1,25 +1,14 @@
 #pragma once
 
-// DataManager — host-side training-data orchestrator.
+// DataManager: decodes the dataset's images and batches them by image shape so
+// each engine_train_step sees uniform [B,H,W,C] inputs. Formats are stb_image's:
+// 8/16-bit PNG (1 channel for depth/masks, 3-4 for RGB/normals), JPEG, BMP, TGA.
 //
-// Owns the on-disk dataset layout, decodes images via stb_image, batches
-// indices by image-shape group (so each engine_train_step sees uniform
-// [B,H,W,C] inputs), and feeds the resulting batches directly into the engine.
-//
-// The two cache modes trade RAM for per-step latency:
-//
-//   CPU    every image is decoded up front into a host byte buffer, so
-//          next_*_batch() only gathers rows. Peak RAM ~= the whole decoded
-//          dataset.
-//   DISK   nothing is pre-decoded. Three worker pools (four with masks) run
-//          per modality -- RGB+MASK / DEPTH / NORMAL -- each with its own
-//          bounded job and ready queues, keeping `prefetch_batches` batches in
-//          flight. The split is per modality because depth and normal dominate
-//          decode cost on dense-supervision datasets, and one shared pool lets
-//          them starve the RGB stream.
-//
-// Formats are whatever stb_image reads: 8- and 16-bit PNG (one channel for
-// depth / masks, three or four for RGB / normals), JPEG, BMP, TGA.
+//   CPU    every image is decoded up front (peak RAM ~ the decoded dataset plus
+//          two batches); a thread gathers the next step's rows during this one.
+//   DISK   nothing is pre-decoded. One bounded worker pool per modality
+//          (RGB+MASK / DEPTH / NORMAL) keeps `prefetch_batches` in flight;
+//          depth and normal decode cost would starve RGB in a shared pool.
 
 #include "core/Common.cuh"
 #include "core/Tensor.h"
@@ -38,8 +27,8 @@
 #include <vector>
 
 
-// Thrown by next_train_step() / next_val_batch() when a decode worker is
-// parked on a file it could not read. Answer with resolve_data_error().
+// Thrown by next_train_step() when a decode worker is parked on a file it
+// could not read. Answer with resolve_data_error().
 class DataDecodeError : public std::runtime_error {
 public:
     explicit DataDecodeError(const std::string& what)
@@ -58,8 +47,19 @@ enum class CacheMode {
 
 struct DataManagerConfig {
     CacheMode cache_mode = CacheMode::CPU;
+    // fetch_one only: nothing preloaded or prefetched, each image decoded when
+    // asked for. Eval and validation views, which a pass reads once each.
+    bool fetch_only = false;
 
+    // Decoded mask bytes are flags: bit 0 = RGB supervised, bit 1 = segment
+    // (alpha target 0, background_mode drawn there). 0 ignore, 1 keep.
     bool load_masks   = true;
+    // Interpret grayscale masks as 0-127 ignore, 128-250 segment, 251-255 keep.
+    bool segment_and_ignore_masks = false;
+    // A binary mask's 0 is a segment rather than an ignored pixel.
+    bool segment_masks = false;
+    // Segment pixels keep their RGB loss (preserve_background).
+    bool segment_rgb = false;
     bool load_depths  = true;
     bool load_normals = true;
 
@@ -67,10 +67,7 @@ struct DataManagerConfig {
     // with fewer than batch_size images yield a smaller batch.
     int  train_batch_size = 1;
 
-    // Eval batch size. Ignored when val_indices is empty.
-    int  val_batch_size   = 1;
-
-    // RNG seed for group sampling and shuffle. 0 lets the implementation pick
+    // RNG seed for the training shuffle. 0 lets the implementation pick
     // a nondeterministic value (steady_clock).
     uint64_t seed = 0;
 
@@ -104,10 +101,14 @@ struct DataManagerConfig {
     // same frame and turn with it. Empty when no image asks for one.
     std::vector<uint8_t> exif_quarter_turns;
 
-    // Integer train_resolution_divisor whose downscaled RGB is cached on disk
-    // (data/DownscaleCache.h), 0 for none; `image_dir` is the dataset's
-    // absolute image folder, `downscale_rounding_mode` how the cache sizes them.
+    // Load colour at half its file's size or less from a copy in <image_dir>_<f>/
+    // (data/DownscaleCache.h); f runs d, 2d, 4d ... from the integer divisor
+    // `downscale_cache_divisor`, or 2, 4, 8 ... when that is 0.
+    bool        cache_downscaled_images = false;
     int         downscale_cache_divisor = 0;
+    // Stop writing copies while their volume has under 4 GiB free. Off only
+    // where a test has to write whatever room the machine has.
+    bool        cache_disk_reserve = true;
     std::string image_dir;
     std::string downscale_rounding_mode = "floor";
 
@@ -124,7 +125,7 @@ struct DataManagerConfig {
 
     // (first step, divisor) stages for training batches (data/ResolutionSchedule.h);
     // empty trains at the loaded size. `first_step` is the step a resumed run
-    // continues from. Validation and fetch_one always use divisor 1.
+    // continues from. fetch_one always uses divisor 1.
     std::vector<std::pair<int64_t, int>> resolution_stages;
     int64_t first_step = 0;
 };
@@ -152,16 +153,9 @@ enum class PixelDType : uint8_t { UINT8 = 1, UINT16 = 2, FLOAT32 = 4 };
 inline uint32_t pixel_dtype_size(PixelDType t) { return (uint32_t)t; }
 
 
-// A single ready-to-consume training batch.
-//
-// `*_buffer` are host buffers (std::vector for ownership + automatic growth);
-// `*_view` is a non-owning TorchTensorView pointing into the corresponding
-// buffer in the [B, H, W, C] (or [B, H, W, 1]) channel-last layout expected
-// by the engine.
-//
-// Empty optional modalities (no mask / no depth / no normal) leave the
-// corresponding view at all-zero (data_ptr == 0), which the engine interprets
-// as "not provided".
+// A single ready-to-consume training batch: host `*_buffer`s and the
+// channel-last `*_view`s over them the engine takes. An absent modality (no
+// mask / depth / normal) leaves its view null, which reads as "not provided".
 struct DecodedBatch {
     // Per-batch metadata, POST-split: `width`, `height`, `num`, `model`,
     // `viewmats`, `intrins`, `dist_coeffs` are what set_camera_params
@@ -243,22 +237,22 @@ struct DecodedBatch {
     std::vector<int32_t>   input_source_models;   // input_num
     std::vector<float>     input_source_params;   // 16 * input_num
 
-    TorchTensorView        input_intrins_view{0, 0, {}};
-    TorchTensorView        input_dist_coeffs_view{0, 0, {}};
-    TorchTensorView        input_source_models_view{0, 0, {}};
-    TorchTensorView        input_source_params_view{0, 0, {}};
-    TorchTensorView        face_axes_view{0, 0, {}};
+    BufferView<2>          input_intrins_view;
+    BufferView<2>          input_dist_coeffs_view;
+    BufferView<1>          input_source_models_view;
+    BufferView<2>          input_source_params_view;
+    BufferView<3>          face_axes_view;
 
-    // Engine-facing TorchTensorViews. Lazily filled by `build_views()` once
+    // Engine-facing views. Lazily filled by `build_views()` once
     // the buffers are populated. The Engine consumes these directly via
     // set_camera_params / set_training_data.
-    TorchTensorView        viewmats_view{0, 0, {}};
-    TorchTensorView        intrins_view{0, 0, {}};
-    TorchTensorView        dist_coeffs_view{0, 0, {}};
-    TorchTensorView        rgb_view{0, 0, {}};
-    TorchTensorView        mask_view{0, 0, {}};
-    TorchTensorView        depth_view{0, 0, {}};
-    TorchTensorView        normal_view{0, 0, {}};
+    BufferView<3>          viewmats_view;
+    BufferView<2>          intrins_view;
+    BufferView<2>          dist_coeffs_view;
+    BufferView<4>          rgb_view;
+    BufferView<4>          mask_view;
+    BufferView<4>          depth_view;
+    BufferView<4>          normal_view;
 
     // Populate the *_view fields from the *_buffer fields. Idempotent.
     void build_views();
@@ -366,15 +360,16 @@ public:
     // known to produce single-sub-batch steps.
     const DecodedBatch& next_train_batch();
 
-    // Same for eval. Returns nullptr if no validation indices were configured.
-    const DecodedBatch* next_val_batch();
-
-    // Decode ONE input image, by dataset index, into `out`: a batch of size 1
-    // carrying the mask, warp and resize a training batch over that image
-    // would carry. Synchronous, and it touches neither the sampling cursors
-    // nor the prefetch queues, so it may run between training steps. RGB and
-    // mask only -- its caller is the GUI's ground-truth-vs-render view.
+    // Decode one image by dataset index into a size-1 batch with the mask, warp
+    // and resize training would apply. Synchronous; leaves the sampling cursors
+    // and prefetch queues alone. Final eval and the GUI's ground-truth view.
     void fetch_one(int32_t index, DecodedBatch& out);
+    // Starts decoding `index` on a thread of its own, for the fetch_one of it
+    // that follows: an eval decodes the next view while this one renders.
+    void prefetch_one(int32_t index);
+    // Joins the disk-mode threads decoding training steps ahead, for good. Call
+    // when training ends, or they decode on into process exit.
+    void stop_prefetch();
 
     // ---- Decode faults ----------------------------------------------------
 
@@ -384,9 +379,16 @@ public:
     std::string data_error() const;
 
     // true re-runs the parked decode -- the run continues where it stopped
-    // once the file is back. false abandons the pipeline: the ready queues
-    // close, so the next fetch throws instead of blocking forever.
+    // once the file is back. false abandons the pipeline: the ready queue
+    // closes, so the next fetch throws instead of blocking forever.
     void resolve_data_error(bool retry);
+
+    // ---- Masks ------------------------------------------------------------
+
+    // Training images whose mask, as decoded, keeps no pixel, so they have
+    // nothing to train on. Each one is returned by the first call after a
+    // decode finds it, and never again.
+    std::vector<int32_t> take_empty_masks();
 
     // ---- View stats -------------------------------------------------------
 
@@ -398,8 +400,6 @@ public:
     // ---- Stats ------------------------------------------------------------
 
     int64_t num_train()     const;
-    int64_t num_val()       const;
-    bool    has_val()       const;
     CacheMode cache_mode()  const;
 
     // Whether each modality is present in the dataset AND enabled.

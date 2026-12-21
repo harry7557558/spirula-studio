@@ -100,9 +100,8 @@ int64_t optim_slice_cells(int64_t stride) {
     return n > 0 ? n : grain;
 }
 
-// The lobe fields of a per-cell optimizer's params, and the SH regularizer
-// rescaled to average over a row's SH cells only, as FPBO does; the lobes
-// take none. Returns the SH cells' decay.
+// The lobe fields of a per-cell optimizer's params, and in *decay the SH
+// cells' regularizer per RGB coefficient; the lobes take none.
 struct SbFields {
     uint32_t first;
     float lr;
@@ -111,15 +110,8 @@ struct SbFields {
 SbFields sb_fields(const SbOptimCells& sb, int64_t num_splats, int64_t stride,
                    float l2_reg, float* decay) {
     *decay = 2.0f * l2_reg / (float)(num_splats * 3);  // per RGB coefficient, as fused_adam_step
-    if (sb.first_cell < 0)
-        return {0xffffffffu, 0.0f};
-    const int64_t lobe_cells = stride - sb.first_cell;
-    if (sb.first_cell > stride || lobe_cells % 6 != 0)
-        throw std::runtime_error(
-            "optimizer: spherical-beta cells " +
-            std::to_string(sb.first_cell) + ".." + std::to_string(stride) +
-            " are not whole lobes");
-    return {(uint32_t)sb.first_cell, sb.lr};
+    const uint32_t first = sb.first_in(stride);
+    return {first, sb.first_cell < 0 ? 0.0f : sb.lr};
 }
 
 }  // namespace
@@ -128,10 +120,10 @@ SbFields sb_fields(const SbOptimCells& sb, int64_t num_splats, int64_t stride,
 
 void fused_adam_step(
     int64_t num_splats,
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
-    DeviceTensorFloatND exp_avg,
-    DeviceTensorFloatND exp_avg_sq,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
+    DeviceTensorFloat2D exp_avg,
+    DeviceTensorFloat2D exp_avg_sq,
     float lr,
     int32_t step, DeviceVector<int32_t> per_splat_steps,
     float l2_reg,
@@ -178,9 +170,9 @@ void fused_adam_step(
 }
 
 void fused_adagrad_step(
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
-    DeviceTensorFloatND accum,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
+    DeviceTensorFloat2D accum,
     float lr
 ) {
     int64_t numel = param.numel();
@@ -197,8 +189,8 @@ void fused_adagrad_step(
 
 void fused_adam_step_quantized(
     int64_t num_splats,
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
     uint8_t* packed,
     float4* quant_bounds,
     float lr,
@@ -239,7 +231,9 @@ void fused_adam_step_quantized(
     p.ct_features_dc = vkk::or_fallback(color_trust.features_dc);
     p.ct_opacities = vkk::or_fallback(color_trust.opacities);
     p.ct_eps_tr = color_trust.eps_tr;
-    const uint32_t ct = color_trust.enabled ? 1u : 0u;
+    // kColorTrust: 1 linear colour, 2 with sh_relative_step.
+    const uint32_t ct =
+        color_trust.enabled ? (color_trust.sh_relative ? 2u : 1u) : 0u;
     const int64_t slice = optim_slice_cells(stride);
     const uint64_t cell_bytes = bits == 8 ? 2u : 1u;
     const uint64_t b_param = p.param, b_grad = p.grad;
@@ -272,7 +266,7 @@ void fused_adam_step_quantized(
 void fused_adam_step_quantized_value(
     int64_t num_splats,
     int64_t param_numel,
-    DeviceTensorFloatND grad,
+    DeviceTensorFloat2D grad,
     const uint8_t* grad_q_packed,
     const float2* grad_q_bounds,
     uint8_t* optim_packed,
@@ -324,7 +318,9 @@ void fused_adam_step_quantized_value(
     p.ct_features_dc = vkk::or_fallback(color_trust.features_dc);
     p.ct_opacities = vkk::or_fallback(color_trust.opacities);
     p.ct_eps_tr = color_trust.eps_tr;
-    const uint32_t ct = color_trust.enabled ? 1u : 0u;
+    // kColorTrust: 1 linear colour, 2 with sh_relative_step.
+    const uint32_t ct =
+        color_trust.enabled ? (color_trust.sh_relative ? 2u : 1u) : 0u;
     const int64_t slice = optim_slice_cells(stride);
     const uint64_t optim_bytes = optim_bits == 8 ? 2u : 1u;
     const uint64_t value_bytes = value_bits == 16 ? 2u : 1u;
@@ -448,31 +444,26 @@ struct OptimGeoParams {
     uint32_t has_steps, has_densify_score, numel, wgs_per_row, has_visit,
         skip_unrendered_reg;
     uint32_t has_auxiliary_opacities;
+    uint32_t surfel, _pad0;
 };
-static_assert(sizeof(OptimGeoParams) == 48 * 8 + 32 * 4,
+static_assert(sizeof(OptimGeoParams) == 48 * 8 + 34 * 4,
               "params layout must match the slang struct");
 
-int64_t tv_numel(const TorchTensorView& tv) {
-    int64_t n = 1;
-    for (auto s : std::get<2>(tv)) n *= s;
-    return n;
-}
-
-void launch_adamtr_rgb(bool is_linear, TorchTensorView param,
-                       TorchTensorView grad, TorchTensorView exp_avg,
-                       TorchTensorView exp_avg_sq, TorchTensorView opacities,
+void launch_adamtr_rgb(bool is_linear, const DeviceVector<float3>& param,
+                       const DeviceVector<float3>& grad, const DeviceVector<float3>& exp_avg,
+                       const DeviceVector<float3>& exp_avg_sq, const DeviceVector<float>& opacities,
                        float lr, float beta1, float beta2, float eps,
                        float eps_tr, float dc_reg_weight,
                        float sh_reg_weight, int step, float grad_scale,
                        bool zero_grad) {
-    int64_t num_gs = tv_numel(param) / 3;
+    int64_t num_gs = param.size();
     if (num_gs == 0) return;
     AdamTrRgbParams p{};
-    p.rgbs = std::get<0>(param);
-    p.grad = std::get<0>(grad);
-    p.exp_avg = std::get<0>(exp_avg);
-    p.exp_avg_sq = std::get<0>(exp_avg_sq);
-    p.opacities = std::get<0>(opacities);
+    p.rgbs = (uint64_t)param.data_ptr();
+    p.grad = (uint64_t)grad.data_ptr();
+    p.exp_avg = (uint64_t)exp_avg.data_ptr();
+    p.exp_avg_sq = (uint64_t)exp_avg_sq.data_ptr();
+    p.opacities = (uint64_t)opacities.data_ptr();
     p.lr = lr;
     p.bias_correction1 = 1.0f - std::pow(beta1, (float)step);
     p.bias_correction2 = 1.0f - std::pow(beta2, (float)step);
@@ -489,17 +480,17 @@ void launch_adamtr_rgb(bool is_linear, TorchTensorView param,
                        &p, sizeof(p), &p.wgs_per_row);
 }
 
-void launch_adamtr_rgb_sh(bool is_linear, TorchTensorView param,
-                          TorchTensorView grad, TorchTensorView exp_avg,
-                          TorchTensorView exp_avg_sq, TorchTensorView colors,
-                          TorchTensorView opacities, float lr, float beta1,
+void launch_adamtr_rgb_sh(bool is_linear, const DeviceTensor2D<float3>& param,
+                          const DeviceTensor2D<float3>& grad, const DeviceTensor2D<float3>& exp_avg,
+                          const DeviceTensor2D<float3>& exp_avg_sq, const DeviceVector<float3>& colors,
+                          const DeviceVector<float>& opacities, float lr, float beta1,
                           float beta2, float eps, float eps_tr,
+                          bool sh_relative_step,
                           float sh_reg_weight, int step, SbOptimCells sb,
                           float grad_scale, bool zero_grad) {
-    int64_t colors_numel = tv_numel(colors);
-    int64_t num_gs = colors_numel / 3;
+    int64_t num_gs = colors.size();
     if (num_gs == 0) return;
-    int64_t num_sh = tv_numel(param) / colors_numel;
+    int64_t num_sh = param.numel() / num_gs;
     if (num_sh == 0) return;
     int64_t num_params = num_gs * num_sh * 3;
     AdamTrRgbShParams p{};
@@ -507,12 +498,12 @@ void launch_adamtr_rgb_sh(bool is_linear, TorchTensorView param,
         sb_fields(sb, num_gs, num_sh * 3, sh_reg_weight, &p.sh_reg_weight);
     p.sb_first = sbf.first;
     p.sb_lr = sbf.lr;
-    p.param = std::get<0>(param);
-    p.grad = std::get<0>(grad);
-    p.exp_avg = std::get<0>(exp_avg);
-    p.exp_avg_sq = std::get<0>(exp_avg_sq);
-    p.rgbs = std::get<0>(colors);
-    p.opacities = std::get<0>(opacities);
+    p.param = (uint64_t)param.data_ptr();
+    p.grad = (uint64_t)grad.data_ptr();
+    p.exp_avg = (uint64_t)exp_avg.data_ptr();
+    p.exp_avg_sq = (uint64_t)exp_avg_sq.data_ptr();
+    p.rgbs = (uint64_t)colors.data_ptr();
+    p.opacities = (uint64_t)opacities.data_ptr();
     p.lr = lr;
     p.bias_correction1 = 1.0f - std::pow(beta1, (float)step);
     p.bias_correction2 = 1.0f - std::pow(beta2, (float)step);
@@ -536,9 +527,10 @@ void launch_adamtr_rgb_sh(bool is_linear, TorchTensorView param,
         p.rgbs = b_rgbs + 12u * splat;
         p.opacities = b_opac + 4u * splat;
         p.num_params = checked_u32_numel(n, "fused_adamtr_rgb_sh_optim");
-        // Spec ID 0 = kIsLinear.
+        // Spec ID 0 = kIsLinear: 2 with sh_relative_step.
+        const uint32_t lin = is_linear ? (sh_relative_step ? 2u : 1u) : 0u;
         vkk::dispatch_flat("optim_color.fused_adamtr_rgb_sh",
-                           backend::vk::SpecList{is_linear ? 1u : 0u}, n, 256,
+                           backend::vk::SpecList{lin}, n, 256,
                            &p, sizeof(p), &p.wgs_per_row);
     }
 }
@@ -546,8 +538,8 @@ void launch_adamtr_rgb_sh(bool is_linear, TorchTensorView param,
 }  // namespace
 
 void fused_adamtr_linear_rgb_optim(
-    TorchTensorView param, TorchTensorView grad, TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq, TorchTensorView opacities, float lr,
+    DeviceVector<float3> param, DeviceVector<float3> grad, DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq, DeviceVector<float> opacities, float lr,
     float beta1, float beta2, float eps, float eps_tr, float dc_reg_weight,
     float sh_reg_weight, int step, float grad_scale, bool zero_grad
 ) {
@@ -557,8 +549,8 @@ void fused_adamtr_linear_rgb_optim(
 }
 
 void fused_adamtr_rgb_optim(
-    TorchTensorView param, TorchTensorView grad, TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq, TorchTensorView opacities, float lr,
+    DeviceVector<float3> param, DeviceVector<float3> grad, DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq, DeviceVector<float> opacities, float lr,
     float beta1, float beta2, float eps, float eps_tr, float dc_reg_weight,
     float sh_reg_weight, int step, float grad_scale, bool zero_grad
 ) {
@@ -568,27 +560,29 @@ void fused_adamtr_rgb_optim(
 }
 
 void fused_adamtr_linear_rgb_sh_optim(
-    TorchTensorView param, TorchTensorView grad, TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq, TorchTensorView colors,
-    TorchTensorView opacities, float lr, float beta1, float beta2, float eps,
-    float eps_tr, float sh_reg_weight, int step, SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    DeviceTensor2D<float3> param, DeviceTensor2D<float3> grad, DeviceTensor2D<float3> exp_avg,
+    DeviceTensor2D<float3> exp_avg_sq, DeviceVector<float3> colors,
+    DeviceVector<float> opacities, float lr, float beta1, float beta2, float eps,
+    float eps_tr, bool sh_relative_step, float sh_reg_weight, int step,
+    SbOptimCells sb, float grad_scale, bool zero_grad
 ) {
     launch_adamtr_rgb_sh(true, param, grad, exp_avg, exp_avg_sq, colors,
                          opacities, lr, beta1, beta2, eps, eps_tr,
-                         sh_reg_weight, step, sb, grad_scale, zero_grad);
+                         sh_relative_step, sh_reg_weight, step, sb, grad_scale,
+                         zero_grad);
 }
 
 void fused_adamtr_rgb_sh_optim(
-    TorchTensorView param, TorchTensorView grad, TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq, TorchTensorView colors,
-    TorchTensorView opacities, float lr, float beta1, float beta2, float eps,
-    float eps_tr, float sh_reg_weight, int step, SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    DeviceTensor2D<float3> param, DeviceTensor2D<float3> grad, DeviceTensor2D<float3> exp_avg,
+    DeviceTensor2D<float3> exp_avg_sq, DeviceVector<float3> colors,
+    DeviceVector<float> opacities, float lr, float beta1, float beta2, float eps,
+    float eps_tr, bool sh_relative_step, float sh_reg_weight, int step,
+    SbOptimCells sb, float grad_scale, bool zero_grad
 ) {
     launch_adamtr_rgb_sh(false, param, grad, exp_avg, exp_avg_sq, colors,
                          opacities, lr, beta1, beta2, eps, eps_tr,
-                         sh_reg_weight, step, sb, grad_scale, zero_grad);
+                         sh_relative_step, sh_reg_weight, step, sb, grad_scale,
+                         zero_grad);
 }
 
 void fused_optim_3dgs_geometry(
@@ -605,6 +599,7 @@ void fused_optim_3dgs_geometry(
     const float max_gauss_ratio, const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight, const float mcmc_scale_reg_weight,
     const float erank_reg_weight, const float erank_reg_weight_s3, const float quat_norm_reg_weight,
+    bool surfel,
     const float dc_reg_weight, const float sh_reg_weight,
     const float max_screen_size, const float max_screen_size_penalty,
     bool use_scale_agnostic_mean,
@@ -620,6 +615,7 @@ void fused_optim_3dgs_geometry(
     OptimGeoParams p{};
     p.auxiliary_opacities = vkk::or_fallback(auxiliary_opacities.data_ptr());
     p.has_auxiliary_opacities = auxiliary_opacities.data_ptr() ? 1u : 0u;
+    p.surfel = surfel ? 1u : 0u;
     p.means = (uint64_t)means.data_ptr();
     p.v_means = vkk::or_fallback(v_means.data_ptr());
     p.g1_means = vkk::or_fallback(g1_means.data_ptr());

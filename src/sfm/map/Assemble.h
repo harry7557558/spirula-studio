@@ -111,6 +111,8 @@ struct AssembleOptions {
     // own budget: what is left after the levels is the tail of the view graph,
     // and failing three times there means there is nothing to find.
     int reseed_trials = 3;
+    // Images a part cut from a followed path may take across the cut.
+    uint32_t mend_images = 24;
     // Cap on what the audit's repair may grow a model to, as a fraction of what
     // it held. Uncapped, that repair is a full incremental growth pass at the
     // repair's cadence rather than the schedule's (see Mapper::audit) -- which
@@ -131,9 +133,7 @@ struct AssembleStats {
     size_t grown_rejected = 0;     // ... and dropped again by the pose check
     ManagerStats finish;           // what the passes in ModelOps.h did
     double t_merge = 0, t_ba = 0, t_grow = 0;
-    // The finishing passes, one by one: they answer different failures and cost
-    // wildly different amounts, and a single total hides which one is worth its
-    // price on a given capture.
+    double t_levels_wall = 0, t_finish_wall = 0, prof_accounted = 0;
     double t_audit = 0, t_split = 0, t_grow_tail = 0, t_reseed = 0, t_final_merge = 0, t_fold = 0;
     double t_weld = 0;
     // SS_SFM_MAP_PROF only, and only when a seam was welded: every model as it was before.
@@ -546,6 +546,9 @@ inline std::vector<Reconstruction> finishModels(Mapper& mapper,
                                                 const AssembleOptions& opt, AssembleStats& st,
                                                 ModelMemo& memo, const std::vector<char>& dirty,
                                                 const std::vector<char>& seamed) {
+    const ProfClock wall;
+    const bool prof = MapProf::enabled();
+    const double scan_before = prof ? g_map_prof.seam_scan.get() : 0;
     auto clk = [] { return std::chrono::steady_clock::now(); };
     auto secs = [](auto a, auto b) { return std::chrono::duration<double>(b - a).count(); };
     ManagerOptions fopt = mopt;
@@ -562,12 +565,14 @@ inline std::vector<Reconstruction> finishModels(Mapper& mapper,
     // one that did neither was refined by the run that built it -- so what is
     // left for the audit is the seam, which is what it is for. Those two still
     // want the refine the audit ends with.
+    const ProfClock prep;
     for (size_t i = 0; i < models.size(); i++) {
         if (i < seamed.size() && seamed[i]) continue;
         if (i < dirty.size() && dirty[i] && models[i].numRegistered() >= 2)
             models[i] = mapper.refine(models[i]);
         memo.audited.insert(ModelMemo::of(models[i]));
     }
+    const double prep_s = prep.elapsed();
     auto t0 = clk();
     models = auditModels(mapper, std::move(models), fopt, memo, st.finish);
     st.t_audit = secs(t0, clk());
@@ -577,11 +582,43 @@ inline std::vector<Reconstruction> finishModels(Mapper& mapper,
     // of registrations through repeated structure does the same damage -- and
     // growth builds on whatever it was given.
     size_t changed = 0;
+    bool mended = false;
     if (mopt.do_split) {
         t0 = clk();
         const size_t before = models.size();
         models = splitInconsistentModels(mapper, std::move(models), fopt, memo, st.finish);
         changed += models.size() - std::min(models.size(), before);
+        // Parts cut from one path something followed (a camera track) take
+        // some of each other's images across the cut: the overlap the last
+        // merge welds on, against the seam test. A kink in seeded poses mends so.
+        if (models.size() > before && mopt.do_grow && mapper.priors()) {
+            std::map<uint32_t, size_t> owner;
+            for (size_t i = 0; i < models.size(); i++)
+                for (const auto& kv : models[i].images)
+                    if (kv.second.registered) owner.emplace(kv.first, i);
+            std::vector<char> beside(models.size(), 0);
+            for (const auto& kv : owner) {
+                const auto nx = owner.find(mapper.priors()->nextOnPath(kv.first));
+                if (nx != owner.end() && nx->second != kv.second) beside[kv.second] = beside[nx->second] = 1;
+            }
+            size_t reg = 0;
+            for (size_t i = 0; i < models.size(); i++) {
+                if (!beside[i] || models[i].numRegistered() < 2) continue;
+                std::vector<const Reconstruction*> others;
+                for (size_t j = 0; j < models.size(); j++)
+                    if (j != i) others.push_back(&models[j]);
+                Mapper::GrowStats gs;
+                Reconstruction grown = mapper.continueFrom(models[i], &gs, others,
+                                                           models[i].numRegistered() + opt.mend_images);
+                if (!gs.registered) continue;
+                reg += gs.registered;
+                models[i] = std::move(grown);
+            }
+            mended = reg > 0;
+            if (opt.verbose && reg)
+                slog::diag(slog::Tag::Merge, "[%s] %zu image(s) registered across the cuts in a followed path",
+                           opt.tag, reg);
+        }
         st.t_split = secs(t0, clk());
     }
 
@@ -667,23 +704,28 @@ inline std::vector<Reconstruction> finishModels(Mapper& mapper,
     // Anything the last two passes produced has never been offered a merge.
     if (changed && models.size() > 1 && mopt.do_merge) {
         t0 = clk();
-        std::vector<char> s2(models.size(), 1);
-        size_t refused = 0;
-        const size_t merges = detail::mergeLevel(models, merge_opt, {}, s2, refused);
-        st.merges += merges;
-        st.merges_refused += refused;
-        if (opt.verbose)
-            slog::diag(slog::Tag::Merge,
-                       "[%s] final level: %zu merge(s), %zu refused, %zu model(s) left",
-                       opt.tag, merges, refused, models.size());
-        if (merges)
+        // A path mended at several cuts welds one pair of parts a level.
+        for (int level = 0; level < (mended ? 4 : 1) && models.size() > 1; level++) {
+            std::vector<char> s2(models.size(), 1);
+            size_t refused = 0;
+            const size_t merges = detail::mergeLevel(models, merge_opt, {}, s2, refused);
+            st.merges += merges;
+            st.merges_refused += refused;
+            if (opt.verbose)
+                slog::diag(slog::Tag::Merge,
+                           "[%s] final level: %zu merge(s), %zu refused, %zu model(s) left",
+                           opt.tag, merges, refused, models.size());
+            if (!merges) break;
             for (size_t i = 0; i < models.size(); i++)
                 if (!s2[i] && models[i].numRegistered() >= 2)
                     models[i] = mapper.refine(models[i]);
+        }
         st.t_final_merge = secs(t0, clk());
     }
 
+    const ProfClock prune;
     models = dropRedundantModels(std::move(models), mopt, st.finish);
+    const double prune_s = prune.elapsed();
 
     // Folds are cut last, once. Two similar-looking parts of the capture
     // written on top of each other is the failure every agreement test misses,
@@ -730,6 +772,17 @@ inline std::vector<Reconstruction> finishModels(Mapper& mapper,
                   (long long)st.finish.audited_repaired,
                   (long long)st.finish.audited_out, (long long)st.finish.seams_welded});
     mapper.claimAll(models);
+    st.t_finish_wall = wall.elapsed();
+    if (prof) {
+        const double scan_s = g_map_prof.seam_scan.get() - scan_before;
+        slog::diag(slog::Tag::Map,
+                   "[prof] assembly finish %.3f s: prepare %.3f, audit %.3f, split %.3f, "
+                   "tail growth %.3f, reseed %.3f, final merge %.3f, prune %.3f, "
+                   "fold check %.3f, seam pass %.3f (scan %.3f), other %.3f",
+                   st.t_finish_wall, prep_s, st.t_audit, st.t_split, st.t_grow_tail,
+                   st.t_reseed, st.t_final_merge, prune_s, st.t_fold, st.t_weld, scan_s,
+                   st.t_finish_wall - st.finishSecs() - prep_s - prune_s);
+    }
     return models;
 }
 
@@ -740,6 +793,9 @@ inline std::vector<Reconstruction> assembleModels(Mapper& mapper,
                                                   std::vector<Reconstruction> models,
                                                   const ManagerOptions& mopt,
                                                   const AssembleOptions& opt, AssembleStats& st) {
+    const ProfClock wall;
+    const bool prof = MapProf::enabled();
+    const double before = prof ? g_map_prof.accountedSeconds() : 0;
     st.models_in = models.size();
     st.finish.models_before = models.size();
     st.finish.covered_before = coveredImages(models).size();
@@ -779,7 +835,10 @@ inline std::vector<Reconstruction> assembleModels(Mapper& mapper,
     std::vector<char> dirty(models.size(), 0), seamed(models.size(), 0);
     mergeUpwards(mapper, models, merge_opt, mopt, opt, st, dirty, seamed);
     ModelMemo memo;
-    return finishModels(mapper, std::move(models), merge_opt, mopt, opt, st, memo, dirty, seamed);
+    st.t_levels_wall = wall.elapsed();
+    models = finishModels(mapper, std::move(models), merge_opt, mopt, opt, st, memo, dirty, seamed);
+    if (prof) st.prof_accounted = g_map_prof.accountedSeconds() - before;
+    return models;
 }
 
 }  // namespace sfm

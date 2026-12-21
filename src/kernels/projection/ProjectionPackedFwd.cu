@@ -1,6 +1,7 @@
 #include "kernels/projection/ProjectionPackedFwd.cuh"
 
 #include "kernels/projection/CameraVariants.cuh"
+#include "primitives/ColorDispatch.cuh"
 
 #include <core/Common.cuh>
 
@@ -28,13 +29,20 @@ void projection_packed_mask_kernel_wrapper(
     const uint32_t image_height,
     // outputs
     uint32_t *__restrict__ mask_bits,
-    int32_t *__restrict__ block_counts,
-    const uint8_t* __restrict__ sh_value_packed,
-    const float2* __restrict__ sh_value_bounds,
-    const uint32_t num_sh_buffer,
-    const int sh_value_bits,
-    const int64_t sh_bounds_stride
+    int32_t *__restrict__ block_counts
 );
+
+// Mask pass only tests AABB visibility, so all SH degrees share degree 0.
+template<typename SplatPrimitive>
+struct PackedMaskPrimitive { using Type = SplatPrimitive; };
+template<int sh, bool aa>
+struct PackedMaskPrimitive<_Base3DGS<sh, aa>> { using Type = _Base3DGS<0, aa>; };
+template<int sh, bool surfel, bool normal>
+struct PackedMaskPrimitive<Eval3DPrimitive<sh, surfel, normal>> {
+    using Type = Eval3DPrimitive<0, surfel, false>;
+};
+template<int sh>
+struct PackedMaskPrimitive<Vanilla2DGS<sh>> { using Type = Vanilla2DGS<0>; };
 
 template<typename SplatPrimitive, CameraModelType camera_model,
          CameraDistortionType distortion>
@@ -71,10 +79,11 @@ inline std::tuple<
     DeviceVector<int32_t>,    // gaussian_ids [nnz]
     DeviceVector<uint2>,      // aabb [nnz] packed, core/AabbQuant.cuh
     DeviceVector<float>,      // sorting_depths [nnz]
-    std::vector<DeviceTensorFloatND>  // out splats
+    std::vector<DeviceTensorFloat2D>  // out splats
 > launch_projection_packed_fwd_kernel(
     const int64_t N,
-    const std::vector<DeviceTensorFloatND> &in_splats,
+    const ColorBasis& color,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
     const float* viewmats_ptr,
     const float4* intrins_ptr,
     const uint32_t C,
@@ -82,7 +91,7 @@ inline std::tuple<
     const uint32_t image_height,
     const CameraModelType camera_model,
     const CameraDistortionType distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
     const uint8_t* sh_value_packed,
     const float2* sh_value_bounds,
@@ -90,7 +99,10 @@ inline std::tuple<
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
+    using MaskPrimitive = typename PackedMaskPrimitive<SplatPrimitive>::Type;
+    typename MaskPrimitive::WorldBuffer mask_world(in_splats);
     typename SplatPrimitive::WorldBuffer splats_world(in_splats);
+    splats_world.set_color(color, num_sh_buffer);
 
     // Visibility bitmask: one bit per (camera, gaussian) pair plus one
     // popcount per launch block, so only the block counts get scanned.
@@ -104,16 +116,14 @@ inline std::tuple<
 
     #define _LAUNCH_ARGS ( \
             (cudaStream_t)0, C, N, \
-            splats_world, viewmats_ptr, intrins_ptr, dist_coeffs, \
+            mask_world, viewmats_ptr, intrins_ptr, dist_coeffs, \
             image_width, image_height, \
-            mask_bits.data_ptr(), block_counts.data_ptr(), \
-            sh_value_packed, sh_value_bounds, num_sh_buffer, sh_value_bits, \
-            sh_bounds_stride \
+            mask_bits.data_ptr(), block_counts.data_ptr() \
         )
 
     #define _DISPATCH(M, D) \
         if (camera_model == CameraModelType::M && distortion == CameraDistortionType::D) \
-            projection_packed_mask_kernel_wrapper<SplatPrimitive, \
+            projection_packed_mask_kernel_wrapper<MaskPrimitive, \
                 CameraModelType::M, CameraDistortionType::D> _LAUNCH_ARGS; else
     SS_FOR_EACH_FORWARD_CAMERA_VARIANT(_DISPATCH)
         throw std::runtime_error("Unsupported camera model / distortion tier");
@@ -138,7 +148,7 @@ inline std::tuple<
     DeviceVector<uint2> aabb; aabb.resize(PoolSlot::ProjAabb, nnz);
     DeviceVector<float> sorting_depths; sorting_depths.resize(PoolSlot::ProjDepths, nnz);
 
-    std::vector<DeviceTensorFloatND> splats_screen = SplatPrimitive::ScreenBuffer::empty_pool(nnz, PoolSlot::ProjScreen);
+    std::vector<DeviceTensorFloat2D> splats_screen = SplatPrimitive::ScreenBuffer::empty_pool(nnz, PoolSlot::ProjScreen);
 
     #define _LAUNCH_ARGS ( \
             (cudaStream_t)0, C, N, \
@@ -167,140 +177,153 @@ inline std::tuple<
 }
 
 
-// ================
-// Vanilla3DGS
-// ================
+// The packed forward for one primitive family; the exports below name each.
+template<template<int> class PrimT>
+static std::tuple<
+    DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
+> projection_packed_forward(
+    const int64_t num_splats,
+    const ColorBasis color,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const std::string& camera_model,
+    const std::string& distortion,
+    const DeviceTensor2D<float>& dist_coeffs,
+    DeviceVector<float> radii,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
+    const uint32_t num_sh_buffer,
+    const int sh_value_bits,
+    const int64_t sh_bounds_stride
+) {
+    const uint32_t C = (uint32_t)viewmats.size<0>();
+    const float* vm = (const float*)viewmats.data_ptr();
+    const float4* intr = intrins.data_ptr();
+    const uint8_t* vp = sh_value_packed.has_value()
+        ? sh_value_packed->data_ptr() : nullptr;
+    const float2* vb = sh_value_bounds.has_value()
+        ? sh_value_bounds->data_ptr() : nullptr;
+    const uint32_t row = typename PrimT<0>::WorldBuffer(in_splats).row_coeffs(num_sh_buffer);
+    return dispatch_color<PrimT>(color, row, [&](auto prim) {
+        return launch_projection_packed_fwd_kernel<decltype(prim)>(
+            num_splats, color, in_splats, vm, intr, C, image_width, image_height,
+            cmt(camera_model), cdt(distortion), dist_coeffs, radii,
+            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
+    });
+}
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_3dgs_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_3dgs_packed_forward");
-    int sh_degree = Vanilla3DGS<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_packed_fwd_kernel<Vanilla3DGS<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_packed_forward<Vanilla3DGS>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-// ================
-// MipSplatting
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_mip_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_mip_packed_forward");
-    int sh_degree = MipSplatting<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_packed_fwd_kernel<MipSplatting<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_packed_forward<MipSplatting>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-
-// ================
-// Vanilla3DGUT
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_3dgut_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_3dgut_packed_forward");
-    int sh_degree = Vanilla3DGUT<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_packed_fwd_kernel<Vanilla3DGUT<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_packed_forward<Vanilla3DGUT>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
+}
+
+/*[AutoHeaderGeneratorExport]*/
+std::tuple<
+    DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
+> projection_2dgs_packed_forward(
+    const int64_t num_splats,
+    const ColorBasis color,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const std::string camera_model,
+    const std::string distortion,
+    const DeviceTensor2D<float>& dist_coeffs,
+    DeviceVector<float> radii,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
+    const uint32_t num_sh_buffer,
+    const int sh_value_bits,
+    const int64_t sh_bounds_stride
+) {
+    return projection_packed_forward<Vanilla2DGS>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }

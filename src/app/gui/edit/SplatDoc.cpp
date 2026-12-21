@@ -2,7 +2,9 @@
 
 #include "app/gui/edit/SplatDoc.h"
 
+#include "checkpoint/SplatFormats.h"
 #include "checkpoint/SplatTransform.h"
+#include "core/HardwareThreads.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Edit.h"
 
@@ -25,9 +27,9 @@ constexpr float kSh0 = 0.28209479177387814f;
 // strong. Past the clamp, red saturates and blue pins off whatever the SH does.
 constexpr float kTint[3] = {3.0f, 0.8f, -1.5f};
 
-TorchTensorView tv(std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)v.data(), (uint32_t)sizeof(float),
-            std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 }  // namespace
@@ -136,7 +138,10 @@ std::vector<SaveTarget> SplatDoc::save_targets() const {
     return {{&msg::target_splat_ply, ".ply", false}};
 }
 
-std::string SplatDoc::default_save_path(int) const { return source_path(); }
+// Saving writes a PLY, so only a PLY source can be saved over.
+std::string SplatDoc::default_save_path(int) const {
+    return spirula::sniff_splat_format(source_path()) == spirula::SplatFormat::Ply ? source_path() : std::string();
+}
 
 void SplatDoc::save(int, const std::string& path, std::atomic<int>* progress) {
     // Means, orientation, scale AND the view-dependent colour bands and lobes.
@@ -152,7 +157,7 @@ bool SplatDoc::colours(std::vector<float>& rgb) const {
     const int64_t n = _c.num;
     rgb.resize((size_t)n * 3);
     const bool linear = _linear;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n * 3; i++) {
         float v = 0.5f + kSh0 * _c.features_dc[(size_t)i];
         if (linear) {
@@ -172,7 +177,7 @@ bool SplatDoc::normals(std::vector<float>& n, std::vector<float>& w) const {
     const int64_t num = _c.num;
     n.assign((size_t)num * 3, 0.0f);
     w.assign((size_t)num, 0.0f);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < num; i++) {
         const float* sc = &_c.scales[(size_t)i * 3];
         int lo = 0;

@@ -260,6 +260,7 @@ Features Backbone::forward(nn::vk::Arena& arena, const Tensor& image, int H, int
             nn::linear(qkv, xw, get(p + "qkv.w"), lo);
 
             nn::AttnOpts ao;
+            ao.allow_fp16_pv = true;
             ao.n_heads = heads;
             ao.head_dim = C / heads;
             ao.batch = nwin;

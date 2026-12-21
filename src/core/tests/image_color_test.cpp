@@ -106,6 +106,9 @@ const double kSrgb[3][3] = {{0.4361, 0.2225, 0.0139},
 const double kAdobe[3][3] = {{0.6097, 0.3111, 0.0195},
                              {0.2053, 0.6257, 0.0609},
                              {0.1492, 0.0632, 0.7446}};
+const double kProPhoto[3][3] = {{0.7977, 0.2880, 0.0},
+                                {0.1352, 0.7119, 0.0},
+                                {0.0313, 0.0001, 0.8249}};
 const double kDisplayP3[3][3] = {{0.5151, 0.2412, -0.0011},
                                  {0.2919, 0.6922, 0.0419},
                                  {0.1571, 0.0666, 0.7841}};
@@ -181,6 +184,11 @@ void icc_profiles() {
     check(icc::read(p.data(), p.size(), cs) && cs.gamut == "AdobeRGB" && !cs.is_linear,
           "icc: Adobe RGB (1998), gamma 2.2 as one curv entry");
 
+    p = profile(kProPhoto, para_tag(3, {1.8, 1.0, 0.0, 1.0 / 16.0, 1.0 / 32.0}));
+    check(icc::read(p.data(), p.size(), cs) && cs.gamut == "ProPhotoRGB" && cs.gamut_known &&
+              !cs.is_linear,
+          "icc: ROMM RGB is display-encoded ProPhoto RGB");
+
     p = profile(kRec2020, curv_tag({}));
     check(icc::read(p.data(), p.size(), cs) && cs.gamut == "Rec.2020" && cs.is_linear,
           "icc: an empty curv is linear");
@@ -255,11 +263,14 @@ void tiff_files(const std::filesystem::path& dir) {
     const std::string lin = (dir / "linear_rec2020.tif").string();
     const std::string bare = (dir / "no_profile.tif").string();
     const std::string grey = (dir / "grey_linear.tif").string();
+    const std::string prophoto = (dir / "linear_prophoto.tif").string();
     write_tiff(lr, w, h, 3, dark, profile(kRec2020, bt709_trc()));
     write_tiff(lin, w, h, 3, dark, profile(kRec2020, curv_tag({})));
     write_tiff(bare, w, h, 3, dark, {});
     write_tiff(grey, w, h, 1, std::vector<uint16_t>((size_t)w * h, 655),
                profile(nullptr, curv_tag({})));
+    write_tiff(prophoto, 2, 1, 3, {32768, 32768, 32768, 32768, 16384, 8192},
+               profile(kProPhoto, curv_tag({})));
 
     tiff::Info t;
     check(tiff::probe(lr, t).empty() && t.icc && t.gamut == "Rec.2020" && !t.is_linear,
@@ -276,6 +287,10 @@ void tiff_files(const std::filesystem::path& dir) {
     imagefile::Options opt;
     imagefile::Info info;
     std::vector<uint8_t> own, explicit_, plain;
+    check(imagefile::decode_srgb8(prophoto, opt, info, own).empty() &&
+              own == std::vector<uint8_t>({188, 188, 188, 231, 122, 90}),
+          "decode: linear ProPhoto RGB converts to sRGB and preserves neutral gray");
+
     imagefile::decode_srgb8(lr, opt, info, own);
     imagefile::decode_srgb8(lr, opt, info, explicit_, "Rec.2020", false);
     check(own == explicit_, "decode: unset means the profile's colour space");

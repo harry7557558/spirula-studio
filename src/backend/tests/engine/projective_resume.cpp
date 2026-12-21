@@ -14,11 +14,11 @@ void seed(std::vector<float> opacity) {
     const int64_t n = (int64_t)opacity.size();
     std::vector<float> means(3*n,0), quats(4*n,0), scales(3*n,-2), color(3*n,.5f), sh(9*n,0);
     for (int64_t i = 0; i < n; i++) { means[3*i] = (float)i; means[3*i+2] = 3+(float)i; quats[4*i] = 1; }
-    auto view = [](std::vector<float>& data, std::vector<int64_t> shape) {
-        return TorchTensorView{(uint64_t)data.data(),4,std::move(shape)};
+    auto view = [n](std::vector<float>& data, int64_t width) {
+        return BufferView<2>(data.data(),4,{n,width});
     };
-    set_data_3dgs(n,view(means,{n,3}),view(quats,{n,4}),view(scales,{n,3}),
-                  view(opacity,{n,1}),view(color,{n,3}),view(sh,{n,3,3}),0);
+    set_data_3dgs(n,view(means,3),view(quats,4),view(scales,3),
+                  view(opacity,1),view(color,3),BufferView<3>(sh.data(),4,{n,3,3}),0);
     backend::device_synchronize();
 }
 
@@ -55,7 +55,7 @@ int main() {
         // Resuming under a lower cap drops the two faintest splats, rows 1 and 3.
         engine_reset(); seed({0,-3,1,-5});
         put_projective({1,.25f,.5f,17, 2,-.25f,1,23, 3,.75f,2,29, 4,-.5f,3,31},{7,11,13,19});
-        engine_save_checkpoint((root/"cap4").string(),true,456,512,"named",true);
+        engine_save_checkpoint((root/"cap4").string(),true,456,{512,"named",true});
         engine_reset(); seed({0,0});
         ckpt::TargetLayout target;
         target.max_num_splats = engine_get_max_num_splats();

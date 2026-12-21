@@ -34,17 +34,34 @@ gradient against its regularizers at the scale of one batch's mean loss).
 `backend/vulkan/tests/` adds 3 Vulkan-only smoke tests (runtime, pipeline,
 sort/scan).
 
+`footprint_exact` is self-checking on both backends: every camera model
+renders random 3DGUT and 2DGS splats twice through the real forward
+rasterizer, binned and culled as the engine does and with every splat in every
+tile, and the images must agree to one 8-bit level (a quarter level for the
+centered panorama). The reference takes its visible set from the host, so a
+splat the projection wrongly culls fails it too. The `noslab` and `nobox`
+modes help identify which bound caused a failure (docs/notes/footprint.md).
+
 `missing_depth_supervision` is self-checking on both backends: missing and
 all-zero reference depth must give zero depth loss and gradients, while valid
 depth must retain finite supervision. It covers masks, multiple scales and
 3-million-pixel frames.
+
+`bilagrid_wide_index` is self-checking on both backends and needs ~7 GB of
+VRAM: it fills an fp32 table past 2^30 cells and a q16 table past 2^31, and
+every sampler family, TV, the fused optimizers, the q16 encode and the affine
+init must agree with a small table holding the same grids at the same
+256-cell phase. `SS_BILAGRID_WIDE=1` puts the samplers on their wide path at
+any table size (CUDA's 64-bit instantiation, Vulkan's per-grid rebase), so
+`bilagrid_parity` covers both paths; on Vulkan `SS_BILAGRID_SWEEP_CELLS=<n>`
+also caps a whole-table sweep at n cells a dispatch.
 
 `projective_depth_test` checks anchor projection invariance, depth descent,
 bearing information, and packed observation indexing; it also supports the
 dump/compare workflow below. `fpbo_parity` and `fpbo_split_parity` exercise
 projective updates with compressed and full-precision optimizer state.
 `noise_moments` checks zero mean, covariance, and temporal independence for
-identical Gaussians in both exploration kernels.
+identical Gaussians in the exploration kernel.
 `projective_camera_batches` checks host/device camera maps, coincident virtual
 views, geometry-supervision fallback, and reset.
 `projective_memory` checks lazy camera/state allocation, zero disabled GPU
@@ -52,13 +69,16 @@ capacity, release on disable, and enabled/disabled checkpoint restoration.
 `projective_resume` checks that full checkpoints retain their anchors, moments,
 and information. `eval_views_once` checks exact indexed traversal with CPU and
 disk caches, and `masked_eval_metrics` checks valid-pixel normalization, SSIM
-support, and masked color fitting. See
+support, masked color fitting, several predictions' SSIM in one pass against
+each alone, and the color fit against plain per-pixel normal equations.
+`eval_score_parity` holds the device scoring (the color fit, L1 / PSNR / SSIM,
+masked and not, the mask resample) to that host reference; `bench W H` times it. See
 [projective depth optimization](notes/projective-depth.md) for the update and
 evaluation definitions.
 
 `checkpoint_ply` checks checkpoint filtering, row order, partial output chunks,
-empty output, and 8/16/32-bit SH with both packed layouts; Vulkan also covers
-spherical-beta lobes. Run with `OMP_NUM_THREADS=1` to check serial packing.
+empty output, 8/16/32-bit SH with both packed layouts, and spherical-beta
+lobes. Run with `OMP_NUM_THREADS=1` to check serial packing.
 `./build_vulkan/checkpoint_ply . 2000000 8 1` times three saves of two million
 synthetic splats with 8-bit SH and FPBO storage (last argument: 0 for per-cell
 storage). Temporary outputs are removed. Timings include device readback and
@@ -266,15 +286,21 @@ as GPU image caching. It runs without a GPU on either backend.
 | a comment you wrote | `python3 tools/check_comment_length.py` — the build runs it anyway ([lints](build.md#lints)) |
 | `SS_FILE` or `SS_SOURCE_ROOT` | `source_path` on each toolchain — MSVC, GCC and nvcc spell `__FILE__` differently |
 | a mesh format, or which colors it carries | `mesh_format_roundtrip` — writes every format and reads it back through the other implementation |
+| a splat format (compressed PLY, SPZ, GLB, SOG), or what an export refuses | `splat_formats_test` (CPU) — every format written and read back within its quantization; rebuild the web viewer's WASM, which compiles the same decoders ([splat formats](notes/splat-formats.md)) |
 | the UV atlas | `uv_atlas_split` — tens of thousands of charts that fail to flatten and must split |
+| how a mesh loop over the cameras splits its points (`camera_loop_points`), or the steps bisection takes in one | a mesh made with `--num-threads 1` (threaded runs of one build differ) has the same hash with `SS_MESH_LOOP_MB=100` as without it, and as before the change; `mesh_stages` for bisection's point lists ([mesh field](notes/mesh-field.md)) |
 | a preset field | `preset_roundtrip_test` |
+| a `spirula sfm` detector, matcher or pair-selection option, or a quality preset value | `sfm_options_test` — every such row needs an owner the dataset panel draws, and the panel's boxes read their defaults from the same table |
+| what a dataset run reuses or redoes | `dataset_plan_test` ([dataset reruns](notes/dataset-rerun.md)) |
 | a batch row's shape or training overrides | `batch_process_test` |
 | what a typed-in command line becomes, or what a message may carry into it | `command_argv_test` — the message stays one argument and stays JSON-safe |
 | the home screen's recent list, or how `gui.conf` stores it | `recent_list_test` |
 | a per-cell optimizer launcher (Vulkan) | `SS_OPTIM_SLICE_CELLS=2048` on `optim_parity` / `optimgeo_parity`, which forces the multi-slice path only an SH buffer past ~24M splats would otherwise take ([SH layouts](notes/sh-quant-layout.md)) |
 | a launch through `dispatch_budgeted` (Vulkan), or a new one | its parity tool under `SS_SUBMIT_BUDGET_MS=0.01`, which splits every budgeted launch after its entry's first into ranges of one slice (`SS_VK_VERBOSE=1` prints the dispatch-base pipelines that ran them); compare against a dump made without it ([submit budget](notes/gpu-submit-budget.md)) |
+| which frames ffmpeg is asked for under an adaptive plan (`app/FrameClock.h`) | `frame_clock_test` (CPU): the `select` expression against the clock, frame by frame |
 | H.265 reference handling | `hevc_reference_retention_test` on a non-NVIDIA Vulkan video-decode device with `SS_ENABLE_PATENTED=ON` |
 | H.265 encode dimensions or HEIF image correctness | `hevc_sps_crop_test` (CPU) and `heif_test` (non-NVIDIA Vulkan encode/decode); fixtures are generated at runtime |
+| what a crash report names its frames (`app/CrashLog.cpp`) | `crash_log_test` (CPU, not Windows): a child dies three known ways and the parent reads its report |
 | `run_process`, `ProcessPipe`, `ProcessReader` or `ProcessDuplex` | `subprocess_lifecycle_test` (CPU): cancellation and owner death stop nested children too |
 | the web viewer's `HttpServer` | `http_server_test` (CPU, not Windows): a connection that never sends stalls neither other requests nor `stop()` |
 | how masking or depth/normal work is split across GPUs | `inference_worker_test`, `inference_worker_devices_test`, `mask_worker_manifest_test`, `geometry_model_budget_test` (CPU); `mask_worker_parity_test` with a cached model on one GPU, then two |
@@ -334,6 +360,19 @@ advertised 384. Encoding uncropped and setting the display crop only in the
 returned SPS preserves the coded grid. The grid/rotated-tile checks measured
 8.0/13.7 dB before this correction and 47.9/47.5 dB afterward. The same test
 also checks grid assembly, crop, rotation, mirroring, dimensions, and EXIF.
+
+## CPU-only training holdout regression
+
+`data_manager_validation_test` generates two RGB images and checks that disk
+prefetch delivers 64 training steps without pulling in the held-out view.
+It also covers CPU caching, including a reused batch slot that must come back
+zeroed for an image without a normal map, an empty holdout, indexed fetch,
+teardown with a full ready queue, and retry or abort after a missing-file error. No GPU,
+models, or input dataset are needed.
+
+```sh
+ctest --test-dir build_vulkan -R "^data_manager_validation_test$" --output-on-failure --no-tests=error
+```
 
 ## CPU-only subprocess lifecycle regression
 

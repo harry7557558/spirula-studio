@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,16 +16,21 @@ namespace app {
 using gui::command_exists;
 using gui::run_process;
 
-// A version this cannot read is taken to be a recent build.
-bool ffmpeg_has_fps_mode(const std::string& ffmpeg_exe) {
+FfmpegSpelling ffmpeg_spelling(const std::string& ffmpeg_exe) {
     int major = -1, minor = 0;
     std::atomic<bool> never{false};
     run_process({ffmpeg_exe, "-hide_banner", "-version"}, "",
                 [&](const std::string& line) {
-                    if (major < 0) std::sscanf(line.c_str(), "ffmpeg version %d.%d", &major, &minor);
+                    // release builds of some packagers read "n6.1.1"
+                    if (major < 0 && std::sscanf(line.c_str(), "ffmpeg version %d.%d",
+                                                 &major, &minor) < 1)
+                        std::sscanf(line.c_str(), "ffmpeg version n%d.%d", &major, &minor);
                 },
                 never);
-    return major < 0 || major > 5 || (major == 5 && minor >= 1);
+    FfmpegSpelling s;
+    s.fps_mode = major < 0 || major > 5 || (major == 5 && minor >= 1);
+    s.slash_file = major < 0 || major >= 7;
+    return s;
 }
 
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
@@ -44,6 +50,13 @@ bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                 if (std::sscanf(line.c_str() + d, "Duration: %d:%d:%lf",
                                 &hh, &mm, &ss) == 3)
                     out.duration = hh * 3600.0 + mm * 60.0 + ss;
+            }
+            // "displaymatrix: rotation of -90.00 degrees", under its stream:
+            // the picture is shown turned the other way, a quarter clockwise.
+            const size_t rot = line.find("rotation of ");
+            if (rot != std::string::npos && !out.turns.empty()) {
+                const double deg = std::atof(line.c_str() + rot + 12);
+                out.turns.back() = (((int)std::lround(-deg) % 360) + 360) % 360;
             }
             // "... 1920x1080, 19938 kb/s, 30.01 fps, 30 tbr, ..."
             // A cover picture is a video stream to ffmpeg and is not a
@@ -76,6 +89,7 @@ bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                                 &stream);
                 out.streams.push_back(stream);
                 out.tracks.emplace_back(lw, lh);
+                out.turns.push_back(0);
                 if (out.width == 0) { out.width = lw; out.height = lh; }
             }
             size_t b = f;

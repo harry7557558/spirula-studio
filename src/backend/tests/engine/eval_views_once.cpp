@@ -10,8 +10,9 @@
 #include <vector>
 
 namespace {
-TorchTensorView tensor(const std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)v.data(), 4, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tensor(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 void run(CacheMode mode, const std::filesystem::path& root) {
@@ -51,7 +52,7 @@ void run(CacheMode mode, const std::filesystem::path& root) {
             if (std::get<1>(shape) != heights[i] || std::get<2>(shape) != widths[i])
                 throw std::runtime_error("eval used another input image's dimensions");
             std::vector<float> gt(widths[i]*heights[i]*3);
-            engine_copy_gt_rgb_to_host({(uint64_t)gt.data(),4,{1,heights[i],widths[i],3}});
+            engine_copy_gt_rgb_to_host(BufferView<4>(gt.data(),4,{1,heights[i],widths[i],3}));
             for (float value : gt)
                 if (std::abs(value - float(20+31*i)/255.0f) > 1e-6f)
                     throw std::runtime_error("eval repeated or skipped an input image");

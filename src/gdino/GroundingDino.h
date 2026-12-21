@@ -5,6 +5,7 @@
 
 #include "nn/io/Fetch.h"
 #include "nn/io/Image.h"
+#include "nn/io/OwnWeights.h"
 
 #include <memory>
 #include <string>
@@ -21,13 +22,19 @@ struct ModelSource {
 const ModelSource* find_model_source(const std::string& id);
 std::string model_id_list();
 
-// The checkpoint and tokenizer vocabulary an id or a path stands for, fetched
-// when missing. A path takes the vocab.txt beside it, else bert-base-uncased's.
-// Throws nn::Error.
+// The checkpoint and tokenizer vocabulary an id or a path stands for: an id's
+// chosen file (nn::chosen_weights), else fetched when missing. A file takes the
+// vocab.txt beside it, else bert-base-uncased's. Throws nn::Error.
 struct Resolved {
     std::string weights, vocab;
 };
 Resolved resolve_model(const std::string& id_or_path);
+// The vocab.txt beside a checkpoint, or empty.
+std::string vocab_beside(const std::string& weights);
+
+const nn::KnownWeights* known_weights(size_t& n);
+// Never throws.
+nn::WeightsIdentity identify(const std::string& path);
 
 // Whether `path` is a Grounding DINO checkpoint, by its tensor names.
 bool is_checkpoint(const std::string& path);

@@ -5,11 +5,12 @@
 
 #include "_common.slang"
 
-// Spec ids 0..3 (module-wide).
+// Spec ids 0..4 (module-wide).
 [SpecializationConstant] const int kInputF16 = 0;
 [SpecializationConstant] const int kAct      = 0;
 [SpecializationConstant] const int kAlignCorners = 0;
 [SpecializationConstant] const int kPadBorder = 0;   // grid_sample padding_mode='border'
+[SpecializationConstant] const int kTileF16 = 0;
 
 static const int WG = 256;
 
@@ -18,7 +19,7 @@ static const int WG = 256;
 // ---------------------------------------------------------------------------
 
 struct RopeParams {
-    uint*  x;       // [B, N, n_heads * head_dim], updated in place
+    float* x;       // [B, N, n_heads * head_dim], updated in place
     uint*  freqs;   // [N, head_dim/2, 2] f32 -- (cos, sin) per complex pair
     uint   n;       // tokens
     uint   n_heads;
@@ -53,10 +54,10 @@ void rope_apply(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     uint foff = (tok * half_d + pair) * 2u;
     float c = load_at(p.freqs, foff, false);
     float s = load_at(p.freqs, foff + 1u, false);
-    float re = load_at(p.x, first, false);
-    float im = load_at(p.x, second, false);
-    store_at((float*)p.x, first, re * c - im * s);
-    store_at((float*)p.x, second, re * s + im * c);
+    float re = load_output(p.x, first);
+    float im = load_output(p.x, second);
+    store_activation(p.x, first, re * c - im * s);
+    store_activation(p.x, second, re * s + im * c);
 }
 
 // ---------------------------------------------------------------------------
@@ -144,7 +145,8 @@ void strided_copy(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     if (i >= p.rows * p.cols) return;
     uint r = i / p.cols;
     uint c = i % p.cols;
-    p.out[r * p.out_stride + c] = load_elem(p.x, r * p.in_stride + c, kInputF16 != 0);
+    store_activation(p.out, r * p.out_stride + c,
+                     load_activation(p.x, r * p.in_stride + c, kInputF16 != 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -192,9 +194,9 @@ void window_partition(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         y = (y + p.shift) % (p.nwh * p.ws);
         x = (x + p.shift) % (p.nww * p.ws);
     }
-    store_at(p.out, i, (y < p.H && x < p.W)
-                           ? load_at(p.x, (y * p.W + x) * p.C + c, kInputF16 != 0)
-                           : 0.0f);
+    store_activation(p.out, i, (y < p.H && x < p.W)
+                                  ? load_activation(p.x, (y * p.W + x) * p.C + c, kInputF16 != 0)
+                                  : 0.0f);
 }
 
 // [nwh*nww, ws, ws, C] -> [H, W, C]; the padded tail is dropped.
@@ -218,9 +220,9 @@ void window_unpartition(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     uint wj = x / p.ws, wx = x % p.ws;
     uint win = wi * p.nww + wj;
     uint src = ((win * p.ws + wy) * p.ws + wx) * p.C + c;
-    float v = load_at(p.x, src, kInputF16 != 0);
-    if (p.accumulate != 0u) v += load_f_at(p.out, i);
-    store_at(p.out, i, v);
+    float v = load_activation(p.x, src, kInputF16 != 0);
+    if (p.accumulate != 0u) v += load_output(p.out, i);
+    store_activation(p.out, i, v);
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +292,8 @@ void add_tiled(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     uint x = rest % p.W;
     uint y = rest / p.W;
     uint tsrc = ((y % p.th) * p.tw + (x % p.tw)) * p.C + c;
-    store_at(p.out, i, load_at(p.x, i, kInputF16 != 0) + load_at(p.tile, tsrc, kInputF16 != 0));
+    store_activation(p.out, i, load_activation(p.x, i, kInputF16 != 0) +
+                               load_activation(p.tile, tsrc, kTileF16 != 0));
 }
 
 // ---------------------------------------------------------------------------

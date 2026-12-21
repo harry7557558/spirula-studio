@@ -8,3 +8,5 @@ src/instantiations/** linguist-vendored linguist-generated
 src/app/LogLutTable.h linguist-generated
 src/app/tests/log_lut_checks.h linguist-generated
 LICENSES/* text eol=lf
+# git apply needs LF patches (cmake/ApplyPatch.cmake)
+cmake/patches/* text eol=lf

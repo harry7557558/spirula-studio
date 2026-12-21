@@ -255,10 +255,9 @@ RoMa inference remains the optional Vulkan subsystem under `SS_BUILD_SAM`.
 Any trainer kernel change needs both implementations and a parity test.
 Keep `SS_ENABLE_PATENTED=OFF`. Do not relink an executable used by an active run.
 
-Exercise official-model consent with both licenses, cancellation before/during
-download, checksum failure preserving a valid checkpoint, and successful HTTP
-verification through the existing model cache/downloader. Local-file download
-tests establish byte verification but do not replace the HTTP acceptance case.
+Exercise the weights-file prompt: no file chosen, the official file, a file
+with an unknown SHA-256 (a warning, still usable), and another model's file
+(refused with the reason). Nothing is downloaded for RoMa v2.
 
 Use the repository's GUI automation and shared viewer. Verify setting restore,
 source setup, preset round trips, planner reuse/rerun, cancellation, all-cloud

@@ -194,17 +194,16 @@ VkPipeline Pipelines::acquire(const char* entry_name, const SpecList& spec) {
     stage.pName = ep.c_str();
     stage.pSpecializationInfo = spec.count ? &si : nullptr;
 
-    // Pin the subgroup width where the device lets us. Intel/ANV's default is a
-    // VARYING SIMD width, which silently breaks any `tid / WaveGetLaneCount()`
-    // indexing. We do NOT set REQUIRE_FULL_SUBGROUPS: that would additionally
-    // constrain local_size_x to a multiple of the pinned size (VUID-02757), and
-    // pinning alone is what fixes the correctness problem.
+    // Pin the subgroup width for kernels that index by thread ID and wave size.
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT rss{
         VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT};
     if (ctx.hasSubgroupSizeControl()) {
         rss.requiredSubgroupSize = ctx.preferredSubgroupSize();
         stage.pNext = &rss;
     }
+    // Four-lane softmax reductions need every lane in each quad.
+    if (ep == "flash_attn_coop2")
+        stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT_EXT;
 
     VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     cpi.stage = stage;

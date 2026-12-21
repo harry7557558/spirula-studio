@@ -7,6 +7,7 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -136,6 +137,10 @@ void mat3_to_quat(const float m[9], float o[4]) {
 
 float NavCamera::speed() const { return std::pow(10.0f, speed_exp); }
 
+void NavCamera::step_speed(float notches) {
+    speed_exp = std::clamp(speed_exp + notches * 0.1f, kSpeedExpMin, kSpeedExpMax);
+}
+
 void NavCamera::transform(const float S[12]) {
     const float s = std::sqrt(S[0]*S[0] + S[4]*S[4] + S[8]*S[8]);
     if (!(s > 1e-20f)) return;
@@ -239,8 +244,13 @@ void NavCamera::look(float dx, float dy) {
     }
 }
 
+void NavCamera::turn(float dx, float dy) {
+    if (orbits()) orbit(dx, dy);
+    else look(dx, dy);
+}
+
 void NavCamera::pan(float dx, float dy) {
-    const float s = speed() * 0.002f;
+    const float s = speed() * 0.002f * unit;
     float right[3], up[3], d1[3], d2[3], delta[3];
     axis_right(right);
     axis_up(up);
@@ -263,7 +273,7 @@ void NavCamera::dolly(float delta) {
         // Move forward.
         float fwd[3], step[3];
         axis_forward(fwd);
-        v_scale(fwd, -delta * 0.004f * s, step);
+        v_scale(fwd, -delta * 0.004f * s * unit, step);
         v_add(pos, step, pos);
         v_add(target, step, target);
     }
@@ -278,7 +288,7 @@ void NavCamera::roll(float delta) {
 }
 
 bool NavCamera::keyboard_tick(float dt, const Keys& k) {
-    const float s = speed() * dt * 1.0f;   // translate speed
+    const float s = speed() * dt * unit;   // translate speed
     const float sr = dt * 1.0f;            // rotate speed
     float fwd[3], right[3];
     axis_forward(fwd);
@@ -324,7 +334,7 @@ bool NavCamera::gamepad_tick(float dt) {
         // matching the browser implementation).
         if (std::fabs(lx) > kGamepadDeadzone ||
             std::fabs(ly) > kGamepadDeadzone) {
-            const float s = speed() * dt * 1.0f;
+            const float s = speed() * dt * unit;
             float fwd[3], right[3], move[3], step[3];
             axis_forward(fwd);
             axis_right(right);
@@ -393,6 +403,48 @@ bool is_fly_key(int imgui_key) {
     for (const char* c = "wasdqe"; *c; c++)
         if (fly_key(*c) == imgui_key) return true;
     return false;
+}
+
+// No modifier: Ctrl+D is "deselect", and a view that also read the D would
+// move unasked.
+NavCamera::Keys held_nav_keys(bool focused, bool letters) {
+    const ImGuiIO& io = ImGui::GetIO();
+    NavCamera::Keys k;
+    if (!focused || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeyShift || io.KeySuper)
+        return k;
+    auto fly = [&](char c) { return letters && ImGui::IsKeyDown((ImGuiKey)fly_key(c)); };
+    k.w = fly('w');
+    k.a = fly('a');
+    k.s = fly('s');
+    k.d = fly('d');
+    k.e = fly('e');
+    k.q = fly('q');
+    // IsKeyDown still reads a claimed key: ownership only filters the owner-aware.
+    const ImGuiInputFlags route = ImGuiInputFlags_RouteFocused | ImGuiInputFlags_RouteFromRootWindow;
+    for (ImGuiKey key : {ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
+        ImGui::Shortcut(key, route);
+    k.up = ImGui::IsKeyDown(ImGuiKey_UpArrow);
+    k.down = ImGui::IsKeyDown(ImGuiKey_DownArrow);
+    k.left = ImGui::IsKeyDown(ImGuiKey_LeftArrow);
+    k.right = ImGui::IsKeyDown(ImGuiKey_RightArrow);
+    return k;
+}
+
+// The middle button turns in every view: a hand that learned it in the editor
+// drags with it everywhere.
+bool drag_pans(int button, bool shift, bool modal) {
+    return button == ImGuiMouseButton_Right ||
+           (shift && (button == ImGuiMouseButton_Middle || !modal));
+}
+
+// Shift+1..5 already go to a saved view, and Ctrl+1..5 save one.
+int pressed_nav_mode(bool focused) {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!focused || io.WantTextInput || !io.KeyAlt || io.KeyCtrl || io.KeyShift || io.KeySuper)
+        return -1;
+    for (int i = 0; i < 4; i++)
+        if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false)) return i;
+    return -1;
 }
 
 void NavCamera::look_at(const float eye[3], const float tgt[3],

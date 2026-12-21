@@ -1,5 +1,5 @@
 // Fixed projected inputs for timing FPBO, quantized projection backward,
-// or quantized SH Adam. Same source on both backends; lobes are Vulkan-only.
+// or quantized SH Adam. Same source on both backends.
 //
 // ./fpbo_bench [num_splats] [iters] [sh_degree=3] [sb_lobes=0] [fpbo|qgrad|adam]
 
@@ -32,8 +32,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 int check_error(const char* where) {
@@ -47,9 +48,7 @@ int check_error(const char* where) {
 }  // namespace
 
 static DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 
@@ -102,13 +101,13 @@ int main(int argc, char** argv) {
     backend::memset_sync(d_radii, 0, N * sizeof(float));
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
-    std::vector<DeviceTensorFloatND> splats = {
-        DeviceTensorFloatND(ttv(upload(means), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(quats), {N, 4, 1})),
-        DeviceTensorFloatND(ttv(upload(scales), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(opac), {N, 1, 1})),
-        DeviceTensorFloatND(ttv(upload(dc), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(nullptr, {N, num_sh * 3, 1})),
+    std::vector<DeviceTensorFloat2D> splats = {
+        DeviceTensorFloat2D(ttv(upload(means), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(quats), {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(upload(scales), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(opac), {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(upload(dc), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(nullptr, {N, num_sh * 3, 1})),
     };
 
     // Quantized SH state + values (the level-1 canonical storage).
@@ -126,13 +125,13 @@ int main(int argc, char** argv) {
     float* d_shv_b = upload(shv_b);
     shq.clear(); shq.shrink_to_fit();
     shv.clear(); shv.shrink_to_fit();
-    std::optional<TorchTensorView> shq_tv = ttv(d_shq, {cells, 1});
-    std::optional<TorchTensorView> shq_b_tv = ttv(d_shq_b, {sh_blocks, 4});
-    std::optional<TorchTensorView> shv_tv = ttv(d_shv, {cells, 1});
-    std::optional<TorchTensorView> shv_b_tv = ttv(d_shv_b, {sh_blocks, 2});
+    std::optional<DeviceVector<uint8_t>> shq_tv = DeviceVector<uint8_t>(d_shq, cells * 2);
+    std::optional<DeviceVector<float4>> shq_b_tv = DeviceVector<float4>((float4*)d_shq_b, sh_blocks);
+    std::optional<DeviceVector<uint8_t>> shv_tv = DeviceVector<uint8_t>(d_shv, cells * 2);
+    std::optional<DeviceVector<float2>> shv_b_tv = DeviceVector<float2>((float2*)d_shv_b, sh_blocks);
 
     auto out = projection_3dgs_packed_forward(
-        N, color, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), W, H,
+        N, color, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W, H,
         "PINHOLE", dist_fixture::kTierNames[0],
         ttv(d_dist + dist_fixture::row_offset(0, C),
             {C, kCameraDistortionParams}),
@@ -158,17 +157,17 @@ int main(int argc, char** argv) {
     auto rows = interleave_screen(n_isect, SCR2_STRIDE,
         {{SCR2_XY, &vxy}, {SCR2_DEPTH, &vd}, {SCR2_CONIC, &vc},
          {SCR2_OPAC, &vo}, {SCR2_RGB, &vr}});
-    std::vector<DeviceTensorFloatND> v_screen = {
-        DeviceTensorFloatND(ttv(upload(rows), {n_isect, SCR2_STRIDE, 1}))};
+    std::vector<DeviceTensorFloat2D> v_screen = {
+        DeviceTensorFloat2D(ttv(upload(rows), {n_isect, SCR2_STRIDE, 1}))};
 
     // 3dgs leaves every v_splats_world slot null (raster_bwd never writes
     // the world buffer for it) -- as does the engine.
-    std::vector<DeviceTensorFloatND> v_world(6), g1(6), g2(6);
+    std::vector<DeviceTensorFloat2D> v_world(6), g1(6), g2(6);
     const int wch[6] = {3, 4, 3, 1, 3, 3 * num_sh};
     for (int c = 0; c < 6; c++) {
-        v_world[c] = DeviceTensorFloatND(ttv(nullptr, {N, wch[c], 1}));
-        g1[c] = DeviceTensorFloatND(ttv(nullptr, {N, wch[c], 1}));
-        g2[c] = DeviceTensorFloatND(ttv(nullptr, {N, wch[c], 1}));
+        v_world[c] = DeviceTensorFloat2D(ttv(nullptr, {N, wch[c], 1}));
+        g1[c] = DeviceTensorFloat2D(ttv(nullptr, {N, wch[c], 1}));
+        g2[c] = DeviceTensorFloat2D(ttv(nullptr, {N, wch[c], 1}));
     }
 
     NonShQuantState non_sh{};
@@ -238,12 +237,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto one_call = [&](int step) {
+    auto one_call = [&]() {
         if (adam) {
             SbOptimCells sb;
             if (color.sb_lobes > 0) sb = {3 * color.sh_coeffs(), 2.5e-3f};
             fused_adam_step_quantized_value(
-                N, cells, DeviceTensorFloatND(ttv(nullptr, {N, 3 * num_sh, 1})),
+                N, cells, DeviceTensorFloat2D(ttv(nullptr, {N, 3 * num_sh, 1})),
                 gq.sh_packed, gq.sh_bounds, d_shq, (float4*)d_shq_b,
                 d_shv, (float2*)d_shv_b, 2.5e-4f, 500,
                 DeviceVector<int32_t>(ttv(d_steps, {N, 1})), 1e-3f, 0.f,
@@ -259,7 +258,7 @@ int main(int argc, char** argv) {
                 backend::memset_async(a.bounds, 0, NB * sizeof(float2));
             }
             projection_3dgs_backward_quantgrad(
-                N, color, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), W, H,
+                N, color, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W, H,
                 "PINHOLE", dist_fixture::kTierNames[0],
                 ttv(d_dist + dist_fixture::row_offset(0, C),
                     {C, kCameraDistortionParams}),
@@ -268,7 +267,7 @@ int main(int argc, char** argv) {
             return;
         }
         fused_projection_bwd_optimizer_3dgs(
-            N, color, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), W,
+            N, color, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W,
             H, "PINHOLE", dist_fixture::kTierNames[0],
             ttv(d_dist + dist_fixture::row_offset(0, C),
                 {C, kCameraDistortionParams}),
@@ -276,18 +275,19 @@ int main(int argc, char** argv) {
             shq_b_tv, shv_tv, shv_b_tv, non_sh, SplatVisitState{}, {}, radii,
             densify_score,
             1.28e-4f, 1.5e-3f, 0.02f, 0.025f, 5e-3f, 2.5e-4f, 2.5e-3f, 10.f,
-            0.01f, 0.01f, 0.01f, 0.f, 0.f, 0.f, 1e-3f, 1e-3f,
+            0.01f, 0.01f, 0.01f, 0.f, 0.f, 0.f, /*surfel=*/false, 1e-3f, 1e-3f,
             /*max_screen_size=*/0.3f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/true, /*color_trust_linear=*/false,
-            1e-4f, ttv(d_steps, {N, 1}), /*quantization_level=*/1);
+            1e-4f, /*sh_relative_step=*/false, ttv(d_steps, {N, 1}),
+            /*quantization_level=*/1);
     };
 
-    for (int i = 0; i < 3; i++) one_call(i);
+    for (int i = 0; i < 3; i++) one_call();
     backend::device_synchronize();
     if (check_error("warmup")) return 1;
 
     auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < iters; i++) one_call(i);
+    for (int i = 0; i < iters; i++) one_call();
     backend::device_synchronize();
     auto t1 = std::chrono::steady_clock::now();
     if (check_error("bench")) return 1;

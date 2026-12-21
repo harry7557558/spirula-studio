@@ -9,6 +9,9 @@
 
 [SpecializationConstant]
 const int kValueQuant = 0;
+// Bit 0: 16-bit values; bit 1: per-grid 64-bit bases (bg_widen).
+#define kVq ((kValueQuant & 1) != 0)
+#define kWide ((kValueQuant & 2) != 0)
 [SpecializationConstant]
 const int kPatched = 0;
 
@@ -77,12 +80,13 @@ void bilagrid_depth_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 2;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 2);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 2, x, y, z);
 
     float dr = 0.0f;
     [ForceUnroll]
     for (int ci = 0; ci < 2; ci++) {
-        float val = bg_trilerp(kValueQuant != 0, r, c, ci);
+        float val = bg_trilerp(kVq, r, c, ci);
         dr += (ci == 0 ? exp(val) * log(sr) : val);
     }
     dr = exp(dr);
@@ -156,6 +160,7 @@ void bilagrid_depth_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupThread
     int base_yi = (int(bid.y) * kBgV1BlockY) / p.mult_y - 1;
     int base_zi = zi - 1;
     BgReader r = {p.fp32, p.q16, p.vbounds};
+    bg_widen(kVq, kWide, r, corner_base, g_id, p.L * p.H * p.W * kBdChans);
 
     for (int local = int(ltid); local < kBdCells; local += 64) {
         int lx = local % kBdFootX;
@@ -167,7 +172,7 @@ void bilagrid_depth_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupThread
         int g_off = corner_base + ((gzc * p.H + gyc) * p.W + gxc) * kBdChans;
         for (int ci = 0; ci < kBdChans; ci++)
             _bd_shmem[_bd_sh_idx(lz, ly, lx, ci)] =
-                bg_read(kValueQuant != 0, r, g_off + ci);
+                bg_read(kVq, r, g_off + ci);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -288,6 +293,65 @@ void bilagrid_depth_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupThread
 }
 
 // ---------------------------------------------------------------------------
+// backward, tile-reduced (uniform, grid-grad only): v1_grid's per-pixel work
+// once per pixel instead of once per grid node that gathers it.
+// ---------------------------------------------------------------------------
+
+struct BdTileParams {
+    float* fp32;
+    uint* q16;
+    float2* vbounds;
+    float* depth;
+    float* scalars;
+    float* v_output;
+    float* v_bilagrid;
+    int* grid_indices;
+    int N, L, H, W, h, w;
+    int has_grid_indices;
+    int _pad0;
+};
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void bilagrid_depth_bwd_tile(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
+                             uniform BdTileParams p) {
+    const int ni = int(wg.z);
+    const int tx0 = int(wg.x) * kBgTile, ty0 = int(wg.y) * kBgTile;
+    const int wi = tx0 + int(tid) % kBgTile, hi = ty0 + int(tid) / kBgTile;
+    const BgTile t = bg_tile_cells(tx0, ty0, p.W, p.H, p.w, p.h);
+    const int g_id = p.has_grid_indices != 0 ? p.grid_indices[ni] : ni;
+    BgReader r = {p.fp32, p.q16, p.vbounds};
+
+    bool has_grad = false;
+    BgCells c = {};  // read only under has_grad; zeroed for slangc 2026.12.1
+    float g[kBdChans] = {0.0f, 0.0f};
+    if (wi < p.w && hi < p.h) {
+        const int g_off = (ni * p.h + hi) * p.w + wi;
+        const float v_out = p.v_output[g_off];
+        if (v_out != 0.0f) {
+            float sr = p.depth[g_off] * p.scalars[g_id];
+            float x = float(wi) / float(p.w - 1) * float(p.W - 1);
+            float y = float(hi) / float(p.h - 1) * float(p.H - 1);
+            float z = sr / (sr + 1.0f);
+            z = min(max(z, 0.0f), 1.0f) * float(p.L - 1);
+            int gbase = g_id * p.L * p.H * p.W * kBdChans;
+            bg_widen(kVq, kWide, r, gbase, g_id, p.L * p.H * p.W * kBdChans);
+            c = bg_cells_uniform(gbase, p.L, p.H,
+                                 p.W, kBdChans, x, y, z);
+            float a0 = exp(bg_trilerp(kVq, r, c, 0));
+            float a1 = bg_trilerp(kVq, r, c, 1);
+            float log_sr = log(sr);
+            float dr = v_out * exp(a0 * log_sr + a1);
+            g[0] = log_sr * dr * a0;
+            g[1] = dr;
+            has_grad = true;
+        }
+    }
+    bg_tile_reduce<kBdChans>(tid, t, has_grad, c, g, p.L, p.H, p.W, p.v_bilagrid,
+                             ni * p.L * p.H * p.W * kBdChans);
+}
+
+// ---------------------------------------------------------------------------
 // backward v1: depth-grad kernel (flat 256)
 // ---------------------------------------------------------------------------
 
@@ -342,6 +406,7 @@ void bilagrid_depth_bwd_v1_depth(uint3 wg: SV_GroupID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 2;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 2);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 2, x, y, z);
     float w8[8];
     bg_corner_weights(c, w8);
@@ -352,7 +417,7 @@ void bilagrid_depth_bwd_v1_depth(uint3 wg: SV_GroupID,
         float val = 0.0f;
         [ForceUnroll]
         for (int corner = 0; corner < 8; corner++)
-            val += bg_read(kValueQuant != 0, r, c.o[corner] + ci) * w8[corner];
+            val += bg_read(kVq, r, c.o[corner] + ci) * w8[corner];
         if (ci == 0) val = exp(val);
         affine[ci] = val;
     }
@@ -368,7 +433,7 @@ void bilagrid_depth_bwd_v1_depth(uint3 wg: SV_GroupID,
         float trilerp = 0.0f;
         [ForceUnroll]
         for (int ci = 0; ci < 2; ci++) {
-            float gv = bg_read(kValueQuant != 0, r, c.o[corner] + ci);
+            float gv = bg_read(kVq, r, c.o[corner] + ci);
             float r_coeff = (ci == 0 ? log_sr * affine[ci] : 1.0f);
             trilerp += gv * r_coeff * dr;
         }
@@ -426,6 +491,7 @@ void bilagrid_depth_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     z = min(max(z, 0.0f), 1.0f) * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * kBdChans;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * kBdChans);
     int out_base = ni * p.L * p.H * p.W * kBdChans;
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, kBdChans, x, y, z);
     float w8[8];
@@ -434,7 +500,7 @@ void bilagrid_depth_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float affine[kBdChans];
     [ForceUnroll]
     for (int ci = 0; ci < kBdChans; ci++) {
-        float v = bg_trilerp(kValueQuant != 0, r, c, ci);
+        float v = bg_trilerp(kVq, r, c, ci);
         affine[ci] = (ci == 0) ? exp(v) : v;
     }
     float log_sr = log(sr);

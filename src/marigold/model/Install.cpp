@@ -257,8 +257,7 @@ void stream(const Source& s, Resume& r, Sink& sink,
     if (r.pos == 0) {
         take(s.data_offset);
         NN_CHECK(std::memcmp(buf.data() + 8, s.header.data(), s.header.size()) == 0,
-                 "%s changed on the server while it was read; start the install again",
-                 s.file->name);
+                 "%s changed while it was read; start the install again", s.file->name);
     }
     for (const auto& [name, e] : s.tensors) {
         const uint64_t begin = s.data_offset + e.begin, end = s.data_offset + e.end;
@@ -277,6 +276,10 @@ void stream(const Source& s, Resume& r, Sink& sink,
         r = Resume{};
         r.source = at;
         checkpoint(r);
+        const std::string local = local_file(*s.file);
+        if (!local.empty())
+            fail("%s has SHA-256 %s where %s was published; choose a folder holding the "
+                 "published file", local.c_str(), got.c_str(), s.file->sha256);
         fail("%s arrived with SHA-256 %s where %s was published; run the install "
              "again to fetch it anew", s.file->name, got.c_str(), s.file->sha256);
     }
@@ -646,7 +649,12 @@ std::string fetch_small(const RemoteFile& f, const std::string& name,
     RemoteRange(f, 0, f.bytes, cancel).read(data.data(), data.size());
     spirula::Sha256 sha;
     sha.update(data.data(), data.size());
-    NN_CHECK(sha.hex() == f.sha256, "%s arrived damaged (SHA-256 mismatch); run again", f.name);
+    if (sha.hex() != f.sha256) {
+        const std::string local = local_file(f);
+        if (!local.empty())
+            fail("%s is not the published %s (SHA-256 mismatch)", local.c_str(), f.name);
+        fail("%s arrived damaged (SHA-256 mismatch); run again", f.name);
+    }
     const std::string path = (fs::path(install_dir()) / name).string();
     std::ofstream o(path, std::ios::binary | std::ios::trunc);
     o.write(reinterpret_cast<const char*>(data.data()), (std::streamsize)data.size());
@@ -786,12 +794,26 @@ InstallNeeds install_needs(bool depth, bool normals) {
         std::vector<uint64_t> b;
         for (const RemoteFile& f : transformer_shards()) b.push_back(f.bytes);
         b.push_back(vae_file().bytes);
+        const uint64_t before = n.download;
         add_needs(n, base_path(), b, base_install_bytes());
+        // A resumed install has skipped a prefix, so the local share is scaled.
+        uint64_t all = 0, here = 0;
+        for (const RemoteFile& f : transformer_shards()) {
+            all += f.bytes;
+            if (!local_file(f).empty()) here += f.bytes;
+        }
+        all += vae_file().bytes;
+        if (!local_file(vae_file()).empty()) here += vae_file().bytes;
+        n.local += (uint64_t)((double)(n.download - before) * (double)here / (double)all);
     }
     for (Task t : {Task::Depth, Task::Normals}) {
         if ((t == Task::Depth ? !depth : !normals) || task_installed(t)) continue;
+        const uint64_t before = n.download;
         add_needs(n, task_path(t), {trainables(t).bytes}, task_install_bytes());
+        if (!local_file(trainables(t)).empty()) n.local += n.download - before;
         n.download += prompt_embeds(t).bytes + prompt_mask(t).bytes;
+        for (const RemoteFile* f : {&prompt_embeds(t), &prompt_mask(t)})
+            if (!local_file(*f).empty()) n.local += f->bytes;
     }
     n.free = free_bytes();
     return n;

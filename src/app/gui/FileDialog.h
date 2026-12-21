@@ -20,11 +20,11 @@ public:
     // and a reconstruction is named by one of its own (a transforms.json).
     enum class Mode { Folder, File, Save, FileOrFolder };
 
-    // Whether to prefer the desktop's picker. Persisted by GuiApp; the
-    // built-in browser is what a user who cannot get the system one to appear
-    // (or does not want it) falls back to.
-    void use_native(bool on) { _use_native = on; }
-    bool native_enabled() const { return _use_native; }
+    // Whether to prefer the desktop's picker, for every dialog: a panel's own
+    // follows the setting GuiApp persists. The built-in browser is what a user
+    // who cannot get the system one to appear (or does not want it) falls back to.
+    void use_native(bool on) { s_use_native = on; }
+    bool native_enabled() const { return s_use_native; }
     bool native_available() const { return NativeDialog::available(); }
 
     // Arm the dialog; it opens on the next draw(). `extensions` filters File
@@ -74,7 +74,7 @@ private:
     bool _want_open = false;
     bool _is_open = false;
     NativeDialog _native;
-    bool _use_native = true;
+    static inline bool s_use_native = true;
     // A save whose name gained its extension here and turned out to exist:
     // the system picker asked about a different file, so this asks again.
     std::string _replace_path;

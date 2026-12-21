@@ -4,7 +4,7 @@
 # spirv_tool.cpp (next to this file) is compiled once (via try_compile, using the project
 # toolchain, so it is portable across Windows/Linux/macOS) and used to:
 #   1. discover -- scan the compute shaders and enumerate every SPIR-V blob;
-#   2. embed    -- gather the compiled .spv blobs into one C++ TU.
+#   2. embed    -- gather the compiled .spv blobs into one pack and its C++ TU.
 #
 # Each blob becomes its own slangc custom command (one build-graph edge), so the
 # build's -j governs how many slangc run concurrently -- bounding peak RAM the
@@ -15,11 +15,10 @@
 # below, CMAKE_CURRENT_LIST_DIR is the *caller's* directory, not this one.
 set(SS_SPIRV_LIST_DIR ${CMAKE_CURRENT_LIST_DIR})
 #
-# ss_setup_spirv(<shared_dir> <vk_dir> <slangc> <spirv_dir> <embed_cpp> <debug>)
-# defines the custom commands producing <embed_cpp>.
-#   <shared_dir> = src/shaders            device math shared with the CUDA build
-#   <vk_dir>     = src/backend/vulkan/shaders   Vulkan-only compute entry points
-function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
+# ss_setup_spirv(<shared_dir> <vk_dir> <slangc> <spirv_dir> <embed_cpp> <out_sources> <debug>)
+# <shared_dir> is src/shaders (device math shared with CUDA), <vk_dir> the Vulkan
+# entry points; <out_sources> gets the embed's sources for ss_backend_vulkan.
+function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources debug)
     # The host tool is shared with the SfM module (cmake/SsSfm.cmake), so
     # it is built by SsSlang.cmake rather than here.
     ss_build_spirv_tool(tool_exe)
@@ -33,10 +32,14 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
     # strips line directives and slang's capability diagnostics (the embed
     # step's capability audit still runs).
     set(spirv_args -target spirv -stage compute -O2)
-    # atomic_float.slang's exchange-based add, for AMD's Windows driver only:
-    # MoltenVK turns its float exchange into atomic_float, which MSL < 3.0 lacks.
+    # The float-exchange workaround is a separate Windows shader variant.
+    set(discover_flags "")
     if(WIN32)
-        list(APPEND spirv_args -DSS_XCHG_FLOAT_ADD)
+        set(discover_flags --float-exchange)
+    endif()
+    # The CAS float add's pointer cast survives MoltenVK only across a call.
+    if(APPLE)
+        list(APPEND spirv_args -DSS_CAS_FLOAT_ADD_CALL)
     endif()
     if(debug)
         list(APPEND spirv_args -g2)
@@ -47,7 +50,7 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
     # Discover every blob (name / source / entry / defines / include-closure).
     file(GLOB slang_sources CONFIGURE_DEPENDS ${vk_dir}/*.slang)
     execute_process(
-        COMMAND ${tool_exe} discover ${incdirs} ${slang_sources}
+        COMMAND ${tool_exe} discover ${discover_flags} ${incdirs} ${slang_sources}
         OUTPUT_VARIABLE manifest
         RESULT_VARIABLE disc_rv
         ERROR_VARIABLE disc_err)
@@ -61,7 +64,7 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
     # slangc is memory-hungry on the big shaders and can crash. Cap the whole set by
     # memory instead. Serializing outright would cost the better part of an
     # hour for 680 blobs; SlangcRetry.cmake mops up whatever still slips through.
-    cmake_host_system_information(RESULT _ss_ram QUERY AVAILABLE_PHYSICAL_MEMORY)
+    ss_build_free_mb(_ss_ram)
     cmake_host_system_information(RESULT _ss_cores QUERY NUMBER_OF_LOGICAL_CORES)
     math(EXPR _ss_spirv_jobs "${_ss_ram} / 3500")
     if(_ss_spirv_jobs GREATER _ss_cores)
@@ -80,19 +83,18 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
         if(line STREQUAL "")
             continue()
         endif()
-        # fields: name <tab> source <tab> entry <tab> defines <tab> deps
+        # fields: name, source, entry, defines, then one per dep (all tab-separated)
         string(REPLACE "\t" ";" fields "${line}")
         list(GET fields 0 name)
         list(GET fields 1 source)
         list(GET fields 2 entry)
         list(GET fields 3 defines)
-        list(GET fields 4 deps)
+        list(SUBLIST fields 4 -1 dep_list)
 
         set(define_args "")
         if(NOT defines STREQUAL "-")
             string(REPLACE " " ";" define_args "${defines}")
         endif()
-        string(REPLACE " " ";" dep_list "${deps}")
 
         set(out ${spirv_dir}/${name}.spv)
         # Through SlangcRetry.cmake rather than directly: see the crash it
@@ -117,7 +119,8 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
 
     # The embed fails on a kernel with no row in the step-timing table.
     set(_timing_table ${SS_SRC}/engine/StepTimingTable.h)
-    ss_embed_spirv(${embed_cpp} ${spirv_dir}/blobs.txt
+    ss_embed_spirv(_embed_sources ${embed_cpp} ${spirv_dir}/blobs.txt
         "Embedding SPIR-V (${blob_count} blobs)" BLOBS ${blob_outputs}
         FLAGS --timing-table ${_timing_table} DEPENDS ${_timing_table})
+    set(${out_sources} ${_embed_sources} PARENT_SCOPE)
 endfunction()

@@ -96,31 +96,59 @@ __device__ __forceinline__ void cw_catmull_rom(float t, float w[4]) {
     w[3] = 0.5f * (t3 - t2);
 }
 
-// Catmull-Rom, clamped to the four nearest taps: bilinear at a half-pixel
-// offset halves the response at half Nyquist, and the loss would fit that blur.
-__device__ __forceinline__ float3 cw_sample_cubic(const void* img, PixelFormat f, size_t base,
-                                                  int W, int H, float x, float y) {
+__device__ __forceinline__ bool cw_mask_ok(const uint8_t* mask, int Hm, int Wm,
+                                           int b, int W, int H, int x, int y) {
+    if (!mask) return true;
+    const int cx = min(max(x, 0), W - 1);
+    const int cy = min(max(y, 0), H - 1);
+    const int mx = (Wm == W) ? cx : min((int)(((float)cx + 0.5f) * Wm / W), Wm - 1);
+    const int my = (Hm == H) ? cy : min((int)(((float)cy + 0.5f) * Hm / H), Hm - 1);
+    return (mask[((size_t)b * Hm + my) * Wm + mx] & 1) != 0;
+}
+
+// Catmull-Rom clamped to the four nearest taps; at mask boundaries only
+// unmasked taps are blended so masked colours never bleed into valid pixels.
+__device__ __forceinline__ float3 cw_sample_cubic_masked(
+    const void* img, PixelFormat f, size_t base, int W, int H,
+    const uint8_t* mask, int Hm, int Wm, int b, float x, float y, bool& any_valid
+) {
     const float xf = floorf(x), yf = floorf(y);
     const int x0 = (int)xf, y0 = (int)yf;
+    const float fx = x - xf, fy = y - yf;
     float wx[4], wy[4];
-    cw_catmull_rom(x - xf, wx);
-    cw_catmull_rom(y - yf, wy);
+    cw_catmull_rom(fx, wx);
+    cw_catmull_rom(fy, wy);
     float3 acc = make_float3(0.0f, 0.0f, 0.0f);
     float3 lo = make_float3(1e30f, 1e30f, 1e30f), hi = make_float3(-1e30f, -1e30f, -1e30f);
+    float3 bacc = make_float3(0.0f, 0.0f, 0.0f), fb = make_float3(0.0f, 0.0f, 0.0f);
+    float bwsum = 0.0f, fwsum = 0.0f;
+    bool all_ok = true;
     for (int j = 0; j < 4; ++j)
         for (int i = 0; i < 4; ++i) {
-            const float3 t = cw_tap(img, f, base, W, H, x0 - 1 + i, y0 - 1 + j);
+            const int tx = x0 - 1 + i, ty = y0 - 1 + j;
+            const bool ok = cw_mask_ok(mask, Hm, Wm, b, W, H, tx, ty);
+            all_ok = all_ok && ok;
+            if (!ok) continue;
+            const float3 t = cw_tap(img, f, base, W, H, tx, ty);
             const float w = wx[i] * wy[j];
-            acc.x += w * t.x;
-            acc.y += w * t.y;
-            acc.z += w * t.z;
+            acc.x += w * t.x; acc.y += w * t.y; acc.z += w * t.z;
+            fb.x += t.x; fb.y += t.y; fb.z += t.z;
+            fwsum += 1.0f;
             if ((i == 1 || i == 2) && (j == 1 || j == 2)) {
                 lo = make_float3(fminf(lo.x, t.x), fminf(lo.y, t.y), fminf(lo.z, t.z));
                 hi = make_float3(fmaxf(hi.x, t.x), fmaxf(hi.y, t.y), fmaxf(hi.z, t.z));
+                const float bw = ((i == 2) ? fx : (1.0f - fx)) * ((j == 2) ? fy : (1.0f - fy));
+                bacc.x += bw * t.x; bacc.y += bw * t.y; bacc.z += bw * t.z;
+                bwsum += bw;
             }
         }
-    return make_float3(fminf(fmaxf(acc.x, lo.x), hi.x), fminf(fmaxf(acc.y, lo.y), hi.y),
-                       fminf(fmaxf(acc.z, lo.z), hi.z));
+    any_valid = fwsum > 0.0f;
+    if (all_ok)
+        return make_float3(fminf(fmaxf(acc.x, lo.x), hi.x), fminf(fmaxf(acc.y, lo.y), hi.y),
+                           fminf(fmaxf(acc.z, lo.z), hi.z));
+    if (bwsum > 0.0f) return make_float3(bacc.x / bwsum, bacc.y / bwsum, bacc.z / bwsum);
+    return fwsum > 0.0f ? make_float3(fb.x / fwsum, fb.y / fwsum, fb.z / fwsum)
+                        : make_float3(0.0f, 0.0f, 0.0f);
 }
 
 __device__ __forceinline__ float cw_dot(float3 a, float3 b) {
@@ -142,6 +170,7 @@ __global__ void calib_warp_gt_fwd_kernel(
     const float* __restrict__ params, int P,
     const float4* __restrict__ intrins,
     const int32_t* __restrict__ cam_idx,
+    const uint8_t* __restrict__ mask, int Hm, int Wm,
     int H, int W, int n, int D,
     PixelOut out
 ) {
@@ -158,10 +187,14 @@ __global__ void calib_warp_gt_fwd_kernel(
                               1e-3f * intr.x, 1e-3f * intr.y);
     const float sx = (float)x + fl.x, sy = (float)y + fl.y;
     float3 v;
-    if (sx >= 0.0f && sx <= (float)(W - 1) && sy >= 0.0f && sy <= (float)(H - 1))
-        v = cw_sample_cubic(gt, gt_fmt, base, W, H, sx, sy);
-    else
+    if (sx >= 0.0f && sx <= (float)(W - 1) && sy >= 0.0f && sy <= (float)(H - 1)) {
+        bool any_valid = true;
+        v = cw_sample_cubic_masked(gt, gt_fmt, base, W, H, mask, Hm, Wm, b, sx, sy, any_valid);
+        if (!any_valid)
+            v = pixel_load3(render, render_fmt, base + pix);
+    } else {
         v = pixel_load3(render, render_fmt, base + pix);
+    }
     out[3 * (base + pix) + 0] = v.x;
     out[3 * (base + pix) + 1] = v.y;
     out[3 * (base + pix) + 2] = v.z;
@@ -208,11 +241,7 @@ __global__ void calib_warp_accum_kernel(
         const int x = bx0 + idx % bw, y = by0 + idx / bw;
         const CwCell c = cw_cell(x, y, W, H, n);
         if (c.i0 != ci || c.j0 != cj) continue;
-        if (mask != nullptr) {
-            const int my = min((int)(((float)y + 0.5f) * Hm / H), Hm - 1);
-            const int mx = min((int)(((float)x + 0.5f) * Wm / W), Wm - 1);
-            if (mask[((size_t)b * Hm + my) * Wm + mx] == 0) continue;
-        }
+        if (!cw_mask_ok(mask, Hm, Wm, b, W, H, x, y)) continue;
         const size_t pix = base + (size_t)y * W + x;
         const float e = D == 4 ? cw_inv_depth(depth, Ts, pix) : 0.0f;
         const float2 fl = cw_flow(row, c, n, D, e, scx, scy);
@@ -222,9 +251,14 @@ __global__ void calib_warp_accum_kernel(
             continue;
         float3 I, gx, gy;
         if (warped) {
-            // Already resampled at p + flow, so its own neighbours stand in for
-            // the source's there: the flow's Jacobian is ~1 over a pixel.
+            // Already resampled at p + flow; skip mask edges so finite diffs stay valid.
             if (x < 1 || x > W - 2 || y < 1 || y > H - 2) continue;
+            if (mask &&
+                (!cw_mask_ok(mask, Hm, Wm, b, W, H, x - 1, y) ||
+                 !cw_mask_ok(mask, Hm, Wm, b, W, H, x + 1, y) ||
+                 !cw_mask_ok(mask, Hm, Wm, b, W, H, x, y - 1) ||
+                 !cw_mask_ok(mask, Hm, Wm, b, W, H, x, y + 1)))
+                continue;
             I = cw_tap(gt, gt_fmt, base, W, H, x, y);
             gx = cw_scale(cw_sub(cw_tap(gt, gt_fmt, base, W, H, x + 1, y),
                                  cw_tap(gt, gt_fmt, base, W, H, x - 1, y)), 0.5f * scx);
@@ -483,7 +517,7 @@ __global__ void calib_warp_aux_fwd_kernel(
         const int ix = min(max((int)floorf(sx + 0.5f), 0), Wa - 1);
         const int iy = min(max((int)floorf(sy + 0.5f), 0), Ha - 1);
         ((uint8_t*)out_v)[plane + pix] =
-            cut_by_source && !src[plane + pix] ? 0 : src[plane + (size_t)iy * Wa + ix];
+            cut_by_source && !(src[plane + pix] & 1) ? 0 : src[plane + (size_t)iy * Wa + ix];
     } else {
         constexpr int Ch = Kind == 1 ? 1 : 3;
         const float* src = (const float*)src_v;
@@ -509,7 +543,6 @@ __global__ void calib_warp_aux_fwd_kernel(
     }
 }
 
-const void* _cw_ptr(const TorchTensorView& t) { return (const void*)std::get<0>(t); }
 
 void _cw_check(int n, int D) {
     if (n < 2 || n * n > kCwBlock)
@@ -523,46 +556,51 @@ void _cw_check(int n, int D) {
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_gt_forward(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView params, TorchTensorView intrins,
-    TorchTensorView cam_indices, int grid_n, int D, TorchTensorView out_rgb
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, int grid_n, int D, const BufferView<4>& out_rgb,
+    const DeviceTensor3D<uint8_t>& mask
 ) {
     _cw_check(grid_n, D);
-    const auto& s = std::get<2>(render_rgb);
+    const auto& s = render_rgb.shape;
     const int B = (int)s[0], H = (int)s[1], W = (int)s[2];
     if (B <= 0 || H <= 0 || W <= 0) return;
-    const int P = (int)std::get<2>(params)[1];
+    const bool has_mask = mask.data_ptr() != nullptr;
+    const int Hm = has_mask ? (int)mask.size<1>() : 0, Wm = has_mask ? (int)mask.size<2>() : 0;
+    const int P = (int)params.size<1>();
     dim3 grid(_CEIL_DIV(H * W, kCwBlock), B);
     calib_warp_gt_fwd_kernel<<<grid, kCwBlock>>>(
-        _cw_ptr(gt_rgb), pixel_format(gt_rgb), _cw_ptr(render_rgb), pixel_format(render_rgb),
-        (const float*)_cw_ptr(render_depth), (const float*)_cw_ptr(render_Ts),
-        (const float*)_cw_ptr(params), P,
-        (const float4*)_cw_ptr(intrins), (const int32_t*)_cw_ptr(cam_indices),
-        H, W, grid_n, D, PixelOut((void*)_cw_ptr(out_rgb), pixel_format(out_rgb)));
+        gt_rgb.data, pixel_format(gt_rgb), render_rgb.data, pixel_format(render_rgb),
+        render_depth.data_ptr(), render_Ts.data_ptr(), params.data_ptr(), P,
+        intrins.data_ptr(), cam_indices.data_ptr(), mask.data_ptr(), Hm, Wm,
+        H, W, grid_n, D, PixelOut(out_rgb.data, pixel_format(out_rgb)));
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_aux_forward(
-    TorchTensorView src, TorchTensorView render_depth, TorchTensorView render_Ts,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    int grid_n, int D, int render_H, int render_W, bool cut_by_source, TorchTensorView out
+    const BufferView<4>& src, const DeviceTensor3D<float>& render_depth,
+    const DeviceTensor3D<float>& render_Ts, const DeviceTensor2D<float>& params,
+    const DeviceVector<float4>& intrins, const DeviceVector<int32_t>& cam_indices,
+    int grid_n, int D, int render_H, int render_W, bool cut_by_source,
+    const BufferView<4>& out  // src's shape and type
 ) {
     _cw_check(grid_n, D);
-    const auto& s = std::get<2>(src);
+    const auto& s = src.shape;
     const int B = (int)s[0], Ha = (int)s[1], Wa = (int)s[2], Ch = (int)s[3];
     if (B <= 0 || Ha <= 0 || Wa <= 0 || render_H <= 0 || render_W <= 0) return;
-    const int P = (int)std::get<2>(params)[1];
-    const uint32_t elem = std::get<1>(src);
+    const int P = (int)params.size<1>();
+    const uint32_t elem = src.elem_size;
     if (!((elem == 1 && Ch == 1) || (elem == 4 && (Ch == 1 || Ch == 3))))
         throw std::runtime_error("calib_warp_aux_forward: a uint8 mask, depth or normal map");
     dim3 grid(_CEIL_DIV(Ha * Wa, kCwBlock), B);
     auto launch = [&](auto kernel) {
         kernel<<<grid, kCwBlock>>>(
-            _cw_ptr(src), (const float*)_cw_ptr(render_depth), (const float*)_cw_ptr(render_Ts),
-            (const float*)_cw_ptr(params), P, (const float4*)_cw_ptr(intrins),
-            (const int32_t*)_cw_ptr(cam_indices), render_H, render_W, Ha, Wa, grid_n, D,
-            cut_by_source, (void*)_cw_ptr(out));
+            src.data, render_depth.data_ptr(), render_Ts.data_ptr(),
+            params.data_ptr(), P, intrins.data_ptr(),
+            cam_indices.data_ptr(), render_H, render_W, Ha, Wa, grid_n, D,
+            cut_by_source, out.data);
     };
     if (elem == 1) launch(calib_warp_aux_fwd_kernel<0>);
     else if (Ch == 1) launch(calib_warp_aux_fwd_kernel<1>);
@@ -572,17 +610,18 @@ void calib_warp_aux_forward(
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_accumulate(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView v_render_rgb, float v_scale,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    TorchTensorView mask, int grid_n, int D, float robust_eps, float f_scale, bool gt_is_warped,
-    TorchTensorView grad, TorchTensorView hess
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor3D<float3>& v_render_rgb, float v_scale,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, const DeviceTensor3D<uint8_t>& mask, int grid_n,
+    int D, float robust_eps, float f_scale, bool gt_is_warped,
+    const DeviceTensor2D<float>& grad, const DeviceTensor2D<float>& hess
 ) {
     _cw_check(grid_n, D);
-    const auto& ms = std::get<2>(mask);
-    const bool has_mask = std::get<0>(mask) != 0 && ms.size() >= 3;
-    const int Hm = has_mask ? (int)ms[1] : 0, Wm = has_mask ? (int)ms[2] : 0;
-    const auto& s = std::get<2>(render_rgb);
+    const bool has_mask = mask.data_ptr() != nullptr;
+    const int Hm = has_mask ? (int)mask.size<1>() : 0, Wm = has_mask ? (int)mask.size<2>() : 0;
+    const auto& s = render_rgb.shape;
     const int B = (int)s[0], H = (int)s[1], W = (int)s[2];
     if (B <= 0 || H <= 0 || W <= 0) return;
     const int n = grid_n;
@@ -593,41 +632,40 @@ void calib_warp_accumulate(
     dim3 grid((n - 1) * (n - 1) * sub_blocks, B);
     auto k = D == 4 ? calib_warp_accum_kernel<4> : calib_warp_accum_kernel<2>;
     k<<<grid, kCwBlock>>>(
-        _cw_ptr(gt_rgb), pixel_format(gt_rgb), _cw_ptr(render_rgb), pixel_format(render_rgb),
-        (const float*)_cw_ptr(v_render_rgb), v_scale, (const float*)_cw_ptr(render_depth),
-        (const float*)_cw_ptr(render_Ts),
-        (const float*)_cw_ptr(params), (const float4*)_cw_ptr(intrins),
-        (const int32_t*)_cw_ptr(cam_indices),
-        has_mask ? (const uint8_t*)_cw_ptr(mask) : nullptr, Hm, Wm,
+        gt_rgb.data, pixel_format(gt_rgb), render_rgb.data, pixel_format(render_rgb),
+        (const float*)v_render_rgb.data_ptr(), v_scale, render_depth.data_ptr(),
+        render_Ts.data_ptr(), params.data_ptr(), intrins.data_ptr(),
+        cam_indices.data_ptr(), mask.data_ptr(), Hm, Wm,
         H, W, n, robust_eps, f_scale, gt_is_warped, sub_blocks, chunk,
-        (float*)_cw_ptr(grad), (float*)_cw_ptr(hess));
+        grad.data_ptr(), hess.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_update(
-    TorchTensorView params, TorchTensorView grad, TorchTensorView hess,
-    TorchTensorView cam_indices, TorchTensorView intrins, float f_scale, int batch, int grid_n,
+    const DeviceTensor2D<float>& params, const DeviceTensor2D<float>& grad,
+    const DeviceTensor2D<float>& hess, const DeviceVector<int32_t>& cam_indices,
+    const DeviceVector<float4>& intrins, float f_scale, int batch, int grid_n,
     int D, float step, float damping, float smooth, float prior, float max_step
 ) {
     _cw_check(grid_n, D);
     if (batch <= 0) return;
     auto k = D == 4 ? calib_warp_update_kernel<4> : calib_warp_update_kernel<2>;
     k<<<batch, kCwBlock>>>(
-        (float*)_cw_ptr(params), (float*)_cw_ptr(grad), (float*)_cw_ptr(hess),
-        (const int32_t*)_cw_ptr(cam_indices), (const float4*)_cw_ptr(intrins), f_scale, grid_n,
+        params.data_ptr(), grad.data_ptr(), hess.data_ptr(),
+        cam_indices.data_ptr(), intrins.data_ptr(), f_scale, grid_n,
         step, damping, smooth, prior, max_step);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void calib_warp_downsample2(TorchTensorView in_rgb, TorchTensorView out_rgb) {
-    const auto& si = std::get<2>(in_rgb);
-    const auto& so = std::get<2>(out_rgb);
-    const int B = (int)si[0], H = (int)si[1], W = (int)si[2], H2 = (int)so[1], W2 = (int)so[2];
+void calib_warp_downsample2(const BufferView<4>& in_rgb, const DeviceTensor3D<float3>& out_rgb) {
+    const auto& si = in_rgb.shape;
+    const int B = (int)si[0], H = (int)si[1], W = (int)si[2];
+    const int H2 = (int)out_rgb.size<1>(), W2 = (int)out_rgb.size<2>();
     const int64_t n = (int64_t)B * H2 * W2;
     if (n <= 0) return;
     calib_warp_downsample2_kernel<<<_LAUNCH_ARGS_1D(n, kCwBlock)>>>(
-        _cw_ptr(in_rgb), pixel_format(in_rgb), B, H, W, H2, W2, (float*)_cw_ptr(out_rgb));
+        in_rgb.data, pixel_format(in_rgb), B, H, W, H2, W2, (float*)out_rgb.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

@@ -3,10 +3,6 @@
 
 #include <core/Common.cuh>
 
-#ifndef NO_TORCH
-#define NO_TORCH
-#endif
-
 #include "core/Common.cuh"
 
 #include <cooperative_groups.h>

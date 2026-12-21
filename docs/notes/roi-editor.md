@@ -66,6 +66,10 @@ where `%.9g` rounds to centimetres. For the same reason the trainer moves the
 region into the training frame while compiling it (`compile_region`'s
 similarity, in double), not after the nodes are float.
 
+Saving under a new name writes a new file and leaves the one the editor opened
+as it was last saved; it once renamed it, and an edit meant as a variant took
+the original with it. Delete removes a file.
+
 ## Which region a run uses
 
 `resolve_roi_setting`, called from `TrainerSession::load_region` right after
@@ -81,6 +85,9 @@ anything trains):
 - a bare name: `<dataset>/roi/<name>.json`.
 - a path: relative to the dataset when it is there, else the working directory.
 
+A partitioned run with `--roi-region` unset takes the region its partition
+was split for (docs/notes/scene-partition.md#a-region-of-interest), `off`
+included; only a partition file from before that falls back to the first file.
 A partitioned run trains in the intersection of its part and the region, and
 the pixel masks follow the same intersection. A pixel no seed point covers is
 kept only if its ray passes through the region: sky and far field seen beside
@@ -133,11 +140,13 @@ Merging a partition still assigns each splat by its centre
 distance instead was rejected: a label field has none, and the CSG of
 ellipsoids and outlines only an approximate one.
 
-The training screen's dataset section has a row for it once the dataset has a
-saved region (or the setting names one by path): each saved region, the first
-shown as chosen while the setting is unset, or None, and "Edit Region". Until
-then the editor opens from the dataset screen. Saving in the editor re-reads
-the preview when the training screen holds a parsed dataset and no run.
+The training screen's basic options have a dropdown for it, beside masks,
+depths, normals and starting points, once the dataset has a saved region (or
+the setting names one by path): each saved region, the first shown as chosen
+while the setting is unset, None, and "Edit Region". The editor itself is the
+Region of Interest link in the header of the dataset and training screens, and
+of the viewer over a reconstruction. Saving in the editor re-reads the preview
+when the training screen holds a parsed dataset and no run.
 
 ## The editor
 

@@ -504,7 +504,7 @@ __global__ void overexposure_grad_add_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void overexposure_grad_add(
-    TorchTensorView rgb,           // [B, H, W, 3], float32 or float16
+    BufferView<4> rgb,           // [B, H, W, 3], float32 or float16
     float weight,                  // L = weight * mean(max(-x, x-1, 0)^2)
     DeviceTensor3D<float3> v_rgb   // [B, H, W, 3], in/out
 ) {
@@ -512,7 +512,7 @@ void overexposure_grad_add(
     if (b <= 0 || h <= 0 || w <= 0 || weight == 0.0f) return;
 
     overexposure_grad_add_kernel<<<_LAUNCH_ARGS_2D(h * w, b, 256, 1)>>>(
-        PixelPtr((const void*)std::get<0>(rgb), pixel_format(rgb)),
+        PixelPtr((const void*)rgb.data, pixel_format(rgb)),
         _overexposure_scale(b, h, w, weight),
         _dt3d_to_tv4<float>(v_rgb)
     );

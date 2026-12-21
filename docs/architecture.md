@@ -105,19 +105,49 @@ of their own. The backward hooks in `EngineLoss.cpp` invert whichever order
 the step picked. Changing the order changes results silently, so it is
 asserted only by parity tests.
 
+## CPU threads
+
+One limit caps the CPU threads of every phase. It comes from `--cpu-threads <n>`
+on any command, else `SS_CPU_THREADS`, else `cpu_threads=` in `gui.conf`
+(Settings > General). 0 or absent means every logical processor. It bounds
+worker pools; a phase's own thread, such as the one feeding the GPU, runs beside
+its pool.
+`src/app/CpuThreads.cpp` resolves it in `main()` and writes it back to
+`SS_CPU_THREADS`, so a child process uses its parent's value. A change in
+Settings applies to jobs started after it.
+
+- Size worker pools with `spirula::hardware_threads()` (`src/core/HardwareThreads.h`).
+  It returns the limit, or every logical processor without one. Memory budgets
+  may lower a pool further.
+- Pass a count given for one command, such as `sfm --threads` or
+  `mesh --num-threads`, through `spirula::limit_threads()`, which holds it to
+  the limit. Without a limit it is used as given.
+- Give every OpenMP parallel region `num_threads(spirula::omp_threads())`. A
+  thread's default team is its own, so a cap set in `main()` never reaches a GUI
+  worker. `tools/check_omp_threads.sh` enforces this.
+- The external ffmpeg gets `-threads` only while a limit is set.
+
 ## Primitives
 
-3DGS, Mip (anti-aliased 3DGS), and 3DGUT are compile-time *types*, not runtime
-branches: `Primitive.cuh`, `Primitive3DGS.cuh`, `Primitive3DGUT.cuh`,
-`PrimitiveBase3DGS.cuh`. Camera model, SH degree and distortion are value
-parameters. This is what makes `src/instantiations/` (111 generated instantiation TUs)
-necessary on the CUDA side, and what maps to Slang specialization constants on
-the Vulkan side.
+3DGS, Mip (anti-aliased 3DGS), 3DGUT and 2DGS are compile-time *types*, not
+runtime branches: `Primitive.cuh`, `Primitive3DGS.cuh`, `Primitive3DGUT.cuh`,
+`Primitive2DGS.cuh`, `PrimitiveBase3DGS.cuh`. Camera model, SH degree and
+distortion are value parameters. This is what makes the generated
+instantiation TUs in `src/instantiations/` necessary on the CUDA side, and
+what maps to Slang specialization constants on the Vulkan side.
+
+3DGUT and 2DGS share the eval3d raster path: a ray per pixel, for every camera
+model, and a fragment evaluated along it (a 3D Gaussian's peak response, or a
+ray-disc hit). 2DGS keeps 3DGS's storage and 3DGUT's screen buffer, so it
+needs no layout of its own; it adds a normal render
+([notes/2dgs.md](notes/2dgs.md)).
 
 The view-dependent colour is an axis of its own, orthogonal to the primitive:
 a `ColorBasis` (`core/ColorBasis.h`) says what one splat's colour row holds --
 SH bands, then spherical-beta lobes -- and travels with the row through the
 engine and the launch APIs. On Vulkan the projection family evaluates it in
 one place, `backend/vulkan/shaders/view_color.slang`, with the lobe count a
-specialization constant like the SH degree; the CUDA kernels take SH only and
-refuse lobes. [notes/spherical-beta.md](notes/spherical-beta.md).
+specialization constant like the SH degree. On CUDA a row with lobes takes one
+more instantiation per primitive, `kDynamicColor`, which reads its SH degree
+and lobes at run time (`primitives/ColorDispatch.cuh`); SH-only rows keep a
+kernel per degree. [notes/spherical-beta.md](notes/spherical-beta.md).

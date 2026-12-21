@@ -1,7 +1,6 @@
 #include "birefnet/BiRefNet.h"
 
 #include "core/Env.h"
-#include "core/LicenseFamilies.h"
 #include "nn/Ops.h"
 #include "nn/WeightStore.h"
 #include "nn/core/Error.h"
@@ -30,12 +29,12 @@ const ModelSource kSources[] = {
      {"birefnet-lite.safetensors",
       "https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/main/model.safetensors",
       "4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815", 177634392ull,
-      "https://modelscope.cn/models/1038lab/BiRefNet/resolve/master/BiRefNet_lite.safetensors", spirula::license::family::kBirefnet}},
+      "https://modelscope.cn/models/1038lab/BiRefNet/resolve/master/BiRefNet_lite.safetensors"}},
     {"birefnet",
      {"birefnet-general.safetensors",
       "https://huggingface.co/ZhengPeng7/BiRefNet/resolve/main/model.safetensors",
       "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154", 444473596ull,
-      "https://modelscope.cn/models/modelscope/BiRefNet/resolve/master/model.safetensors", spirula::license::family::kBirefnet}},
+      "https://modelscope.cn/models/modelscope/BiRefNet/resolve/master/model.safetensors"}},
 };
 
 std::string fmt(const char* f, int a) {
@@ -434,9 +433,49 @@ std::string model_id_list() {
     return s;
 }
 
+const nn::KnownWeights* known_weights(size_t& n) {
+    static const std::vector<nn::KnownWeights> k = [] {
+        std::vector<nn::KnownWeights> v;
+        for (const ModelSource& s : kSources) v.push_back({s.id, s.file.sha256, s.file.url});
+        return v;
+    }();
+    n = k.size();
+    return k.data();
+}
+
+nn::WeightsIdentity identify(const std::string& path) {
+    nn::WeightsIdentity out;
+    try {
+        const nn::WeightFormat format = nn::weight_format(path);
+        if (format != nn::WeightFormat::Safetensors) {
+            out.what = nn::wrong_format(format, "BiRefNet is read from safetensors");
+            return out;
+        }
+        const nn::SafetensorsFile f(path);
+        if (!f.has("decoder.conv_out1.0.weight") || !f.has("bb.patch_embed.proj.weight")) {
+            out.what = "not a BiRefNet checkpoint";
+            return out;
+        }
+        out.family = true;
+        // The Swin backbone's width: 192 is Swin-L (BiRefNet), 96 Swin-T (lite).
+        const std::vector<int64_t>& shape = f.entry("bb.patch_embed.proj.weight").shape;
+        const int64_t width = shape.empty() ? 0 : shape[0];
+        if (width == 192) out.ids = {"birefnet"};
+        else if (width == 96) out.ids = {"birefnet-lite"};
+        else out.what = "a BiRefNet on a backbone this build does not run";
+    } catch (const std::exception& e) {
+        out.what = e.what();
+    }
+    return out;
+}
+
 std::string resolve_model(const std::string& id_or_path) {
-    if (const ModelSource* src = find_model_source(id_or_path))
-        return nn::ensure_file(src->file, "birefnet");
+    if (const ModelSource* src = find_model_source(id_or_path)) {
+        size_t n = 0;
+        const nn::KnownWeights* known = known_weights(n);
+        const std::string own = nn::chosen_weights(src->id, identify, known, n, "birefnet");
+        return own.empty() ? nn::ensure_file(src->file, "birefnet") : own;
+    }
     std::error_code ec;
     NN_CHECK(std::filesystem::exists(id_or_path, ec),
              "'%s' is neither a known BiRefNet id (%s) nor a file that exists",

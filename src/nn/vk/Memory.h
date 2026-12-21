@@ -113,7 +113,8 @@ inline DevicePtr or_fallback(DevicePtr p) { return p ? p : null_fallback(); }
 // obvious at the call site. `sub` distinguishes repeated instances of the same
 // logical buffer (FPN level 2, memory-bank slot 3 of instance 7, ...).
 enum class PoolSlot : uint16_t {
-    Weights = 0,        // one blob per weight tensor (sub = tensor index)
+    Weights = 0,        // checkpoint storage (sub = chunk index for SAM)
+    RepackedWeights,   // derived weights (sub = tensor index)
     RopeTable,
     PosEncTable,
     PromptEncCache,
@@ -197,6 +198,9 @@ public:
     // invalidates every previously handed out pointer -- so growth is only
     // legal at a rewind point. `reserve()` up front avoids it entirely.
     DevicePtr alloc(VkDeviceSize bytes);
+    static constexpr VkDeviceSize alignedBytes(VkDeviceSize bytes) {
+        return (bytes + 255) & ~VkDeviceSize(255);
+    }
 
     Mark mark() const { return head_; }
     void rewind(Mark m) { head_ = m; }

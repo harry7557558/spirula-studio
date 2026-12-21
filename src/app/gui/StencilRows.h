@@ -1,9 +1,10 @@
 #pragma once
 
 // The dataset screen's fixed-areas table: a row per input, or per camera of an
-// input with several, each a lens border and drawn areas. Each part of a row
-// either follows its `above` row, reading "same as above" and changing with it,
-// or is its own (PrepInput::stencil_follow). Rows edit the stencils in place --
+// input with several, each a lens border and drawn areas. A row's drawn areas
+// either follow its `above` row, reading "same as above" and changing with it,
+// or are its own; its border is its own fit, off, or one circle shared with
+// other rows (PrepInput::stencil_follow). Rows edit the stencils in place --
 // an input's, or a laser scan's photographs' -- and the run reads those.
 
 #include "app/FrameMask.h"
@@ -15,13 +16,17 @@
 
 namespace gui {
 
-// What one row's `input` names: a stencil and its rows' "same as above".
+// What one row's `input` names: a stencil and its rows' follow and share state.
 struct StencilOwner {
     app::FrameStencil* stencil = nullptr;
     std::map<std::string, StencilFollow>* follow = nullptr;
+    std::string setup;      // lens_setup
+    bool pending = false;   // its setup is still being read
 };
 using StencilOwners = std::vector<StencilOwner>;
-StencilOwners stencil_owners(std::vector<PrepInput>& in);
+// `setups`: each input's lens_setup; none when left out.
+StencilOwners stencil_owners(std::vector<PrepInput>& in,
+                             const std::vector<std::string>& setups = {});
 
 struct StencilRow {
     size_t input = 0;     // index into the owners
@@ -45,28 +50,47 @@ std::vector<app::CameraStencil> row_stencils(const StencilOwners& in,
                                              const std::vector<StencilRow>& rows);
 // A border that is off matches any other that is off, whatever its shrink.
 bool same_part(const app::CameraStencil& a, const app::CameraStencil& b, StencilPart p);
-// A row seen for the first time follows each part matching its row above (the
-// areas only if the fit is alike); one following a part it no longer matches
-// (drawn on in the panel, input removed) keeps it as its own. Call before use.
+// New rows follow matching areas above (if the fit is alike), and a dual lens
+// that cuts shares the same lens's circle above, of its setup; from a pending
+// owner on they wait. What stops matching or cutting is the row's own.
 void settle_follow(const StencilOwners& in, const std::vector<StencilRow>& rows);
-bool row_follows(const StencilOwners& in, const std::vector<StencilRow>& rows,
-                 size_t r, StencilPart p);
+bool row_follows(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r);
 
-// Each makes the part row `r`'s own, even when it equals the row above, and
-// sets it on every row following it, through any number of rows.
+// The row's own border fit, on or off; it leaves any circle it shared.
 void set_row_border(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
                     bool on, float shrink);
-// Each row gets the set's list for its camera; a lens a per-camera set does
-// not name gets the first camera's. The border is left as it is.
+// The shrink of the row and of every row sharing its circle.
+void set_row_shrink(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
+                    float shrink);
+// Row `r` joins the circle of row `with`, which must cut, and takes its shrink.
+void share_border(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
+                  size_t with);
+// The rows sharing row `r`'s circle, `r` included; empty for a fit of its own.
+std::vector<size_t> border_sharers(const StencilOwners& in, const std::vector<StencilRow>& rows,
+                                   size_t r);
+// Every row's border off; each keeps its shrink for later.
+void all_borders_off(const StencilOwners& in, const std::vector<StencilRow>& rows);
+// Every row that cuts fits its own circle.
+void unshare_borders(const StencilOwners& in, const std::vector<StencilRow>& rows);
+// Each row cuts as `cut[row.input]` says, with the default shrink, and shares
+// circles as settle_follow first shares them. Not while an owner is pending.
+void reset_borders(const StencilOwners& in, const std::vector<StencilRow>& rows,
+                   const std::vector<bool>& cut);
+
+// What `camera` gets from `set`, here and in Try the mask: a lens a per-camera
+// set does not name takes its first camera's list, as one camera's lenses
+// usually share theirs.
+const std::vector<app::MaskShape>& row_list(const app::MaskSet& set, const std::string& camera);
+// Each row gets the set's list for its camera (row_list). Rows following it
+// get it too.
 void set_row_areas(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
                    const app::MaskSet& set);
-// "(same as above)": takes the row above's part and follows it from now on.
-void follow_above(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
-                  StencilPart p);
+// "(same as above)": takes the row above's areas and follows them from now on.
+void follow_above(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r);
 
-// After the Try the mask panel edited input `edited`, from `before` (its
-// row_stencils): each changed row of it carries the change to the rows of
-// other inputs that followed it. Its own rows stay as the panel left them.
+// After Try the mask edited input `edited` from `before` (row_stencils), its
+// changed areas reach other inputs' rows that follow them, and a shrink or an
+// edited border ellipse the rows sharing its circle. Its own rows stay put.
 void follow_edit(const StencilOwners& in, const std::vector<StencilRow>& rows,
                  const std::vector<app::CameraStencil>& before, size_t edited);
 
@@ -77,7 +101,7 @@ void adopt_rows_above(const StencilOwners& in, const std::vector<StencilRow>& ro
                       size_t first, const std::vector<bool>& fisheye);
 
 // The first of `sets` whose list for the row's camera is the row's drawn
-// areas, or -1. Nothing drawn matches none.
+// areas, to the digits a saved set keeps, or -1. Nothing drawn matches none.
 int row_set(const std::vector<app::MaskSet>& sets, const StencilRow& row,
             const app::CameraStencil& cs);
 // The set every row draws -- the row's camera's list, empty ones included --
@@ -86,8 +110,9 @@ int common_set(const std::vector<app::MaskSet>& sets, const StencilOwners& in,
                const std::vector<StencilRow>& rows);
 
 // The same over a list of inputs, which owns what it edits.
-inline void settle_follow(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows) {
-    settle_follow(stencil_owners(in), rows);
+inline void settle_follow(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
+                          const std::vector<std::string>& setups = {}) {
+    settle_follow(stencil_owners(in, setups), rows);
 }
 inline const app::CameraStencil& row_stencil(const std::vector<PrepInput>& in,
                                              const StencilRow& r) {
@@ -98,20 +123,43 @@ inline std::vector<app::CameraStencil> row_stencils(const std::vector<PrepInput>
     return row_stencils(stencil_owners(const_cast<std::vector<PrepInput>&>(in)), rows);
 }
 inline bool row_follows(const std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
-                        size_t r, StencilPart p) {
-    return row_follows(stencil_owners(const_cast<std::vector<PrepInput>&>(in)), rows, r, p);
+                        size_t r) {
+    return row_follows(stencil_owners(const_cast<std::vector<PrepInput>&>(in)), rows, r);
 }
 inline void set_row_border(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
                            size_t r, bool on, float shrink) {
     set_row_border(stencil_owners(in), rows, r, on, shrink);
+}
+inline void set_row_shrink(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
+                           size_t r, float shrink) {
+    set_row_shrink(stencil_owners(in), rows, r, shrink);
+}
+inline void share_border(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
+                         size_t r, size_t with) {
+    share_border(stencil_owners(in), rows, r, with);
+}
+inline std::vector<size_t> border_sharers(const std::vector<PrepInput>& in,
+                                          const std::vector<StencilRow>& rows, size_t r) {
+    return border_sharers(stencil_owners(const_cast<std::vector<PrepInput>&>(in)), rows, r);
+}
+inline void all_borders_off(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows) {
+    all_borders_off(stencil_owners(in), rows);
+}
+inline void unshare_borders(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows) {
+    unshare_borders(stencil_owners(in), rows);
+}
+inline void reset_borders(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
+                          const std::vector<bool>& cut,
+                          const std::vector<std::string>& setups = {}) {
+    reset_borders(stencil_owners(in, setups), rows, cut);
 }
 inline void set_row_areas(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
                           size_t r, const app::MaskSet& set) {
     set_row_areas(stencil_owners(in), rows, r, set);
 }
 inline void follow_above(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
-                         size_t r, StencilPart p) {
-    follow_above(stencil_owners(in), rows, r, p);
+                         size_t r) {
+    follow_above(stencil_owners(in), rows, r);
 }
 inline void follow_edit(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
                         const std::vector<app::CameraStencil>& before, size_t edited) {

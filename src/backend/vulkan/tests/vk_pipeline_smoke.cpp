@@ -85,6 +85,40 @@ static void check_dispatch_ranges(const char* entry) {
     device_free(dev);
 }
 
+// Both float-add blobs of one entry, live in one process and one batch.
+static void check_float_add_variants() {
+    using namespace backend;
+    const uint32_t n = 1 << 16, buckets = 64;
+    void* dev = device_malloc(buckets * sizeof(float));
+    CHECK(dev != nullptr);
+    if (!dev) return;
+    struct Params {
+        uint64_t out;
+        uint32_t n, buckets;
+    } p{(uint64_t)dev, n, buckets};
+    memset_sync(dev, 0, buckets * sizeof(float));
+    for (vk::FloatAdd fadd : {vk::FloatAdd::Cas, vk::FloatAdd::Native,
+                              vk::FloatAdd::Cas})
+        CHECK(vk::dispatch(kDefaultStream, "test_kernels.add_f32", {},
+                           n / 256, 1, 1, &p, sizeof(p), fadd));
+    std::vector<float> got(buckets);
+    memcpy_sync(got.data(), dev, buckets * sizeof(float),
+                MemcpyKind::DeviceToHost);
+    uint32_t bad = 0;
+    for (uint32_t i = 0; i < buckets; ++i)
+        if (got[i] != 3.0f * (n / buckets) && ++bad <= 3)
+            std::printf("add_f32 mismatch @%u: got %f\n", i, got[i]);
+    std::printf("add_f32 cas+native: %u mismatches / %u (native %s)\n", bad,
+                buckets,
+                vk::resolve_float_add("test_kernels.add_f32",
+                                      vk::FloatAdd::Native) ==
+                        vk::FloatAdd::Native
+                    ? "available" : "unavailable");
+    CHECK(bad == 0);
+    CHECK(last_error() == nullptr);
+    device_free(dev);
+}
+
 int main() {
     using namespace backend;
 
@@ -152,6 +186,8 @@ int main() {
         if (ids[i] != i + 42 && ++bad <= 3)
             std::printf("iota mismatch @%u: got %u\n", i, ids[i]);
     CHECK(bad == 0);
+
+    check_float_add_variants();
 
     // Unknown entry name reports and does not crash.
     CHECK(!vk::dispatch(kDefaultStream, "no.such_kernel", vk::SpecList{}, 1,

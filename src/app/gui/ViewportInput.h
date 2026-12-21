@@ -30,6 +30,8 @@ struct ViewportOverlay {
     // draws the grid itself (draws_world_grid).
     bool grid = false;
     float grid_cell = 1.0f;
+    // The image under the overlay is white (the light theme's GL views).
+    bool light = false;
 };
 
 // An interaction that owns the viewport's LEFT button while it is installed;
@@ -47,6 +49,8 @@ struct ViewportInteractor {
     // A modal operation cancels on the right button, which the panel would
     // otherwise start a pan with.
     virtual bool owns_right_button() const { return false; }
+    // The gamepad steers something else for now; the view leaves it alone.
+    virtual bool owns_gamepad() const { return false; }
     // The renderers draw their grid in the MODEL's frame, which is the wrong
     // one while the model is being placed against it. True hands the grid to
     // draw_viewport_overlay, fixed in the frame the model moves through.

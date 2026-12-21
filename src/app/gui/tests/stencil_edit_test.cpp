@@ -227,6 +227,90 @@ void test_history() {
     st.cameras["cam1"].detect_border = true;
     check(!h.can_redo(), "a new change drops what redo held");
     check(h.undo(st) && !st.per_camera(), "undo covers a camera's own stencil too");
+    check(h.peek(true) && h.peek(true)->per_camera() && h.peek(false) &&
+              h.peek(false)->mask.shapes.empty(),
+          "peek shows what redo and undo would restore");
+    h.clear();
+    check(!h.peek(false) && !h.peek(true), "nothing to peek at once cleared");
+}
+
+void test_selection() {
+    using gui::ListSelection;
+    ListSelection s;
+    s.click(3, false, false);
+    s.click(1, false, true);
+    check(s.size() == 2 && s.has(1) && s.has(3) && s.items()[0] == 1,
+          "plain click picks one, Ctrl adds, kept ascending");
+    s.click(3, false, true);
+    check(s.single() == 1, "Ctrl on a picked one drops it");
+    s.click(4, true, false);
+    check(s.size() == 2 && s.has(3) && s.has(4) && !s.has(1),
+          "Shift picks the range from the last plain or Ctrl click, dropping the rest");
+    s.click(0, false, false);
+    s.click(2, true, true);
+    s.click(5, false, true);
+    check(s.size() == 4 && s.has(0) && s.has(2) && s.has(5),
+          "Shift+Ctrl adds the range and keeps the rest");
+    s.invert(7);
+    check(s.size() == 3 && s.has(3) && s.has(4) && s.has(6), "invert flips within the list");
+    s.erase(4);
+    check(s.size() == 2 && s.has(3) && s.has(5), "erasing an item shifts the later picks down");
+    s.clamp(4);
+    check(s.single() == 3, "clamp drops picks past a shorter list");
+    s.all(3);
+    check(s.size() == 3 && s.has(0) && s.has(2), "all");
+
+    std::vector<app::MaskShape> shapes(4);
+    for (size_t i = 0; i < shapes.size(); i++) {
+        shapes[i].kind = Kind::Rect;
+        shapes[i].cx = shapes[i].cy = 0.1f * (float)i;
+        shapes[i].rx = shapes[i].ry = 0.1f * (float)i + 0.5f;
+    }
+    check(gui::stencil_topmost(shapes, 0.55f, 0.55f) == 3 &&
+              gui::stencil_topmost(shapes, 0.05f, 0.05f) == 0 &&
+              gui::stencil_topmost(shapes, 0.95f, 0.95f) == -1,
+          "topmost: the last shape containing the point");
+    ListSelection pick;
+    pick.add(0);
+    pick.add(2);
+    gui::stencil_erase(shapes, pick);
+    check(shapes.size() == 2 && near_(shapes[0].cx, 0.1f) && near_(shapes[1].cx, 0.3f) &&
+              pick.empty(),
+          "erase takes the picked shapes and empties the pick");
+}
+
+void test_bounds() {
+    float u0, v0, u1, v1;
+    app::MaskShape e;
+    e.kind = Kind::Ellipse;
+    e.cx = 0.5f; e.cy = 0.4f; e.rx = 0.2f; e.ry = 0.1f;
+    gui::stencil_bounds(e, u0, v0, u1, v1);
+    check(near_(u0, 0.3f) && near_(u1, 0.7f) && near_(v0, 0.3f) && near_(v1, 0.5f),
+          "ellipse bounds: centre plus and minus its radii");
+    app::MaskShape r;
+    r.kind = Kind::Rect;
+    r.cx = 0.6f; r.cy = 0.2f; r.rx = 0.4f; r.ry = 0.3f;
+    gui::stencil_bounds(r, u0, v0, u1, v1);
+    check(near_(u0, 0.4f) && near_(u1, 0.6f) && near_(v0, 0.2f) && near_(v1, 0.3f),
+          "rect bounds: its corners in either order");
+    app::MaskShape st;
+    st.kind = Kind::Stroke;
+    st.rx = 0.05f; st.ry = 0.1f;
+    st.pts = {0.2f, 0.5f, 0.8f, 0.6f};
+    gui::stencil_bounds(st, u0, v0, u1, v1);
+    check(near_(u0, 0.15f) && near_(u1, 0.85f) && near_(v0, 0.4f) && near_(v1, 0.7f),
+          "stroke bounds include its half-width");
+    // A pen square bulged by its handles: the curve's extent, not the handles'.
+    app::MaskShape b;
+    b.kind = Kind::Bezier;
+    b.pts = {0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f,  0.8f, 0.2f, 0.8f, 0.2f, 0.8f, 0.2f,
+             0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f,  0.2f, 0.8f, 0.2f, 0.8f, 0.2f, 0.8f};
+    b.pts[4] = 0.6f; b.pts[5] = 0.0f;     // out-handle of the first anchor, above
+    b.pts[6] = 0.4f; b.pts[7] = 0.0f;     // in-handle of the second
+    gui::stencil_bounds(b, u0, v0, u1, v1);
+    check(near_(u0, 0.2f) && near_(u1, 0.8f) && v0 > 0.01f && v0 < 0.2f &&
+              near_(v1, 0.8f),
+          "pen bounds follow the curve: past the anchors, short of the handles");
 }
 
 app::MaskSet one_list(std::vector<app::MaskShape> shapes) {
@@ -436,6 +520,8 @@ int main() {
     test_crop();
     test_pen();
     test_history();
+    test_selection();
+    test_bounds();
     test_presets();
     std::printf("%s: %d failure(s)\n", SS_FILE, g_failures);
     return g_failures;

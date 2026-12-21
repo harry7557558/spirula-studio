@@ -26,8 +26,9 @@ static T* upload(const std::vector<T>& host) {
     return d;
 }
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 int main() {
@@ -67,12 +68,14 @@ int main() {
                            ttv(widths.data(), {N_CAM}),
                            ttv(heights.data(), {N_CAM}), 0.8f);
         for (bool cams : {true, false}) {
-            engine_blit_view("rgb", ttv(d_rgb, {H, W, 3}),
-                             ttv(d_depth, {H, W, 1}), ttv(d_alpha, {H, W, 1}),
-                             false, 0, "NONE", ttv(d_vi, {1, 4}), ttv(d_vm, {4, 4}),
-                             ttv(d_vd, {1, kCameraDistortionParams}), cams,
+            engine_blit_view("rgb", DeviceTensor3D<float>(d_rgb, H, W, 3),
+                             DeviceTensor3D<float>(d_depth, H, W, 1),
+                             DeviceTensor3D<float>(d_alpha, H, W, 1), false, 0, "NONE",
+                             DeviceVector<float4>((float4*)d_vi, 1),
+                             DeviceTensor2D<float>(d_vm, 4, 4),
+                             DeviceTensor2D<float>(d_vd, 1, kCameraDistortionParams), cams,
                              /*show_overlay=*/false, 0.f, 0.f, 0.f, 0.f,
-                             ttv(d_out, {H, W, 3}));
+                             DeviceTensor3D<uint8_t>(d_out, H, W, 3));
             backend::device_synchronize();
             if (const char* err = backend::last_error()) {
                 std::fprintf(stderr, "backend error: %s\n", err);

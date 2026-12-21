@@ -238,6 +238,7 @@ struct Picture {
     uint64_t decode_value = 0;   // video timeline value covering its decode
     uint64_t read_value = 0;     // compute timeline value covering our reads
     int64_t  poc = 0;
+    int64_t  sequence = 0;       // which coded sequence `poc` counts within
     double   pts = 0.0;
     int64_t  decode_index = 0;
     int64_t  display_index = 0;
@@ -294,6 +295,7 @@ struct VideoPipeline::Impl {
     std::vector<int>     dpb_pin;      // DPB slot -> pool index, or -1
 
     std::vector<int> ready;            // pool indices awaiting output
+    int64_t sequence = 0;              // coded sequences begun: an IDR starts its POC again
     int64_t decoded = 0;
     bool    eos = false;
 
@@ -367,13 +369,10 @@ std::string VideoPipeline::availability() {
 VideoPipeline::Impl::~Impl() {
     if (!dev) return;
     const VideoApi& api = video_api();
-    // Submit before destroying, not just wait. A caller that queued a sharpness
-    // metric and then released the frame without fetching it leaves a plane
-    // copy recorded in the compute stream's open command buffer, referencing
-    // these images; vkDeviceWaitIdle does not submit it, and the next flush
-    // would then run over destroyed handles. Same rule as Allocator::free --
-    // see src/nn/vk/README.md, "The rule that cost a day".
-    vk::Stream::get().sync();
+    // Submit, not just wait: a released frame's plane copy may sit unsubmitted
+    // over these images (src/nn/vk/README.md, "The rule that cost a day").
+    // drain(), not sync(): on a lost device sync() throws, and this cannot.
+    vk::Stream::get().drain();
     vkDeviceWaitIdle(dev);
     for (auto& p : pool) {
         if (p.view) vkDestroyImageView(dev, p.view, nullptr);
@@ -1129,6 +1128,7 @@ bool VideoPipeline::Impl::recordDecode(int pool_idx, const PictureInfo& pi,
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &vtimeline;
     const VkResult r = vkQueueSubmit(vqueue, 1, &si, VK_NULL_HANDLE);
+    if (r == VK_ERROR_DEVICE_LOST) vk::Context::markLost();
     if (r != VK_SUCCESS) {
         error = std::string("video decode submit failed: ") + vk::Context::resultName(r);
         return false;
@@ -1170,6 +1170,7 @@ bool VideoPipeline::Impl::decodeNext(std::string& error) {
             ++pool[(size_t)src].refs;
             pool[(size_t)src].pts = pkt.pts;
             pool[(size_t)src].display_index = pkt.display_index;
+            pool[(size_t)src].sequence = sequence;
             ready.push_back(src);
         }
         codec->commitFrame();
@@ -1189,7 +1190,9 @@ bool VideoPipeline::Impl::decodeNext(std::string& error) {
     ++decoded;
 
     Picture& p = pool[(size_t)idx];
+    if (pi.sequence_restart) ++sequence;
     p.poc = pi.poc;
+    p.sequence = sequence;
     p.pts = pkt.pts;
     p.decode_index = pkt.index;
     p.display_index = pkt.display_index;
@@ -1229,12 +1232,19 @@ bool VideoPipeline::next(FrameHandle& out, std::string& error) {
     Impl& s = *impl_;
     error.clear();
     while (true) {
+        // A sequence that has ended is shown out before the next one's first
+        // picture: its POCs start over, and waiting on them held the last
+        // B-frames of every GOP back a whole GOP (an .lrv, read out of order).
+        size_t best = 0;
+        for (size_t i = 1; i < s.ready.size(); ++i) {
+            const Picture& a = s.pool[(size_t)s.ready[i]];
+            const Picture& b = s.pool[(size_t)s.ready[best]];
+            if (a.sequence != b.sequence ? a.sequence < b.sequence : a.poc < b.poc) best = i;
+        }
         const bool can_pop =
-            !s.ready.empty() && (s.eos || s.ready.size() > (size_t)s.fmt.max_reorder);
+            !s.ready.empty() && (s.eos || s.ready.size() > (size_t)s.fmt.max_reorder ||
+                                 s.pool[(size_t)s.ready[best]].sequence < s.sequence);
         if (can_pop) {
-            size_t best = 0;
-            for (size_t i = 1; i < s.ready.size(); ++i)
-                if (s.pool[(size_t)s.ready[i]].poc < s.pool[(size_t)s.ready[best]].poc) best = i;
             const int idx = s.ready[best];
             s.ready.erase(s.ready.begin() + (ptrdiff_t)best);
             out.slot = idx;

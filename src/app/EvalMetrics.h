@@ -21,9 +21,12 @@ float image_psnr(const float* a, const float* b, int64_t n,
 // A mask normalizes window statistics by valid support and excludes masked centers.
 float image_ssim(const float* a, const float* b, int H, int W, int C,
                  const uint8_t* mask = nullptr);
+// The same for several predictions against one reference, in one pass.
+std::vector<float> image_ssim(const float* ref, const std::vector<const float*>& preds,
+                              int H, int W, int C, const uint8_t* mask = nullptr);
 
 // Iterated quadratic least-squares color correction, excluding saturated pixels.
-// Both inputs are [H*W*C] in [0,1]; the result is clipped to [0,1].
+// Both inputs are RGB, [H*W*3] in [0,1]; the result is clipped to [0,1].
 std::vector<float> color_correct(const float* img, const float* ref,
                                  int64_t num_pixels, int C,
                                  int num_iters = 5, float eps = 0.5f / 255.0f);

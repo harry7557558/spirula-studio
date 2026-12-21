@@ -6,6 +6,7 @@
 #include "app/Pano360.h"
 
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -54,8 +55,8 @@ void cut(int w, int h, bool stacked) {
 
 std::string field(const char* name, const char* type, uint32_t count, const std::string& data) {
     char head[40] = {};
-    std::strncpy(head, name, 32);
-    std::strncpy(head + 32, type, 8);
+    std::memcpy(head, name, std::min<size_t>(std::strlen(name), 32));
+    std::memcpy(head + 32, type, std::min<size_t>(std::strlen(type), 8));
     return std::string(head, 40) + std::string((const char*)&count, 4) + data;
 }
 
@@ -102,6 +103,16 @@ int main() {
     shape(1080, 1920, 1, false);
 
     shape(3840, 7680, 2, true);    // a QooCam 3 Ultra .mp4, one lens above the other
+
+    // What a file is taken for by whoever cuts its frames apart or follows them.
+    expect(app::file_packed_lenses("clip.lrv", 1664, 832) == 2 && app::file_packed_lenses("A.PRX", 1920, 960) == 2,
+           "an .lrv or a .prx at 2:1 holds two lenses");
+    expect(app::file_packed_lenses("CAM_0001_D.LRF", 2048, 1024) == 2 &&
+               app::file_packed_lenses("CAM_0001_D.xrf", 2048, 1024) == 2,
+           "a DJI .LRF or Xtra .XRF at 2:1 holds two lenses");
+    expect(app::file_packed_lenses("one.insp", 2880, 2880) == 1, "an .insp at 1:1 holds one");
+    expect(app::file_packed_lenses("clip.mp4", 1664, 832) == 0 && app::file_packed_lenses("clip.lrv", 0, 0) == 0,
+           "a plain .mp4 at 2:1 is not taken apart, nor a file of no size");
 
     cut(4, 2, /*stacked=*/false);
     cut(2, 4, /*stacked=*/true);

@@ -139,7 +139,7 @@ void Model::ensureUv(int64_t gh, int64_t gw, double aspect) {
     uv_aspect = aspect;
 }
 
-Features Model::encode(const Tensor& image) {
+Features Model::encode(const Tensor& image, bool allow_fp16_pv) {
     const Hparams& h = hp();
     const int64_t D = h.embed_dim;
     const int64_t P = h.patch;
@@ -200,6 +200,7 @@ Features Model::encode(const Tensor& image) {
 
             Tensor attn = nn::arena_tensor(arena, DType::F32, N, D);
             nn::AttnOpts ao;
+            ao.allow_fp16_pv = allow_fp16_pv;
             ao.n_heads = h.num_heads;
             ao.head_dim = h.head_dim();
             ao.arena = &arena;

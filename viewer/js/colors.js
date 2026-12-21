@@ -1,5 +1,5 @@
 // Color-gamut matrices (source gamut -> Rec.709 / sRGB primaries), matching
-// the trainer's get_color_transform_matrix. Stored
+// the trainer's gamut_to_rec709. Stored
 // row-major here; toColMajor() produces the column-major layout GLSL expects
 // for `uGamut * rgb`.
 
@@ -17,6 +17,9 @@ export const GAMUTS = {
   'AdobeRGB':     [ 1.3983671735,-0.3983451225, 0.0000054016,
                    -0.0000103176, 0.9999916496,-0.0000039459,
                    -0.0000003709,-0.0429269510, 1.0429319656],
+  'ProPhotoRGB':  [ 2.0343675435,-0.7276344742,-0.3067330693,
+                   -0.2288267982, 1.2317533962,-0.0029265980,
+                   -0.0085584243,-0.1532682035, 1.1618266279],
   'DCI-P3':       [ 1.1548337042,-0.1451763523,-0.0096573518,
                    -0.0393300117, 1.0378282998, 0.0015017119,
                    -0.0184786235,-0.0689101110, 1.0873887345],

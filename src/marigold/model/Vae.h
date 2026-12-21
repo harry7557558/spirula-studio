@@ -31,10 +31,8 @@ public:
     uint64_t deviceBytes() const { return w_.deviceBytes(); }
 
 private:
-    nn::Tensor res_block(nn::vk::Arena& a, const nn::Tensor& x, int cout,
-                         const std::string& p) const;
+    void res_block(nn::vk::Arena& a, const nn::Tensor& x, const std::string& p) const;
     void attention(nn::vk::Arena& a, const nn::Tensor& x, const std::string& p) const;
-    nn::Tensor up(nn::vk::Arena& a, const nn::Tensor& x, const std::string& p) const;
 
     nn::WeightStore w_;
 };

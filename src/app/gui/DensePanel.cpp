@@ -17,9 +17,6 @@ namespace gui {
 
 namespace {
 
-const ImVec4 kOk(0.35f, 0.85f, 0.45f, 1.0f);
-const ImVec4 kErr(1.0f, 0.35f, 0.35f, 1.0f);
-
 const spirula::i18n::Msg& quality_label(const spirula::dense::DenseConfig& config) {
     namespace D = spirula::i18n::msg::dense;
     if (config.matches_preset("fast")) return D::quality_fast;
@@ -37,31 +34,12 @@ void follow_preset(spirula::dense::DenseConfig& config) {
 
 }  // namespace
 
-void GuiApp::init_dense() {
-    register_dense_license();
-    add_batch_fetcher({
-        [](const BatchModelNeeds& n, std::vector<std::string>& families) {
-            const ModelEntry& e = dense_model_entry();
-            if (!n.dense || n.dense_checkpoint != e.id || model_is_cached(e)) return false;
-            families.push_back(e.family);
-            return true;
-        },
-        [this]() -> FileDownload* {
-            return _dense_download.state() == FileDownload::State::Running ? &_dense_download : nullptr;
-        },
-        [this] { _dense_download.start(dense_model_entry()); }});
-}
-
 bool GuiApp::dense_model_missing() const {
-    return _dense.enable && _dense.config.checkpoint == "romav2.0.1" && !model_is_cached(dense_model_entry());
+    return _dense.enable && _dense.config.checkpoint == kDenseModelId &&
+           app::own_weights_path(kDenseModelId).empty();
 }
 
-void GuiApp::request_dense_download() {
-    _license_notice.clear();
-    request_licenses({dense_model_entry().family},
-                     [this] { _dense_download.start(dense_model_entry()); },
-                     [this] { note_license_declined(spirula::i18n::msg::dataset::license_declined_download); });
-}
+void GuiApp::request_dense_download() { _own_weights.choose(kDenseModelId); }
 
 // While the dense step runs, and once after it for the fused cloud's final snapshot.
 void GuiApp::poll_dense_progress() {
@@ -70,7 +48,7 @@ void GuiApp::poll_dense_progress() {
     if ((!running && !_dense_live) || _workspace.empty()) return;
     if (!_show_preview) {
         if (_dense_model_read.valid() && _dense_model_read.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-            _dense_model_read.get();
+            (void)_dense_model_read.get();
         return;
     }
     const double now = ImGui::GetTime();
@@ -132,7 +110,7 @@ void GuiApp::draw_dense_options() {
 
     ImGui::Indent();
     auto& config = _dense.config;
-    ImGui::SetNextItemWidth(px(260.0f));
+    ImGui::SetNextItemWidth(px(kFieldW));
     if (ui::BeginCombo(D::preset, quality_label(config).get())) {
         const std::pair<const char*, const spirula::i18n::Msg*> choices[] = {
             {"fast", &D::quality_fast}, {"balanced", &D::quality_balanced}, {"high", &D::quality_high}};
@@ -146,25 +124,9 @@ void GuiApp::draw_dense_options() {
     ui::help_on_hover_disabled(D::preset_help);
 
     // The model, the way the geometry step shows its own.
-    if (_dense_download.state() == FileDownload::State::Running) {
-        download_bar(_dense_download, _dense_download.status());
-        ImGui::SameLine();
-        ImGui::PushID("densedl");
-        if (ui::Button(dmsg::stop)) _dense_download.cancel();
-        ImGui::PopID();
-        ui::help_on_hover_disabled(D::download_cancel_help);
-    } else if (dense_model_missing()) {
-        if (ui::Button(D::get_model)) request_dense_download();
-        ui::help_on_hover_disabled(D::download_help);
-        ImGui::SameLine();
-        ui::TextDisabledRaw(human_bytes(dense_model_entry().bytes));
-        if (_dense_download.state() == FileDownload::State::Failed)
-            ui::TextColoredWrappedRaw(kErr, _dense_download.status());
-    } else if (config.checkpoint == dense_model_entry().id) {
-        ui::TextColored(kOk, D::model_ready);
-    }
+    if (config.checkpoint == kDenseModelId) _own_weights.draw_row(kDenseModelId);
     if (!_workspace.empty() && dense_completed(_workspace) && !dataset_busy()) {
-        if (ui::Button(D::preview)) request_open_splat(spirula::dense::artifact_files(_workspace).cloud.string());
+        if (ui::Button(D::preview)) request_open_splat(spirula::dense::default_cloud(_workspace).ply.string());
         ui::help_on_hover_disabled(D::preview_help);
     }
 
@@ -298,6 +260,16 @@ void GuiApp::draw_dense_advanced() {
         config.image_cache_bytes = (uint64_t)mib << 20; edited = true;
     }
     ui::help_on_hover_disabled(D::image_cache_help);
+    ImGui::SetNextItemWidth(number);
+    if (ui::InputInt(D::cpu_workers, &config.cpu_workers)) {
+        config.cpu_workers = std::clamp(config.cpu_workers, 0, 1024); edited = true;
+    }
+    ui::help_on_hover_disabled(D::cpu_workers_help);
+    ui::Text(D::temp_dir);
+    ui::help_on_hover_disabled(D::temp_dir_help);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    edited |= ui::InputTextRaw("##dense-temp-dir", &config.temp_dir);
+    ui::help_on_hover_disabled(D::temp_dir_help);
     ui::Text(D::checkpoint);
     ui::help_on_hover_disabled(D::checkpoint_help);
     ImGui::SetNextItemWidth(-FLT_MIN);

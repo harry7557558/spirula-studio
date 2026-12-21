@@ -4,15 +4,12 @@
 #include <vulkan/vulkan_metal.h>
 #endif
 
+#include "core/HostMemory.h"
 #include "nn/core/Error.h"
 #include "nn/core/Log.h"
 
 #include <algorithm>
 #include <cstring>
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 namespace nn {
 namespace vk {
@@ -35,6 +32,7 @@ const char* vram_category_name(VramCategory c) {
 const char* pool_slot_name(PoolSlot s) {
     switch (s) {
         case PoolSlot::Weights:        return "weights";
+        case PoolSlot::RepackedWeights: return "weights.repacked";
         case PoolSlot::RopeTable:      return "rope";
         case PoolSlot::PosEncTable:    return "posenc";
         case PoolSlot::PromptEncCache: return "prompt_enc_cache";
@@ -58,6 +56,7 @@ const char* pool_slot_name(PoolSlot s) {
 VramCategory pool_slot_category(PoolSlot s) {
     switch (s) {
         case PoolSlot::Weights:
+        case PoolSlot::RepackedWeights:
             return VramCategory::Weights;
         case PoolSlot::RopeTable:
         case PoolSlot::PosEncTable:
@@ -123,11 +122,9 @@ std::string fmtBytes(uint64_t b) {
 // without this hint, so it is checked and reported at the point of failure.
 const char* oom_platform_hint() {
 #ifdef _WIN32
-    MEMORYSTATUSEX ms{};
-    ms.dwLength = sizeof(ms);
-    if (GlobalMemoryStatusEx(&ms)) {
+    if (const size_t commit = spirula::availableCommitBytes()) {
         static char buf[256];
-        const double free_gib = (double)ms.ullAvailPageFile / (1024.0 * 1024.0 * 1024.0);
+        const double free_gib = (double)commit / (1024.0 * 1024.0 * 1024.0);
         if (free_gib < 4.0) {
             std::snprintf(buf, sizeof buf,
                           " Windows has only %.1f GiB of commit charge left, and every GPU "
@@ -503,8 +500,7 @@ void Arena::release() {
 
 DevicePtr Arena::alloc(VkDeviceSize bytes) {
     if (bytes == 0) return null_fallback();
-    constexpr VkDeviceSize kAlign = 256;
-    VkDeviceSize off = (head_ + kAlign - 1) & ~(kAlign - 1);
+    VkDeviceSize off = alignedBytes(head_);
     if (off + bytes > cap_) {
         NN_CHECK(head_ == 0,
                    "arena '%s' overflow: needs %llu bytes at offset %llu but has "

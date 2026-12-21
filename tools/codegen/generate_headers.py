@@ -94,12 +94,13 @@ HEADER_SOURCES = dict([
     _fam("kernels/tile", "IntersectTile", "IntersectTile.cu"),
     _fam("kernels/background", "BackgroundSphericalHarmonics",
          "BackgroundSphericalHarmonics.cu"),
-    _fam("kernels/loss", "PerSplatLoss", "PerSplatLoss.cu"),
+    _fam("kernels/background", "BackgroundSphericalVoronoi",
+         "BackgroundSphericalVoronoi.cu"),
+    _fam("kernels/background", "BackgroundImage", "BackgroundImage.cu"),
     _fam("kernels/loss", "PerPixelLoss", "PerPixelLoss.cu"),
     _fam("kernels/loss", "FusedSSIM", "FusedSSIM.cu"),
     _fam("kernels/loss", "PcaReg", "PcaReg.cu"),
     _fam("kernels/visualize", "Visualizer", "Visualizer.cu"),
-    _fam("kernels/bilagrid", "BilagridUtils", "BilagridUtils.cu"),
 
     # Types only; the kernels live in the Fwd/Bwd headers below.
     _fam("kernels/projection", "Projection"),
@@ -112,6 +113,7 @@ HEADER_SOURCES = dict([
     _fam("kernels/raster", "RasterizationBwd", "RasterizationBwd.cu"),
     _fam("kernels/raster", "RasterizationEval3DFwd", "RasterizationEval3DFwd.cu"),
     _fam("kernels/raster", "RasterizationEval3DBwd", "RasterizationEval3DBwd.cu"),
+    _fam("kernels/raster", "RasterizationStochastic", "RasterizationStochastic.cu"),
 
     _fam("kernels/optim", "ProjectiveDepth", "ProjectiveDepth.cu"),
 
@@ -132,7 +134,7 @@ HEADER_SOURCES = dict([
          "DensifySampling.cu",     # quantile/median, indexing, scatter, sampling
          "DensifyScoring.cu",      # covariance scale init, param update
          "Relocation.cu",
-         "McmcRelocation.cu",      # MCMC relocation + noise
+         "DensifyNoise.cu",        # exploration noise
          "DensifySplitFilter.cu",  # long-axis split, image edge filters
          "RegionWeight.cu"),       # the region test that gates the draw
 ])
@@ -153,6 +155,7 @@ HEADER_SOURCES["kernels/pixelwise/PixelWise"] = [
     "kernels/ppisp/Ppisp.cu",                 # per-pixel image signal processing
 ]
 HEADER_SOURCES["kernels/pixelwise/CalibWarp"] = ["kernels/pixelwise/CalibWarp.cu"]
+HEADER_SOURCES["kernels/pixelwise/EvalScore"] = ["kernels/pixelwise/EvalScore.cu"]
 
 
 def generate_headers():

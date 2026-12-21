@@ -5,6 +5,8 @@
 // pictures over a pipe. Only `ffmpeg_exe` is needed -- ffprobe is not assumed
 // to be installed beside it.
 
+#include "core/HardwareThreads.h"
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -15,6 +17,14 @@
 namespace gui { class ProcessReader; }
 
 namespace app {
+
+// -threads under a CPU thread limit, where ffmpeg would take every core: before
+// -i for the decoder, before the output for the encoder. Nothing without one.
+inline std::vector<std::string> ffmpeg_thread_args() {
+    const unsigned n = spirula::cpu_thread_limit();
+    if (!n || n >= spirula::logical_processors()) return {};
+    return {"-threads", std::to_string(n)};
+}
 
 // What an external ffmpeg says about a video. A zero means it did not say.
 struct VideoFacts {
@@ -28,11 +38,19 @@ struct VideoFacts {
     // `-map 0:N`: `0:v:N` would count a cover picture.
     std::vector<std::pair<int, int>> tracks;
     std::vector<int> streams;
+    // Per track, the clockwise turn in degrees its display matrix asks for:
+    // what ffmpeg applies by itself unless told -noautorotate.
+    std::vector<int> turns;
     std::string error;   // why ffmpeg itself could not be started, if it could not
 };
 
-// Whether it takes -fps_mode (ffmpeg 5.1) rather than the deprecated -vsync.
-bool ffmpeg_has_fps_mode(const std::string& ffmpeg_exe);
+// -fps_mode came in ffmpeg 5.1 for -vsync, deprecated from then on, and
+// -/filter in 7.0 for -filter_script, since removed. A version this cannot
+// read is taken to be a recent build.
+struct FfmpegSpelling {
+    bool fps_mode = true, slash_file = true;
+};
+FfmpegSpelling ffmpeg_spelling(const std::string& ffmpeg_exe);
 
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                         VideoFacts& out, const std::atomic<bool>& cancel);

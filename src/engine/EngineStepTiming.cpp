@@ -119,7 +119,8 @@ const char* step_part_name(StepPart p) {
     static const char* const names[] = {
         "render", "backward", "loss", "optimizer", "densify", "appearance",
         "calibration", "geometry", "masks", "warp", "color_space", "background",
-        "regularizer", "viewer", "other", "unclassified", "loading", "saving"};
+        "regularizer", "viewer", "other", "unclassified", "loading", "saving",
+        "validation"};
     static_assert(sizeof names / sizeof names[0] == kStepParts, "one name per part");
     return (int)p < kStepParts ? names[(int)p] : "?";
 }

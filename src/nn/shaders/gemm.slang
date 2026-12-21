@@ -34,11 +34,11 @@
 [SpecializationConstant] const int kGatherCi   = 0;
 
 struct GemmParams {
-    float* out;       // [M, N] f32
+    float* out;       // [M, N]
     uint*  x;         // [M, K] f32 or packed f16
     uint*  w;         // [N, K] f32 or packed f16
     uint*  bias;      // [N]    f32 (never null: launchers substitute a zeroed block)
-    float* residual;  // [M, N] f32 (never null)
+    float* residual;  // [M, N], same dtype as out
     uint   M;
     uint   N;
     uint   K;
@@ -54,11 +54,11 @@ struct GemmParams {
 
 // x[m, k], directly or through the neighbour table.
 float load_x(GemmParams p, uint m, uint k) {
-    if (kGatherCi == 0) return load_elem(p.x, m * p.x_row_stride + k, kInputF16 != 0);
+    if (kGatherCi == 0) return load_activation(p.x, m * p.x_row_stride + k, kInputF16 != 0);
     const uint tap = k / uint(kGatherCi);
     const int id = int(p.nbr[m * p.taps + tap]);
     if (id < 0 || uint(id) >= p.n_in) return 0.0f;
-    return load_elem(p.x, uint(id) * uint(kGatherCi) + (k - tap * uint(kGatherCi)), false);
+    return load_activation(p.x, uint(id) * uint(kGatherCi) + (k - tap * uint(kGatherCi)), false);
 }
 
 static const uint BM = 64;
@@ -133,10 +133,11 @@ void gemm_nt(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         [ForceUnroll] for (uint j = 0; j < 4; ++j) {
             uint n = tile_n + tx * 4 + j;
             if (n >= p.N) continue;
+            const uint index = m * p.N + n;
             float v = acc[i][j] * p.alpha;
             if (kHasBias != 0) v += asfloat(p.bias[n]);
-            if (kHasResidual != 0) v += p.residual[m * p.N + n];
-            p.out[m * p.N + n] = apply_act(v, kAct);
+            if (kHasResidual != 0) v += load_output(p.residual, index);
+            store_activation(p.out, index, apply_act(v, kAct));
         }
     }
 }
@@ -273,10 +274,11 @@ void gemm_nt_big(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         [ForceUnroll] for (uint j = 0; j < 8; ++j) {
             const uint n = tile_n + tx + j * 16u;
             if (n >= p.N) continue;
+            const uint index = m * p.N + n;
             float v = acc[i][j] * p.alpha;
             if (kHasBias != 0) v += asfloat(p.bias[n]);
-            if (kHasResidual != 0) v += p.residual[m * p.N + n];
-            p.out[m * p.N + n] = apply_act(v, kAct);
+            if (kHasResidual != 0) v += load_output(p.residual, index);
+            store_activation(p.out, index, apply_act(v, kAct));
         }
     }
 }
@@ -349,10 +351,11 @@ void gemm_nt_narrow(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         [ForceUnroll] for (uint j = 0; j < 8; ++j) {
             uint n = tile_n + tx + j * 8u;
             if (n >= p.N) continue;
+            const uint index = m * p.N + n;
             float v = acc[i][j] * p.alpha;
             if (kHasBias != 0) v += asfloat(p.bias[n]);
-            if (kHasResidual != 0) v += p.residual[m * p.N + n];
-            p.out[m * p.N + n] = apply_act(v, kAct);
+            if (kHasResidual != 0) v += load_output(p.residual, index);
+            store_activation(p.out, index, apply_act(v, kAct));
         }
     }
 }
@@ -395,9 +398,10 @@ void gemm_nt_thin(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         GroupMemoryBarrierWithGroupSync();
     }
     if (tid.x == 0) {
+        const uint index = m * p.N + n;
         float v = sRed[0] * p.alpha;
         if (kHasBias != 0) v += asfloat(p.bias[n]);
-        if (kHasResidual != 0) v += p.residual[m * p.N + n];
-        p.out[m * p.N + n] = apply_act(v, kAct);
+        if (kHasResidual != 0) v += load_output(p.residual, index);
+        store_activation(p.out, index, apply_act(v, kAct));
     }
 }

@@ -1,27 +1,12 @@
-// Background spherical-harmonics forward (Vulkan backend), mirroring the
-// forward kernel in kernels/background/BackgroundSphericalHarmonics.cu: one thread per
-// pixel, evaluate SH along the world-space ray direction. Ray generation and
-// the camera-to-world rotation use the same projection_utils.slang exports
-// the CUDA kernel wraps (generate_ray + transform_ray_d).
+// Background spherical-harmonics skybox (Vulkan backend), mirroring
+// kernels/background/BackgroundSphericalHarmonics.cu. kShDegree and
+// kDistortion (declared last) are specialization constants. The backward sums
+// a thread's pixels in registers (sh_dir_coeffs_grad_add), writes a row of
+// partials per workgroup, and a reduce pass folds the rows: no atomics.
 //
-// kShDegree and kDistortion (declared last) are specialization constants (the
-// CUDA kernel's template parameters); the camera model is a plain runtime
-// value, exactly like the CUDA kernel's `int camera_model` argument.
-//
-// Backward: CUDA's 512-thread block-atomic SH reduction
-// (sh_block_atomic_add_f3_512) hardcodes warp==32 and needs float atomics,
-// so the port replaces it with a fixed grid of kBgBwdSlices grid-striding
-// threads, each accumulating its own scratch slice via the plain
-// sh_coeffs_to_color_vjp_inplace (no atomics at all), followed by a small
-// deterministic reduce pass that folds the slices into v_sh_coeffs.
-//
-// Coefficients are addressed as flat float*, not float3*, and the sh{N}_*_dir
-// wrappers -- which only exist for float3* -- are bypassed for the underlying
-// sh_coeffs_to_color(_vjp_inplace) they forward to. MoltenVK's SPIR-V -> MSL
+// Coefficients are flat float*, not float3*: MoltenVK's SPIR-V -> MSL
 // translation cannot do arithmetic on a packed_float3 physical-storage
-// pointer: it emits a reinterpret_cast of the loaded packed_float3 to the
-// pointer's ulong, which the Metal compiler rejects, and every background
-// pipeline fails to create.
+// pointer, so the forward bypasses the float3* sh{N}_*_dir wrappers.
 
 #define CudaDeviceExport ForceInline
 #include "int64_compat.slang"
@@ -29,6 +14,7 @@
 #include "shaders/harmonics.slang"
 #undef CudaDeviceExport
 #include "dist_spec.slang"
+#include "skybox_grad.slang"
 
 [SpecializationConstant]
 const int kShDegree = 0;
@@ -94,24 +80,28 @@ void background_sh_fwd(uint3 gtid: SV_DispatchThreadID,
 }
 
 // ---------------------------------------------------------------------------
-// Backward
+// Backward: grid (groups_x, B); a workgroup strides over one image.
 // ---------------------------------------------------------------------------
 
-static const uint kBgBwdWgs = 64;
-static const uint kBgBwdSlices = kBgBwdWgs * 256;
+static const uint kBgBwdMaxWaves = 32;  // subgroups of 8 lanes or more
 
-struct BackgroundShBwdParams {  // 80 bytes: pushed directly
-    float* viewmats;     // [B,16]
-    float4* intrins;     // [B]
-    float* dist_coeffs;  // [B,8] (fallback-backed)
-    float* sh_coeffs;    // [K,3], K = (kShDegree+1)^2
-    float* out_color;    // [B,H,W,3] forward output (clamp mask)
-    float* v_out_color;  // [B,H,W,3]
-    float* scratch;      // [kBgBwdSlices, K, 3] zero-initialized partials
+struct BackgroundShBwdParams {  // 104 bytes: pushed directly
+    float* viewmats;      // [B,16]
+    float4* intrins;      // [B]
+    float* dist_coeffs;   // [B,8] (fallback-backed)
+    float* out_color;     // [B,H,W,3] forward output (clamp mask)
+    float* v_render;      // skybox_image_grad's inputs
+    float* transmittance;
+    uint* draw_mask;
+    float* partials;      // [groups_x * B, K * 3], every row written
     uint32_t width;
     uint32_t height;
     uint32_t B;
     int camera_model;
+    uint32_t groups_x;
+    uint32_t draw, masked;
+    int mask_h, mask_w;
+    uint32_t _pad0;
 };
 
 [ForceInline]
@@ -119,85 +109,85 @@ bool _bg_finitef(float v) {
     return (asuint(v) & 0x7f800000u) != 0x7f800000u;
 }
 
+groupshared float3 _bgsh_part[kBgBwdMaxWaves][25];
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void background_sh_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                        uniform BackgroundShBwdParams p) {
-    uint slice = wg.x * 256 + tid;
     const int K = (kShDegree + 1) * (kShDegree + 1);
-    float* my = p.scratch + slice * K * 3;   // slot 0 = dc, 1..K-1 = bands
-    float* my_coeffs = my + 3;
-    uint total = p.B * p.height * p.width;
+    uint bi = wg.y;
+    float* vm = p.viewmats + bi * 16;
+    float3x3 R;
+    [ForceUnroll]
+    for (int r = 0; r < 3; r++)
+        R[r] = float3(vm[4 * r + 0], vm[4 * r + 1], vm[4 * r + 2]);
+    float4 intrin = p.intrins[bi];
 
-    float3 dc = float3(p.sh_coeffs[0], p.sh_coeffs[1], p.sh_coeffs[2]);
-    float* coeffs_l1 = p.sh_coeffs + 3;
-
-    float3 v_dc = float3(0.0f);
-    for (uint pix = slice; pix < total; pix += kBgBwdSlices) {
-        uint px = pix % p.width;
-        uint rem = pix / p.width;
-        uint py = rem % p.height;
-        uint bi = rem / p.height;
-
+    float3 acc[25];
+    [ForceUnroll]
+    for (int i = 0; i < 25; i++) acc[i] = float3(0.0f);
+    uint hw = p.width * p.height;
+    for (uint rem = wg.x * 256 + tid; rem < hw; rem += p.groups_x * 256) {
+        uint py = rem / p.width, px = rem % p.width;
+        uint pix = bi * hw + rem;
+        float3 v_color = skybox_image_grad(p.v_render, p.transmittance, p.draw != 0,
+                                           p.masked != 0, p.draw_mask, p.mask_w, p.mask_h,
+                                           bi, px, py, p.width, p.height, pix);
         // dL/d(post-clamp) -> dL/d(pre-clamp): zero where the clamp kicked in.
         float3 color = float3(p.out_color[3 * pix], p.out_color[3 * pix + 1],
                               p.out_color[3 * pix + 2]);
-        float3 v_color =
-            float3(p.v_out_color[3 * pix], p.v_out_color[3 * pix + 1],
-                   p.v_out_color[3 * pix + 2]);
         if (color.x == 0.0f || !_bg_finitef(v_color.x)) v_color.x = 0.0f;
         if (color.y == 0.0f || !_bg_finitef(v_color.y)) v_color.y = 0.0f;
         if (color.z == 0.0f || !_bg_finitef(v_color.z)) v_color.z = 0.0f;
+        if (all(v_color == float3(0.0f))) continue;
 
-        float* vm = p.viewmats + bi * 16;
-        float3x3 R;
-        [ForceUnroll]
-        for (int r = 0; r < 3; r++)
-            R[r] = float3(vm[4 * r + 0], vm[4 * r + 1], vm[4 * r + 2]);
-        float4 intrin = p.intrins[bi];
         float2 uv = float2((float(px) + 0.5f - intrin.z) / intrin.x,
                            (float(py) + 0.5f - intrin.w) / intrin.y);
         float3 raydir = float3(0.0f);
         bool ray_ok = false;
         SS_DISPATCH_DIST(_bg_ray)
         if (!ray_ok) continue;
+        // The ray's gradient is dropped: the engine holds cameras fixed.
         float3 dir = transform_ray_d(R, raydir);
-
-        // v_dir is discarded (engine holds cameras fixed, as in CUDA).
-        float3 v_dir = float3(0.0f);
         switch (kShDegree) {
-        case 0: sh_coeffs_to_color_vjp_inplace(0, dir, dc, coeffs_l1, v_color,
-                                               v_dc, my_coeffs, v_dir); break;
-        case 1: sh_coeffs_to_color_vjp_inplace(1, dir, dc, coeffs_l1, v_color,
-                                               v_dc, my_coeffs, v_dir); break;
-        case 2: sh_coeffs_to_color_vjp_inplace(2, dir, dc, coeffs_l1, v_color,
-                                               v_dc, my_coeffs, v_dir); break;
-        case 3: sh_coeffs_to_color_vjp_inplace(3, dir, dc, coeffs_l1, v_color,
-                                               v_dc, my_coeffs, v_dir); break;
-        case 4: sh_coeffs_to_color_vjp_inplace(4, dir, dc, coeffs_l1, v_color,
-                                               v_dc, my_coeffs, v_dir); break;
+        case 0: sh_dir_coeffs_grad_add(0, dir, v_color, acc); break;
+        case 1: sh_dir_coeffs_grad_add(1, dir, v_color, acc); break;
+        case 2: sh_dir_coeffs_grad_add(2, dir, v_color, acc); break;
+        case 3: sh_dir_coeffs_grad_add(3, dir, v_color, acc); break;
+        case 4: sh_dir_coeffs_grad_add(4, dir, v_color, acc); break;
         }
     }
-    my[0] = v_dc.x;
-    my[1] = v_dc.y;
-    my[2] = v_dc.z;
+
+    uint wsize = WaveGetLaneCount();
+    [ForceUnroll]
+    for (int i = 0; i < 25; i++) {
+        if (i < K) {
+            float3 s = WaveActiveSum(acc[i]);
+            if (WaveIsFirstLane()) _bgsh_part[tid / wsize][i] = s;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint row = wg.y * p.groups_x + wg.x;
+    for (uint j = tid; j < uint(K) * 3; j += 256) {
+        float s = 0.0f;
+        for (uint w = 0; w < 256 / wsize; w++) s += _bgsh_part[w][j / 3][j % 3];
+        p.partials[row * uint(K) * 3 + j] = _bg_finitef(s) ? s : 0.0f;
+    }
 }
 
-struct BackgroundShBwdReduceParams {  // 20 bytes: pushed directly
-    float* scratch;       // [kBgBwdSlices, K, 3], read flat
-    float* v_sh_coeffs;   // [K,3] accumulated (caller zeroes)
+struct BackgroundShBwdReduceParams {  // 24 bytes: pushed directly
+    float* partials;      // [rows, K * 3]
+    float* v_sh_coeffs;   // [K,3] accumulated
     uint32_t k3;          // K * 3
+    uint32_t rows;
 };
 
 groupshared float _bgsh_red[256];
 
-// One workgroup PER output scalar (grid.x = k3); the block's 256 threads
-// grid-stride the kBgBwdSlices partials for that column, then a groupshared
-// tree folds them to one value. No atomics: each output column is owned by
-// exactly one workgroup, so the write is a plain accumulate and the result
-// is subgroup-size independent. Replaces the old single-workgroup kernel
-// that folded all 16384 slices in one 48-wide serial loop (~1/60 of the GPU,
-// 2.4 ms on RADV); this parallelizes across columns AND slices.
+// One workgroup per output scalar (grid.x = k3): its threads stride over the
+// rows, then a groupshared tree folds them, so the sum does not depend on the
+// subgroup size.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void background_sh_bwd_reduce(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
@@ -205,8 +195,8 @@ void background_sh_bwd_reduce(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     uint col = wg.x;
     if (col >= p.k3) return;  // whole workgroup shares col: uniform, no barrier split
     float s = 0.0f;
-    for (uint i = tid; i < kBgBwdSlices; i += 256)
-        s += p.scratch[i * p.k3 + col];
+    for (uint i = tid; i < p.rows; i += 256)
+        s += p.partials[i * p.k3 + col];
 
     GroupMemoryBarrierWithGroupSync();
     _bgsh_red[tid] = s;

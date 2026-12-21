@@ -220,14 +220,14 @@ void working_to_display_backward(
 }
 
 void overexposure_grad_add(
-    TorchTensorView rgb,
+    BufferView<4> rgb,
     float weight,
     DeviceTensor3D<float3> v_rgb
 ) {
     int64_t b = v_rgb.size<0>(), h = v_rgb.size<1>(), w = v_rgb.size<2>();
     if (b <= 0 || h <= 0 || w <= 0 || weight == 0.0f) return;
     OverexposureParams p{};
-    p.rgb = std::get<0>(rgb);
+    p.rgb = (uint64_t)rgb.data;
     p.rgb_fmt = (uint32_t)pixel_format(rgb);
     p.v_rgb = (uint64_t)v_rgb.data_ptr();
     p.scale = overexposure_scale(b, h, w, weight);
@@ -240,8 +240,8 @@ void overexposure_grad_add(
 void depth_to_normal_backward(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
     bool is_ray_depth,
     DeviceTensor3D<float> depths,
     DeviceTensor3D<float3> v_normals,
@@ -252,8 +252,8 @@ void depth_to_normal_backward(
     const uint32_t W = (uint32_t)depths.size<2>();
     if (B * H * W == 0) return;
     DepthToNormalBwdParams p{};
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
     p.depths = (uint64_t)depths.data_ptr();
     p.v_normals = (uint64_t)v_normals.data_ptr();
     p.v_depths = (uint64_t)v_depths.data_ptr();
@@ -268,36 +268,19 @@ void depth_to_normal_backward(
                   (H + 15) / 16, B, &p, sizeof(p));
 }
 
-void depth_to_normal_backward_tv(
-    std::string camera_model,
-    std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    bool is_ray_depth,
-    TorchTensorView depths,
-    TorchTensorView v_normals,
-    TorchTensorView v_depths
-) {
-    depth_to_normal_backward(camera_model, distortion, intrins, dist_coeffs,
-                             is_ray_depth,
-                             DeviceTensor3D<float>(depths),
-                             DeviceTensor3D<float3>(v_normals),
-                             DeviceTensor3D<float>(v_depths));
-}
-
 void linear_depth_to_ray_depth_inplace(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
     int image_width, int image_height,
     DeviceTensor3D<float> depths
 ) {
     int64_t b = depths.size<0>(), h = depths.size<1>(), w = depths.size<2>();
     if (b <= 0 || h <= 0 || w <= 0) return;
     LinToRayDepthParams p{};
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
     p.depths = (uint64_t)depths.data_ptr();
     p.sx = (image_width > 0) ? (float)w / (float)image_width : 1.0f;
     p.sy = (image_height > 0) ? (float)h / (float)image_height : 1.0f;

@@ -14,8 +14,6 @@ using Kind = app::MaskShape::Kind;
 
 namespace {
 
-constexpr size_t kMaxUndo = 64;
-
 // Distance from (u, v) to segment a-b, in units of the stroke's half-width.
 float stroke_distance(const app::MaskShape& s, size_t i, size_t j, float u, float v) {
     const float ax = s.pts[2 * i] / s.rx, ay = s.pts[2 * i + 1] / s.ry;
@@ -168,6 +166,49 @@ bool stencil_contains(const app::MaskShape& s, float u, float v) {
     return false;
 }
 
+int stencil_topmost(const std::vector<app::MaskShape>& shapes, float u, float v) {
+    for (int k = (int)shapes.size() - 1; k >= 0; k--)
+        if (stencil_contains(shapes[(size_t)k], u, v)) return k;
+    return -1;
+}
+
+void stencil_bounds(const app::MaskShape& s, float& u0, float& v0, float& u1, float& v1) {
+    switch (s.kind) {
+        case Kind::Rect:
+            u0 = std::min(s.cx, s.rx); u1 = std::max(s.cx, s.rx);
+            v0 = std::min(s.cy, s.ry); v1 = std::max(s.cy, s.ry);
+            return;
+        case Kind::Ellipse:
+            u0 = s.cx - s.rx; u1 = s.cx + s.rx;
+            v0 = s.cy - s.ry; v1 = s.cy + s.ry;
+            return;
+        case Kind::Path:
+        case Kind::Stroke:
+        case Kind::Bezier:
+            break;
+    }
+    std::vector<float> outline;
+    if (s.kind == Kind::Bezier)
+        bezier::flatten_closed(s.pts.data(), anchor_count(s), 1.0f, 1.0f, 1e-4f, outline);
+    const std::vector<float>& p = s.kind == Kind::Bezier ? outline : s.pts;
+    if (p.size() < 2) {
+        u0 = u1 = v0 = v1 = 0.0f;
+        return;
+    }
+    u0 = u1 = p[0];
+    v0 = v1 = p[1];
+    for (size_t i = 0; i + 1 < p.size(); i += 2) {
+        u0 = std::min(u0, p[i]);
+        u1 = std::max(u1, p[i]);
+        v0 = std::min(v0, p[i + 1]);
+        v1 = std::max(v1, p[i + 1]);
+    }
+    if (s.kind == Kind::Stroke) {
+        u0 -= s.rx; u1 += s.rx;
+        v0 -= s.ry; v1 += s.ry;
+    }
+}
+
 void stencil_move(app::MaskShape& s, float du, float dv) {
     if (s.kind == Kind::Path || s.kind == Kind::Stroke || s.kind == Kind::Bezier) {
         for (size_t i = 0; i + 1 < s.pts.size(); i += 2) {
@@ -310,31 +351,74 @@ void pen_make_corner(app::MaskShape& s, int anchor) {
     bezier::make_corner(anchor_at(s, anchor));
 }
 
-void StencilHistory::push(const app::FrameStencil& before) {
-    _undo.push_back(before);
-    if (_undo.size() > kMaxUndo) _undo.erase(_undo.begin());
-    _redo.clear();
+bool ListSelection::has(int i) const {
+    return std::binary_search(_items.begin(), _items.end(), i);
 }
 
-bool StencilHistory::undo(app::FrameStencil& stencil) {
-    if (_undo.empty()) return false;
-    _redo.push_back(std::move(stencil));
-    stencil = std::move(_undo.back());
-    _undo.pop_back();
-    return true;
+void ListSelection::clear() {
+    _items.clear();
+    _anchor = -1;
 }
 
-bool StencilHistory::redo(app::FrameStencil& stencil) {
-    if (_redo.empty()) return false;
-    _undo.push_back(std::move(stencil));
-    stencil = std::move(_redo.back());
-    _redo.pop_back();
-    return true;
+void ListSelection::set(int i) {
+    _items.assign(1, i);
+    _anchor = i;
 }
 
-void StencilHistory::clear() {
-    _undo.clear();
-    _redo.clear();
+void ListSelection::add(int i) {
+    const auto it = std::lower_bound(_items.begin(), _items.end(), i);
+    if (it == _items.end() || *it != i) _items.insert(it, i);
+}
+
+void ListSelection::toggle(int i) {
+    const auto it = std::lower_bound(_items.begin(), _items.end(), i);
+    if (it != _items.end() && *it == i) _items.erase(it);
+    else _items.insert(it, i);
+    _anchor = i;
+}
+
+void ListSelection::all(int n) {
+    _items.resize((size_t)std::max(n, 0));
+    for (int i = 0; i < n; i++) _items[(size_t)i] = i;
+}
+
+void ListSelection::invert(int n) {
+    std::vector<int> out;
+    for (int i = 0; i < n; i++)
+        if (!has(i)) out.push_back(i);
+    _items = std::move(out);
+}
+
+void ListSelection::click(int i, bool shift, bool ctrl) {
+    if (shift && _anchor >= 0) {
+        if (!ctrl) _items.clear();
+        for (int k = std::min(i, _anchor); k <= std::max(i, _anchor); k++) add(k);
+    } else if (ctrl) {
+        toggle(i);
+    } else {
+        set(i);
+    }
+}
+
+void ListSelection::clamp(int n) {
+    _items.erase(std::lower_bound(_items.begin(), _items.end(), n), _items.end());
+    if (_anchor >= n) _anchor = -1;
+}
+
+void ListSelection::erase(int i) {
+    std::vector<int> out;
+    for (int k : _items)
+        if (k != i) out.push_back(k > i ? k - 1 : k);
+    _items = std::move(out);
+    if (_anchor == i) _anchor = -1;
+    else if (_anchor > i) _anchor--;
+}
+
+void stencil_erase(std::vector<app::MaskShape>& shapes, ListSelection& sel) {
+    const std::vector<int>& k = sel.items();
+    for (auto it = k.rbegin(); it != k.rend(); ++it)
+        if (*it >= 0 && *it < (int)shapes.size()) shapes.erase(shapes.begin() + *it);
+    sel.clear();
 }
 
 }  // namespace gui

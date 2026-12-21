@@ -18,9 +18,9 @@ namespace gui {
 
 // `to_shared` takes those saved coordinates into the frame `cam` looks at,
 // `cell` is one grid cell in them, and `focus` (shared frame) is what the
-// patch of lines is centred under.
+// patch of lines is centred under. `light`: drawn over a white image.
 void draw_world_grid(ImDrawList* dl, const ImVec2& origin,
                      const ViewProjection& cam, const spirula::Sim3& to_shared,
-                     double cell, const double focus[3]);
+                     double cell, const double focus[3], bool light = false);
 
 }  // namespace gui

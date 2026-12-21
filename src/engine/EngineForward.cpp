@@ -167,6 +167,7 @@ void engine_bin_tile_observe(double step_seconds) {
         if (c.dir < 0) {
             c.mark = DevicePool::global().arena_mark(PoolPhase::TileIsect, PoolSlot::IsectFlatA);
             c.mark_isects = engine().isect_peak_count;
+            c.mark_train_isects = engine().isect_train_count;
         }
         c.macro_log2 = next;
         c.probing = 1;
@@ -198,6 +199,7 @@ void engine_bin_tile_observe(double step_seconds) {
                 DevicePool::global().arena_release(PoolPhase::TileIsect, c.mark,
                                                    PoolSlot::IsectFlatA);
                 engine().isect_peak_count = c.mark_isects;
+                engine().isect_train_count = c.mark_train_isects;
             }
         }
         c.probing = 0;
@@ -236,17 +238,28 @@ int64_t engine_bin_finer_isects() {
     const double pairs = c.pairs_typical * ratio;
     if (c.macro_log2 - 2 >= floor && !finer_lost(c, c.macro_log2 - 1, pairs))
         ratio *= finer_pairs_ratio(pairs);
-    return (int64_t)((double)engine().isect_peak_count * ratio);
+    return (int64_t)((double)engine().isect_train_count * ratio);
 }
 
 void forward_3dgs(
-    std::string primitive,   // "3dgs", "mip", "3dgut"
+    std::string primitive,   // "3dgs", "mip", "3dgut", "2dgs"
     int sh_degree,
     bool packed,
     bool output_median,      // also emit per-pixel median depth
-    int dist_type_int        // distortion channel set (DistortionType); emits D = W*S - C^2
+    int dist_type_int,       // distortion channel set (DistortionType); emits D = W*S - C^2
+    bool output_normal
 ) {
+    // Read-and-clear, like the pending flags below. A stochastic frame renders
+    // no median, distortion or score.
+    const bool stochastic = engine().stochastic.armed && engine().camera.num == 1;
+    engine().stochastic.armed = false;
+    engine().stochastic.last_frames = 0;
+    if (stochastic) {
+        output_median = false;
+        dist_type_int = 0;
+    }
     const DistortionType dist_type = (DistortionType)dist_type_int;
+    output_normal = output_normal || dist_has_normal(dist_type);
     engine().primitive = primitive;
     engine().sh_degree = sh_degree;
     engine().packed = packed;
@@ -255,7 +268,7 @@ void forward_3dgs(
     const bool output_depth = !engine().fwd.skip_depth_pending;
     engine().fwd.skip_depth_pending = false;
     // The scores exist from the first optimizer step on.
-    const bool output_score = engine().fwd.score_pending &&
+    const bool output_score = !stochastic && engine().fwd.score_pending &&
                               engine().optim.accum_buffer.data_ptr() != nullptr;
     engine().fwd.score_pending = false;
     engine().fwd.image_fmt = engine().fwd.image_fmt_pending;
@@ -272,26 +285,18 @@ void forward_3dgs(
     engine().fwd.accum_weight = DeviceVector<float>();
     engine().fwd.accum_mode = DensifyAccumMode::None;
 
-    // Build splats as DeviceTensorFloatND from typed device buffers.
-    // For DeviceVector<float> (opacities), build a [N, 1] shape FND manually.
-    DeviceTensorFloatND fnd_opac;
-    {
-        TorchTensorView opac_tv((uint64_t)engine().world.opacities.data_ptr(), 4,
-            {engine().world.opacities.size(), 1LL, 1LL});
-        fnd_opac = DeviceTensorFloatND(opac_tv);  // ndim=2, shape=[N, 1]
-    }
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(engine().world.means),         // [N, 3]
-        DeviceTensorFloatND(engine().world.quats),         // [N, 4]
-        DeviceTensorFloatND(engine().world.scales),        // [N, 3]
-        fnd_opac,                                          // [N, 1]
-        DeviceTensorFloatND(engine().world.features_dc),   // [N, 3]
-        DeviceTensorFloatND(engine().world.features_sh),   // [N, K, 3]
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(engine().world.means),         // [N, 3]
+        DeviceTensorFloat2D(engine().world.quats),         // [N, 4]
+        DeviceTensorFloat2D(engine().world.scales),        // [N, 3]
+        DeviceTensorFloat2D(engine().world.opacities),     // [N, 1]
+        DeviceTensorFloat2D(engine().world.features_dc),   // [N, 3]
+        DeviceTensorFloat2D(engine().world.features_sh),   // [N, K * 3]
     };
     engine().fwd.splats_w = in_splats;
 
     DeviceTensor2D<uint2> aabb_q;
-    DeviceTensorFloatND depths_nd;
+    DeviceTensorFloat2D depths_nd;
 
     // Allocate and zero radii buffer before projection (kernel uses atomicMax).
     // In sub-batched mode, projection runs once per sub-batch; the optim step's
@@ -313,8 +318,8 @@ void forward_3dgs(
     // FPBO-layout variant when use_fused_proj_bwd_optim is on; cell-block
     // otherwise). The projection forward kernels read from these via the
     // codec when their VALUE_BITS template is non-32.
-    std::optional<TorchTensorView> sh_value_packed_opt = std::nullopt;
-    std::optional<TorchTensorView> sh_value_bounds_opt = std::nullopt;
+    std::optional<DeviceVector<uint8_t>> sh_value_packed_opt = std::nullopt;
+    std::optional<DeviceVector<float2>> sh_value_bounds_opt = std::nullopt;
     const int sh_value_bits = engine().world.sh_value_bits;
     const uint32_t num_sh_buffer = (uint32_t)engine().num_sh;
     // sh_bounds_stride selects the packed-SH layout the kernels address with:
@@ -323,10 +328,8 @@ void forward_3dgs(
     if (sh_value_bits == 8) {
         auto pick = [&](auto& vq) {
             if (!vq.initialized()) return;
-            sh_value_packed_opt = TorchTensorView(
-                (uint64_t)vq.packed_ptr(), 1, {vq.packed_bytes()});
-            sh_value_bounds_opt = TorchTensorView(
-                (uint64_t)vq.bounds_ptr(), 4, {vq.n_bounds, 2LL});
+            sh_value_packed_opt = DeviceVector<uint8_t>(vq.packed_ptr(), vq.packed_bytes());
+            sh_value_bounds_opt = DeviceVector<float2>(vq.bounds_ptr(), vq.n_bounds);
         };
         if (engine().world.features_sh_quant8_fpbo.initialized()) {
             pick(engine().world.features_sh_quant8_fpbo);
@@ -338,10 +341,8 @@ void forward_3dgs(
     } else if (sh_value_bits == 16) {
         auto pick = [&](auto& vq) {
             if (!vq.initialized()) return;
-            sh_value_packed_opt = TorchTensorView(
-                (uint64_t)vq.packed_ptr(), 1, {vq.packed_bytes()});
-            sh_value_bounds_opt = TorchTensorView(
-                (uint64_t)vq.bounds_ptr(), 4, {vq.n_bounds, 2LL});
+            sh_value_packed_opt = DeviceVector<uint8_t>(vq.packed_ptr(), vq.packed_bytes());
+            sh_value_bounds_opt = DeviceVector<float2>(vq.bounds_ptr(), vq.n_bounds);
         };
         if (engine().world.features_sh_quant16_fpbo.initialized()) {
             pick(engine().world.features_sh_quant16_fpbo);
@@ -353,6 +354,9 @@ void forward_3dgs(
     }
 
     const ColorBasis color{sh_degree, engine().sb_lobes};
+    const bool has_tile_mask = engine().fwd.tile_active.data_ptr() != nullptr;
+    DeviceVector<float> proj_radii =
+        has_tile_mask ? DeviceVector<float>() : engine().optim.radii;
 
     // --- Projection ---
     std::optional<StepTimingScope> timing;
@@ -365,33 +369,35 @@ void forward_3dgs(
         if (primitive == "3dgs") {
             auto [a, b, c, d, e] = projection_3dgs_packed_forward(
                 engine().cur_num_splats, color, in_splats,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             cam_ids = a; gauss_ids = b; aabb_vec = c; depths_vec = d;
             engine().fwd.splats_s = e;
         } else if (primitive == "mip") {
             auto [a, b, c, d, e] = projection_mip_packed_forward(
                 engine().cur_num_splats, color, in_splats,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             cam_ids = a; gauss_ids = b; aabb_vec = c; depths_vec = d;
             engine().fwd.splats_s = e;
-        } else if (primitive == "3dgut") {
-            auto [a, b, c, d, e] = projection_3dgut_packed_forward(
+        } else if (engine_primitive_eval3d(primitive)) {
+            auto fn = primitive == "2dgs" ? projection_2dgs_packed_forward
+                                          : projection_3dgut_packed_forward;
+            auto [a, b, c, d, e] = fn(
                 engine().cur_num_splats, color, in_splats,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             cam_ids = a; gauss_ids = b; aabb_vec = c; depths_vec = d;
             engine().fwd.splats_s = e;
@@ -399,11 +405,20 @@ void forward_3dgs(
             throw std::runtime_error("engine_forward: unknown primitive: " + primitive);
         }
 
+        // Backward launchers tell packed from [C, N] by non-null ids, and a
+        // pool slot first sized at nnz == 0 is null: keep a live 0-size view.
+        auto keep_packed = [](DeviceVector<int32_t>& ids, PoolSlot slot) {
+            if (ids.data_ptr()) return;
+            ids.resize(slot, 1);
+            ids = DeviceVector<int32_t>(ids.data_ptr(), 0);
+        };
+        keep_packed(cam_ids, PoolSlot::ProjCameraIds);
+        keep_packed(gauss_ids, PoolSlot::ProjGaussianIds);
         engine().fwd.camera_ids = cam_ids;
         engine().fwd.gaussian_ids = gauss_ids;
         engine().fwd.aabb = vec_to_2d_aabb(aabb_vec);  // [nnz, 1] view for backward
         aabb_q = engine().fwd.aabb;
-        depths_nd = DeviceTensorFloatND(depths_vec);      // [nnz]   for intersect
+        depths_nd = DeviceTensorFloat2D(depths_vec);      // [nnz]   for intersect
     } else {
         DeviceTensor2D<uint2> aabb_2d;
         DeviceTensor2D<float> depths_2d;  // [C, N] — sorting depths per camera
@@ -411,33 +426,35 @@ void forward_3dgs(
         if (primitive == "3dgs") {
             auto [a, b, c] = projection_3dgs_forward(
                 engine().cur_num_splats, color, in_splats,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             aabb_2d = a; depths_2d = b;
             engine().fwd.splats_s = c;
         } else if (primitive == "mip") {
             auto [a, b, c] = projection_mip_forward(
                 engine().cur_num_splats, color, in_splats,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             aabb_2d = a; depths_2d = b;
             engine().fwd.splats_s = c;
-        } else if (primitive == "3dgut") {
-            auto [a, b, c] = projection_3dgut_forward(
+        } else if (engine_primitive_eval3d(primitive)) {
+            auto fn = primitive == "2dgs" ? projection_2dgs_forward
+                                          : projection_3dgut_forward;
+            auto [a, b, c] = fn(
                 engine().cur_num_splats, color, in_splats,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             aabb_2d = a; depths_2d = b;
             engine().fwd.splats_s = c;
@@ -449,7 +466,7 @@ void forward_3dgs(
         engine().fwd.gaussian_ids = DeviceVector<int32_t>();
         engine().fwd.aabb = aabb_2d;                           // [C, N] for backward
         aabb_q = aabb_2d;
-        depths_nd = DeviceTensorFloatND(depths_2d);            // [C, N] -> numel=C*N for intersect
+        depths_nd = DeviceTensorFloat2D(depths_2d);            // [C, N] -> numel=C*N for intersect
     }
 
     // --- Tile intersection (ellipse mode) ---
@@ -458,22 +475,50 @@ void forward_3dgs(
         image_ids_ptr = &engine().fwd.camera_ids;
 
     // Handing the projected conic to the intersector buys the tighter
-    // ellipse-vs-tile test instead of the conservative AABB one.
+    // ellipse-vs-tile test instead of the conservative AABB one. The eval3d
+    // rasterizers draw the splat itself, and are binned by its own footprint.
     ProjEllipseView ellipse = proj_ellipse_view(
-        engine().fwd.splats_s[0].data_ptr(), primitive == "3dgut");
-    if (primitive != "3dgut")  // the 3DGUT rasterizer draws the full gaussian
+        engine().fwd.splats_s[0].data_ptr(), engine_primitive_eval3d(primitive));
+    FootprintView footprint;
+    if (engine_primitive_eval3d(primitive))
+        footprint = footprint_view(
+            in_splats, packed ? engine().fwd.gaussian_ids.data_ptr() : nullptr,
+            engine().camera.viewmats, engine().camera.dist_coeffs,
+            engine().camera.model_str, engine().camera.distortion_str, primitive == "2dgs");
+    else
         ellipse.max_sigma = engine().fwd.kernel_cut;
+    // A panorama's 2D splats wrap round its seam (fx = width / 2 pi: one turn is the width).
+    const float wrap_x =
+        !engine_primitive_eval3d(primitive) &&
+                engine().camera.model == CameraModelType::EQUIRECTANGULAR
+            ? (float)engine().camera.width : 0.0f;
+    ellipse.wrap_x = engine().fwd.wrap_x = wrap_x;
+    ellipse.by_tile_only = stochastic && !_engine_stochastic_depth_sorted();
 
     auto& bin = bin_choice();
     engine().fwd.macro_log2 = engine_bin_macro_log2();
+    if (has_tile_mask) {
+        DeviceVector<int32_t>* gauss_ids_ptr =
+            (packed && engine().fwd.gaussian_ids.data_ptr() != nullptr)
+                ? &engine().fwd.gaussian_ids : nullptr;
+        accumulate_active_radii(
+            engine().cur_num_splats, (uint32_t)engine().camera.num,
+            engine().world.means, engine().world.scales, engine().world.opacities,
+            engine().camera.viewmats, aabb_q,
+            (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
+            image_ids_ptr, gauss_ids_ptr,
+            engine().fwd.tile_active.data_ptr(), engine().fwd.macro_log2,
+            engine().optim.radii
+        );
+    }
     const int macro_before = engine().fwd.macro_log2;
     timing.reset();
     timing.emplace(StepPart::Render, StepScale::SplatsPixels);
 
     auto [isect_ids, flatten_ids, tile_offsets] = do_intersect_tile_generic(
-        aabb_q, depths_nd, ellipse,
+        aabb_q, depths_nd, ellipse, footprint,
         (uint32_t)engine().camera.num,
-        _dv_tv(engine().camera.intrins),
+        engine().camera.intrins,
         (uint32_t)engine().camera.width,
         (uint32_t)engine().camera.height,
         image_ids_ptr,
@@ -491,6 +536,13 @@ void forward_3dgs(
     engine().isect_peak_pairs = std::max(engine().isect_peak_pairs, (int64_t)depths_nd.numel());
     engine().isect_peak_count = std::max(engine().isect_peak_count, (int64_t)flatten_ids.size());
     engine().isect_last_count = (int64_t)flatten_ids.size();
+    if (engine().in_train_step) {
+        engine().isect_train_pairs =
+            std::max(engine().isect_train_pairs, (int64_t)depths_nd.numel());
+        engine().isect_train_count =
+            std::max(engine().isect_train_count, (int64_t)flatten_ids.size());
+        engine().isect_train_last = (int64_t)flatten_ids.size();
+    }
     if (engine().fwd.macro_log2 > macro_before) {
         // The intersect had to coarsen. That size is now a floor, and any
         // search state below it measured a setting this run cannot use.
@@ -529,13 +581,26 @@ void forward_3dgs(
     DeviceTensor3D<int32_t> last_ids;
     DeviceTensor3D<float> render_median;
 
-    if (primitive == "3dgs") {
+    if (stochastic) {
+        const int kind = !engine_primitive_eval3d(primitive) ? 0 : primitive == "2dgs" ? 2 : 1;
+        auto [r, rTs] = rasterize_stochastic_fwd(
+            kind, output_normal, output_depth, engine().cur_num_splats,
+            in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids, depths_nd,
+            engine().camera.viewmats, engine().camera.intrins,
+            engine().camera.model_str, engine().camera.distortion_str,
+            engine().camera.dist_coeffs, aabb_q,
+            (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
+            tile_offsets, flatten_ids, engine().fwd.macro_log2,
+            _engine_stochastic_frame(primitive, sh_degree, output_normal, !ellipse.by_tile_only),
+            engine().fwd.kernel_cut);
+        renders = r; render_Ts = rTs;
+    } else if (primitive == "3dgs") {
         auto [r, rTs, lids, dist, med] = rasterize_to_pixels_3dgs_fwd(
             engine().cur_num_splats,
             in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids,
             (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
             tile_offsets, flatten_ids, engine().fwd.macro_log2,
-            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut);
+            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut, wrap_x);
         renders = r; render_Ts = rTs; last_ids = lids; render_median = med; distortions = dist;
     } else if (primitive == "mip") {
         auto [r, rTs, lids, dist, med] = rasterize_to_pixels_mip_fwd(
@@ -543,15 +608,18 @@ void forward_3dgs(
             in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids,
             (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
             tile_offsets, flatten_ids, engine().fwd.macro_log2,
-            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut);
+            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut, wrap_x);
         renders = r; render_Ts = rTs; last_ids = lids; render_median = med; distortions = dist;
-    } else if (primitive == "3dgut") {
-        auto [r, rTs, lids, dist, med] = rasterize_to_pixels_3dgut_fwd(
+    } else if (engine_primitive_eval3d(primitive)) {
+        auto fn = primitive == "2dgs" ? rasterize_to_pixels_2dgs_fwd
+                  : output_normal     ? rasterize_to_pixels_3dgut_normal_fwd
+                                      : rasterize_to_pixels_3dgut_fwd;
+        auto [r, rTs, lids, dist, med] = fn(
             engine().cur_num_splats,
             in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids,
-            _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+            engine().camera.viewmats, engine().camera.intrins,
             engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
             engine().fwd.aabb,
             (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
             tile_offsets, flatten_ids, engine().fwd.macro_log2,
@@ -589,9 +657,9 @@ void forward_3dgs(
 
 
 void engine_debug_forward(
-    TorchTensorView override_features_dc,
+    BufferView<2> override_features_dc,
     int override_sh_degree,
-    TorchTensorView out_rgb
+    BufferView<4> out_rgb
 ) {
     if (std::get<0>(engine().fwd.renders).data_ptr() == nullptr)
         throw std::runtime_error("engine_debug_forward: forward_3dgs must be called first");
@@ -603,12 +671,17 @@ void engine_debug_forward(
     DeviceVector<float3> saved_dc = engine().world.features_dc;
     int  saved_sh = engine().sh_degree;
     bool saved_bg_enabled = engine().background.enabled;
-    if (std::get<0>(override_features_dc) != 0)
+    if (override_features_dc.data != nullptr)
         engine().world.features_dc = _hv_to_dv<float3>(PoolSlot::DebugFeaturesDc, override_features_dc);
     if (override_sh_degree >= 0)
         engine().sh_degree = override_sh_degree;
     engine().background.enabled = false;
 
+    // A stochastic render's debug view averages in a channel of its own.
+    if (engine().stochastic.last_frames > 0) {
+        const auto& st = engine().stochastic;
+        engine_arm_stochastic(st.arm_channel | (1 << 16), st.arm_key);
+    }
     // Restore even when the forward throws: leaving the debug features_dc
     // swapped in would fail every subsequent training step (tensor size
     // mismatch) and kill the session over a bad debug render.
@@ -617,8 +690,8 @@ void engine_debug_forward(
 
         // Copy rgb result D->H
         auto& rgb = std::get<0>(engine().fwd.renders);
-        if (rgb.data_ptr() && std::get<0>(out_rgb) != 0) {
-            backend::memcpy_sync((void*)std::get<0>(out_rgb), rgb.data_ptr(),
+        if (rgb.data_ptr() && out_rgb.data != nullptr) {
+            backend::memcpy_sync(out_rgb.data, rgb.data_ptr(),
                        rgb.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
         }
     } catch (...) {

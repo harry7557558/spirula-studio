@@ -1,4 +1,4 @@
-// Engine densification step (MCMC + revised relocate/add splits).
+// Engine densification step (long-axis-split relocate/add, exploration noise).
 
 #include "engine/Engine.h"
 #include "engine/EngineCommon.h"
@@ -10,30 +10,6 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
-
-
-// Helper: build DeviceVector<T> from TorchTensorView (non-owning view).
-template<typename T>
-static inline DeviceVector<T> _dv(const TorchTensorView& tv) {
-    return DeviceVector<T>(tv);
-}
-// For null-able TorchTensorViews, return default (null) DeviceVector.
-template<typename T>
-static inline DeviceVector<T> _dv_or_null(const TorchTensorView& tv) {
-    if (std::get<0>(tv) == 0) return DeviceVector<T>();
-    return DeviceVector<T>(tv);
-}
-// For [N, K, C] tensors like features_sh: flatten to [N*K, C] then build DeviceVector.
-template<typename T>
-static inline DeviceVector<T> _dv_flat(const TorchTensorView& tv) {
-    if (std::get<0>(tv) == 0) return DeviceVector<T>();
-    const auto& shape = std::get<2>(tv);
-    int64_t flat_count = 1;
-    for (size_t i = 0; i + 1 < shape.size(); i++) flat_count *= shape[i];
-    TorchTensorView flat_tv(std::get<0>(tv), std::get<1>(tv),
-        {flat_count, (int64_t)(sizeof(T) / std::get<1>(tv))});
-    return DeviceVector<T>(flat_tv);
-}
 
 
 // One damped Richardson-Lucy step of the learned score, when this step's
@@ -209,9 +185,8 @@ static void _refine_stats(int64_t n, const DensifyConfig& cfg, float split_opaci
 void engine_max_weight_begin_step(int step, int max_steps, const DensifyConfig& cfg) {
     StepTimingScope timing(StepPart::Densify, StepScale::Splats);
     auto& mw = engine().max_weight;
-    const bool track = cfg.use_revised_densification
-        && cfg.dead_criterion != DeadCriterion::Opacity && cfg.refine_every > 0
-        && step < std::max(cfg.refine_stop_iter, max_steps - cfg.refine_stop_num_iter);
+    const bool track = densify_scoring_active(cfg, step, max_steps)
+        && cfg.dead_criterion != DeadCriterion::Opacity;
     if (!track) {
         if (mw.value.data_ptr() != nullptr)
             DevicePool::global().free(PoolSlot::EngMaxWeight);
@@ -243,7 +218,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     bool quantize_sh = engine().optim.sh_quantize_enabled();
     const int sh_optim_bits = engine().optim.sh_optim_bits;
     // The 4-bit (joint-nibble) path is wired through both _zero_quant_sh_for_splat
-    // and the relocate/MCMC kernels via uchar3 stride; 32 / 8 / 4 are all
+    // and the relocate kernels via uchar3 stride; 32 / 8 / 4 are all
     // valid here. Anything else (e.g. 16) would silently mis-stride.
     if (quantize_sh && sh_optim_bits != 8 && sh_optim_bits != 4) {
         throw std::runtime_error(
@@ -287,10 +262,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     int num_sh = engine().num_sh;
     int num_sh_buffer = num_sh;  // buffer stride = engine().num_sh (model max)
 
-    bool use_revised = (cfg.use_revised_densification);
-    bool densify_ongoing =
-        (step < std::max(cfg.refine_stop_iter,
-                         max_steps - cfg.refine_stop_num_iter));
+    bool densify_ongoing = densify_scoring_active(cfg, step, max_steps);
     bool do_densify = densify_grows_at(cfg, step, max_steps);
     float progress = ((float)step + 0.5f) / (float)max_steps;
 
@@ -304,9 +276,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     DeviceVector<float3> dv_features_sh;
     {
         auto& t = engine().world.features_sh;
-        TorchTensorView tv((uint64_t)t.data_ptr(), 4,
-            {t.size<0>() * t.size<1>(), 3LL});
-        dv_features_sh = DeviceVector<float3>(tv);
+        dv_features_sh = DeviceVector<float3>(t.data_ptr(), t.size<0>() * t.size<1>());
     }
     auto& dv_g1_means = engine().optim.g1_means;
     auto& dv_g1_quats = engine().optim.g1_quats;
@@ -341,15 +311,12 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
         uint8_t* packed = engine().optim.use_fused_proj_bwd_optim
             ? engine().optim.sh_quant_state_fpbo.packed_ptr()
             : engine().optim.sh_quant_state.packed_ptr();
-        TorchTensorView tv((uint64_t)packed, 1, {sh_flat, 12LL});
-        dv_g1_features_sh = DeviceVector<float3>(tv);
-        dv_g2_features_sh = DeviceVector<float3>(tv);
+        dv_g1_features_sh = DeviceVector<float3>((float3*)packed, sh_flat);
+        dv_g2_features_sh = dv_g1_features_sh;
     } else {
         // Non-quantized: storage is float3 N*K elements (12 bytes each), shape [N*K, 3], element_size=4
-        TorchTensorView tv1((uint64_t)engine().optim.g1_features_sh.data_ptr(), 4, {sh_flat, 3LL});
-        TorchTensorView tv2((uint64_t)engine().optim.g2_features_sh.data_ptr(), 4, {sh_flat, 3LL});
-        dv_g1_features_sh = DeviceVector<float3>(tv1);
-        dv_g2_features_sh = DeviceVector<float3>(tv2);
+        dv_g1_features_sh = DeviceVector<float3>((float3*)engine().optim.g1_features_sh.data_ptr(), sh_flat);
+        dv_g2_features_sh = DeviceVector<float3>((float3*)engine().optim.g2_features_sh.data_ptr(), sh_flat);
     }
     auto& dv_radii = engine().optim.radii;
     auto& dv_accum_buf = engine().optim.accum_buffer;
@@ -397,7 +364,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     // The oversize split channel only feeds draws, so the accumulator is
     // allocated for exactly as long as densification runs.
     const bool use_oversize_channel =
-        densify_ongoing && use_revised && cfg.oversize_split_fraction > 0.0f
+        densify_ongoing && cfg.oversize_split_fraction > 0.0f
         && std::isfinite(cfg.max_screen_size);
     auto& dv_oversize = engine().optim.densify_oversize;
     if (use_oversize_channel) {
@@ -420,6 +387,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
             cur_num_splats,
             dv_radii, dv_scales,
             nullptr,  // don't clip opacities
+            dv_visit,
             cfg.max_screen_size,
             cfg.max_screen_size_clip_hardness,
             cfg.max_world_size
@@ -429,7 +397,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     // weight = accum_weight^(1-w) * world_grad_score^w, where w == 0 leaves
     // the world-grad buffer unallocated and w == 1 passes that score alone
     // (TrainerCore then also skips producing the loss map).
-    if (densify_ongoing && use_revised && dv_accum_buf.data_ptr() != nullptr) {
+    if (densify_ongoing && dv_accum_buf.data_ptr() != nullptr) {
         const float blend_w = cfg.score_blend_world_grad;
         DeviceVector<float> wg_score = engine().fwd.world_grad_score;
 
@@ -505,7 +473,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
         }
     }
 
-    if (densify_ongoing && use_revised && cfg.split_weight_by_renders &&
+    if (densify_ongoing && cfg.split_weight_by_renders &&
         dv_accum_buf.data_ptr() != nullptr && dv_visit.data_ptr() != nullptr) {
         auto& score = engine().optim.densify_sample_score;
         if (score.data_ptr() == nullptr) {
@@ -526,17 +494,26 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                              region.inside, region.outside, region.weight);
         // Before the relocation below, so what fades past dead moves inside.
         region_decay_opacity_tensor(cur_num_splats, region.weight, dv_opacs, region.opacity_decay);
-        if (use_revised) {
-            auto& score = engine().optim.densify_sample_score;
-            if (score.data_ptr() == nullptr) {
-                score.resize(PoolSlot::EngDensifySampleScore, max_num_splats);
-                densify_clip_score_tensor(cur_num_splats, dv_accum_buf, 1.0f, 1.0f, score);
-            }
-            densify_scale_score_tensor(cur_num_splats, region.weight, score);
+        auto& score = engine().optim.densify_sample_score;
+        if (score.data_ptr() == nullptr) {
+            score.resize(PoolSlot::EngDensifySampleScore, max_num_splats);
+            densify_clip_score_tensor(cur_num_splats, dv_accum_buf, 1.0f, 1.0f, score);
         }
+        densify_scale_score_tensor(cur_num_splats, region.weight, score);
     } else if (!region.active()) {
         region.weight = DeviceVector<float>();
     }
+
+    DeviceVector<float2> export_weights;
+    DeviceVector<float2> export_score;
+    if (do_densify && cfg.preserve_export_score &&
+        engine().optim.densify_sample_score.data_ptr()) {
+        export_score = engine().optim.densify_sample_score;
+        export_weights.resize(PoolSlot::EngDensifyExportWeights, max_num_splats);
+        backend::memcpy_sync(export_weights.data_ptr(), export_score.data_ptr(),
+                             size_t(cur_num_splats) * sizeof(float2), backend::MemcpyKind::DeviceToDevice);
+    }
+    auto sample_score = export_weights.data_ptr() ? export_weights : engine().optim.densify_sample_score;
 
     int num_added = 0;
     const int64_t split_budget = cfg.max_split_fraction < 1.0f
@@ -548,7 +525,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     // kernels write the new halves' in the same units.
     DeviceVector<float> dv_max_weight;
     auto& mw = engine().max_weight;
-    if (do_densify && use_revised && mw.value.data_ptr() != nullptr) {
+    if (do_densify && mw.value.data_ptr() != nullptr) {
         if (step != mw.base_step)
             densify_max_weight_scale_tensor(
                 cur_num_splats, std::exp2(-(float)(step - mw.base_step) / mw.half_life),
@@ -572,22 +549,21 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
             + t * (cfg.las_split_opacity_k_final - cfg.las_split_opacity_k_init);
     }
 
-    if (do_densify && use_revised)
+    if (do_densify)
         _log_score_by_size(step, cur_num_splats);
 
     RefineStats stats;
-    if (do_densify && use_revised && _stats_log_on())
+    if (do_densify && _stats_log_on())
         _refine_stats(cur_num_splats, cfg, split_opacity_k, dead_by_opacity, dv_max_weight,
                       min_weight, stats);
 
-    if (do_densify && use_revised) {
-        // Revised relocation (long axis split)
+    if (do_densify) {
         num_relocated = relocate_splats_with_long_axis_split_tensor(
             cur_num_splats, cfg.min_opacity, split_opacity_k, cfg.min_split_opacity,
             dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
             dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
             dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
-            dv_accum_buf, engine().optim.densify_sample_score, dv_bias_steps,
+            dv_accum_buf, sample_score, export_score, dv_bias_steps,
             dv_visit, (uint32_t)std::max(cfg.dead_after_steps, 0),
             dv_max_weight, min_weight, dead_by_opacity,
             sh_optim_bits, num_sh,
@@ -630,7 +606,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                     dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
                     dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
                     dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
-                    dv_accum_buf, weights, oversize, cfg.oversize_score_blend,
+                    dv_accum_buf, weights, export_score, oversize, cfg.oversize_score_blend,
                     dv_bias_steps, dv_visit, dv_max_weight,
                     sh_optim_bits, num_sh,
                     dv_sh_quant_bounds, sh_bounds_per_splat,
@@ -640,15 +616,13 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                     seed
                 );
             };
-            auto& dv_score = engine().optim.densify_sample_score;
+            auto& dv_score = sample_score;
             if (n_oversize > 0) {
                 const int n_quota = n_oversize;
                 n_oversize = add_split(cur_num_splats, n_oversize, dv_score, dv_oversize,
                                        2 * step + 1 + 0x5bf03635u);
                 num_added -= n_quota - n_oversize;
-                // The split kernel carries accum_buf src -> dst but not the
-                // transformed score, so the second draw would rank the new
-                // splats on whatever those slots held in a past life.
+                // Do not sample first-draw children in the second draw.
                 if (dv_score.data_ptr())
                     backend::memset_sync(dv_score.data_ptr() + cur_num_splats,
                                          0, (size_t)n_oversize * sizeof(float2));
@@ -657,40 +631,6 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                 num_added = n_oversize + add_split(cur_num_splats + n_oversize,
                                                    num_added - n_oversize, dv_score,
                                                    DeviceVector<float>(), 2 * step + 1);
-        }
-    } else if (do_densify) {
-        // MCMC relocation
-        relocate_splats_mcmc_tensor(
-            cur_num_splats, cfg.min_opacity,
-            dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
-            dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
-            dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
-            dv_bias_steps,
-            sh_optim_bits, num_sh,
-            dv_sh_quant_bounds, sh_bounds_per_splat,
-            dv_sh_value_packed, dv_sh_value_bounds,
-            sh_value_bits, sh_value_bounds_per_splat, num_sh_buffer,
-            non_sh, engine().projective_state, engine().projective_information,
-            2 * step + 0
-        , engine().region.weight);
-
-        // MCMC sample add
-        int64_t n_target = densify_target(cfg, cur_num_splats, densify_cap_at(cfg, step, max_num_splats));
-        num_added = (int)std::max((int64_t)0, n_target - cur_num_splats);
-        if (num_added > 0) {
-            add_splats_mcmc_tensor(
-                cur_num_splats, num_added, cfg.min_opacity,
-                dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
-                dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
-                dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
-                dv_bias_steps,
-                sh_optim_bits, num_sh,
-                dv_sh_quant_bounds, sh_bounds_per_splat,
-                dv_sh_value_packed, dv_sh_value_bounds,
-                sh_value_bits, sh_value_bounds_per_splat, num_sh_buffer,
-                non_sh, engine().projective_state, engine().projective_information,
-                2 * step + 1
-            , engine().region.weight);
         }
     }
 
@@ -703,24 +643,17 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                              dv_oversize.size() * sizeof(float));
     }
 
-    // Add MCMC noise
+    // Exploration noise, gated on min(opacity, peak alpha * T): an opaque splat that
+    // stays hidden behind others explores like a faint one.
     if (cfg.noise_lr > 0.0f && cfg.noise_lr_final > 0.0f) {
         float noise_scalar = cfg.noise_lr * powf(cfg.noise_lr_final / cfg.noise_lr, progress);
-        if (use_revised) {
-            // Gated on min(opacity, peak alpha * T): an opaque splat that stays hidden behind
-            // others explores like a faint one.
-            const auto& mwn = engine().max_weight;
-            const bool gate = cfg.noise_gate_peak_weight && mwn.value.data_ptr() != nullptr;
-            revised_add_noise_tensor(
-                cur_num_splats + num_added, noise_scalar,
-                dv_radii, dv_means, dv_scales, dv_quats, dv_opacs,
-                gate ? mwn.value : DeviceVector<float>(),
-                gate ? std::exp2(-(float)(step - mwn.base_step) / mwn.half_life) : 1.0f, step);
-        } else {
-            mcmc_add_noise_tensor(
-                cur_num_splats + num_added, noise_scalar,
-                dv_means, dv_scales, dv_quats, dv_opacs, step);
-        }
+        const auto& mwn = engine().max_weight;
+        const bool gate = cfg.noise_gate_peak_weight && mwn.value.data_ptr() != nullptr;
+        revised_add_noise_tensor(
+            cur_num_splats + num_added, noise_scalar,
+            dv_radii, dv_means, dv_scales, dv_quats, dv_opacs,
+            gate ? mwn.value : DeviceVector<float>(),
+            gate ? std::exp2(-(float)(step - mwn.base_step) / mwn.half_life) : 1.0f, step);
     }
 
     if (stats.valid)

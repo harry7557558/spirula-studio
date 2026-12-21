@@ -1,4 +1,6 @@
 #pragma once
+
+#include "data/ImageColors.h"
 // The matcher seam: LightGlue behind IFeatureMatcher, and the factory that
 // picks between it and the GPU brute-force matcher.
 //
@@ -56,7 +58,7 @@ struct LomaMatchOptions {
 // images themselves, so it reads pixels at match time and ignores descriptors.
 // COLMAP's FlexGlueMatchingOptions defaults.
 struct FlexGlueMatchOptions {
-    // "flexglue" (fetched and cached, licence-gated) or a path to flexglue.pth.
+    // "flexglue" (the file chosen with `spirula weights`) or a path to flexglue.pth.
     std::string model = "flexglue";
     double min_score = 0.1;          // filter_threshold
     double max_distance = 3.0;       // pixels of the 512x512 input; <= 0 off
@@ -71,6 +73,7 @@ struct FlexGlueMatchOptions {
     // How the extractor decoded them, so the pixels match the keypoints' frame.
     std::string gamut;
     std::optional<bool> is_linear;
+    const spirula::ImageColors* image_colors = nullptr;
     colorspace::Exposure exposure;
     bool apply_exif_orientation = false;
     std::string device_selector;

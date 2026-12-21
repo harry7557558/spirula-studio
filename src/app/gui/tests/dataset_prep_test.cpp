@@ -1,27 +1,32 @@
 // dataset_prep_test -- where DatasetPrep (app/gui/DatasetPrep.h) meets the
 // folders beside images/: a re-run re-applies the mask editor's corrections
 // over the masks it rewrites, the camera scan never takes mask_edits/ or
-// feature_masks/ for a camera, and COLMAP's one mask tree is the two ANDed.
+// feature_masks/ for a camera, and the sky's 128 band survives every fold.
 // Real DatasetPrep::run, no model: the re-mask is the frame stencil, which is
-// also checked per camera folder. Built without SS_BUILD_SAM, so it also
-// checks that asking for a model fails; that `sparse/0` is not a dataset;
-// what becomes of the pictures a blur threshold leaves out; and that the frames
-// reel lists every image, not every instant.
+// also checked per camera folder and with a lens circle shared between inputs.
+// Built without SS_BUILD_SAM, so it also checks that asking for a model fails;
+// that `sparse/0` is not a dataset; what becomes of the pictures a blur
+// threshold leaves out; and that the frames reel lists every image.
 
 #include "app/FrameMask.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/DatasetRecord.h"
 #include "app/gui/FilmReel.h"
+#include "app/gui/HeifPhoto.h"
 #include "app/gui/PickSheet.h"
 #include "app/gui/mask/MaskLayer.h"
+#include "core/Sha256.h"
 #include "core/SourcePath.h"
+#include "data/ImageDiscovery.h"
 #include "external/stb_image_write.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/MaskEdit.h"
 #include "sfm/core/Exif.h"
+#include "sfm/core/Resume.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -29,6 +34,13 @@
 #include <string>
 #include <stdexcept>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace mk = gui::mask;
@@ -171,14 +183,18 @@ void test_rerun_reapplies_corrections() {
 }
 
 // A sibling holding the same PNGs under another name IS a camera, so only
-// the name guard keeps mask_edits/ and feature_masks/ out of the list.
+// the name guard keeps mask_edits/ and an older run's feature_masks/ out.
 void test_camera_scan_skips_mask_edits() {
     const fs::path root = scratch("scan");
     write_jpg(root / "cam0" / "f0.jpg", 16, 12, 0);
     write_jpg(root / "cam1" / "f0.jpg", 16, 12, 1);
-    for (const char* dir : {mk::kLayerDirName, gui::kFeatureMaskDirName, "lookalike"})
+    for (const char* dir : {mk::kLayerDirName, gui::kLegacyFeatureMaskDirName, "lookalike"})
         for (const char* f : {"cam0/f0.base.png", "cam0/f0.drop.png", "cam0/f0.keep.png"})
             write_png(root / dir / f, 16, 12, 255);
+    for (const fs::path& level : {root / "cam0_2", root / "cam1" / "rig_4"}) {
+        write_png(level / "cached.png", 4, 3, 127);
+        std::ofstream(level / image_discovery::kDownscaleMarker) << "x";
+    }
     const std::vector<std::string> cams = gui::camera_subfolders(root.string());
     std::string listed;
     for (const std::string& c : cams) listed += c + " ";
@@ -186,8 +202,15 @@ void test_camera_scan_skips_mask_edits() {
           "fixture: the layer PNGs under another name are taken for a camera: " + listed);
     bool edits = false;
     for (const std::string& c : cams)
-        edits |= c.rfind(mk::kLayerDirName, 0) == 0 || c.rfind(gui::kFeatureMaskDirName, 0) == 0;
+        edits |= c.rfind(mk::kLayerDirName, 0) == 0 || c.rfind(gui::kLegacyFeatureMaskDirName, 0) == 0;
     check(!edits, "camera scan: nothing under mask_edits/ or feature_masks/: " + listed);
+    check(!gui::folder_has_images((root / "cam0_2").string()),
+          "a cache-only folder is not a photo source");
+    const auto groups = app::group_frames_by_camera(root.string());
+    bool cached_group = false;
+    for (const auto& group : groups)
+        cached_group |= image_discovery::generated_cache(group.first);
+    check(!cached_group, "frame masking does not create cameras from generated levels");
     check(cams.size() == 3 && cams[0] == "cam0" && cams[1] == "cam1",
           "camera scan: cam0, cam1 and the lookalike, nothing else: " + listed);
     check(gui::is_mask_edits_folder((root / mk::kLayerDirName).string()) &&
@@ -229,6 +252,81 @@ void test_per_camera_stencil() {
           "per camera: cam1 has its own, the right half out");
 }
 
+// A lit, changing circle of `radius` (of the frame) on black.
+void write_fisheye(const fs::path& p, int size, int seed, float radius) {
+    std::vector<uint8_t> px((size_t)size * size * 3, 0);
+    const float c = 0.5f * (float)size, r = radius * (float)size;
+    uint32_t s = 2654435761u * (uint32_t)(seed + 1);
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            s = s * 1664525u + 1013904223u;
+            const float dx = (float)x + 0.5f - c, dy = (float)y + 0.5f - c;
+            if (dx * dx + dy * dy > r * r) continue;
+            for (int k = 0; k < 3; k++) px[((size_t)y * size + x) * 3 + k] = (uint8_t)(40 + (s >> 25));
+        }
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    stbi_write_png(p.string().c_str(), size, size, 3, px.data(), size * 3);
+}
+
+// Pixels where two masks of one size disagree.
+size_t mask_diff(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    size_t n = a.size() == b.size() ? 0 : a.size() + b.size();
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) n += a[i] != b[i];
+    return n;
+}
+
+// Two captures of one lens (issue #420): sharing its circle, both are cut by
+// one fit over all their frames, though the second, dimmer at the rim, alone
+// would fit a smaller one.
+void test_shared_border() {
+    const int S = 256;
+    const fs::path root = scratch("shared_border");
+    const fs::path a = root / "a", b = root / "b";
+    for (int k = 0; k < 8; k++) {
+        const std::string f = "f" + std::to_string(k) + ".png";
+        write_fisheye(a / "cam0" / f, S, k, 0.42f);
+        write_fisheye(b / "cam0" / f, S, 100 + k, 0.34f);
+    }
+    // A dataset each: masks already written would be intersected with.
+    auto run = [&](bool share, std::vector<uint8_t>& ma, std::vector<uint8_t>& mb) {
+        const fs::path ws = root / (share ? "shared" : "own");
+        gui::PrepJob job;
+        job.workspace = ws.string();
+        gui::PrepInput one, two;
+        one.path = a.string();
+        one.subdir = "a";
+        two.path = b.string();
+        two.subdir = "b";
+        for (gui::PrepInput* in : {&one, &two}) {
+            in->stencil.detect_border = true;
+            in->stencil.shrink = 0.0f;
+            in->stencil_follow["cam0"].share = share ? 3 : 0;
+        }
+        job.inputs = {one, two};
+        gui::RunProgress prog;
+        std::string err;
+        int w = 0, h = 0;
+        const bool ok = run_prep(job, prog, err) &&
+                        app::load_stencil((ws / "masks" / "a" / "cam0" / "f0.png").string(), w, h, ma) &&
+                        app::load_stencil((ws / "masks" / "b" / "cam0" / "f0.png").string(), w, h, mb);
+        check(ok, std::string("shared border: run, ") + (share ? "shared: " : "own: ") + err);
+        bool line = false;
+        for (const gui::RunLine& l : prog.drain())
+            line = line || l.text.rfind("a/cam0, b/cam0: ", 0) == 0;
+        return line;
+    };
+    std::vector<uint8_t> own_a, own_b, shared_a, shared_b;
+    const bool own_line = run(false, own_a, own_b);
+    check(!own_line && mask_diff(own_a, own_b) > (size_t)S * S / 20,
+          "shared border fixture: alone, the second capture fits a smaller circle");
+    const bool shared_line = run(true, shared_a, shared_b);
+    check(shared_line, "shared border: one fit, logged for both rows");
+    check(!shared_a.empty() && shared_a == shared_b, "shared border: both captures get the same mask");
+    check(mask_diff(shared_a, own_a) < (size_t)S * S / 50,
+          "shared border: the circle is the one the whole lens shows");
+}
+
 // A lone input keeps images/ to itself, and a scan's photographs join it in a
 // folder of their own: each folder gets its own input's stencil, not both.
 void test_nested_input_stencils() {
@@ -265,50 +363,79 @@ void test_nested_input_stencils() {
           "nested: the folder inside it has its own input's shape only");
 }
 
-// feature_masks/ is the run's own, so a workspace holding only it is one to
-// resume and one "clear this project" empties; and COLMAP, which reads one
-// mask tree, gets it intersected with masks/ -- the flipped one read flipped.
-void test_feature_masks_workspace() {
+// The sky is masks/' 128 band. An older run's feature_masks/ is cleared but
+// not resumed; COLMAP gets a binary copy -- of the sky alone without the
+// checkbox -- and a stencil fold keeps the band.
+void test_segment_masks_workspace() {
     const int W = 8, H = 4;
-    const fs::path ws = scratch("featmasks");
+    const fs::path ws = scratch("segmasks");
     write_jpg(ws / "images" / "cam0" / "a.jpg", W, H, 0);
     write_jpg(ws / "images" / "cam0" / "b.jpg", W, H, 1);
-    write_jpg(ws / "images" / "cam0" / "c.jpg", W, H, 2);
     auto png = [&](const fs::path& p, const std::vector<uint8_t>& px) {
         std::error_code ec;
         fs::create_directories(p.parent_path(), ec);
         stbi_write_png(p.string().c_str(), W, H, 1, px.data(), W);
     };
-    png(ws / gui::kFeatureMaskDirName / "cam0" / "a.png", box(W, H, 0, 2, W, H));
-    png(ws / gui::kFeatureMaskDirName / "cam0" / "b.png", box(W, H, 0, 0, W, H));
+    png(ws / gui::kLegacyFeatureMaskDirName / "cam0" / "a.png", box(W, H, 0, 2, W, H));
+    const fs::path resume = ws / sfm::resume::kDir;
+    fs::create_directories(resume);
+    std::ofstream(resume / sfm::resume::kRunLock).close();
     const gui::WorkspaceState st = gui::probe_workspace(ws.string(), {});
     const std::vector<std::string> arts = gui::workspace_artifacts(ws.string(), {});
-    check(st.masks && st.resumable(), "probe: feature_masks/ alone is resumable");
-    check(std::find(arts.begin(), arts.end(), (ws / gui::kFeatureMaskDirName).string()) !=
-              arts.end(),
-          "artifacts: feature_masks/ is the run's to clear");
+    check(!st.masks, "probe: a legacy feature_masks/ is not masks to resume");
+    check(!st.extracted && !st.matched && !st.matching_part,
+          "probe: a lock file is not resumable");
+    check(std::find(arts.begin(), arts.end(), resume.string()) == arts.end(),
+          "artifacts: a lock alone is not a clear target");
+    check(std::find(arts.begin(), arts.end(),
+                    (ws / gui::kLegacyFeatureMaskDirName).string()) != arts.end(),
+          "artifacts: a legacy feature_masks/ is the run's to clear");
 
-    // masks/ marks what to REMOVE here: the left half of a, all of c.
-    png(ws / "masks" / "cam0" / "a.png", box(W, H, 0, 0, W / 2, H));
-    png(ws / "masks" / "cam0" / "c.png", box(W, H, 0, 0, W, H));
+    // a: left column ignored, top row sky, the rest kept. b has no mask.
+    std::vector<uint8_t> a((size_t)W * H, app::kMaskKeep);
+    std::vector<uint8_t> sky = box(W, H, 0, 1, W, H);
+    app::fold_segment(a, W, H, sky, W, H);
+    for (int y = 0; y < H; y++) a[(size_t)y * W] = app::kMaskIgnore;
+    app::fold_segment(a, W, H, sky, W, H);
+    check(at(a, W, 0, 0) == 0 && at(a, W, 3, 0) == 128 && at(a, W, 3, 2) == 255,
+          "fold: the sky marks only what is still kept");
+    png(ws / "masks" / "cam0" / "a.png", a);
     std::string err;
     const fs::path out = ws / ".colmap_masks";
-    const int64_t n = app::intersect_mask_trees(
-        (ws / "images").string(), (ws / "masks").string(), /*flip_a=*/true,
-        (ws / gui::kFeatureMaskDirName).string(), out.string(), nullptr, err);
-    check(n == 3, "intersect: one mask per image that has either: " + std::to_string(n));
+    for (const bool segment_only : {false, true}) {
+        const int64_t n = app::binary_mask_tree((ws / "images").string(),
+                                                (ws / "masks").string(), false, segment_only,
+                                                out.string(), nullptr, err);
+        int w = 0, h = 0;
+        std::vector<uint8_t> got;
+        app::load_stencil((out / "cam0" / "a.png").string(), w, h, got);
+        const uint8_t col0 = segment_only ? 255 : 0;
+        check(n == 1 && got.size() == a.size() && at(got, W, 0, 2) == col0 &&
+                  at(got, W, 3, 0) == 0 && at(got, W, 3, 2) == 255,
+              std::string("colmap copy, segment_only=") + (segment_only ? "1" : "0"));
+    }
+    const std::vector<uint8_t> flipped =
+        app::read_mask_classes((ws / "masks" / "cam0" / "a.png").string(), W, H, true);
+    check(at(flipped, W, 0, 2) == 255 && at(flipped, W, 3, 2) == 0,
+          "classes: a flipped mask reads as binary remove-masks");
+
+    // A stencil folded over masks/ keeps the band where it still keeps.
+    app::FrameStencilRun run;
+    run.image_dir = (ws / "images").string();
+    run.mask_dir = (ws / "masks").string();
+    run.skip_dirs = {run.mask_dir};
+    app::MaskShape half;
+    half.kind = app::MaskShape::Kind::Rect;
+    half.cx = 0.0f; half.cy = 0.0f; half.rx = 0.5f; half.ry = 1.0f;
+    run.stencil.mask.shapes.push_back(half);
+    app::FrameStencilSinks sinks;
+    check(app::apply_frame_stencil(run, sinks, err) == 2, "stencil: both frames written: " + err);
     int w = 0, h = 0;
-    std::vector<uint8_t> a, b, c;
-    app::load_stencil((out / "cam0" / "a.png").string(), w, h, a);
-    app::load_stencil((out / "cam0" / "b.png").string(), w, h, b);
-    app::load_stencil((out / "cam0" / "c.png").string(), w, h, c);
-    check(a.size() == (size_t)W * H && at(a, W, 6, 3) == 255 && at(a, W, 1, 3) == 0 &&
-              at(a, W, 6, 0) == 0,
-          "intersect: a keeps only the right half of its lower rows");
-    check(b.size() == (size_t)W * H && at(b, W, 0, 0) == 255 && at(b, W, 7, 3) == 255,
-          "intersect: b, with no masks/ file, is its feature mask");
-    check(c.size() == (size_t)W * H && at(c, W, 3, 2) == 0,
-          "intersect: c, with no feature mask, is its flipped mask");
+    std::vector<uint8_t> merged;
+    app::load_stencil((ws / "masks" / "cam0" / "a.png").string(), w, h, merged);
+    check(merged.size() == a.size() && at(merged, W, 1, 0) == 128 && at(merged, W, 1, 2) == 255 &&
+              at(merged, W, 0, 2) == 0 && at(merged, W, 6, 0) == 0,
+          "stencil: the sky survives a fold, outside the stencil is ignored");
 }
 
 void test_model_masking_needs_segmentation() {
@@ -392,6 +519,34 @@ int files_in(const fs::path& dir) {
     for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
         n += it->is_regular_file(ec) ? 1 : 0;
     return n;
+}
+
+// Photographs moved from another drive are copied, and the copies are dated
+// now: the transfer check takes the originals' stamps from before the copy.
+void test_move_across_drives() {
+#ifdef __linux__
+    const fs::path photos = "/dev/shm/spirula_dataset_prep_test_move";
+    std::error_code ec;
+    if (!fs::is_directory(photos.parent_path(), ec)) return;
+    fs::remove_all(photos, ec);
+    for (int i = 0; i < 4; i++) {
+        const fs::path p = photos / ("p" + std::to_string(i) + ".png");
+        write_squares(p, 1);
+        fs::last_write_time(p, fs::last_write_time(p) - std::chrono::hours(1));
+    }
+    gui::PrepJob job;
+    job.workspace = (scratch("move_drive") / "dataset").string();
+    job.photo_import = gui::PhotoImport::Move;
+    gui::PrepInput in;
+    in.path = photos.string();
+    job.inputs = {in};
+    gui::RunProgress prog;
+    std::string err;
+    check(run_prep(job, prog, err), "move across drives: run: " + err);
+    check(files_in(fs::path(job.workspace) / "images") == 4 && files_in(photos) == 0,
+          "move across drives: the photographs are in images/ and gone from the source");
+    fs::remove_all(photos, ec);
+#endif
 }
 
 // Eight photographs, two of them smeared. Left out, they are deleted from
@@ -508,9 +663,9 @@ void test_packed_photo_one_lens() {
     std::error_code ec;
     check(!fs::exists(ws / "images" / "cam0", ec) && files_in(ws / "images" / "cam1") == 3,
           "one lens: only the lens kept is written");
-    const std::string identity = gui::frame_source_identity(job, job.inputs[0], false);
+    const std::string identity = gui::frame_source_identity(job, job.inputs[0]);
     job.inputs[0].active_lens = 0;
-    check(!identity.empty() && gui::frame_source_identity(job, job.inputs[0], false) == identity,
+    check(!identity.empty() && gui::frame_source_identity(job, job.inputs[0]) == identity,
           "one lens: another lens is the same source");
 }
 
@@ -767,6 +922,56 @@ void test_sort_folders_not_rig() {
           "days: the one smeared photograph moves aside, alone");
 }
 
+// An input is identified by each file's relative name, size and modification
+// time, in the format records have always stored as `source_inventory`.
+static void test_source_identity_stamps() {
+    const fs::path root = scratch("source_identity_stamps").lexically_normal();
+    const fs::path video = root / "clip.mp4", lut = root / "look.cube", missing = root / "gone.mp4";
+    { std::ofstream(video, std::ios::binary) << "video bytes"; }
+    { std::ofstream(lut) << "LUT"; }
+    const auto record = [](const fs::path& file, const std::string& name) {
+        const auto time = fs::last_write_time(file).time_since_epoch().count();
+        return name + '\0' + std::to_string(fs::file_size(file)) + '\0' +
+               std::to_string((long long)time) + '\0';
+    };
+    const auto digest = [](const std::string& text) {
+        spirula::Sha256 hash;
+        hash.update(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        return hash.hex();
+    };
+    gui::PrepJob job;
+    job.workspace = (root / "dataset").string();
+    gui::PrepInput graded, plain;
+    graded.path = video.string();
+    graded.is_video = plain.is_video = true;
+    graded.lut = lut.string();
+    plain = graded;
+    plain.lut = gui::kLutNone;
+    job.inputs = {graded, plain};
+    const std::vector<std::string> expected = {
+        digest(record(video, ".") + record(lut, "../look.cube")), digest(record(video, "."))};
+    std::string error;
+    check(gui::snapshot_frame_sources(job, error) && job.source_identity == expected,
+          "identity: names, sizes and times, in input order with the file-backed LUT");
+
+    fs::last_write_time(video, fs::last_write_time(video) + std::chrono::seconds(1));
+    check(gui::frame_source_identity(job, plain) != expected[1],
+          "identity: a new modification time is a new source");
+#ifndef _WIN32
+    fs::permissions(video, fs::perms::none);
+    check(!gui::frame_source_identity(job, plain).empty(), "identity: the source is never opened");
+    fs::permissions(video, fs::perms::owner_read | fs::perms::owner_write);
+#endif
+
+    gui::PrepInput lost = plain;
+    lost.path = missing.string();
+    job.inputs = {plain, lost};
+    check(!gui::snapshot_frame_sources(job, error) &&
+              error.find(missing.string()) != std::string::npos && job.source_identity == expected,
+          "identity: a missing source is named and leaves the snapshot as it was");
+    fs::remove_all(root);
+}
+
 void test_source_aware_video_resume() {
     const fs::path root = scratch("source_identity");
     const fs::path source = root / "source.mp4", ws = root / "dataset";
@@ -786,14 +991,16 @@ void test_source_aware_video_resume() {
     gui::StepRecord frames;
     frames.present = frames.complete = true;
     frames.id = "fixture";
-    frames.fields = {{"source_content", ".", job.source_content[0]}};
+    // A record from before the content hash was dropped still carries one.
+    frames.fields = {{"source_inventory", ".", job.source_identity[0]},
+                     {"source_content", ".", std::string(64, '0')}};
     gui::write_step_record(job.workspace, gui::Step::Frames, frames);
     gui::RunProgress progress;
     const bool reused = run_prep(job, progress, error);
     check(reused, "unchanged video reuses its existing frames: " + error);
     const auto stamp = fs::last_write_time(source);
     { std::ofstream file(source, std::ios::binary); file << "other video bytes"; }
-    fs::last_write_time(source, stamp);
+    fs::last_write_time(source, stamp + std::chrono::seconds(1));
     std::atomic<bool> cancel{false};
     gui::DatasetPrep prep(&progress, {}, cancel);
     gui::PrepResult result;
@@ -802,10 +1009,10 @@ void test_source_aware_video_resume() {
                     [&](gui::Stage, const gui::PrepJob&) { completed = true; }) &&
               !completed && error.find("changed") != std::string::npos,
           "source changed after planning never publishes frame completion");
-    job.source_content.clear();
+    job.source_identity.clear();
     error.clear();
     check(!run_prep(job, progress, error) && error.find("identity") != std::string::npos,
-          "same-size same-timestamp replacement cannot reuse old video frames");
+          "a replaced video cannot reuse old video frames");
     check(fs::exists(ws / "images" / "frame_000001.jpg"),
           "identity mismatch preserves existing frames until explicit rebuild");
     frames.fields.clear();
@@ -820,18 +1027,17 @@ void test_source_aware_video_resume() {
     photo.path = (root / "photos").string();
     photos.inputs = {photo};
     write_jpg(root / "photos" / "a.jpg", 16, 12, 1);
-    const std::string inventory = gui::frame_source_identity(photos, photos.inputs[0], true);
+    const std::string inventory = gui::frame_source_identity(photos, photos.inputs[0]);
     fs::rename(root / "photos" / "a.jpg", root / "photos" / "b.jpg");
-    check(!inventory.empty() &&
-              inventory != gui::frame_source_identity(photos, photos.inputs[0], true),
-          "photo inventory identity includes relative names, not just image bytes");
+    check(!inventory.empty() && inventory != gui::frame_source_identity(photos, photos.inputs[0]),
+          "photo inventory identity includes relative names");
     const fs::path lut = root / "look.cube";
     { std::ofstream file(lut); file << "first LUT"; }
     job.inputs[0].lut = lut.string();
-    const std::string with_lut = gui::frame_source_identity(job, job.inputs[0], true);
-    { std::ofstream file(lut); file << "other LUT"; }
-    check(!with_lut.empty() && with_lut != gui::frame_source_identity(job, job.inputs[0], true),
-          "file-backed LUT content is a frame source dependency");
+    const std::string with_lut = gui::frame_source_identity(job, job.inputs[0]);
+    { std::ofstream file(lut); file << "longer LUT"; }
+    check(!with_lut.empty() && with_lut != gui::frame_source_identity(job, job.inputs[0]),
+          "a file-backed LUT is a frame source dependency");
 }
 
 void test_mask_output_ownership() {
@@ -853,7 +1059,7 @@ void test_mask_output_ownership() {
     check(rejected(output), "two images with the same mask stem are rejected");
     check(rejected(masks / "." / "frame.png"), "lexical aliases cannot own the same mask");
     check(rejected(fs::relative(output, fs::current_path())), "relative and absolute owners collide");
-    check(!rejected(root / "feature_masks" / "frame.png"), "separate train and feature outputs are allowed");
+    check(!rejected(root / "other_masks" / "frame.png"), "another folder's mask is not a collision");
     check(!fs::exists(root / ".spirula-mask-attempts"), "ownership validation creates no scratch tree");
     std::string contents;
     { std::ifstream file(output); std::getline(file, contents); }
@@ -888,19 +1094,84 @@ void test_geometry_reel_outputs() {
     check(reel.size() == 1, "geometry flush does not duplicate published frames");
 }
 
+// A sequential photo folder: flights numbered from 00000 each are a sequence
+// apiece, and only a rig's lenses share one.
+void test_photo_folder_sequences() {
+    gui::PrepJob job;
+    gui::PrepInput in;
+    in.sequential = true;
+    for (const char* rel : {"DJI_0101", "DJI_0106", "pair/left", "pair/right", "vid/cam0",
+                            "vid/cam1", "walk/cam0"}) {
+        gui::SubCamera sc;
+        sc.rel = rel;
+        sc.rig = std::string(rel).rfind("pair/", 0) == 0 ? gui::kRigFirstShared : gui::kRigNone;
+        in.subcameras.push_back(sc);
+    }
+    const std::vector<std::vector<std::string>> want = {
+        {"DJI_0101"}, {"DJI_0106"}, {"pair/left", "pair/right"}, {"vid/cam0", "vid/cam1"},
+        {"walk/cam0"}};
+    check(gui::input_sequences(job, in) == want,
+          "sequences: one per flight, one per rig or file's lenses");
+    in.sequential = false;
+    check(gui::input_sequences(job, in).empty(), "sequences: none unless sequential");
+}
+
+void test_hidden_dotfiles_ignored() {
+    const fs::path root = scratch("dotfiles");
+    const fs::path only_hidden = root / "only_hidden";
+    fs::create_directories(only_hidden);
+    std::ofstream(only_hidden / "._IMG_0001.HEIC", std::ios::binary) << "AppleDouble";
+    std::ofstream(only_hidden / ".DS_Store", std::ios::binary) << "Finder";
+    check(!gui::is_image_file(only_hidden / "._IMG_0001.HEIC"),
+          "AppleDouble HEIC sidecar is not an image file");
+    check(!gui::is_heif_path((only_hidden / "._IMG_0001.HEIC").string()),
+          "AppleDouble HEIC sidecar is not a HEIF file");
+    check(!gui::is_video_path((only_hidden / "._clip.mp4").string()),
+          "AppleDouble video sidecar is not a video file");
+    check(!gui::folder_has_images(only_hidden.string()) &&
+              !gui::folder_has_heif(only_hidden.string()),
+          "folder with only AppleDouble and .DS_Store files has no images or HEIC");
+
+    const fs::path photos = root / "photos";
+    write_jpg(photos / "IMG_0001.jpg", 16, 12, 0);
+    std::ofstream(photos / "._IMG_0001.HEIC", std::ios::binary) << "AppleDouble";
+    std::ofstream(photos / "._a.jpg", std::ios::binary) << "AppleDouble";
+    std::ofstream(photos / ".DS_Store", std::ios::binary) << "Finder";
+    write_jpg(photos / ".AppleDouble" / "b.jpg", 16, 12, 1);
+    write_jpg(photos / ".Trashes" / "c.jpg", 16, 12, 2);
+
+    const auto sizes = gui::DatasetPrep::image_sizes(photos.string());
+    check(sizes.size() == 1 && sizes[0].name == "IMG_0001.jpg",
+          "DatasetPrep::image_sizes excludes AppleDouble sidecars and hidden folders");
+
+    const auto cams = gui::camera_subfolders(photos.string());
+    check(cams.size() == 1 && cams[0].empty(),
+          "camera_subfolders ignores .AppleDouble and .Trashes");
+
+    const auto groups = app::group_frames_by_camera(photos.string());
+    check(groups.size() == 1 && groups.at("").size() == 1 &&
+              fs::path(groups.at("")[0]).filename() == "IMG_0001.jpg",
+          "group_frames_by_camera ignores hidden dotfiles and hidden folders");
+}
+
 int main() {
+    test_hidden_dotfiles_ignored();
+    test_photo_folder_sequences();
     test_geometry_reel_outputs();
     test_mask_output_ownership();
+    test_source_identity_stamps();
     test_source_aware_video_resume();
     test_bare_model_is_not_a_dataset();
     test_rerun_reapplies_corrections();
     test_camera_scan_skips_mask_edits();
     test_per_camera_stencil();
+    test_shared_border();
     test_nested_input_stencils();
-    test_feature_masks_workspace();
+    test_segment_masks_workspace();
     test_model_masking_needs_segmentation();
     test_heif_folder();
     test_skipped_photos();
+    test_move_across_drives();
     test_frames_reel_counts_images();
     test_packed_photo_one_lens();
     test_packed_photo_keeps_exif();

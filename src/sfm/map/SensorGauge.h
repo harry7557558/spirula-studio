@@ -1,11 +1,12 @@
 #pragma once
 // The gauge of a finished model from the video's own sensors: up from the
-// IMU, scale from the accelerometer and from the GPS log, heading and place
-// from the GPS. Every reading is a factor on one small state (a Sim3 plus
-// biases and per-lens nuisances), initialised in closed form and refined by
-// one robust Levenberg-Marquardt solve; a missing sensor is an absent
-// factor, a degenerate one is refused by its own uncertainty. Nothing here
-// touches the poses. docs/notes/imu-gps-for-sfm.md is the design.
+// IMU, scale from the accelerometer and from the GPS log (else an odometry's
+// positions), heading and place from the GPS. Every reading is a factor on
+// one small state (a Sim3 plus biases and per-lens nuisances), initialised in
+// closed form and refined by one robust Levenberg-Marquardt solve; a missing
+// sensor is an absent factor, a degenerate one is refused by its own
+// uncertainty. Nothing here touches the poses. docs/notes/imu-gps-for-sfm.md
+// is the design.
 
 #include <algorithm>
 #include <cctype>
@@ -35,8 +36,14 @@ struct SensorCapture {
     double fps = 0;            // frame index in the stem -> seconds
     double time_offset = 0;    // seconds added to every frame time
     double readout = 0;        // rolling-shutter readout, seconds
+    std::vector<double> frame_times;   // the carrier's stamp per frame, or empty
     const SensorTimeline* timeline = nullptr;
     TelemetryCarrier carrier = TelemetryCarrier::None;
+
+    // The middle of frame `idx`'s readout on the timeline's clock.
+    double frameTime(int idx) const {
+        return telemetry_frame_time(frame_times, fps, idx) + 0.5 * readout + time_offset;
+    }
 };
 
 // The point every telemetry GPS position is stated east-north-up about: the
@@ -75,7 +82,7 @@ struct SensorGaugeOptions {
 };
 
 enum class SensorFail { None, NoTelemetry, NoFrames, NoUp };
-enum class SensorNoScale { None, NotAsked, NoSource, ImuWeak, GpsRefused, Disagree };
+enum class SensorNoScale { None, NotAsked, NoSource, ImuWeak, GpsRefused, OdomWeak, Disagree };
 
 struct SensorGroupReport {
     int capture = 0;
@@ -91,7 +98,7 @@ struct SensorGaugeResult {
     bool applied = false;    // T is the transform to apply
     bool metric = false;     // ... and its unit is the metre
     bool up_from_imu = false;
-    bool scale_from_imu = false, scale_from_gps = false;
+    bool scale_from_imu = false, scale_from_gps = false, scale_from_odom = false;
     bool place_from_gps = false;
     bool disagree = false;   // IMU and GPS scales differed beyond 3 sigma
     Sim3 T;
@@ -101,6 +108,10 @@ struct SensorGaugeResult {
     int frames_timed = 0, frames_untimed = 0;
     double scale_imu = 0, scale_imu_sigma = 0;   // relative
     double scale_gps = 0, scale_gps_sigma = 0;
+    // The odometry's, tried only where neither of the above passed.
+    bool odom_tried = false;
+    double scale_odom = 0, scale_odom_sigma = 0, odom_spread = 0;   // relative
+    int odom_intervals = 0, odom_inliers = 0;
     double scale = 1, scale_sigma = 0;           // the joint answer
     double tilt_sigma_deg = 0;
     MetricFit gps;
@@ -177,6 +188,7 @@ public:
             }
         }
         if (_opt.gps) gpsScale(out);
+        if (_opt.mode == SensorMode::Auto && !out.scale_from_imu && !out.scale_from_gps) odomScale(out);
         assemble(out);
         return out;
     }
@@ -221,7 +233,7 @@ private:
             const SensorCapture& cap = _caps[(size_t)best];
             SensorFrame f;
             f.image_id = kv.first;
-            f.t = idx / cap.fps + 0.5 * cap.readout + cap.time_offset;
+            f.t = cap.frameTime(idx);
             f.R = im.pose.R;
             f.c = cameraCenter(im.pose);
             f.capture = best;
@@ -282,7 +294,7 @@ private:
                 rep.fit.reason = ExtrinsicFail::NoStream;
                 continue;
             }
-            rep.fit = calibrateImuExtrinsic(fr, *tl, _mean_up_w);
+            rep.fit = calibrateImuExtrinsic(fr, *tl);
             if (!rep.fit.ok) continue;
             _X[g] = rep.fit.R_ci;
             _group_ok[g] = true;
@@ -471,6 +483,47 @@ private:
         out.origin = origin;
     }
 
+    // Last, as a real-time track drifts where an accelerometer does not: the
+    // ratio of odometry to model steps over 0.5-3 s, robust to the stretches
+    // where it slips (2-3x off on a T265 at medium confidence).
+    void odomScale(SensorGaugeResult& out) {
+        std::vector<double> lr;
+        for (size_t g = 0; g < _group_name.size(); g++) {
+            const SensorTimeline* tl = _caps[(size_t)_group_capture[g]].timeline;
+            if (!tl->hasPositions()) continue;
+            out.odom_tried = true;
+            const std::vector<int>& fi = _group_frames[g];
+            for (size_t j = 0, k = 1; j < fi.size(); j++) {
+                const SensorFrame& a = _frames[(size_t)fi[j]];
+                k = std::max(k, j + 1);
+                while (k < fi.size() && _frames[(size_t)fi[k]].t - a.t < 0.5) k++;
+                if (k >= fi.size()) break;
+                const SensorFrame& b = _frames[(size_t)fi[k]];
+                Vec3 pa, pb;
+                if (b.t - a.t > 3.0 || !tl->positionAt(a.t, pa) || !tl->positionAt(b.t, pb)) continue;
+                // Under 0.3 m a lever arm between the odometry and the lens would show.
+                const double metres = (pb - pa).norm(), units = (b.c - a.c).norm();
+                if (metres >= 0.3 && units > 0) lr.push_back(std::log(metres / units));
+            }
+        }
+        out.odom_intervals = (int)lr.size();
+        if (lr.size() < 10) return;
+        const double med = extrinsic_detail::medianOf(lr);
+        std::vector<double> dev;
+        for (double x : lr) dev.push_back(std::fabs(x - med));
+        const double spread = 1.4826 * extrinsic_detail::medianOf(dev);
+        const double gate = std::max(3.0 * spread, 0.05);
+        double sum = 0;
+        int n = 0;
+        for (double x : lr)
+            if (std::fabs(x - med) <= gate) { sum += x; n++; }
+        out.odom_inliers = n;
+        out.odom_spread = spread;
+        out.scale_odom = std::exp(sum / n);
+        out.scale_odom_sigma = std::max(spread, 1e-3) / std::sqrt((double)n);
+        out.scale_from_odom = 2 * n >= (int)lr.size() && spread < 0.25 && out.scale_odom_sigma < 0.1;
+    }
+
     // ---- the joint solve --------------------------------------------------
 
     struct Params {
@@ -503,7 +556,8 @@ private:
                 else use_imu = false;
             }
         }
-        const bool any_scale = use_imu || use_gps;
+        const bool odom = out.scale_from_odom && !use_imu && !use_gps;
+        const bool any_scale = use_imu || use_gps || odom;
         if (!_up_ok && !any_scale) {
             out.fail = SensorFail::NoUp;
             return;
@@ -526,6 +580,8 @@ private:
             t0 = t0 * (s0 / out.gps.T.scale);
         } else if (use_imu) {
             s0 = out.scale_imu;
+        } else if (odom) {
+            s0 = out.scale_odom;
         }
 
         Params p;
@@ -560,6 +616,7 @@ private:
             out.no_scale = _opt.mode != SensorMode::Auto && !_opt.gps ? SensorNoScale::NotAsked
                            : (out.scale_imu_sigma > 0 && !imu) ? SensorNoScale::ImuWeak
                            : (out.gps_frames > 0 && !out.gps.ok) ? SensorNoScale::GpsRefused
+                           : out.odom_tried                      ? SensorNoScale::OdomWeak
                                                                   : SensorNoScale::NoSource;
             return;
         }
@@ -569,6 +626,8 @@ private:
         out.metric = true;
         out.scale_from_imu = use_imu;
         out.scale_from_gps = use_gps;
+        out.scale_from_odom = odom;
+        if (odom) out.scale_sigma = out.scale_odom_sigma;   // the solve holds it fixed
         out.place_from_gps = use_gps;
     }
 
@@ -708,15 +767,10 @@ private:
             for (size_t i = 0; i < n && pos < r.size(); i++) v.push_back(r[pos++]);
             return v;
         };
-        size_t n_up = 0, n_rot = 0, n_trip = 0, n_gps = 0;
+        size_t n_up = 0, n_gps = 0;
         if (_up_ok)
             for (const SensorFrame& f : _frames)
                 if (_group_ok[(size_t)f.group] && f.up.ok) n_up += 3;
-        for (size_t g = 0; g < _group_name.size(); g++) {
-            if (!_group_ok[g]) continue;
-            n_rot += 3 * _pairs[g].size();
-            if (_use_imu) n_trip += 3 * _triples[g].size();
-        }
         if (_use_gps)
             for (size_t i = 0; i < _frames.size(); i++)
                 if (_gps_ok[i]) n_gps += _opt.gps_full ? 3 : 2;

@@ -32,9 +32,22 @@ on. Skip it if you know what a gyro bias is.
 - **DJI Osmo 360 `.OSV` files carry a 1 kHz fused attitude quaternion and one
   accelerometer reading per frame**, plus the lens intrinsics. No raw gyro is
   written and there is no GPS.
+- **The Osmo 360 II declares a new schema name (`dvtm_OQ102.proto`) but
+  writes the Avata 360's `eagle4_wa530` format** — DJI picks the wire format by
+  product, not by the declared name. It adds what the Osmo 360 lacks: a raw
+  1 kHz gyro and accelerometer stamped on the frame clock. One of three clips
+  also has a GPS log that moves (section 2.3).
 - **A Kandao QooCam 3 Ultra `.mp4` carries a 0.83 to 1 kHz gyro+accelerometer
   log** and a timestamp per frame on the same clock, and from firmware 1.0.1 a
   1 Hz GPS log that moves (section 2.4, seven clips).
+- **A DJI drone writes its position per frame into a `.SRT` beside the
+  video**: position, both altitudes and the exposure, no IMU. Five dialects
+  since 2016; the reader takes the file when the video has no GPS of its own
+  (section 2.7).
+- **A phone video carries no IMU, but three Android capture apps log one
+  beside it** on the same clock as the frames: OpenCamera Sensors,
+  VideoIMUCapture and AI Capture, the last with GPS and per-frame exposure
+  (section 2.8).
 - The three makers put the sensor axes in three different frames, and GoPro
   puts two of its own streams in different frames from a third. None of them
   documents the rotation from the IMU to the lens. That rotation is the one
@@ -145,13 +158,13 @@ first reported) drops it, leaving a 1.16 km path where the raw numbers said
 the file from being usable; both say the DOP is not enough of a gate on its
 own.
 
-### 2.3 DJI Osmo 360 and Avata 360 (`.OSV`)
+### 2.3 DJI Osmo 360, Osmo 360 II and Avata 360 (`.OSV`), Xtra 360 (`.XTV`)
 
 | stream | rate | notes |
 |---|---|---|
 | attitude | 1000 Hz | `IMU_attitude_after_fusion`, ~33 quaternions per frame, each frame also carrying the previous frame's |
 | accel | 30 Hz | one reading per frame, in g (the schema says "degree"); norm median 9.80-9.85 |
-| lens | once | fx = 1061.6 px at 3840, four fisheye coefficients, 24.0 ms readout |
+| lens | once | `PanoDewarpParams` at StreamMeta `2.6` (below); the clip header's fx = 1061.6 px at 3840 is a nominal focal; 24.0 ms readout |
 
 The `djmd` track is protobuf (`dvtm_oq101.proto`, in the telemetry-parser
 tree); the second `djmd` track carries the same clip header with empty
@@ -195,6 +208,49 @@ rotation but not up; a hover also reads `GPS not usable` (no spread), which is
 the right answer. The `.LRF` proxy carries the same metadata at 30 fps; its
 second attitude batch (`3.3.2.2`) is not read.
 
+**DJI Osmo 360 II** declares `dvtm_OQ102.proto` but writes the Avata's field
+numbers: DJI picks the wire format by product, not by the declared name
+(telemetry-parser's `Schema::detect` routes "Osmo 360 II" and the Air to Wa530
+the same way), so `read_dji` maps the declared name onto the Avata 360 layout.
+Read on three clips: two handheld (25 fps, 313 frames; 59.94 fps, 121 s) and
+one motorcycle-mounted (25 fps, 258 frames). The header gives IMU rate 1000
+at `1.8.1` and fps at `1.9.1`; `1.10.1` (int64-328) and `1.11.1` (4810)
+are not the Osmo 360's rate and fps. Additions to the Avata table:
+
+| quantity | path | wire, unit |
+|---|---|---|
+| attitude batch stamp | `3.3.2.1.1`; `3.3.2.1.2` is a frame counter | varint us |
+| raw batch stamp | `3.3.5.1`, equal to the attitude batch's | varint us |
+| raw IMU | `3.3.5.2.{1..6}`, one row per attitude quaternion (40-41 at 25 fps) | f32 gyro rad/s x,y,z, then accel g x,y,z |
+
+Both stamps are on the frame header's microsecond clock (`3.1.2`), 760-900 us
+before the frame, so the raw rows and the quaternions share one time base.
+telemetry-parser treats the stamp as the low 32 bits of that clock and unwraps
+it per frame; `read_dji` does the same, though the motorcycle clip's clock
+(2.47e9 us) does not reach the wrap. Rows come every 995 us, not the stated
+1000 (206 frames of 40 rows and 52 of 41 on the motorcycle clip), so the
+reader spaces each batch by the gap to the next stamp and falls back to the
+stated rate across a missing batch. The 59.94 fps clip's 29.97 fps `.LRF`
+keeps alternate batches, leaving gaps of up to 18.5 ms.
+
+The gyro is in the attitude's body frame: a linear fit onto the body rate of
+consecutive quaternions is close to identity, determinant positive. The
+accelerometer rotated by the quaternion sits at -1.00 g on world z on the
+motorcycle clip and -0.996 g (sigma 0.077) on the 25 fps handheld clip, so the
+attitude world is z-down, as on the Avata. Lens calibration is in the same
+`PanoDewarpParams` entries 3 and 4 with lens_model 8. GPS at `3.4.4.1` is
+empty on both handheld clips and moves on the motorcycle clip (104 distinct
+positions over a 128 m path in 10.3 s). ISO and colour temperature parse at
+the Avata's fields; `3.2.4.1` is not the two-varint shutter fraction.
+
+With the raw gyro read, the IMU-to-lens rotation comes from the gyro fit
+instead of the attitude. On the motorcycle clip (static masks over the bike
+and rider, eight `sfm auto` runs each) the gyro fit agrees to 0.23-0.39 deg
+where it succeeds, against 1.04-1.13 deg from the attitude, but succeeds in
+4 of 8 runs against 8 of 8. The handheld 25 fps clip failed the gyro fit on
+both lenses. Registration and the GPS fit vary as much from run to run on one
+build as between builds on this clip.
+
 With no accelerometer nothing in the file says which way the attitude
 quaternion maps, or which way is up in its world. The hand-eye fit therefore
 tries both senses (the quaternion and its conjugate) and keeps the one that
@@ -217,7 +273,9 @@ Both djmd tracks carry the same pair. Per entry, all f32:
 | 20 (packed, 2) | p1, p2, on the equidistant coordinates as THIN_PRISM_FISHEYE's |
 | 10, 11 | width, height (3840, 3840) |
 | 12, 13, 14 | yaw, pitch, roll in degrees; 26, 28 quaternions (not read) |
-| 24 | lens_model, 8 on every clip; the reader takes only 8 |
+| 24 | lens_model, 8 on every clip read; telemetry-parser reads the slot whatever it says |
+| 9 | xi: 0 here; a unified-sphere lens would state one, so the reader refuses a slot that does |
+| 22, 23 | the camera body's outline, an open contour across the bottom of the frame |
 | 25, 31 | temperature (C), temperature-compensation k |
 
 k1..k5 and p are identical across the five clips read; fx, cx, cy (and the
@@ -237,6 +295,51 @@ header is used. Measured, on real frames:
   lens, swapped 1.4-1.7x worse, negated 2-3x worse. A 0.5 px shift of the
   principal point is not resolved (0.55 against 0.57 px), so the pixel-centre
   convention is taken from the code: keypoints put pixel i's centre at i.
+
+**Osmo 360 lens calibration** (added 2026-12-04). The Osmo 360 writes the
+same `PanoDewarpParams` at StreamMeta `2.6`, not `2.5`: the schema goes by
+product, as telemetry-parser's `Schema::detect` does, and `djmd_lenses` read
+nothing on this body until then, so its tracks ran on a guessed equidistant
+lens (r(93 deg) 110 px short at 3840) and an exact half turn between the
+lenses. Slots filled on the clips read: 1-2, 11-12 and the ladder 13-24; the
+reader takes telemetry-parser's order, rung 11 (17, 18), then 1-2, then 3-4,
+and the guard or underwater pair first when `extri_lens_mode` (2.7) says so.
+The master lens (yaw near 0) is on video track 1 here, the other way round
+from the Avata 360 and the Osmo 360 II. Measured on two clips, SIFT matches
+across the seam (rim annuli of both tracks at one instant), one rotation
+fitted per binding: master on track 1 puts the stated lens-to-lens turn 0.29
+and 0.47 deg from the fitted one, swapped 1.56 and 2.03 deg; an exact half
+turn is 0.70 and 0.87 deg off. The stated turn (Ry(yaw) Rz(roll)
+Rx(pitch - 90), camera from body, OpenCV axes) is now the rig's for every
+DJI body. With it the per-frame accelerometer scales the track: gravity
+votes agree to 0.2-0.6 deg (4.5 before), and a 2-minute walk's track fits a
+reference model to 1.7 % of its extent (18.6 % before, its unit shrinking
+x21 along the clip). `docs/notes/slam-pass.md` section 5.
+
+**Xtra 360** (`.XTV`, added 2026-12-04, issue #466) is the Osmo 360's file
+with other names: the metadata tracks are tagged `xtmd` instead of `djmd`
+(also inside the trailing `camd` box), the clip header declares
+`dvtm_dh2501.proto` and product "XTRA 360". The `.XRF` beside it is a one-track
+2048 x 1024 proxy with the same metadata, as the `.LRF` is.
+Field for field it is `dvtm_oq101` on two clips (31.6 and 57 s, 29.97 fps,
+two 3840 px HEVC tracks): rate `1.10.1` 1000 Hz, fps `1.11.1`, focal
+`1.8.1`, accel `3.2.10`, wrapped attitude `3.3.2.1`, lenses at StreamMeta
+`2.6` with slots 1-2 and 11-24 filled, colour mode at `2.4` (19, D-Log M).
+No GPS. The master lens is on track 1, as on the Osmo: by the seam method
+above at four instants of one clip, master on track 1 puts the stated turn
+0.22-0.48 deg from the fitted one, swapped 0.63-1.12 deg.
+
+**Proxies** (`.LRF`, `.XRF`, read as two-lens inputs since 2026-12-04): one
+2048 x 1024 H.264 track holds both lenses side by side, track 0's on the left
+(OpenOSV's FORMAT.md: left slave, right master on the Osmo 360), each half its
+track's picture resized. On an `.XRF` and its `.XTV`, frame i is frame i (equal
+djmd capture stamps, no drift); a scale-and-shift fit on three frame pairs,
+200-800 SIFT inliers per lens, gave scale 0.26667 (1024/3840) to 0.02 % and a
+shift of -0.12 to -0.28 px, against -0.37 for a resize about pixel centres and
+0 for one about corners. `video_lenses` resizes the factory lenses about pixel
+centres, so a proxy's `cam0`/`cam1` get the original's calibration. No DJI
+`.LRF` was public to check; an Avata 360 or Osmo 360 II proxy is taken to keep
+track 0's lens on the left as well.
 
 spirula's fisheye models stop at k4, so `sfm/core/LensCalibration.h` refits
 the radial curve (focal free) out to the inscribed circle: at worst 1.97 px
@@ -322,9 +425,11 @@ cameras. No file from either was read here.
 
 ### 2.5 What the reader does with all this
 
-`telemetry_read` picks the carrier by content, never by extension: the
+`telemetry_read` picks the carrier by content, never by extension: SubRip
+text (a DJI drone's `.SRT`, section 2.7), else the
 Insta360 magic at the end of the file, else an MP4 whose sample table has a
-`gpmd`, `camm` or `djmd` entry, else a top-level `kvar` box. CAMM (Google's camera-motion track, what a
+`gpmd`, `camm` or `djmd` entry, else a top-level `kvar` box; by path, a
+video with none of these takes an Android app's logs beside it (section 2.8). CAMM (Google's camera-motion track, what a
 phone app such as Insta360's own or Google's Street View writes) is
 implemented from the spec and covered by the synthetic test, but no file here
 uses it. Every reading comes out in SI units with a time in seconds from the
@@ -364,6 +469,173 @@ screenshot-safe toggle hides everything that says where the capture was taken.
 `viewer/README.md` has the details. The GUI's dataset screen draws the same
 reader's output for the selected input, on a metric map without tiles, beside
 the video's frames (docs/notes/source-preview.md).
+
+### 2.7 DJI drones: the `.SRT` beside the video
+
+Added 2026-12-09 (`src/sfm/core/DjiSrt.h`). With "Video Subtitles" on, a DJI
+drone writes `DJI_<stamp>_<n>_D.SRT` beside each video: SubRip subtitles, one
+cue per frame (one per second on 2016-2017 bodies), each holding the flight
+controller's position and altitudes and the exposure. There is no IMU in it.
+Most current drone MP4s carry a `djmd` track as well, but its layout goes by
+product and this reader knows only the 360 cameras' (section 2.3); the SRT is
+the one format every DJI drone shares.
+
+`telemetry_read(path)` reads `<stem>.SRT` (or `.srt`) beside a video that
+yields no GPS of its own: the SRT's GPS, and its exposure where the video has
+none. The carrier is `DJI SRT subtitles` unless the video had one; a note names
+the file. A video's own GPS always wins, so an Avata 360 `.OSV` keeps its
+djmd fixes. An `.SRT` given alone is read too (`sfm_telemetry_test FILE.SRT`,
+the telemetry page); a film's subtitles read as empty, not as an error.
+
+The dialects, as the two references' sample files show them (body names are
+theirs):
+
+| samples | cue text | position | altitudes | exposure |
+|---|---|---|---|---|
+| Phantom 4, Mavic Pro, 1 s cues | `HOME(lon,lat) 2017.08.05 14:11:51`, `GPS(lon,lat,16) BAROMETER:1.9` (or `Hb:1.9`), `ISO:100 Shutter:60 EV: Fnum:2.2` (or `TV:60`, `IR:F2.8`) | longitude first; the third value is satellites, or altitude as `12.3m` | `BAROMETER`, `Hb`: above take-off | `Shutter:60` is 1/60 s |
+| Mavic Mini, Phantom 4 RTK, 1 s cues | `F/2.8, SS 30.15, ISO 260, EV -1.7, GPS (lon, lat, 17), D 221.21m, H 200.70m, H.S 0.00m/s, F.PRY (...), G.PRY (...)` | longitude first | `H`: above take-off; `H.S` m/s | `SS` is the denominator |
+| Matrice 300, 1 s cues | `GPS(lat,lon,0.0M) BAROMETER:0.3M` | latitude first, told by the `M` | `BAROMETER` | none |
+| Mavic 2, Mavic Air 2, Air 2S | `<font size="36">SrtCnt : 1, DiffTime : 33ms`, `[iso : 100] [shutter : 1/80.0] [fnum : 280] [ct : 5744] ... [latitude : x] [longtitude : y] [altitude: z]` | degrees; `longtitude` (sic) on a Mavic 2 | `altitude`: above sea level or above take-off, by body | f-number x100 |
+| Mavic 3, Mini 5 Pro, Air 3S, Mavic 4 Pro, Avata 360, Neo, Neo 2 | `<font size="28">FrameCnt: 1, DiffTime: 33ms`, `[iso: 220] [shutter: 1/100.0] [fnum: 2.8] [ev: 0] [ct: 5555] ... [latitude: x] [longitude: y] [rel_alt: r abs_alt: a]` | degrees | `abs_alt` and `rel_alt` | literal |
+
+Rather than a pattern per dialect, the reader strips the tags and scans each
+cue for `key: value`, `key value`, `key(a, b, c)` and `F/value` items, then
+looks quantities up by every name a dialect gives them. What else holds:
+
+- A fix is at its cue's start on the video's clock: cue k is frame k-1. The
+  1 s dialects start at 00:00:01. The wall-clock line is local time with no
+  zone, so `unix_time` stays 0.
+- 0, 0 is no fix and is dropped, as for every carrier (section 2.5). Fewer
+  than four satellites in `GPS(lon,lat,n)` clears `fix`.
+- A Mavic Air 2 firmware wrote radians under the degree keys (DJI_SRT_Parser's
+  `deduceRadians`). When every bracketed fix is within +-pi/2 and +-pi and
+  within 0.001 of the others, they are converted; in degrees that box is open
+  sea in the Gulf of Guinea.
+- DJI_SRT_Parser multiplies a DJI FPV's `[altitude]` by 10, which it says the
+  drone writes a tenth too small. No FPV file was seen here, so that is not
+  done.
+- Not read: gimbal angles (`gb_yaw`/`gb_pitch`/`gb_roll`, `G.PRY`; a note
+  counts the cues that have them), the aircraft's `F.PRY`, the stabiliser
+  quaternions `pp_target`/`pp_current` of a Neo 2 or Avata 360, focal length
+  and digital zoom.
+- `--metric-gps auto` counts an SRT whose every fix has an altitude as DJI
+  telemetry, `full`, as it does a djmd track. The 1 s dialects give only the
+  height above take-off and get `horizontal`.
+- Exposure reaches extracted frames as EXIF, aperture included: this is the
+  one video source that logs an f-number (`docs/datasets.md`).
+
+**Checked on a DJI Neo** (fw 01.00.04.00): a 9.6 s take-off clip and a 63 s
+flight, 289 and 1886 frames at 29.97 fps. The cue counts equal the frame
+counts and every cue starts within 1 ms of i / 29.97. The MP4's own
+`dvtm_dji_neo.proto` djmd track holds the same readings at the Avata 360's
+paths, except that latitude and longitude at `3.4.4.1.{2,3}` are radians.
+Against it, frame by frame, the SRT's position agrees within 5e-7 deg (its six
+decimals), both altitudes within 1 mm, ISO and colour temperature exactly, and
+shutter within the SRT's 1/3-stop rounding. The flight passes the GPS check
+(382 distinct positions, 44.6 m of path). The take-off clip does not, with a
+0.2 m spread, which is the right answer. The djmd layout itself is not read.
+From the flight's MP4 as `--telemetry` (188 frames at 3 fps, half size,
+`sfm auto --quality medium --sequence .`), auto picks `full`, every frame
+registers at 0.60 px, and the GPS scale fits to 1.6 % with all 188 cameras
+within 1 m of their fixes (RMS 0.50 m); `gauge.txt` says `alt_source dji-srt`.
+The extracted frames carry EXIF shutter, f-number and ISO.
+
+Every sample in both references parses, except DJI_SRT_Parser's
+`mavic_2_style.SRT`, which has no time ranges and is not SubRip; its Mini SE
+sample stamps every cue 00:00:00 and yields one instant. References:
+[DJI_SRT_Parser](https://github.com/JuanIrache/DJI_SRT_Parser/tree/b6ed7901b0f77dc8864eaeaf153914482bfba6da)
+(`index.js`, `samples/`) and dji-drone-metadata-embedder's
+[SRT_FORMATS.md](https://github.com/CallMarcus/dji-drone-metadata-embedder/blob/32e37d5c8a55c199a250536ddde6f0907af545e9/docs/SRT_FORMATS.md)
+and `samples/`. Its own table puts longitude second in old `GPS(...)` lines;
+the real Phantom and Mavic Pro files say otherwise.
+
+### 2.8 Android capture apps: the logs beside a phone video
+
+Added 2026-12-17 (`src/sfm/core/AndroidCapture.h`). A phone's own camera app
+writes no IMU into its video, so research and capture apps log the sensors to
+files beside it. `telemetry_read(path)` reads three of them for a video whose
+container has no telemetry of its own, so SfM's `--telemetry`, the GUI's
+Sensors tab, frame extraction and the SLAM pass all take them. All three stamp
+samples and frames on the one boot clock (`elapsedRealtimeNanos`, which Camera2
+also uses for `SENSOR_TIMESTAMP`), so every frame is timed exactly.
+
+| app | beside the video | IMU | per frame | GPS |
+|---|---|---|---|---|
+| OpenCamera Sensors | a `<stamp>/` folder beside `VID_<stamp>.mp4` holding `VID_<stamp>{gyro,accel,magnetic}.csv` (`x,y,z,t_ns`) and `VID_<stamp>_imu_timestamps.csv` | the calibrated Android sensors, at the rate set in the app | a stamp | none read (one fix in the MP4's `©xyz`) |
+| VideoIMUCapture | `video_meta.pb3` beside `video_recording.mp4`: `VideoCaptureData` messages, concatenated (the app's `protobuf/recording.proto`) | uncalibrated gyro and accelerometer with the phone's drift and bias estimates; the reader subtracts them | stamp, exposure, ISO, readout, focal | none |
+| AI Capture | `camera_0.mp4`, `camera_0_frames.csv`, `camera_0_captures.csv`, `sensors.csv`, `location.csv`, `capture_info.json`, `capture_results.json` | whichever sensors the session turned on, all in `sensors.csv` | stamp; from the capture result: exposure, ISO, aperture, rolling-shutter skew, crop, factory intrinsics | `location.csv`: fused fixes at 1 Hz with their accuracy |
+
+What holds:
+
+- Frames are paired with the MP4's own samples, not with i / fps:
+  - OpenCamera Sensors writes 1 to 3 more stamps than the video has frames,
+    all at the start. The reader picks the shift under which the stamps keep
+    the video's frame spacing; each frame's jitter is what identifies it.
+  - VideoIMUCapture numbers a record by the sample the encoder wrote it as;
+    the MP4 has a frame or two without a record at either end.
+  - AI Capture's `frames.csv` has one row per sample, stamped on
+    `System.nanoTime`. `capture_results.json`'s `clock.meanDifferenceNanos`
+    moves it onto the sensors' clock to about 1 us. If the clocks differ and
+    the offset is missing or fails to align the logs, the reader skips the sidecars.
+  - OpenCamera Sensors and VideoIMUCapture need frame stamps within 2 ms of
+    the video timing, allowing up to two missing matches or 5% of the clip,
+    whichever is greater. A pairing with remaining outliers adds a note.
+- AI Capture's `Sensor` column is a run id. `capture_info.json` names each
+  run under `sensor.captureConfig.sensors` (`LSM6DSO Gyroscope@4#1`), with the
+  Android sensor type after the `@`. The reader takes:
+  - the calibrated gyro (type 4), else the uncalibrated one less its drift
+    (16); the same for the accelerometer (1, else 35) and the magnetometer
+    (2, else 14);
+  - the game rotation vector (15), else the rotation vector (11), as a
+    sensor-to-world attitude in a z-up world;
+  - nothing else: gravity, linear acceleration, the old orientation sensor
+    and screen orientation are derived from the others or say nothing new.
+- Every log is in the phone's axes: x right, y up, z out of the screen in
+  the portrait the phone is built for. The rotation into the lens is fitted
+  from the reconstruction (section 5.1), as for every carrier. AI Capture
+  stores a portrait video landscape with no rotation tag, which changes only
+  that rotation.
+- Exposure is shutter and ISO per frame (for AI Capture,
+  `SENSOR_SENSITIVITY` times `CONTROL_POST_RAW_SENSITIVITY_BOOST` / 100, plus
+  the aperture). Frame extraction writes it as EXIF, as it does for any
+  carrier.
+- Focal: VideoIMUCapture's intrinsics are already in video pixels. AI
+  Capture's `LENS_INTRINSIC_CALIBRATION` is on the active array, so the
+  reader scales it by how the video crops `SCALER_CROP_REGION` (3000 px on a
+  4000x3000 array is 1440 px in 1920x1080). Its principal point and
+  distortion were zero on the phone tried, so only the focal is used.
+- Not read: OpenCamera Sensors' `_recsync_*` stamps and its JPEG every 60th
+  frame; VideoIMUCapture's OIS samples and focus; AI Capture's focus
+  distance and `camera_0_requests.csv`. A plain OpenCamera MP4 holds only the
+  one `©xyz` location.
+- The telemetry page (section 2.6) reads each file on its own, so it shows
+  none of these.
+- In the GUI, a VideoIMUCapture or AI Capture session folder dropped or
+  picked stands for its video (`sfm/core/AndroidSession.h`), named after the
+  folder; so does a folder of sessions with no photos in it.
+- A note says when optical or electronic stabilisation was on: the picture
+  then turns less than the phone does.
+
+**Checked on a Samsung S21 FE** (Android 12, LSM6DSO), the same walk around a
+statue with each app, 30-35 s per clip. Frame times agree with a separate
+derivation from the raw files to 1 us. The frames found for OpenCamera
+Sensors' extra stamps (1 to 3) and VideoIMUCapture's numbering are the ones
+the stamps' jitter picks. For every 10th frame at half size
+(`sfm auto --quality medium --sequence . --telemetry VIDEO`):
+
+| clip | registered | IMU clock | gyro pairs | scale: accelerometer / GPS |
+|---|---|---|---|---|
+| OpenCamera Sensors, 408 Hz | 99/99, 0.34 px | 16.6 ms | 0.20 deg | 1.005 (2.5 %) / - |
+| VideoIMUCapture, 102 Hz | 99/99, 0.35 px | -6.1 ms | 0.20 deg | 1.227 (2.1 %) / - |
+| AI Capture, 204 Hz, OIS off | 93/93, 0.36 px | 2.6 ms | 0.20 deg | 1.332 (2.0 %) / 1.273 (8.0 %) |
+| AI Capture, 204 Hz, OIS on | 103/103, 0.69 px | not found | 1.30 deg | 3.822 (4.4 %) / 3.721 (5.8 %) |
+
+The scales are in each model's own units, so only the two on one row compare;
+they agree within their uncertainty. AI Capture's frames stand sideways, which
+the sign rule in section 5.6 has to allow for. With OIS on, the camera's rotation
+between frames matches the integrated gyro to 0.35 deg RMS, against 0.04 to
+0.05 deg for the other clips: the lens moves against the shake, and the clock
+fit finds no offset.
 
 ## 3. Background: what the sensors measure
 
@@ -636,10 +908,18 @@ passes, because they share the calibration and the same unknowns:
   null vector of the stacked system, projected onto the orthogonal matrices,
   is the answer. Two things the note above got wrong: the constraints cannot
   tell `X` from `-X`, so handedness is not observable from them alone (the
-  sign is settled by the cameras' mean up axis, then by the sign of the
+  sign is settled by the images' up axis, then by the sign of the
   accelerometer scale, which must be positive); and a left-handed sensor frame
   needs the gyro integrated with the opposite sign, so the two signs are run
-  as hypotheses and compared on the gyro pairs' residual in degrees. The IMU
+  as hypotheses and compared on the gyro pairs' residual in degrees. The
+  images' up settles it only when the frames stand within 60 deg of upright
+  or upside down on average. Frames held sideways (a phone's portrait video
+  stored landscape) or a lens looking straight down leave that up horizontal,
+  and the old rule then picked a side at random: half the time a mirrored `X`
+  with up turned over, which a camera that only pans carried into the
+  finished model. Such frames take the IMU's handedness instead: `X` proper
+  for a right-handed IMU, improper for a gyro that fit integrated negated
+  (`settleExtrinsicSign`). The IMU
   clock offset against the video is searched for first, on the rotation angle
   between consecutive frames, which is invariant to `X`.
 - `map/SensorGauge.h` puts it together: up as the robust mean of the frames'
@@ -704,7 +984,8 @@ added the `degenerate` path.
 
 Synthetic coverage (`sfm_sensor_gauge_test`): IMU + GPS, IMU alone, a stale
 GPS with mirrored IMU axes and a 37 ms clock offset (recovered to 41 ms), a
-camera that only pans (up, no scale), a camera that never moves (declined),
+camera that only pans (up, no scale), the same with its frames held sideways
+(a proper extrinsic), a camera that never moves (declined),
 GPS alone. Scale within 0.05 percent, up within 0.35 deg, the extrinsic
 within 0.25 deg.
 

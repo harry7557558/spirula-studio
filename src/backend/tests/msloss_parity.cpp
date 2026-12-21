@@ -35,6 +35,8 @@ int batch_quantile_positive_radix_select(
     backend::Stream stream);
 
 static std::vector<float> g_tight, g_loose;
+// Finite inputs give finite outputs; the compare alone would pass NaN on both backends.
+static int64_t g_nonfinite = 0;
 
 template <typename T>
 T* upload(const std::vector<T>& host) {
@@ -72,11 +74,13 @@ struct Rng {
     }
 };
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+// A [B, H, W] image at `p`; null gives an empty tensor.
+template<typename T>
+DeviceTensor3D<T> img(T* p, int64_t B, int64_t H, int64_t W) {
+    return p ? DeviceTensor3D<T>(p, B, H, W) : DeviceTensor3D<T>();
 }
-TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, (uint32_t)4, std::vector<int64_t>{0});
+DeviceTensor3D<float3> img3(float* p, int64_t B, int64_t H, int64_t W) {
+    return img((float3*)p, B, H, W);
 }
 
 // ---------------------------------------------------------------------------
@@ -101,6 +105,7 @@ struct MsCfg {
     int rgb_pattern = 0;
     int mask_pattern = 0;
     bool half_rgb = false;
+    bool seg_ign = false;  // 3-class mask: 0 ignore, 1 keep, 2 segment
 };
 
 void run_ms_cfg(Rng& r, const MsCfg& c) {
@@ -137,13 +142,13 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
                     }
     }
     auto rgb_view = [&](const std::vector<float>& values) {
-        if (!c.half_rgb) return ttv(upload(values), {c.B, c.H, c.W, 3});
+        if (!c.half_rgb) return BufferView<4>(upload(values), 4, {c.B, c.H, c.W, 3});
         std::vector<uint16_t> half(values.size());
         for (auto& x : half) {
             const uint32_t bits = r.rng();
             x = (uint16_t)(((10 + (bits >> 10) % 5) << 10) | (bits & 0x3ff));
         }
-        return TorchTensorView{(uint64_t)upload(half), 2u, {c.B, c.H, c.W, 3}};
+        return BufferView<4>(upload(half), 2, {c.B, c.H, c.W, 3});
     };
     const auto render_rgb = rgb_view(rgb1);
     const auto ref_rgb = rgb_view(rgb2);
@@ -186,7 +191,10 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     uint8_t* ref_alpha = nullptr;
     if (c.with_alpha) {
         std::vector<uint8_t> m(npa);
-        for (auto& x : m) x = r.uf(0, 1) < 0.8f ? 1 : 0;
+        for (auto& x : m) {
+            const float u = r.uf(0, 1);
+            x = c.seg_ign ? (u < 0.5f ? 1 : u < 0.8f ? 2 : 0) : (u < 0.8f ? 1 : 0);
+        }
         if (c.mask_pattern != 0) {
             for (int64_t i = 0; i < npa; ++i)
                 m[i] = c.mask_pattern == 1 && (i / (Ha * Wa)) % 3 != 0 &&
@@ -216,52 +224,47 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     needs[0] = true;
 
     PerPixelGrads grads = {};
-    grads.v_render_rgb = ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
+    grads.v_render_rgb = img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
     if (!c.minimal) {
-        grads.v_ref_rgb = ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
-        grads.v_render_depth = ttv(alloc_zero<float>(np), {c.B, c.H, c.W, 1});
-        grads.v_ref_depth = ttv(alloc_zero<float>(npd), {c.B, Hd, Wd, 1});
+        grads.v_ref_rgb = img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
+        grads.v_render_depth = img<float>(alloc_zero<float>(np), c.B, c.H, c.W);
+        grads.v_ref_depth = img<float>(alloc_zero<float>(npd), c.B, Hd, Wd);
         grads.v_render_normal =
-            ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
+            img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
         grads.v_depth_normal =
-            ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
-        grads.v_ref_normal = ttv(alloc_zero<float>(3 * npn), {c.B, Hn, Wn, 3});
-        grads.v_render_Ts = ttv(alloc_zero<float>(np), {c.B, c.H, c.W, 1});
-        grads.v_rgb_dist = ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
-        grads.v_depth_dist = ttv(alloc_zero<float>(np), {c.B, c.H, c.W, 1});
+            img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
+        grads.v_ref_normal = img3(alloc_zero<float>(3 * npn), c.B, Hn, Wn);
+        grads.v_render_Ts = img<float>(alloc_zero<float>(np), c.B, c.H, c.W);
+        grads.v_rgb_dist = img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
+        grads.v_depth_dist = img<float>(alloc_zero<float>(np), c.B, c.H, c.W);
         grads.v_normal_dist =
-            ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
-        grads.v_median_depth = ttv(alloc_zero<float>(np), {c.B, c.H, c.W, 1});
+            img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
+        grads.v_median_depth = img<float>(alloc_zero<float>(np), c.B, c.H, c.W);
         grads.v_median_normal =
-            ttv(alloc_zero<float>(3 * np), {c.B, c.H, c.W, 3});
+            img3(alloc_zero<float>(3 * np), c.B, c.H, c.W);
     }
 
     auto run_once = [&]() -> LossValues {
         return compute_multi_scale_per_pixel_losses(
             c.num_scales,
             render_rgb, ref_rgb,
-            render_depth ? ttv(render_depth, {c.B, c.H, c.W, 1}) : ttv_null(),
-            ref_depth ? ttv(ref_depth, {c.B, Hd, Wd, 1}) : ttv_null(),
-            render_normal ? ttv(render_normal, {c.B, c.H, c.W, 3})
-                          : ttv_null(),
-            depth_normal ? ttv(depth_normal, {c.B, c.H, c.W, 3}) : ttv_null(),
-            ref_normal ? ttv(ref_normal, {c.B, Hn, Wn, 3}) : ttv_null(),
-            ttv(render_Ts, {c.B, c.H, c.W, 1}),
-            rgb_dist ? ttv(rgb_dist, {c.B, c.H, c.W, 3}) : ttv_null(),
-            depth_dist ? ttv(depth_dist, {c.B, c.H, c.W, 1}) : ttv_null(),
-            normal_dist ? ttv(normal_dist, {c.B, c.H, c.W, 3}) : ttv_null(),
-            median_depth ? ttv(median_depth, {c.B, c.H, c.W, 1}) : ttv_null(),
-            median_normal ? ttv(median_normal, {c.B, c.H, c.W, 3})
-                          : ttv_null(),
-            ref_alpha
-                ? std::make_tuple((uint64_t)ref_alpha, (uint32_t)1,
-                                  std::vector<int64_t>{c.B, Ha, Wa, 1})
-                : ttv_null(),
+            img<float>(render_depth, c.B, c.H, c.W),
+            img<float>(ref_depth, c.B, Hd, Wd),
+            img3(render_normal, c.B, c.H, c.W),
+            img3(depth_normal, c.B, c.H, c.W),
+            img3(ref_normal, c.B, Hn, Wn),
+            img<float>(render_Ts, c.B, c.H, c.W),
+            img3(rgb_dist, c.B, c.H, c.W),
+            img<float>(depth_dist, c.B, c.H, c.W),
+            img3(normal_dist, c.B, c.H, c.W),
+            img<float>(median_depth, c.B, c.H, c.W),
+            img3(median_normal, c.B, c.H, c.W),
+            img(ref_alpha, c.B, Ha, Wa),
             /*has_mask=*/c.with_alpha, weights, w_ssim, c.loss, c.sat,
-            ttv(v_losses, {(int)LossIndex::length}), needs, num_train,
-            cams ? ttv(cams, {c.B}) : ttv_null(),
-            ttv(loss_map_out, {c.B, c.H, c.W, 1}), c.loss_map_mode,
-            c.quantile, c.nms_falloff, grads);
+            DeviceVector<float>(v_losses, (int)LossIndex::length), needs, num_train,
+            cams ? DeviceVector<int64_t>(cams, c.B) : DeviceVector<int64_t>(),
+            img<float>(loss_map_out, c.B, c.H, c.W), c.loss_map_mode,
+            c.quantile, c.nms_falloff, grads, c.seg_ign);
     };
 
     run_once();  // primes the one-behind readouts
@@ -269,23 +272,24 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     backend::device_synchronize();
 
     const bool gt_scaled = c.Hd != 0 || c.Hn != 0;
+    const size_t tight_from = g_tight.size(), loose_from = g_loose.size();
 
-    readback_f(g_tight, (const float*)std::get<0>(grads.v_render_rgb), 3 * np);
+    readback_f(g_tight, (const float*)grads.v_render_rgb.data_ptr(), 3 * np);
     if (!c.minimal) {
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_ref_rgb), 3 * np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_render_depth), np);
+        readback_f(g_tight, (const float*)grads.v_ref_rgb.data_ptr(), 3 * np);
+        readback_f(g_tight, (const float*)grads.v_render_depth.data_ptr(), np);
         readback_f(gt_scaled ? g_loose : g_tight,
-                   (const float*)std::get<0>(grads.v_ref_depth), npd);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_render_normal), 3 * np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_depth_normal), 3 * np);
+                   (const float*)grads.v_ref_depth.data_ptr(), npd);
+        readback_f(g_tight, (const float*)grads.v_render_normal.data_ptr(), 3 * np);
+        readback_f(g_tight, (const float*)grads.v_depth_normal.data_ptr(), 3 * np);
         readback_f(gt_scaled ? g_loose : g_tight,
-                   (const float*)std::get<0>(grads.v_ref_normal), 3 * npn);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_render_Ts), np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_rgb_dist), 3 * np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_depth_dist), np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_normal_dist), 3 * np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_median_depth), np);
-        readback_f(g_tight, (const float*)std::get<0>(grads.v_median_normal), 3 * np);
+                   (const float*)grads.v_ref_normal.data_ptr(), 3 * npn);
+        readback_f(g_tight, (const float*)grads.v_render_Ts.data_ptr(), np);
+        readback_f(g_tight, (const float*)grads.v_rgb_dist.data_ptr(), 3 * np);
+        readback_f(g_tight, (const float*)grads.v_depth_dist.data_ptr(), np);
+        readback_f(g_tight, (const float*)grads.v_normal_dist.data_ptr(), 3 * np);
+        readback_f(g_tight, (const float*)grads.v_median_depth.data_ptr(), np);
+        readback_f(g_tight, (const float*)grads.v_median_normal.data_ptr(), 3 * np);
     }
     if (c.loss_map_mode != (int)DensifyLossMapMode::None)
         readback_f(g_tight, loss_map_out, np);
@@ -306,6 +310,13 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     g_loose.push_back(lv.ssim);
     g_loose.push_back(lv.delta_e);
     g_loose.push_back(lv.flip);
+
+    int64_t nonfinite = 0;
+    for (size_t i = tight_from; i < g_tight.size(); i++) nonfinite += !std::isfinite(g_tight[i]);
+    for (size_t i = loose_from; i < g_loose.size(); i++) nonfinite += !std::isfinite(g_loose[i]);
+    if (nonfinite)
+        std::fprintf(stderr, "msloss_parity: cfg %s has %lld non-finite outputs\n", c.name, (long long)nonfinite);
+    g_nonfinite += nonfinite;
 
     (void)n_grads;
     std::printf("msloss_parity: cfg %-12s done\n", c.name);
@@ -379,8 +390,8 @@ void run_normalize_clip(Rng& r) {
         for (bool with_fit : {false, true}) {
             float* d = upload(h);
             normalize_clip_map_inplace_tensor(
-                ttv(d, {B, H, W, 1}), c.norm, c.q, c.p,
-                with_fit ? ttv(d_fit, {B, H, W, 1}) : TorchTensorView{});
+                DeviceTensor3D<float>(d, B, H, W), c.norm, c.q, c.p,
+                with_fit ? DeviceTensor3D<float>(d_fit, B, H, W) : DeviceTensor3D<float>());
             backend::device_synchronize();
             readback_f(g_tight, d, B * N);
         }
@@ -406,13 +417,10 @@ int main(int argc, char** argv) {
         // 2 scales, full-SSIM map; checks the SSIM scalar.
         {"scaled_gt", 2, 40, 48, 2, 80, 96, 30, 36, 0, 0, false, true, false,
          (int)DensifyLossMapMode::SsimFull, 0.9f, 0.5f, -1.0f},
-        // Minimal modalities, robust edge-aware map (residual + quantile +
-        // tukey + canny), equal-res mask (canny indexes the mask at render
-        // resolution), single scale.
-        {"robust_edge", 1, 48, 64, 1, 0, 0, 0, 0, 0, 0, true, false, true,
+        {"robust_edge", 1, 48, 64, 1, 0, 0, 0, 0, 24, 32, true, false, true,
          (int)DensifyLossMapMode::RobustEdgeAware, 0.85f, 0.5f, -1.0f},
         // Plain edge-aware map (canny of GT rgb), 2 scales.
-        {"edge_aware", 1, 32, 32, 2, 0, 0, 0, 0, 0, 0, true, false, true,
+        {"edge_aware", 1, 32, 32, 2, 0, 0, 0, 0, 64, 64, true, false, true,
          (int)DensifyLossMapMode::EdgeAware, 0.9f, 0.5f, -1.0f},
         // SSIM contrast*structure and structure-only map variants; the
         // latter with a smaller-resolution mask (SSIM's clamped mask path).
@@ -501,6 +509,30 @@ int main(int argc, char** argv) {
         c.rgb_pattern = pattern;
         run_ms_cfg(matched, c);
     }
+    // segment_and_ignore masks: the 3-class pyramid, the per-class alpha terms
+    // and the post-upsample zeroing; one mask smaller than the render.
+    Rng tri(260731u);
+    MsCfg seg_cfgs[] = {
+        {"seg_ign_full", 2, 64, 80, 3, 0, 0, 0, 0, 0, 0, true, false, false,
+         (int)DensifyLossMapMode::LossFull, 0.9f, 0.5f, -1.0f},
+        {"seg_ign_edge", 1, 67, 91, 3, 0, 0, 0, 0, 0, 0, true, false, true,
+         (int)DensifyLossMapMode::RobustEdgeAware, 0.85f, 0.5f, -1.0f,
+         (int)PerceptualLoss::SsimBlurTolerant},
+        {"seg_ign_small", 1, 40, 48, 2, 0, 0, 0, 0, 16, 16, true, false, false,
+         (int)DensifyLossMapMode::SsimContrastStruct, 0.9f, 0.5f, 0.98f,
+         (int)PerceptualLoss::SCielab},
+    };
+    for (MsCfg& c : seg_cfgs) {
+        c.seg_ign = true;
+        run_ms_cfg(tri, c);
+    }
+    // Every pixel masked on one scale, where no zeroing pass follows (an image a
+    // region of interest never shows): PSNR's backward must stay finite there.
+    Rng empty(260733u);
+    MsCfg empty_cfg{"empty_mask", 2, 32, 40, 1, 0, 0, 0, 0, 0, 0, true, false, false,
+                    (int)DensifyLossMapMode::LossFull, 0.9f, 0.5f, -1.0f};
+    empty_cfg.mask_pattern = 2;
+    run_ms_cfg(empty, empty_cfg);
 
     auto write_all = [&](const char* path) {
         std::ofstream f(path, std::ios::binary);
@@ -515,7 +547,7 @@ int main(int argc, char** argv) {
         write_all(argv[2]);
         std::printf("msloss_parity: dumped %zu + %zu floats to %s\n",
                     g_tight.size(), g_loose.size(), argv[2]);
-        return 0;
+        return g_nonfinite ? 1 : 0;
     }
 
     if (const char* dump_got = std::getenv("MSLOSS_DUMP_GOT"))
@@ -581,7 +613,7 @@ int main(int argc, char** argv) {
         (long long)nf, fmax, (long long)fviol, 100.0 * ffrac, frms,
         (long long)nl, lmax, (long long)lviol, 100.0 * lfrac, lrms);
     bool pass = ffrac <= 5e-3 && frms <= 5e-3 &&
-                lfrac <= 2e-2 && lrms <= 5e-2;
+                lfrac <= 2e-2 && lrms <= 5e-2 && g_nonfinite == 0;
     std::printf(pass ? "msloss_parity: PASSED\n" : "msloss_parity: FAILED\n");
     return pass ? 0 : 1;
 }

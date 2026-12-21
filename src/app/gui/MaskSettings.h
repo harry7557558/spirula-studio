@@ -12,6 +12,11 @@
 
 namespace gui {
 
+// A class model's words (sam::mask_class_names()): what it can remove, and what
+// it can hide from the reconstruction alone. MaskPrompt.cpp labels them.
+inline constexpr const char* kRemovableClasses[] = {"person", "vehicle", "animal", "border"};
+inline constexpr const char* kFeatureClasses[] = {"sky", "water", "glass", "mirror", "screen"};
+
 struct MaskSettings {
     std::string prompt;              // "people; cars"
     std::string negative_prompt;
@@ -32,11 +37,28 @@ struct MaskSettings {
     int object_count = 1;            // how many the user has opened
     int current_object = 0;          // which one a new click joins
 
+    // A class model's own picks (MaskModelKind::Classes), apart from the
+    // prompts so switching models loses neither. Its class names, as --text
+    // spells them: SAM's usual people and sky, and the lens border too.
+    std::string classes = "person; border";
+    std::string feature_classes = "sky";
+
     // What the masker takes (sam::MaskOptions::dilate_ratio, signed). The
     // margin always grows what is THROWN AWAY: the named object when it is
     // being removed, everything else when it is the one being kept.
     float boundary_ratio() const {
         return keep_subject ? -shrink_ratio : dilate_ratio;
+    }
+
+    // What a class model runs: its picks, removed, with no clicks.
+    MaskSettings as_classes() const {
+        MaskSettings s = *this;
+        s.prompt = classes;
+        s.negative_prompt.clear();
+        s.feature_prompt = feature_classes;
+        s.keep_subject = false;
+        s.clicks.clear();
+        return s;
     }
 };
 

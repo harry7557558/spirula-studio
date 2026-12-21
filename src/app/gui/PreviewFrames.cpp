@@ -1,5 +1,6 @@
 // PreviewFrames.cpp -- see PreviewFrames.h.
 
+#include "data/ImageDiscovery.h"
 #include "app/gui/PreviewFrames.h"
 
 #include "app/CubeLut.h"
@@ -7,6 +8,7 @@
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/HeifPhoto.h"
 #include "app/gui/Subprocess.h"
+#include "i18n/catalog/Data.h"
 #include "i18n/catalog/Dataset.h"
 
 #include "core/ColorSpace.h"
@@ -84,6 +86,25 @@ bool load_photo(const PreviewSource& src, const std::string& path,
     } else {
         if (!app::load_rgb(path, w, h, rgb)) return false;
         convert_to_srgb(src, rgb);
+    }
+    // A stitched packed photo is its own canvas; a size other than the layout's
+    // is stitched by its own calibration, as the run does.
+    if (src.look.pano() && !src.is_video) {
+        app::Pano360Layout l = src.look.eac;
+        if (w != l.track_w || h != l.track_h) {
+            l = packed_photo_stitch(path);
+            l.lenses = src.look.eac.lenses;
+        }
+        if (!l.valid() || w != l.track_w || h != l.track_h) return false;
+        const app::Pano360View& v = src.look.views[(size_t)std::clamp(folder, 0, (int)src.look.views.size() - 1)];
+        app::Pano360Remap map;
+        app::pano360_remap(l, v, map);
+        std::vector<uint8_t> out((size_t)map.width * map.height * 3);
+        app::pano360_apply(map, rgb.data(), w, h, 0, out.data());
+        rgb.swap(out);
+        w = map.width;
+        h = map.height;
+        return true;
     }
     // Cut before the turn: the lenses are laid out in the stored pixels.
     crop_packed(src, folder, w, h, rgb);
@@ -172,6 +193,16 @@ bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
     return true;
 }
 
+app::Pano360BuiltinGate decode_gate_hook(const std::shared_ptr<DecodeGate>& gate) {
+    if (!gate) return {};
+    return [gate](const std::function<void()>& decode) {
+        std::lock_guard<std::mutex> hold(gate->busy);
+        if (!gate->allowed.load()) return false;
+        decode();
+        return true;
+    };
+}
+
 PreviewSource gated(const PreviewSource& src, DecodeGate& gate,
                     std::unique_lock<std::mutex>& hold) {
     PreviewSource s = src;
@@ -257,9 +288,11 @@ void collect_preview_frames(PreviewSource& src, int offers,
     for (fs::recursive_directory_iterator it(
              src.input, fs::directory_options::skip_permission_denied |
                             fs::directory_options::follow_directory_symlink, ec), end;
-         !cancel.load() && !ec && it != end; it.increment(ec))
+         !cancel.load() && !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && is_image_file(it->path()))
             all_files.push_back(it->path().string());
+    }
     if (cancel.load()) return;
     std::sort(all_files.begin(), all_files.end());
 
@@ -296,7 +329,12 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
         std::string why;
         if (frame.path.empty() ||
             !load_photo(src, frame.path, w, h, rgb, folder, cancel, why)) {
-            error = why.empty() ? dmsg::preview_frame_unreadable.get() : why;
+            if (why.empty())
+                why = frame.path.empty()
+                          ? std::string(dmsg::preview_frame_unreadable.get())
+                          : spirula::i18n::format(spirula::i18n::msg::data::file_unreadable,
+                                                  {frame.path});
+            error = why;
             return false;
         }
         return true;

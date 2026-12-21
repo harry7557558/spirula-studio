@@ -145,6 +145,21 @@ SS_MSG(tool_e57,
     NL("een trainingsdataset maken uit een E57-laserscan"),
     RU("создать набор данных для обучения из лазерного скана E57"),
     TR("bir E57 lazer taramasından eğitim veri kümesi oluştur"));
+SS_MSG(tool_rosbag,
+    EN("list a ROS bag's cameras, IMU, GNSS and clocks (sam extract writes its frames)"),
+    JA("ROS バッグのカメラ・IMU・GNSS・時計を一覧する（フレームは sam extract で書き出す）"),
+    ZH_HANS("列出 ROS bag 的相机、IMU、GNSS 与时钟（帧由 sam extract 写出）"),
+    ZH_HANT("列出 ROS bag 的相機、IMU、GNSS 與時鐘（影格由 sam extract 寫出）"),
+    KO("ROS 백의 카메라, IMU, GNSS와 시계를 나열(프레임은 sam extract로 기록)"),
+    DE("Kameras, IMU, GNSS und Uhren eines ROS-Bags auflisten (sam extract schreibt die Bilder)"),
+    FR("lister les caméras, IMU, GNSS et horloges d'un bag ROS (sam extract écrit ses images)"),
+    ES("listar las cámaras, IMU, GNSS y relojes de un bag de ROS (sam extract escribe sus fotogramas)"),
+    PT("listar as câmeras, IMU, GNSS e relógios de um bag ROS (sam extract grava os quadros)"),
+    IT("elencare camere, IMU, GNSS e orologi di un bag ROS (sam extract ne scrive i fotogrammi)"),
+    NL("de camera's, IMU, GNSS en klokken van een ROS-bag tonen (sam extract schrijft de beelden)"),
+    RU("показать камеры, IMU, GNSS и часы ROS bag (кадры пишет sam extract)"),
+    TR("bir ROS bag'in kameralarını, IMU, GNSS ve saatlerini listele (kareleri sam extract yazar)"));
+
 SS_MSG(tool_partition,
     EN("split a reconstruction into parts to train separately, and merge them"),
     JA("再構成を別々に学習するパートに分割し、あとで結合する"),
@@ -159,6 +174,20 @@ SS_MSG(tool_partition,
     NL("een reconstructie splitsen in apart te trainen delen en ze samenvoegen"),
     RU("разбить реконструкцию на части для раздельного обучения и объединить их"),
     TR("bir yeniden oluşturmayı ayrı eğitilecek parçalara böl ve birleştir"));
+SS_MSG(tool_render,
+    EN("render a camera project (.json) to a video, frames or a photo"),
+    JA("カメラプロジェクト（.json）を動画・連番画像・写真にレンダリングする"),
+    ZH_HANS("将相机项目（.json）渲染为视频、帧序列或照片"),
+    ZH_HANT("將相機專案（.json）算繪為影片、影格序列或相片"),
+    KO("카메라 프로젝트(.json)를 동영상, 프레임 또는 사진으로 렌더링"),
+    DE("ein Kameraprojekt (.json) als Video, Einzelbilder oder Foto rendern"),
+    FR("rendre un projet caméra (.json) en vidéo, en images ou en photo"),
+    ES("renderizar un proyecto de cámara (.json) como vídeo, fotogramas o foto"),
+    PT("renderizar um projeto de câmera (.json) como vídeo, quadros ou foto"),
+    IT("renderizzare un progetto camera (.json) in video, fotogrammi o foto"),
+    NL("een cameraproject (.json) renderen naar een video, beelden of een foto"),
+    RU("отрендерить проект камеры (.json) в видео, кадры или фото"),
+    TR("bir kamera projesini (.json) videoya, karelere veya fotoğrafa render etmek"));
 SS_MSG(tool_encode,
     EN("encode raw RGB frames into a video on the GPU"),
     JA("生のRGBフレームをGPUで動画にエンコードする"),
@@ -265,19 +294,45 @@ SS_MSG(usage_per_command_help,
     RU("`spirula <command> --help` описывает любую из них."),
     TR("`spirula <command> --help` bunlardan birini anlatır."));
 SS_MSG(usage_licenses,
-    EN("show bundled library license notices"),
-    JA("同梱ライブラリのライセンスを表示"),
-    ZH_HANS("显示随附库的许可证声明"),
-    ZH_HANT("顯示隨附函式庫的授權聲明"),
-    KO("포함된 라이브러리의 라이선스 고지 표시"),
-    DE("Lizenzhinweise mitgelieferter Bibliotheken anzeigen"),
-    FR("afficher les licences des bibliothèques incluses"),
-    ES("mostrar las licencias de las bibliotecas incluidas"),
-    PT("mostrar as licenças das bibliotecas incluídas"),
-    IT("mostra le licenze delle librerie incluse"),
-    NL("licenties van meegeleverde bibliotheken tonen"),
-    RU("показать лицензии включённых библиотек"),
-    TR("birlikte gelen kitaplıkların lisans bildirimlerini göster"));
+    EN("show the licenses of bundled libraries and downloadable models"),
+    JA("同梱ライブラリとダウンロード可能なモデルのライセンスを表示"),
+    ZH_HANS("显示随附库和可下载模型的许可证"),
+    ZH_HANT("顯示隨附函式庫與可下載模型的授權"),
+    KO("포함된 라이브러리와 내려받을 수 있는 모델의 라이선스 표시"),
+    DE("Lizenzen mitgelieferter Bibliotheken und ladbarer Modelle anzeigen"),
+    FR("afficher les licences des bibliothèques et modèles téléchargeables"),
+    ES("mostrar las licencias de bibliotecas y modelos descargables"),
+    PT("mostrar as licenças de bibliotecas e modelos para download"),
+    IT("mostra le licenze di librerie incluse e modelli scaricabili"),
+    NL("licenties van bibliotheken en downloadbare modellen tonen"),
+    RU("показать лицензии библиотек и загружаемых моделей"),
+    TR("kitaplıkların ve indirilebilir modellerin lisanslarını göster"));
+// Printed by `spirula --licenses` above the downloadable models' licence texts.
+SS_MSG(licenses_models_heading,
+    EN("Model weights Spirula can download. They are not part of Spirula, and each "
+       "has its own license:"),
+    JA("Spirula がダウンロードできるモデルの重みです。Spirula には含まれず、"
+       "それぞれ独自のライセンスがあります:"),
+    ZH_HANS("Spirula 可以下载的模型权重。它们不属于 Spirula，各有自己的许可证："),
+    ZH_HANT("Spirula 可下載的模型權重。它們不屬於 Spirula，各有自己的授權："),
+    KO("Spirula가 내려받을 수 있는 모델 가중치입니다. Spirula에 포함되지 않으며 "
+       "각각 자체 라이선스가 있습니다:"),
+    DE("Modellgewichte, die Spirula herunterladen kann. Sie gehören nicht zu "
+       "Spirula, und jedes hat eine eigene Lizenz:"),
+    FR("Poids de modèles que Spirula peut télécharger. Ils ne font pas partie de "
+       "Spirula, et chacun a sa propre licence :"),
+    ES("Pesos de modelos que Spirula puede descargar. No forman parte de Spirula, "
+       "y cada uno tiene su propia licencia:"),
+    PT("Pesos de modelos que o Spirula pode baixar. Não fazem parte do Spirula, e "
+       "cada um tem sua própria licença:"),
+    IT("Pesi di modelli che Spirula può scaricare. Non fanno parte di Spirula, e "
+       "ognuno ha la propria licenza:"),
+    NL("Modelgewichten die Spirula kan downloaden. Ze horen niet bij Spirula, en "
+       "elk heeft een eigen licentie:"),
+    RU("Веса моделей, которые Spirula может загрузить. Они не входят в Spirula, "
+       "и у каждой своя лицензия:"),
+    TR("Spirula'nın indirebildiği model ağırlıkları. Spirula'ya dahil değildir ve "
+       "her birinin kendi lisansı vardır:"));
 SS_MSG(usage_lang,
     EN("Every command also takes --lang <code>, which sets the interface "
        "language (or SS_LANG in the environment):"),
@@ -305,6 +360,47 @@ SS_MSG(usage_lang,
        "(или переменную окружения SS_LANG):"),
     TR("Her komut ayrıca arayüz dilini belirleyen --lang <code> seçeneğini de "
        "alır (ya da ortamdaki SS_LANG):"));
+SS_MSG(usage_cpu_threads,
+    EN("Every command also takes --cpu-threads <n>, the most CPU threads it uses "
+       "(0 for all, or SS_CPU_THREADS). Without it, the app's Settings apply."),
+    JA("どのコマンドでも --cpu-threads <n> で使う CPU スレッドの上限を指定できます"
+       "（0 で全部、環境変数 SS_CPU_THREADS でも可）。指定がなければアプリの設定に従います。"),
+    ZH_HANS("每个命令都接受 --cpu-threads <n>，即最多使用的 CPU 线程数（0 为全部，"
+            "也可以用 SS_CPU_THREADS）。不指定时沿用应用的设置。"),
+    ZH_HANT("每個命令都接受 --cpu-threads <n>，即最多使用的 CPU 執行緒數（0 為全部，"
+            "也可以用 SS_CPU_THREADS）。未指定時沿用應用程式的設定。"),
+    KO("모든 명령은 --cpu-threads <n>도 받습니다. 사용할 CPU 스레드의 최대 수입니다"
+       "(0은 전부, SS_CPU_THREADS도 같음). 없으면 앱 설정을 따릅니다."),
+    DE("Jeder Befehl nimmt außerdem --cpu-threads <n>, die Höchstzahl genutzter "
+       "CPU-Threads (0 für alle, oder SS_CPU_THREADS). Ohne gilt die App-Einstellung."),
+    FR("Chaque commande accepte aussi --cpu-threads <n>, le nombre maximal de threads "
+       "CPU (0 pour tous, ou SS_CPU_THREADS). Sinon, le réglage de l'app s'applique."),
+    ES("Todos los comandos aceptan además --cpu-threads <n>, el máximo de hilos de CPU "
+       "(0 para todos, o SS_CPU_THREADS). Sin él, rige el ajuste de la app."),
+    PT("Todo comando também aceita --cpu-threads <n>, o máximo de threads de CPU "
+       "(0 para todas, ou SS_CPU_THREADS). Sem ele, vale a configuração do app."),
+    IT("Ogni comando accetta anche --cpu-threads <n>, il massimo di thread CPU "
+       "(0 per tutti, oppure SS_CPU_THREADS). Senza, vale l'impostazione dell'app."),
+    NL("Elke opdracht neemt ook --cpu-threads <n>, het maximum aantal CPU-threads "
+       "(0 voor alle, of SS_CPU_THREADS). Zonder geldt de instelling van de app."),
+    RU("Любая команда принимает также --cpu-threads <n> — наибольшее число потоков CPU "
+       "(0 — все, или SS_CPU_THREADS). Без него действует настройка приложения."),
+    TR("Her komut ayrıca kullanılacak en çok CPU iş parçacığı sayısı olan "
+       "--cpu-threads <n> alır (0 tümü, ya da SS_CPU_THREADS). Yoksa uygulama ayarı geçerlidir."));
+SS_MSG(err_cpu_threads,
+    EN("error: {0} must be a number of threads, 0 for all, not '{1}'"),
+    JA("エラー: {0} にはスレッド数（0 で全部）を指定してください。'{1}' は使えません"),
+    ZH_HANS("错误：{0} 必须是线程数（0 为全部），而不是 '{1}'"),
+    ZH_HANT("錯誤：{0} 必須是執行緒數（0 為全部），而不是 '{1}'"),
+    KO("오류: {0}에는 스레드 수(0은 전부)를 지정해야 합니다. '{1}'은 안 됩니다"),
+    DE("Fehler: {0} muss eine Thread-Anzahl sein, 0 für alle, nicht '{1}'"),
+    FR("erreur : {0} doit être un nombre de threads, 0 pour tous, pas '{1}'"),
+    ES("error: {0} debe ser un número de hilos, 0 para todos, no '{1}'"),
+    PT("erro: {0} deve ser um número de threads, 0 para todas, não '{1}'"),
+    IT("errore: {0} deve essere un numero di thread, 0 per tutti, non '{1}'"),
+    NL("fout: {0} moet een aantal threads zijn, 0 voor alle, niet '{1}'"),
+    RU("ошибка: {0} должно быть числом потоков, 0 — все, а не '{1}'"),
+    TR("hata: {0} bir iş parçacığı sayısı olmalı, tümü için 0, '{1}' değil"));
 SS_MSG(err_unknown_command,
     EN("error: unknown command '{0}'"),
     JA("エラー: 不明なコマンド '{0}'"),
@@ -1047,6 +1143,21 @@ SS_MSG(sam_decoded,
     RU("декодировано кадров: {0} за {1} мс ({2} в секунду)"),
     TR("çözülen kare: {0}, {1} ms (saniyede {2})"));
 
+SS_MSG(sam_360_no_cube_room,
+    EN("--360-layout cubemap needs tracks at least three times as wide as tall; these are {0} x {1}"),
+    JA("--360-layout cubemap には幅が高さの 3 倍以上のトラックが必要です。このファイルは {0} x {1} です"),
+    ZH_HANS("--360-layout cubemap 需要宽度至少为高度三倍的轨道；此文件为 {0} x {1}"),
+    ZH_HANT("--360-layout cubemap 需要寬度至少為高度三倍的軌道；此檔案為 {0} x {1}"),
+    KO("--360-layout cubemap 에는 너비가 높이의 3배 이상인 트랙이 필요합니다. 이 파일은 {0} x {1} 입니다"),
+    DE("--360-layout cubemap braucht Spuren, die mindestens dreimal so breit wie hoch sind; diese sind {0} x {1}"),
+    FR("--360-layout cubemap demande des pistes au moins trois fois plus larges que hautes ; celles-ci font {0} x {1}"),
+    ES("--360-layout cubemap necesita pistas al menos tres veces más anchas que altas; estas son de {0} x {1}"),
+    PT("--360-layout cubemap precisa de faixas pelo menos três vezes mais largas que altas; estas são {0} x {1}"),
+    IT("--360-layout cubemap richiede tracce larghe almeno tre volte l'altezza; queste sono {0} x {1}"),
+    NL("--360-layout cubemap vraagt sporen die minstens drie keer zo breed als hoog zijn; deze zijn {0} x {1}"),
+    RU("--360-layout cubemap требует дорожек шириной не меньше трёх высот; здесь {0} x {1}"),
+    TR("--360-layout cubemap en az yüksekliğinin üç katı genişlikte izler ister; bunlar {0} x {1}"));
+
 SS_MSG(sam_rotate_multiple_of_90,
     EN("--rotate must be a multiple of 90"),
     JA("--rotate は 90 の倍数でなければなりません"),
@@ -1153,6 +1264,21 @@ SS_MSG(sam_mask_bad_image,
     RU("--mask-image: не удалось прочитать '{0}'"),
     TR("--mask-image: '{0}' okunamıyor"));
 
+SS_MSG(sam_slam_mask_bad,
+    EN("--slam-mask: cannot read '{0}'"),
+    JA("--slam-mask: '{0}' を読み取れません"),
+    ZH_HANS("--slam-mask：无法解读 '{0}'"),
+    ZH_HANT("--slam-mask：無法解讀 '{0}'"),
+    KO("--slam-mask: '{0}' 을(를) 읽을 수 없습니다"),
+    DE("--slam-mask: '{0}' ist nicht lesbar"),
+    FR("--slam-mask : '{0}' est illisible"),
+    ES("--slam-mask: no se puede leer '{0}'"),
+    PT("--slam-mask: não dá para ler '{0}'"),
+    IT("--slam-mask: '{0}' non è leggibile"),
+    NL("--slam-mask: '{0}' is niet te lezen"),
+    RU("--slam-mask: не удалось прочитать '{0}'"),
+    TR("--slam-mask: '{0}' okunamıyor"));
+
 SS_MSG(sam_mask_bad_shape,
     EN("--shape: cannot read '{0}'"),
     JA("--shape: '{0}' を読み取れません"),
@@ -1231,101 +1357,6 @@ SS_MSG(sam_subject_no_prompt,
     RU("{0} сам выделяет главный объект; текстовые запросы и щелчки не учитываются"),
     TR("{0} ana özneyi kendiliğinden maskeler; metin istemleri ve tıklamalar yok "
        "sayılır"));
-
-// ===========================================================================
-// Licence consent at the terminal (nn/io/Fetch.cpp)
-// ===========================================================================
-// LEGAL: human review in every language, like the GUI's dialog. The typed word
-// stays 'yes' everywhere; a script sends it, so it is an identifier.
-
-// {0} is the licence's name.
-SS_MSG(license_ask_header,
-    EN("[license] {0} must be accepted before this model is used."),
-    JA("[license] このモデルを使う前に、{0} に同意する必要があります。"),
-    ZH_HANS("[license] 使用此模型之前，必须先接受 {0}。"),
-    ZH_HANT("[license] 使用此模型之前，必須先接受 {0}。"),
-    KO("[license] 이 모델을 사용하기 전에 {0}에 동의해야 합니다."),
-    DE("[license] {0} muss angenommen werden, bevor dieses Modell verwendet wird."),
-    FR("[license] {0} doit être acceptée avant d'utiliser ce modèle."),
-    ES("[license] Hay que aceptar {0} antes de usar este modelo."),
-    PT("[license] {0} precisa ser aceita antes de usar este modelo."),
-    IT("[license] {0} deve essere accettata prima di usare questo modello."),
-    NL("[license] {0} moet worden aanvaard voordat dit model wordt gebruikt."),
-    RU("[license] Перед использованием этой модели нужно принять {0}."),
-    TR("[license] Bu model kullanılmadan önce {0} kabul edilmelidir."));
-
-// {0} is the licence's name. Ends in a space: the answer is typed after it.
-SS_MSG(license_ask_confirm,
-    EN("Type 'yes' to confirm that you have read and accept the terms of {0}: "),
-    JA("{0} の条件を読み、同意することを確認するには 'yes' と入力してください: "),
-    ZH_HANS("请输入 'yes' 以确认您已阅读并接受 {0} 的条款: "),
-    ZH_HANT("請輸入 'yes' 以確認您已閱讀並接受 {0} 的條款: "),
-    KO("{0}의 조건을 읽었고 이에 동의함을 확인하려면 'yes'를 입력하세요: "),
-    DE("Geben Sie 'yes' ein, um zu bestätigen, dass Sie die Bedingungen von {0} gelesen haben und annehmen: "),
-    FR("Tapez 'yes' pour confirmer que vous avez lu et que vous acceptez les conditions de {0} : "),
-    ES("Escriba 'yes' para confirmar que ha leído y acepta los términos de {0}: "),
-    PT("Digite 'yes' para confirmar que leu e aceita os termos de {0}: "),
-    IT("Digiti 'yes' per confermare di aver letto e di accettare i termini di {0}: "),
-    NL("Typ 'yes' om te bevestigen dat u de voorwaarden van {0} hebt gelezen en aanvaardt: "),
-    RU("Введите 'yes', чтобы подтвердить, что вы прочитали условия {0} и принимаете их: "),
-    TR("{0} koşullarını okuduğunuzu ve kabul ettiğinizi onaylamak için 'yes' yazın: "));
-
-// {0} is the licence's name, {1} what was typed.
-SS_MSG(license_ask_declined,
-    EN("{0} was not accepted (answered '{1}'), so the model was not used."),
-    JA("{0} には同意されませんでした（入力: '{1}'）。モデルは使用していません。"),
-    ZH_HANS("未接受 {0}（输入: '{1}'），因此没有使用该模型。"),
-    ZH_HANT("未接受 {0}（輸入: '{1}'），因此沒有使用該模型。"),
-    KO("{0}에 동의하지 않았으므로(입력: '{1}') 모델을 사용하지 않았습니다."),
-    DE("{0} wurde nicht angenommen (Antwort: '{1}'), deshalb wurde das Modell nicht verwendet."),
-    FR("{0} n'a pas été acceptée (réponse : '{1}') ; le modèle n'a donc pas été utilisé."),
-    ES("No se aceptó {0} (respuesta: '{1}'), así que no se usó el modelo."),
-    PT("{0} não foi aceita (resposta: '{1}'), então o modelo não foi usado."),
-    IT("{0} non è stata accettata (risposta: '{1}'), quindi il modello non è stato usato."),
-    NL("{0} is niet aanvaard (antwoord: '{1}'), dus het model is niet gebruikt."),
-    RU("{0} не принята (ответ: '{1}'), поэтому модель не использовалась."),
-    TR("{0} kabul edilmedi (yanıt: '{1}'), bu yüzden model kullanılmadı."));
-
-// {0} is the licence's name, {1} its URL, {2} the family to pass to --accept-license.
-// The flag and `=yes` are identifiers and stay as typed.
-SS_MSG(license_no_terminal,
-    EN("Licence '{0}' not accepted: cannot download/load. No terminal available.\n- Read {1}, then pass --accept-license {2}=yes.\n- Or accept in the app’s download dialog. Without =yes a terminal is required."),
-    JA("ライセンス '{0}' が未同意で、ダウンロード・読み込み不可。確認用端末もありません。\n- {1} を読み、--accept-license {2}=yes を指定してください。\n- アプリのダウンロード画面でも同意できます。=yes なしは端末が必要です。"),
-    ZH_HANS("尚未接受许可 '{0}'，无法下载/加载，也没有可用终端。\n- 阅读 {1}，然后传入 --accept-license {2}=yes。\n- 也可在应用下载对话框中接受。不带 =yes 时需要终端。"),
-    ZH_HANT("尚未接受授權 '{0}'，無法下載/載入，也沒有可用終端機。\n- 閱讀 {1}，然後傳入 --accept-license {2}=yes。\n- 也可在應用程式下載對話框中接受。不帶 =yes 時需要終端機。"),
-    KO("라이선스 '{0}' 미동의: 다운로드/로드 불가. 사용 가능한 터미널도 없습니다.\n- {1}을 읽은 뒤 --accept-license {2}=yes를 지정하세요.\n- 앱 다운로드 창에서도 동의할 수 있습니다. =yes가 없으면 터미널이 필요합니다."),
-    DE("Lizenz '{0}' nicht angenommen: kein Download/Laden. Kein Terminal verfügbar.\n- {1} lesen, dann --accept-license {2}=yes angeben.\n- Oder im Download-Dialog zustimmen. Ohne =yes ist ein Terminal nötig."),
-    FR("Licence '{0}' non acceptée : téléchargement/chargement impossible. Aucun terminal.\n- Lire {1}, puis passer --accept-license {2}=yes.\n- Ou accepter dans le dialogue de téléchargement. Sans =yes, un terminal est requis."),
-    ES("Licencia '{0}' no aceptada: no se puede descargar/cargar. No hay terminal.\n- Lee {1} y pasa --accept-license {2}=yes.\n- O acepta en el diálogo de descarga. Sin =yes se necesita terminal."),
-    PT("Licença '{0}' não aceite: não pode descarregar/carregar. Sem terminal disponível.\n- Leia {1} e passe --accept-license {2}=yes.\n- Ou aceite no diálogo de transferência. Sem =yes é necessário um terminal."),
-    IT("Licenza '{0}' non accettata: download/caricamento impossibile. Nessun terminale.\n- Leggi {1}, poi passa --accept-license {2}=yes.\n- Oppure accetta nel dialogo di download. Senza =yes serve un terminale."),
-    NL("Licentie '{0}' niet aanvaard: downloaden/laden niet mogelijk. Geen terminal beschikbaar.\n- Lees {1} en geef --accept-license {2}=yes mee.\n- Of aanvaard in het downloadvenster. Zonder =yes is een terminal vereist."),
-    RU("Лицензия '{0}' не принята: скачивание/загрузка запрещены. Терминал недоступен.\n- Прочтите {1}, затем укажите --accept-license {2}=yes.\n- Или примите в окне загрузки приложения. Без =yes нужен терминал."),
-    TR("'{0}' lisansı kabul edilmedi: indirme/yükleme yapılamaz. Terminal yok.\n- {1} koşullarını okuyup --accept-license {2}=yes verin.\n- Ya da uygulamanın indirme penceresinde kabul edin. =yes olmadan terminal gerekir."));
-
-SS_MSG(license_no_home,
-    EN("(Neither XDG_CONFIG_HOME nor HOME is set, so no acceptance can be read or "
-       "recorded.)"),
-    JA("（XDG_CONFIG_HOME も HOME も設定されていないため、同意の読み取りも記録もできません。）"),
-    ZH_HANS("（XDG_CONFIG_HOME 和 HOME 均未设置，因此无法读取或记录任何接受状态。）"),
-    ZH_HANT("（XDG_CONFIG_HOME 和 HOME 均未設定，因此無法讀取或記錄任何接受狀態。）"),
-    KO("(XDG_CONFIG_HOME도 HOME도 설정되어 있지 않아 동의 여부를 읽거나 기록할 수 없습니다.)"),
-    DE("(Weder XDG_CONFIG_HOME noch HOME ist gesetzt, daher lässt sich keine Annahme lesen "
-       "oder speichern.)"),
-    FR("(Ni XDG_CONFIG_HOME ni HOME n'est défini : aucune acceptation ne peut être lue ni "
-       "enregistrée.)"),
-    ES("(No están definidos ni XDG_CONFIG_HOME ni HOME, así que no se puede leer ni "
-       "registrar ninguna aceptación.)"),
-    PT("(Nem XDG_CONFIG_HOME nem HOME estão definidos, então nenhuma aceitação pode ser "
-       "lida ou registrada.)"),
-    IT("(Non sono impostati né XDG_CONFIG_HOME né HOME, quindi nessuna accettazione può "
-       "essere letta o registrata.)"),
-    NL("(Noch XDG_CONFIG_HOME noch HOME is ingesteld, dus er kan geen aanvaarding worden "
-       "gelezen of vastgelegd.)"),
-    RU("(Не заданы ни XDG_CONFIG_HOME, ни HOME, поэтому согласие нельзя ни прочитать, ни "
-       "записать.)"),
-    TR("(Ne XDG_CONFIG_HOME ne de HOME ayarlı, bu yüzden hiçbir kabul okunamaz veya "
-       "kaydedilemez.)"));
 
 }  // namespace cli
 }  // namespace msg

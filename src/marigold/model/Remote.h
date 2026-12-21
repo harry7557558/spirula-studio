@@ -2,7 +2,8 @@
 // A byte range of a published file, read through the system curl as a stream,
 // so a 10 GB shard is converted as it arrives and never stored. A thread keeps
 // the connection draining while the caller converts what has arrived, and a
-// broken connection resumes where it stopped, on the other host.
+// broken connection resumes where it stopped, on the other host. A file in a
+// chosen local folder (local_file) is read from the disk instead.
 
 #include "marigold/model/Fetch.h"
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -41,6 +43,8 @@ private:
 
     const RemoteFile& f_;
     uint64_t pos_, end_;
+    std::string local_path_;
+    std::ifstream local_;
     const std::atomic<bool>* cancel_;
     std::atomic<bool> stop_{false};
     std::mutex mu_;

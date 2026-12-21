@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -19,7 +20,15 @@
 #include <thread>
 #include <vector>
 
+namespace sfm {
+struct Telemetry;
+}  // namespace sfm
+
 namespace gui {
+
+// Fills a capture's sensors, as read some other way than from a file; false
+// with the reason.
+using TelemetryMaker = std::function<bool(sfm::Telemetry&, std::string&)>;
 
 struct SensorFix {
     double t = 0.0;              // seconds into the video; the photo's index for photos
@@ -87,6 +96,7 @@ public:
     // Nothing reads anything until one of these; the same key again is free.
     void load_video(const std::string& key, const std::string& path);
     void load_photos(const std::string& key, std::vector<std::string> files);
+    void load_telemetry(const std::string& key, TelemetryMaker make);
     void clear();
     const std::string& key() const { return _key; }
 

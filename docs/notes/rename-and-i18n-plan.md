@@ -763,7 +763,7 @@ set(SS_FONT_CJK "fetch" CACHE STRING
 
 | value | behaviour | binary cost |
 |---|---|---|
-| `fetch` *(default)* | Latin/Cyrillic embedded; the matching Source Han Sans regional face is downloaded on first use of a CJK locale, through the consent-gated path already built for SAM weights in `src/app/gui/ModelCache.cpp` | ~0.4 MB |
+| `fetch` *(default)* | Latin/Cyrillic embedded; the matching Source Han Sans regional face is downloaded on first use of a CJK locale, through the download path already built for SAM weights in `src/app/gui/ModelCache.cpp` | ~0.4 MB |
 | `none` | Latin/Cyrillic only; CJK locales render tofu | ~0.4 MB |
 | `sc` / `tc` / `jp` / `kr` | embed exactly that regional face — **this is the per-region binary path** | ~+16 MB |
 | `all` | embed all four | ~+65 MB |
@@ -822,9 +822,8 @@ Trim comments **in files you are already editing**, never as a standalone pass �
 a repo-wide comment diff has no test coverage and will conflict with all three
 phases above.
 
-The rule: **keep a comment that records a non-obvious invariant or a
-why-not; delete one that restates the code.** AGENTS.md's "Gotchas" section is
-the right register — every entry there is something that cost someone a day.
+Keep comments that record a non-obvious invariant or tradeoff. See the
+[comment rules](../../AGENTS.md#comments--write-fewer-and-shorter).
 The header comment on `ConfigUI.cpp` ("keep this file free of per-field special
 cases") is a keeper. Most of the inline narration in `GuiMain.cpp` is not.
 

@@ -42,12 +42,9 @@ static constexpr int NUM_SH = 15;  // degree 3 buffer
 
 static std::vector<float> g_tight, g_loose;
 
-TorchTensorView ttv(const void* p, uint32_t elem,
-                    std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, elem, std::move(shape));
-}
-TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0});
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, uint32_t elem, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, elem, shape);
 }
 
 struct Rng {
@@ -207,7 +204,7 @@ int main(int argc, char** argv) {
                 ttv(gt_rgb.data(), 1, {C, H, W, 3}),
                 ttv(gt_depth.data(), 2, {C, H, W, 1}),
                 ttv(gt_normal.data(), 1, {C, H, W, 3}),
-                ttv(gt_alpha.data(), 1, {C, H, W, 1}), ttv_null(), cfg);
+                ttv(gt_alpha.data(), 1, {C, H, W, 1}), {}, cfg);
             push_losses(losses);
         }
 
@@ -231,7 +228,7 @@ int main(int argc, char** argv) {
                 ttv(gt_rgb.data(), 1, {C, H, W, 3}),
                 ttv(gt_depth.data(), 2, {C, H, W, 1}),
                 ttv(gt_normal.data(), 1, {C, H, W, 3}),
-                ttv(gt_alpha.data(), 1, {C, H, W, 1}), ttv_null(), cfg_h);
+                ttv(gt_alpha.data(), 1, {C, H, W, 1}), {}, cfg_h);
             push_losses(losses);
         }
         engine_init_background_color(off, 0, false);
@@ -306,7 +303,7 @@ int main(int argc, char** argv) {
                 /*B_in=*/1, wc.in_H, wc.in_W, K,
                 ttv(in_intr.data(), 4, {1, 4}),
                 ttv(in_dist, 4, {1, kCameraDistortionParams}),
-                ttv_null(), ttv_null(),
+                {}, {},
                 ttv(gt_rgb.data(), 1, {1, wc.in_H, wc.in_W, 3}),
                 ttv(gt_alpha.data(), 1, {1, wc.in_H, wc.in_W, 1}),
                 wc.in_H, wc.in_W,
@@ -314,7 +311,7 @@ int main(int argc, char** argv) {
                 wc.in_H, wc.in_W,
                 ttv(gt_normal.data(), 1, {1, wc.in_H, wc.in_W, 3}),
                 wc.in_H, wc.in_W, ttv(axes.data(), 4, {K, 3, 3}),
-                /*face_passes=*/{}, ttv_null(), cfg_s);
+                /*face_passes=*/{}, {}, cfg_s);
             push_losses(losses);
         }
     }
@@ -328,7 +325,7 @@ int main(int argc, char** argv) {
     // --- tight: engine GT buffers after the last (equirect) warped upload --
     {
         auto& gt = engine().gt;
-        readback_dev_f(g_tight, (const float*)std::get<0>(gt.rgb),
+        readback_dev_f(g_tight, (const float*)gt.rgb.data,
                        (int64_t)B_post * out_H * out_W * 3);
         readback_dev_f(g_tight, gt.depth.data_ptr(),
                        (int64_t)B_post * out_H * out_W);

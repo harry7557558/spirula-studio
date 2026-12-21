@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "core/HardwareThreads.h"
 #include "data/LabelField.h"
 
 namespace spirula {
@@ -15,7 +16,7 @@ namespace spirula {
 // ===========================================================================
 
 void Region::contains_many(const float* xyz, int64_t n, uint8_t* out) const {
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         const double p[3] = {xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]};
         out[i] = contains(p) ? 1 : 0;
@@ -23,7 +24,7 @@ void Region::contains_many(const float* xyz, int64_t n, uint8_t* out) const {
 }
 
 void Region::contains_many(const double* xyz, int64_t n, uint8_t* out) const {
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) out[i] = contains(&xyz[i * 3]) ? 1 : 0;
 }
 

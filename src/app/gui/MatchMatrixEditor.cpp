@@ -350,9 +350,11 @@ bool MatchMatrixEditor::draw(bool busy) {
 
     ui::TextDisabledWrapped(dmsg::matrix_editor_help);
 
-    if (ui::ButtonRaw("-##zoom_out")) _zoom = std::max(0.4f, _zoom / 1.35f);
+    if (ui::IconButtonRaw("##zoom_out", Icon::Minus, ui::Tone::Normal)) _zoom = std::max(0.4f, _zoom / 1.35f);
+    ui::help_on_hover(dmsg::matrix_zoom_out);
     ImGui::SameLine();
-    if (ui::ButtonRaw("+##zoom_in")) _zoom = std::min(50.0f, _zoom * 1.35f);
+    if (ui::IconButtonRaw("##zoom_in", Icon::Plus, ui::Tone::Normal)) _zoom = std::min(50.0f, _zoom * 1.35f);
+    ui::help_on_hover(dmsg::matrix_zoom_in);
     ImGui::SameLine();
     if (ui::Button(dmsg::matrix_reset_view)) {
         _zoom = 1.0f;

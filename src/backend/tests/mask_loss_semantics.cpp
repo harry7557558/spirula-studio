@@ -38,11 +38,13 @@ static std::vector<float> download(const float* d, int64_t n) {
     return h;
 }
 
-static TorchTensorView ttv(void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+// A [B, H, W] image at `p`; null gives an empty tensor.
+template <typename T>
+static DeviceTensor3D<T> img(T* p, int64_t b, int64_t h, int64_t w) {
+    return p ? DeviceTensor3D<T>(p, b, h, w) : DeviceTensor3D<T>();
 }
-static TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, (uint32_t)4, std::vector<int64_t>{0});
+static DeviceTensor3D<float3> img3(float* p, int64_t b, int64_t h, int64_t w) {
+    return img((float3*)p, b, h, w);
 }
 
 namespace {
@@ -67,7 +69,9 @@ Outcome run(const std::vector<uint8_t>& mask, bool zero_depth, float w_alpha,
             int64_t Hm = H, int64_t Wm = W, float w_ssim = 0.0f,
             const std::vector<float>* rgb_in = nullptr, float w_rgb = 1.0f,
             float sat = -1.0f, const std::vector<float>* ref_in = nullptr,
-            int loss = 0, int map_mode = (int)DensifyLossMapMode::None) {
+            int loss = 0, int map_mode = (int)DensifyLossMapMode::None,
+            bool segment_and_ignore = false, float w_alpha_under = 0.0f,
+            int num_scales = 1, const std::vector<float>* transmittance = nullptr) {
     std::vector<float> rgb((size_t)3 * NP, 0.5f), ref((size_t)3 * NP, 0.25f);
     if (rgb_in) rgb = *rgb_in;
     for (size_t i = 0; i < ref.size(); i++)
@@ -76,7 +80,7 @@ Outcome run(const std::vector<uint8_t>& mask, bool zero_depth, float w_alpha,
     std::vector<float> Ts((size_t)NP, 0.5f);
     float* d_rgb = upload(rgb);
     float* d_ref = upload(ref);
-    float* d_Ts = upload(Ts);
+    float* d_Ts = upload(transmittance ? *transmittance : Ts);
     float* d_depth = zero_depth ? upload(std::vector<float>((size_t)NP, 0.0f))
                                 : nullptr;
     uint8_t* d_mask = mask.empty() ? nullptr : upload(mask);
@@ -84,6 +88,7 @@ Outcome run(const std::vector<uint8_t>& mask, bool zero_depth, float w_alpha,
     std::array<float, (int)LossWeightIndex::length> weights{};
     weights[(int)LossWeightIndex::RgbSupL1] = w_rgb;
     weights[(int)LossWeightIndex::AlphaSup] = w_alpha;
+    weights[(int)LossWeightIndex::AlphaSupUnder] = w_alpha_under;
 
     std::vector<float> v_losses((size_t)LossIndex::length, 0.0f);
     v_losses[(int)LossIndex::RgbLoss] = 1.0f;
@@ -94,32 +99,29 @@ Outcome run(const std::vector<uint8_t>& mask, bool zero_depth, float w_alpha,
     needs[0] = true;
     needs[7] = true;
     PerPixelGrads grads = {};
-    grads.v_render_rgb =
-        ttv(upload(std::vector<float>((size_t)3 * NP, 0.0f)), {B, H, W, 3});
-    grads.v_render_Ts = ttv(upload(std::vector<float>((size_t)NP, 0.0f)), {B, H, W, 1});
+    grads.v_render_rgb = img3(upload(std::vector<float>((size_t)3 * NP, 0.0f)), B, H, W);
+    grads.v_render_Ts = img(upload(std::vector<float>((size_t)NP, 0.0f)), B, H, W);
     float* d_map = map_mode != (int)DensifyLossMapMode::None
                        ? upload(std::vector<float>((size_t)NP, 0.0f)) : nullptr;
 
     auto once = [&]() {
         return compute_multi_scale_per_pixel_losses(
-            1, ttv(d_rgb, {B, H, W, 3}), ttv(d_ref, {B, H, W, 3}), ttv_null(),
-            d_depth ? ttv(d_depth, {B, H, W, 1}) : ttv_null(), ttv_null(),
-            ttv_null(), ttv_null(), ttv(d_Ts, {B, H, W, 1}), ttv_null(),
-            ttv_null(), ttv_null(), ttv_null(), ttv_null(),
-            d_mask ? std::make_tuple((uint64_t)d_mask, (uint32_t)1,
-                                     std::vector<int64_t>{B, Hm, Wm, 1})
-                   : ttv_null(),
+            num_scales, BufferView<4>(d_rgb, 4, {B, H, W, 3}),
+            BufferView<4>(d_ref, 4, {B, H, W, 3}), {}, img(d_depth, B, H, W), {},
+            {}, {}, img(d_Ts, B, H, W), {},
+            {}, {}, {}, {},
+            img(d_mask, B, Hm, Wm),
             /*has_mask=*/d_mask != nullptr, weights, w_ssim, loss, sat,
-            ttv(d_v_losses, {(int64_t)LossIndex::length}), needs, B,
-            ttv_null(), d_map ? ttv(d_map, {B, H, W, 1}) : ttv_null(), map_mode,
-            0.75f, 0.0f, grads);
+            DeviceVector<float>(d_v_losses, (int64_t)LossIndex::length), needs, B,
+            {}, img(d_map, B, H, W), map_mode,
+            0.75f, 0.0f, grads, segment_and_ignore);
     };
     once();  // the loss scalars are read one iteration behind
     LossValues lv = once();
     backend::device_synchronize();
     return {lv.alpha_sup, lv.ssim, lv.rgb_loss,
-            download((const float*)std::get<0>(grads.v_render_rgb), 3 * NP),
-            download((const float*)std::get<0>(grads.v_render_Ts), NP),
+            download((const float*)grads.v_render_rgb.data_ptr(), 3 * NP),
+            download(grads.v_render_Ts.data_ptr(), NP),
             lv.delta_e, d_map ? download(d_map, NP) : std::vector<float>{}, lv.flip};
 }
 
@@ -221,42 +223,80 @@ int main() {
               "ssim gradient at a mask edge matches the ssim it reports");
     }
 
-    // Blown highlights: where the render and the photo are both over the cutoff
-    // in every channel, both are clipped and no error there is real, so the
-    // pixel leaves the loss exactly as a masked one does.
+    // Blown highlights: a photo channel at the cutoff bounds the render from
+    // below only, and so does a pixel beside a blown one, whose spill the
+    // photo cannot bound (docs/notes/color-transfer.md).
     {
         const float kSat = 0.98f;
         std::vector<float> rgb = ramp_image(23), ref = ramp_image(29);
         for (auto& v : rgb) v *= 0.9f;
         for (auto& v : ref) v *= 0.9f;
-        // (4..12)^2 is over the cutoff in both; (20..28)^2 only in the render.
-        auto fill = [](std::vector<float>& v, int64_t y0, int64_t x0, float a) {
+        // (4..12)^2 is blown in the photo; (20..28)^2 is bright in the render only.
+        auto fill = [](std::vector<float>& v, int64_t y0, int64_t x0, float a,
+                       int c0 = 0, int c1 = 3) {
             for (int64_t y = y0; y < y0 + 8; y++)
                 for (int64_t x = x0; x < x0 + 8; x++)
-                    for (int c = 0; c < 3; c++)
+                    for (int c = c0; c < c1; c++)
                         v[(size_t)(y * W + x) * 3 + c] = a;
         };
-        fill(rgb, 4, 4, 0.999f);
+        fill(rgb, 4, 4, 1.5f);
         fill(ref, 4, 4, 0.985f);
         fill(rgb, 20, 20, 0.999f);
 
-        auto block_grad = [](const Outcome& o, int64_t y0, int64_t x0) {
+        auto block_grad = [](const Outcome& o, int64_t y0, int64_t x0,
+                             int c0 = 0, int c1 = 3) {
             double sum = 0.0;
             for (int64_t y = y0; y < y0 + 8; y++)
                 for (int64_t x = x0; x < x0 + 8; x++)
-                    for (int c = 0; c < 3; c++)
+                    for (int c = c0; c < c1; c++)
                         sum += std::fabs(o.v_render_rgb[(size_t)(y * W + x) * 3 + c]);
             return sum;
+        };
+        auto at = [](const Outcome& o, int64_t y, int64_t x, int c = 0) {
+            return o.v_render_rgb[(size_t)(y * W + x) * 3 + c];
         };
 
         Outcome off = run({}, false, 0.0f, H, W, 0.0f, &rgb, 1.0f, -1.0f, &ref);
         Outcome on = run({}, false, 0.0f, H, W, 0.0f, &rgb, 1.0f, kSat, &ref);
         check(block_grad(off, 4, 4) > 0.0 && block_grad(on, 4, 4) == 0.0,
-              "blown block: colour gradient goes to zero");
+              "blown photo, render above it: no colour gradient");
         check(block_grad(on, 20, 20) > 0.0,
               "bright in the render only: still supervised");
         check(on.rgb_loss != off.rgb_loss,
               "blown block: the reported rgb loss changes");
+
+        std::vector<float> low = rgb;
+        fill(low, 4, 4, 0.5f);
+        Outcome up = run({}, false, 0.0f, H, W, 0.0f, &low, 1.0f, kSat, &ref);
+        check(at(up, 8, 8) < 0.0f, "blown photo, render below it: pulled up");
+
+        // Blown in red alone: green and blue are still measurements.
+        std::vector<float> ref_r = ref;
+        fill(ref_r, 4, 4, 0.5f, 1, 3);
+        Outcome one = run({}, false, 0.0f, H, W, 0.0f, &rgb, 1.0f, kSat, &ref_r);
+        check(block_grad(one, 4, 4, 0, 1) == 0.0 && at(one, 8, 8, 1) > 0.0f &&
+                  at(one, 8, 8, 2) > 0.0f,
+              "one blown channel: only that channel loses its pull from above");
+
+        // The ring: one pixel off the block the render may exceed the photo,
+        // but not fall short of it; eight pixels off, nothing changes.
+        std::vector<float> spill = rgb, dip = rgb;
+        for (int c = 0; c < 3; c++) {
+            spill[(size_t)(8 * W + 12) * 3 + c] = ref[(size_t)(8 * W + 12) * 3 + c] + 0.2f;
+            dip[(size_t)(8 * W + 12) * 3 + c] = ref[(size_t)(8 * W + 12) * 3 + c] - 0.2f;
+        }
+        Outcome ring_off = run({}, false, 0.0f, H, W, 0.0f, &spill, 1.0f, -1.0f, &ref);
+        Outcome ring_on = run({}, false, 0.0f, H, W, 0.0f, &spill, 1.0f, kSat, &ref);
+        Outcome ring_dip = run({}, false, 0.0f, H, W, 0.0f, &dip, 1.0f, kSat, &ref);
+        check(at(ring_off, 8, 12) > 0.0f &&
+                  at(ring_on, 8, 12) <= 0.2f * at(ring_off, 8, 12),
+              "beside a blown pixel: spill above the photo is barely pulled down");
+        check(at(ring_dip, 8, 12) < 0.0f, "beside a blown pixel: still pulled up");
+        // Only the scale moves there: the blown block left the pixel count.
+        bool far_same = true;
+        for (int64_t x = 20; x < 28; x++)
+            far_same &= at(on, 8, x) * at(off, 8, x) > 0.0f;
+        check(far_same, "eight pixels from a blown pixel: supervised as before");
 
         // The SSIM half of the fused loss takes the same gate.
         Outcome ssim_on =
@@ -566,6 +606,150 @@ int main() {
             worst = std::max(worst, (double)std::fabs(l1.v_render_rgb[i] -
                                                       l1_bt.v_render_rgb[i]));
         check(worst == 0.0, "ssim_lambda 0: ssim_blur_tolerant adds no gradient");
+    }
+
+    // segment_and_ignore: 0=ignore (no RGB/SSIM/alpha grad), 2=segment (no RGB/SSIM,
+    // alpha pushed empty), 1=keep (RGB/SSIM + alpha pushed solid). Check multi-scale too.
+    for (int scales : {1, 3}) {
+        std::vector<uint8_t> tri((size_t)NP, 0);
+        const int64_t x0 = W / 3, x1 = (2 * W) / 3;
+        for (int64_t y = 0; y < H; ++y)
+            for (int64_t x = 0; x < W; ++x)
+                tri[(size_t)(y * W + x)] = x < x0 ? 0 : (x < x1 ? 2 : 1);
+        Outcome out = run(tri, /*zero_depth=*/false, 1.0f, H, W, 0.2f,
+                          nullptr, 1.0f, -1.0f, nullptr, 0,
+                          (int)DensifyLossMapMode::None, true, 0.5f, scales);
+        bool ign_zero = true, seg_empty = true, keep_ok = true;
+        bool ign_rgb_zero = true, seg_rgb_zero = true, keep_rgb_nonzero = false;
+        for (int64_t y = 0; y < H; ++y) {
+            for (int64_t x = 0; x < W; ++x) {
+                const float gt_ts = out.v_render_Ts[(size_t)(y * W + x)];
+                const float gt_rgb = out.v_render_rgb[(size_t)(y * W + x) * 3];
+                if (x < x0) {
+                    ign_zero &= (gt_ts == 0.0f);
+                    ign_rgb_zero &= (gt_rgb == 0.0f);
+                } else if (x < x1) {
+                    if (scales == 1) seg_empty &= (gt_ts < 0.0f);
+                    else seg_empty &= (gt_ts <= 0.0f);
+                    seg_rgb_zero &= (gt_rgb == 0.0f);
+                } else {
+                    if (scales == 1) keep_ok &= (gt_ts > 0.0f);
+                    else keep_ok &= (gt_ts >= 0.0f);
+                    keep_rgb_nonzero |= (gt_rgb != 0.0f);
+                }
+            }
+        }
+        check(ign_zero && ign_rgb_zero,
+              scales == 1 ? "segment_and_ignore: ignore pixels take zero alpha & rgb grad"
+                          : "segment_and_ignore (multiscale): ignore pixels stay zero");
+        check(seg_empty && seg_rgb_zero,
+              scales == 1 ? "segment_and_ignore: segment pixels drive alpha empty, zero rgb grad"
+                          : "segment_and_ignore (multiscale): segment pixels stay rgb-zero");
+        check(keep_ok && keep_rgb_nonzero,
+              scales == 1 ? "segment_and_ignore: keep pixels get rgb + solid alpha grad"
+                          : "segment_and_ignore (multiscale): keep pixels get rgb grad");
+    }
+
+    for (auto mode : {DensifyLossMapMode::EdgeAware, DensifyLossMapMode::RobustEdgeAware}) {
+        auto map_for = [&](int64_t h, int64_t w) {
+            return run(half_mask(h, w), false, 0, h, w, 0, nullptr, 1, -1, nullptr,
+                       0, (int)mode).map;
+        };
+        const auto expected = map_for(H, W);
+        check(map_for(1, W / 2) == expected &&
+                  *std::max_element(expected.begin(), expected.end()) > 0,
+              "edge map samples a smaller mask on the render grid");
+    }
+
+    for (uint8_t kept : {1, 3}) {
+        std::vector<uint8_t> stripe(W);
+        std::vector<float> rgb(3 * NP, 0.5f), ref(3 * NP, 0.25f);
+        for (int x = 0; x < W; ++x) stripe[x] = x % 2 ? 0 : kept;
+        auto evaluate = [&] {
+            return run(stripe, false, 0.0f, 1, W, 0, &rgb, 1.0f, -1, &ref, 0,
+                       (int)DensifyLossMapMode::LossFull, true, 0, 3);
+        };
+        const Outcome baseline = evaluate();
+        for (int i = 0; i < NP; ++i)
+            if (!stripe[i % W]) std::fill_n(ref.begin() + 3 * i, 3, 1.0f);
+        const Outcome changed = evaluate();
+        check(changed.rgb_loss > 0 && std::fabs(changed.rgb_loss - baseline.rgb_loss) < 1e-6f,
+              "coarse RGB excludes ignored colours with a one-row mask");
+        bool ok = true;
+        for (int i = 0; i < NP; ++i) {
+            const bool valid = stripe[i % W] != 0;
+            ok &= (changed.map[i] > 0) == (stripe[i % W] == 1) &&
+                  (changed.v_render_rgb[3*i] != 0) == valid;
+        }
+        check(ok, "upsampled loss map and RGB gradient respect the full-resolution stripes");
+    }
+
+    {
+        std::vector<uint8_t> classes(W);
+        std::vector<float> ts(NP);
+        for (int x = 0; x < W; ++x) classes[x] = x % 2 ? 0 : 2;
+        for (int i = 0; i < NP; ++i) ts[i] = classes[i % W] ? 0.3f : 0.8f;
+        auto alpha_loss = [&] {
+            return run(classes, false, 1, 1, W, 0, nullptr, 0, -1, nullptr, 0,
+                       (int)DensifyLossMapMode::None, true, 0, 3, &ts).alpha_sup;
+        };
+        const float expected = alpha_loss();
+        for (int i = 0; i < NP; ++i)
+            if (!classes[i % W]) ts[i] = 0.1f;
+        check(expected > 0 && std::fabs(alpha_loss() - expected) < 1e-6f,
+              "coarse segment alpha excludes ignored children");
+        std::replace(classes.begin(), classes.end(), uint8_t{2}, uint8_t{3});
+        check(std::fabs(alpha_loss() - expected) < 1e-6f,
+              "preserving segment colour leaves alpha supervision unchanged");
+    }
+
+    // preserve_background: a segment (3) is still pushed empty, but keeps its
+    // colour gradient so the background trains behind it; GT depth does not.
+    for (int scales : {1, 3}) {
+        std::vector<uint8_t> tri((size_t)NP, 1);
+        for (int64_t y = 0; y < H; ++y)
+            for (int64_t x = 0; x < W / 2; ++x) tri[(size_t)(y * W + x)] = 3;
+        Outcome out = run(tri, false, 1.0f, H, W, 0.2f, nullptr, 1.0f, -1.0f, nullptr,
+                          0, (int)DensifyLossMapMode::None, true, 0.5f, scales);
+        bool seg_empty = true, seg_rgb = true;
+        for (int64_t y = 0; y < H; ++y)
+            for (int64_t x = 0; x < W / 2; ++x) {
+                seg_empty &= out.v_render_Ts[(size_t)(y * W + x)] <= 0.0f;
+                seg_rgb &= out.v_render_rgb[(size_t)(y * W + x) * 3] != 0.0f;
+            }
+        check(seg_empty && seg_rgb,
+              scales == 1 ? "preserved segment: alpha pushed empty, rgb still trained"
+                          : "preserved segment (multiscale): rgb still trained");
+    }
+
+    // Only kept pixels score for densification: an ignored pixel, a segment and
+    // a segment that keeps its colour loss (preserve_background) all map to 0.
+    {
+        std::vector<uint8_t> classes((size_t)NP);
+        for (int64_t i = 0; i < NP; ++i) {
+            const int64_t x = i % W;
+            classes[(size_t)i] = x < W / 4 ? 0 : x < W / 2 ? 2 : x < 3 * W / 4 ? 3 : 1;
+        }
+        const std::vector<float> rgb = ramp_image(11);
+        bool all_zero = true, kept_scored = true;
+        for (auto mode : {DensifyLossMapMode::LossFull, DensifyLossMapMode::SsimContrastStruct,
+                          DensifyLossMapMode::SCielab, DensifyLossMapMode::FlipFeature,
+                          DensifyLossMapMode::EdgeAware, DensifyLossMapMode::RobustEdgeAware,
+                          DensifyLossMapMode::LossFullNms,
+                          DensifyLossMapMode::SsimContrastStructNms})
+            for (bool seg_ign : {false, true})
+                for (int scales : {1, 3}) {
+                    const Outcome o = run(classes, false, 1.0f, H, W, 0.2f, &rgb, 1.0f, -1.0f,
+                                          nullptr, 0, (int)mode, seg_ign, 0.5f, scales);
+                    float kept_max = 0.0f;
+                    for (int64_t i = 0; i < NP; ++i) {
+                        if (classes[(size_t)i] == 1) kept_max = std::max(kept_max, o.map[(size_t)i]);
+                        else all_zero &= o.map[(size_t)i] == 0.0f;
+                    }
+                    kept_scored &= kept_max > 0.0f;
+                }
+        check(all_zero, "densify map: ignored and segment pixels score zero");
+        check(kept_scored, "densify map: kept pixels still score");
     }
 
     std::printf("%s\n", g_failures ? "FAILED" : "all ok");

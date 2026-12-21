@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/HardwareThreads.h"
 #include "sfm/core/Camera.h"
 #include "sfm/core/Cancel.h"
 #include "sfm/core/Features.h"
@@ -290,7 +291,7 @@ inline FocalGraphResult calibrateViewGraph(
     std::vector<FocalGraphEdge> estimated(db.pairs.size());
     std::vector<uint8_t> valid(db.pairs.size(), 0);
     std::atomic<size_t> next{0};
-    const unsigned hc = std::thread::hardware_concurrency();
+    const unsigned hc = spirula::hardware_threads();
     const size_t requested = threads > 0 ? (size_t)threads : (hc ? hc : 1);
     const size_t count = std::max<size_t>(1, std::min(requested, db.pairs.size()));
     std::mutex progress_mutex;

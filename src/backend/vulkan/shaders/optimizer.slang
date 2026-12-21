@@ -12,7 +12,7 @@ const int kOptimBits = 8;   // QuantizedAdamState bits: 4 or 8
 [SpecializationConstant]
 const int kValueBits = 8;   // QuantizedTensor value bits: 8 or 16
 [SpecializationConstant]
-const int kColorTrust = 0;  // linear splat colour space (SH cells)
+const int kColorTrust = 0;  // linear splat colour space (SH cells); 2: sh_relative_step
 [SpecializationConstant]
 const uint kOptimStride = 0;
 
@@ -26,6 +26,7 @@ static const float kOptSh0 = 0.28209479177387814f;  // 1 / (2*sqrt(pi))
 struct ShColorTrust {
     float scale;  // 1 / (dx/d(dc)) at this cell's DC colour
     float clip;   // step rail; 0 disables clipping
+    float step;   // kColorTrust 2: carries the clipped step to the coefficient
 };
 
 [ForceInline]
@@ -33,10 +34,18 @@ ShColorTrust _sh_color_trust(float* features_dc, float* opacities,
                              float eps_tr, uint idx, uint stride) {
     ShColorTrust r;
     uint splat = idx / stride;
-    float c_dc = kOptSh0 * features_dc[3 * splat + (idx % 3)] + 0.5f;
+    float dc = features_dc[3 * splat + (idx % 3)];
+    float c_dc = kOptSh0 * dc + 0.5f;
+    float opac = max(1.0f / (1.0f + exp(-opacities[splat])), 1e-12f);
+    r.step = 1.0f;
+    if (kColorTrust == 2) {
+        // The DC's encoded space; eps_tr arrives scaled (ColorTrustState::for_sh).
+        r.scale = r.step = splat_dc_encode_inv_grad(dc);
+        r.clip = kOptSh0 * sqrt(max(2.0f * eps_tr / opac, 0.0f));
+        return r;
+    }
     r.scale = 1.0f / linear_rgb_to_srgb_grad(c_dc);
     float c_cl = max(c_dc, (1.0f / 255.0f) * (1.0f / 255.0f));
-    float opac = max(1.0f / (1.0f + exp(-opacities[splat])), 1e-12f);
     r.clip = kOptSh0 * sqrt(max(4.0f * eps_tr * c_cl / opac, 0.0f));
     return r;
 }
@@ -44,7 +53,7 @@ ShColorTrust _sh_color_trust(float* features_dc, float* opacities,
 [ForceInline]
 float _sh_trust_clamp(ShColorTrust t, float delta) {
     delta = clamp(delta, -t.clip, t.clip);
-    return isfinite(delta) ? delta : 0.0f;
+    return isfinite(delta) ? delta * t.step : 0.0f;
 }
 
 [ForceInline]
@@ -201,7 +210,7 @@ void _adam_q_impl<let BITS : int>(uint3 wg, uint tid, QAdamParams p) {
         v += p.decay *
              (max(x - p.decay_offset, 0.0f) + min(x + p.decay_offset, 0.0f));
 
-    ShColorTrust trust = { 1.0f, 0.0f };
+    ShColorTrust trust = { 1.0f, 0.0f, 1.0f };
     if (kColorTrust != 0 && inside && !lobe) {
         trust = _sh_color_trust(p.ct_features_dc, p.ct_opacities,
                                 p.ct_eps_tr, idx, p.stride);
@@ -331,7 +340,7 @@ void _adam_qq_impl<let OPTIM_BITS : int, let VALUE_BITS : int>(
         v += p.decay *
              (max(x - p.decay_offset, 0.0f) + min(x + p.decay_offset, 0.0f));
 
-    ShColorTrust trust = { 1.0f, 0.0f };
+    ShColorTrust trust = { 1.0f, 0.0f, 1.0f };
     if (kColorTrust != 0 && inside && !lobe) {
         trust = _sh_color_trust(p.ct_features_dc, p.ct_opacities,
                                 p.ct_eps_tr, idx, stride);

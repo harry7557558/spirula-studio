@@ -59,6 +59,7 @@ void EditSession::open(std::unique_ptr<EditDoc> doc, ViewportPanel* panel) {
     _moved_ever = false;
     _levelling_touched = false;
     _saved_over_source = false;
+    _turned_source = false;
     _trainer_saved_path.clear();
     _centres = Centres{};
     _attrs.clear();
@@ -113,9 +114,10 @@ void EditSession::close() {
         // is the file, as it was read.
         static const float kIdentity[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
         _panel->set_edit_transform(kIdentity);
-        if (_levelling_touched) _panel->set_level_cameras(_levelling_was);
+        if (_levelling_touched && !_turned_source) _panel->set_level_cameras(_levelling_was);
     }
     _levelling_touched = false;
+    _turned_source = false;
     if (_doc) _doc->revert_display();
     if (_panel) _panel->invalidate();
     _panel = nullptr;
@@ -275,7 +277,7 @@ void EditSession::draw_viewport_overlay(const ViewportOverlay& v) {
         float target[3] = {0, 0, 0};
         if (_panel) _panel->nav_target(target);
         const double focus[3] = {target[0], target[1], target[2]};
-        draw_world_grid(v.dl, origin, f.cam, saved_to_shared(), v.grid_cell, focus);
+        draw_world_grid(v.dl, origin, f.cam, saved_to_shared(), v.grid_cell, focus, v.light);
     }
     if (have && _dist_scale.active()) {
         _dist_scale.draw_overlay(v.dl, v, f.cam,
@@ -740,6 +742,7 @@ void EditSession::save_to(int target, const std::string& path) {
     _save_error.clear();
     _save_path = path;
     _save_placement = _doc->file_placement();
+    _doc->set_move_dense(_move_dense && ImGui::GetFrameCount() - _dense_asked_frame <= 1);
     _save_done = 0;
     _save_total = std::max(1, _doc->save_steps(target));
     _save_busy = true;
@@ -767,8 +770,12 @@ void EditSession::take_save_result() {
         if (_on_saved) _on_saved(_doc->source_path(), _save_path, _save_placement);
         _doc->mark_saved();
         if (_save_path == _doc->source_path() ||
-            _save_path == _doc->default_save_path(_save_target))
+            _save_path == _doc->default_save_path(_save_target)) {
             _saved_over_source = true;
+            Sim3 turn;
+            std::copy(_save_placement.R, _save_placement.R + 9, turn.R);
+            _turned_source = !turn.is_identity(1e-9);
+        }
         _status = spirula::i18n::format(msg::saved_to, {_save_path});
         _status_err = false;
         // Last: the owner is free to end this session in answer.

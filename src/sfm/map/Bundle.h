@@ -18,12 +18,14 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "sfm/ba/Priors.h"
 #include "sfm/ba/Problem.h"
 #include "sfm/ba/Solver.h"
 #include "sfm/core/Model.h"
+#include "sfm/map/LensPrior.h"
 #include "sfm/map/Profile.h"
 #include "sfm/core/Log.h"
 
@@ -78,6 +80,8 @@ struct BundleOptions {
     // COLMAP's refine_extra_params, true there and here; holding them pins the
     // principal point too, since the free set is a prefix (D72).
     bool refine_extra_params = true;
+    // Cameras whose intrinsics no solve moves: a person gave them as exact.
+    const std::set<uint32_t>* held_cameras = nullptr;
     // Refuse a solve that does not fit the device rather than attempting it --
     // for a caller that can split the problem and retry (Mapper::jointRefine).
     bool over_budget_throws = false;
@@ -104,6 +108,8 @@ struct BundleOptions {
     const RigTable* rigs = nullptr;
     bool use_rigs = true;
     bool refine_rigs = true;
+    // Of each member's own freedoms (RigDof), those this solve may move.
+    uint32_t rig_dof = 0x3F;
     // Frames holding a member together with another member of its rig before
     // its extrinsic is refined rather than held; below that, the two would
     // trade off against each other.
@@ -113,6 +119,8 @@ struct BundleOptions {
     // Pose priors on the reconstruction's image ids (sfm/ba/Priors.h);
     // factors naming an image the problem lacks are dropped.
     const PosePriors* priors = nullptr;
+    const PerImageLensPrior* lens_prior = nullptr;
+    bool* lens_prior_cpu_reported = nullptr;
 };
 
 // The problem built from a reconstruction, plus what writing the solution back
@@ -307,7 +315,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
         const RigCalib& c = rec.rigs[L.memberOf[m].first];
         const uint32_t member = L.memberOf[m].second;
         bundle_detail::packPose(c.cam_from_rig[member], &P.exts[6 * m]);
-        const uint32_t mask = rigs->rigs[L.memberOf[m].first].members[member].dof;
+        const uint32_t mask = rigs->rigs[L.memberOf[m].first].members[member].dof & bopt.rig_dof;
         const bool held = !bopt.refine_rigs || (int)member == c.ref ||
                           (member < c.fixed.size() && c.fixed[member]) || mask == 0 ||
                           (int)memberCo[m] < bopt.rig_min_frames ||
@@ -342,6 +350,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
         const bool pp = bopt.refine_principal_point && bopt.refine_extra_params &&
                         group_images[g] >= bopt.pp_min_images;
         uint32_t nf = (uint32_t)camNumFreeParams(c.model, pp, bopt.refine_extra_params);
+        if (bopt.held_cameras && bopt.held_cameras->count(camIds[g])) nf = 0;
         uint32_t off = (uint32_t)P.intr.size();
         uint32_t ni = (uint32_t)camNumParams(c.model);
         double ps[12];
@@ -365,6 +374,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
     for (auto& m : P.members) m.ext_col += P.pose_dim;
     for (auto& g : P.groups) g.intr_col += P.pose_dim + P.ext_dim;
     finalizeTables(P);
+    if (bopt.lens_prior) bopt.lens_prior->addTo(P, imgOf);
 
     // Priors onto BA indices. One rotation factor per frame pair: a rig's
     // lenses each carry the chain, and both name the same two pose blocks.
@@ -470,9 +480,15 @@ struct BundleRun {
 // device fails. With `rebuild` (makes `P` anew) the device solve frees P's
 // tables once uploaded, and a host solve takes a rebuilt copy.
 inline BundleRun solveBundle(BAProblem& P, SolverOptions sopt, VkContext* shared,
-                             const std::function<BAProblem()>& rebuild = {}) {
+                             const std::function<BAProblem()>& rebuild = {},
+                             bool* lens_prior_cpu_reported = nullptr) {
     BundleRun r;
     if (P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
+    if (!P.intrinsics_priors.empty() && sopt.real != RealCfg::CPU) {
+        if (!lens_prior_cpu_reported || !std::exchange(*lens_prior_cpu_reported, true))
+            slog::out(slog::Tag::Map, spirula::i18n::msg::sfm::lens_prior_cpu, {"CPU"});
+        sopt.real = RealCfg::CPU;
+    }
     SolverCheckpoint ck;
     sopt.checkpoint = &ck;
     bool released = false;
@@ -536,7 +552,8 @@ inline double runGlobalBA(Reconstruction& rec, const BundleOptions& bopt) {
     double t_build = prof_lap();
 
     const BundleRun run = solveBundle(P, bundleSolverOptions(bopt), bopt.shared_ctx,
-                                      [&] { return buildBundle(rec, bopt).P; });
+                                      [&] { return buildBundle(rec, bopt).P; },
+                                      bopt.lens_prior_cpu_reported);
     const SolverStats& stats = run.stats;
     const double t_init = run.t_init, t_solve = run.t_solve;
     prof_lap();

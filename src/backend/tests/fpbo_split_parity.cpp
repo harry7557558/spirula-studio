@@ -47,14 +47,14 @@ static std::vector<float> download(const float* d, int64_t n) {
     return h;
 }
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 template <typename T>
 static DeviceVector<T> dv(const void* p, int64_t n) {
-    return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                           std::vector<int64_t>{n, 1}));
+    return DeviceVector<T>((T*)p, n);
 }
 
 // One 16-bit quantized SH value, from whichever block layout wrote it
@@ -132,7 +132,7 @@ static int run(int lobes) {
     // half is a VJP, so it adds nothing and both paths see the same v_world.
     const int64_t n_isect = C * N;
     std::vector<float> zero_screen((size_t)n_isect * SCR2_STRIDE, 0.f);
-    std::vector<DeviceTensorFloatND> v_screen = {DeviceTensorFloatND(
+    std::vector<DeviceTensorFloat2D> v_screen = {DeviceTensorFloat2D(
         ttv(upload(zero_screen), {n_isect, SCR2_STRIDE, 1}))};
 
     int failures = 0;
@@ -165,13 +165,18 @@ static int run(int lobes) {
                     (long long)worst_i, ok ? "ok" : "MISMATCH");
     };
 
-    struct Cfg { int level; bool ctl; };
-    const Cfg cfgs[] = {{0, false}, {0, true}, {1, false}, {1, true}};
+    // ctl: 0 display-encoded, 1 linear colour, 2 linear with sh_relative_step.
+    struct Cfg { int level; int ctl; };
+    const Cfg cfgs[] = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}};
 
     for (const Cfg& cfg : cfgs) {
         const bool level1 = cfg.level == 1;
+        const bool rel = cfg.ctl == 2;
+        // The relative SH rail is the DC rail times kLrSh / lr_dc; equal rates
+        // keep the paths' one-step-apart opacities inside the tolerance.
+        const float lr_dc = rel ? kLrSh : kLrDc;
         std::printf("lobes %d, level %d, color_trust_linear %d\n", lobes,
-                    cfg.level, (int)cfg.ctl);
+                    cfg.level, cfg.ctl);
         backend::memset_sync(d_radii, 0, N * sizeof(float));
 
         // ---- fused path ----
@@ -181,38 +186,40 @@ static int run(int lobes) {
         float* f_opac = upload(opac);
         float* f_dc = upload(dc);
         float* f_sh = upload(sh);
-        std::vector<DeviceTensorFloatND> splats = {
-            DeviceTensorFloatND(ttv(f_means, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(f_quats, {N, 4, 1})),
-            DeviceTensorFloatND(ttv(f_scales, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(f_opac, {N, 1, 1})),
-            DeviceTensorFloatND(ttv(f_dc, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(f_sh, {N, NUM_SH * 3, 1})),
+        std::vector<DeviceTensorFloat2D> splats = {
+            DeviceTensorFloat2D(ttv(f_means, {N, 3, 1})),
+            DeviceTensorFloat2D(ttv(f_quats, {N, 4, 1})),
+            DeviceTensorFloat2D(ttv(f_scales, {N, 3, 1})),
+            DeviceTensorFloat2D(ttv(f_opac, {N, 1, 1})),
+            DeviceTensorFloat2D(ttv(f_dc, {N, 3, 1})),
+            DeviceTensorFloat2D(ttv(f_sh, {N, NUM_SH * 3, 1})),
         };
 
         auto fwd = projection_3dgs_forward(
-            N, basis, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), W, H,
+            N, basis, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W, H,
             "PINHOLE", dist_fixture::kTierNames[0],
             ttv(d_dist, {C, kCameraDistortionParams}), radii, std::nullopt,
             std::nullopt, (uint32_t)NUM_SH, 32, 256);
         DeviceTensor2D<uint2> aabb = std::get<0>(fwd);
         backend::device_synchronize();
 
-        std::vector<DeviceTensorFloatND> v_world, g1_world, g2_world;
+        std::vector<DeviceTensorFloat2D> v_world, g1_world, g2_world;
         for (int c = 0; c < 6; c++) {
             v_world.push_back(
-                DeviceTensorFloatND(ttv(upload(vw[c]), {N, wch[c], 1})));
+                DeviceTensorFloat2D(ttv(upload(vw[c]), {N, wch[c], 1})));
             g1_world.push_back(
-                DeviceTensorFloatND(ttv(upload(g1[c]), {N, wch[c], 1})));
+                DeviceTensorFloat2D(ttv(upload(g1[c]), {N, wch[c], 1})));
             g2_world.push_back(
-                DeviceTensorFloatND(ttv(upload(g2[c]), {N, wch[c], 1})));
+                DeviceTensorFloat2D(ttv(upload(g2[c]), {N, wch[c], 1})));
         }
 
         // Level 1 quantizes the Adam state (and, for SH, the values too).
         // Zero packed + zero bounds is the codec's valid initial state.
         const int64_t fpbo_cells = sh_fpbo_cells(N, NUM_SH);
         NonShQuantState f_non_sh{};
-        std::optional<TorchTensorView> shq, shq_b, shv, shv_b;
+        std::optional<DeviceVector<uint8_t>> shq, shv;
+        std::optional<DeviceVector<float4>> shq_b;
+        std::optional<DeviceVector<float2>> shv_b;
         uint8_t* f_shv = nullptr;
         float* f_shv_b = nullptr;
         if (level1) {
@@ -243,10 +250,10 @@ static int run(int lobes) {
                 vb[2 * b + 1] = 0.5f;
             }
             f_shv_b = upload(vb);
-            shq = ttv(f_shq, {fpbo_cells, 1});
-            shq_b = ttv(f_shq_b, {NB, 4});
-            shv = ttv(f_shv, {fpbo_cells, 1});
-            shv_b = ttv(f_shv_b, {NB, 2});
+            shq = DeviceVector<uint8_t>(f_shq, fpbo_cells * 2);
+            shq_b = DeviceVector<float4>((float4*)f_shq_b, NB);
+            shv = DeviceVector<uint8_t>(f_shv, fpbo_cells * 2);
+            shv_b = DeviceVector<float2>((float2*)f_shv_b, NB);
         }
 
         std::vector<float4> depth_rows(N,{1,.002f,.0001f,8});
@@ -262,19 +269,19 @@ static int run(int lobes) {
 
         float* f_score = upload(std::vector<float>(N, 0.f));
         fused_projection_bwd_optimizer_3dgs(
-            N, basis, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), W, H,
+            N, basis, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W, H,
             "PINHOLE", dist_fixture::kTierNames[0],
             ttv(d_dist, {C, kCameraDistortionParams}), DeviceVector<int32_t>{},
             DeviceVector<int32_t>{}, aabb, v_world, v_screen, g1_world,
             g2_world, shq, shq_b, shv, shv_b, f_non_sh, SplatVisitState{}, f_depth, radii,
             dv<float>(f_score, N), kLrMeans, kLrQuats,
-            kLrScales, kLrOpacs, kLrDc, kLrSh, kLrSb,
+            kLrScales, kLrOpacs, lr_dc, kLrSh, kLrSb,
             /*max_gauss_ratio=*/10.f,
             /*scale_reg=*/0.1f, /*mcmc_op=*/0.01f, /*mcmc_scale=*/0.01f,
-            /*erank=*/0.1f, /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, kDcReg,
+            /*erank=*/0.1f, /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, /*surfel=*/false, kDcReg,
             kShReg, /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
-            /*use_scale_agnostic_mean=*/false, cfg.ctl, kEpsTr, kStep,
-            cfg.level);
+            /*use_scale_agnostic_mean=*/false, cfg.ctl != 0, kEpsTr, rel,
+            kStep, cfg.level);
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {
             std::fprintf(stderr, "fpbo: %s\n", err);
@@ -298,10 +305,11 @@ static int run(int lobes) {
         }
 
         ColorTrustState color_trust{};
-        color_trust.enabled = cfg.ctl;
+        color_trust.enabled = cfg.ctl != 0;
         color_trust.eps_tr = kEpsTr;
         color_trust.features_dc = s_dc;
         color_trust.opacities = s_opac;
+        const ColorTrustState sh_trust = color_trust.for_sh(rel, kLrSh, lr_dc);
 
         NonShQuantState s_non_sh{};
         uint8_t* s_shq = nullptr;
@@ -346,9 +354,9 @@ static int run(int lobes) {
             dv<float>(s_opac, N), dv<float>(s_v[3], N), dv<float>(s_g1[3], N),
             dv<float>(s_g2[3], N), dv<float3>(s_dc, N), dv<float3>(s_v[4], N),
             radii, dv<float>(s_score, N), kLrMeans, kLrQuats, kLrScales,
-            kLrOpacs, kLrDc, /*max_gauss_ratio=*/10.f, /*scale_reg=*/0.1f,
+            kLrOpacs, lr_dc, /*max_gauss_ratio=*/10.f, /*scale_reg=*/0.1f,
             /*mcmc_op=*/0.01f, /*mcmc_scale=*/0.01f, /*erank=*/0.1f,
-            /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, kDcReg, kShReg,
+            /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, /*surfel=*/false, kDcReg, kShReg,
             /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/false, color_trust, s_non_sh,
             SplatVisitState{},
@@ -362,39 +370,39 @@ static int run(int lobes) {
                 fused_adamtr_linear_rgb_optim(
                     ttv(s_dc, {N, 3}), ttv(s_v[4], {N, 3}),
                     ttv(s_g1[4], {N, 3}), ttv(s_g2[4], {N, 3}),
-                    ttv(s_opac, {N, 1}), kLrDc, 0.9f, 0.999f, 1e-15f, kEpsTr,
+                    ttv(s_opac, {N, 1}), lr_dc, 0.9f, 0.999f, 1e-15f, kEpsTr,
                     kDcReg, kShReg, kStep, 1.f, false);
                 fused_adamtr_linear_rgb_sh_optim(
                     ttv(s_sh, {N, NUM_SH, 3}), ttv(s_v[5], {N, NUM_SH, 3}),
                     ttv(s_g1[5], {N, NUM_SH, 3}), ttv(s_g2[5], {N, NUM_SH, 3}),
                     ttv(s_dc, {N, 3}), ttv(s_opac, {N, 1}), kLrSh, 0.9f,
-                    0.999f, 1e-15f, kEpsTr, kShReg, kStep, sb_cells, 1.f,
-                    false);
+                    0.999f, 1e-15f, sh_trust.eps_tr, rel, kShReg, kStep,
+                    sb_cells, 1.f, false);
             } else {
                 // FPBO applies 2*dc_reg/3 per splat; fused_adam_step divides
                 // l2_reg by the parameter count, so pre-multiply by N.
-                fused_adam_step(N, DeviceTensorFloatND(ttv(s_dc, {N, 3, 1})),
-                                DeviceTensorFloatND(ttv(s_v[4], {N, 3, 1})),
-                                DeviceTensorFloatND(ttv(s_g1[4], {N, 3, 1})),
-                                DeviceTensorFloatND(ttv(s_g2[4], {N, 3, 1})),
-                                kLrDc, kStep, DeviceVector<int32_t>(),
+                fused_adam_step(N, DeviceTensorFloat2D(ttv(s_dc, {N, 3, 1})),
+                                DeviceTensorFloat2D(ttv(s_v[4], {N, 3, 1})),
+                                DeviceTensorFloat2D(ttv(s_g1[4], {N, 3, 1})),
+                                DeviceTensorFloat2D(ttv(s_g2[4], {N, 3, 1})),
+                                lr_dc, kStep, DeviceVector<int32_t>(),
                                 kDcReg * (float)N, 0.5f / 0.28209479177387814f,
                                 SbOptimCells{}, 1.f, false);
                 fused_adam_step(
-                    N, DeviceTensorFloatND(ttv(s_sh, {N, NUM_SH * 3, 1})),
-                    DeviceTensorFloatND(ttv(s_v[5], {N, NUM_SH * 3, 1})),
-                    DeviceTensorFloatND(ttv(s_g1[5], {N, NUM_SH * 3, 1})),
-                    DeviceTensorFloatND(ttv(s_g2[5], {N, NUM_SH * 3, 1})),
+                    N, DeviceTensorFloat2D(ttv(s_sh, {N, NUM_SH * 3, 1})),
+                    DeviceTensorFloat2D(ttv(s_v[5], {N, NUM_SH * 3, 1})),
+                    DeviceTensorFloat2D(ttv(s_g1[5], {N, NUM_SH * 3, 1})),
+                    DeviceTensorFloat2D(ttv(s_g2[5], {N, NUM_SH * 3, 1})),
                     kLrSh, kStep, DeviceVector<int32_t>(), kShReg, 0.f,
                     sb_cells, 1.f, false);
             }
         } else {
             fused_adam_step_quantized_value(
                 N, SH_CELLS,
-                DeviceTensorFloatND(ttv(s_v[5], {N, NUM_SH * 3, 1})), nullptr,
+                DeviceTensorFloat2D(ttv(s_v[5], {N, NUM_SH * 3, 1})), nullptr,
                 nullptr, s_shq, (float4*)s_shq_b, s_shv, (float2*)s_shv_b,
                 kLrSh, kStep, DeviceVector<int32_t>(), kShReg, 0.f, 8, 16,
-                color_trust, sb_cells, 1.f, false);
+                sh_trust, sb_cells, 1.f, false);
         }
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {
@@ -450,9 +458,7 @@ static int run(int lobes) {
 
 int main() {
     int failures = run(0);
-#ifdef SS_BACKEND_VULKAN
     failures += run(2);
-#endif
     std::printf("fpbo_split_parity: %s\n", failures ? "FAILED" : "PASSED");
     return failures ? 1 : 0;
 }

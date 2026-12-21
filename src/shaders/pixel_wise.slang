@@ -116,9 +116,8 @@ float srgb_to_linear_rgb_grad(float x) {
     return dp_y.d;
 }
 
-// Splat DC coefficient <-> an affine map of sqrt(colour), scaled to
-// dx/d(dc) == 1 at colour 0.5, continued linearly below 0 for wide-gamut
-// negatives. An sRGB encode here cost 1.5 dB: its toe frees near-black splats.
+// Splat DC coefficient <-> log colour, so an Adam step is a relative change.
+// An sRGB encode here cost 1.5 dB: its toe frees near-black splats.
 [ForceInline]
 [CudaDeviceExport]
 float splat_dc_encode(float dc) {
@@ -150,6 +149,23 @@ float splat_dc_decode(float x) {
     return (exp(0.5 * x) - 1.0) * (0.5 / kSh0);
 #else
     return max(srgb_to_linear_rgb(0.5f + kSh0 * x), 0.0f) * (1.0f / kSh0) - 0.5f;
+#endif
+}
+
+// d(dc)/dx of splat_dc_encode: carries an encoded-space step to a coefficient.
+// Taken no darker than the black floor, so near-black SH keeps a finite rate.
+[ForceInline]
+[CudaDeviceExport]
+float splat_dc_encode_inv_grad(float dc) {
+    const float kSh0 = 0.28209479177387814f;
+    const float a = 1.0f / 255.0f;            // sqrt of the black floor
+    float u = max(kSh0 * dc + 0.5f, a * a);
+#if 0
+    return sqrt(u + a * a) / sqrt(0.5f + a * a);
+#elif 1
+    return u * (0.5f / kSh0);
+#else
+    return 1.0f / linear_rgb_to_srgb_grad(u);
 #endif
 }
 

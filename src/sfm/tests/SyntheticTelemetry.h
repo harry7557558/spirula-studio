@@ -38,11 +38,33 @@ struct Scenario {
     bool no_accel = false;
     bool z_down_world = false;
     bool declare_up = false;
+    // An odometry's positions at 200 Hz in the attitude's world, off by
+    // `odometry_scale`, and at 0.4x for that fraction of every 20 s (a slip).
+    bool odometry = false;
+    double odometry_scale = 1.0, odometry_slip = 0;
     unsigned seed = 7;
+    double image_roll = 0;   // frames turned about the lens axis, radians: pi/2 holds them sideways
+    // A lift: from lift_at the walk stands still for lift_time seconds while
+    // the floor rises lift_height metres. No height, no lift.
+    double lift_at = 0, lift_time = 0, lift_height = 0;
 };
 
+// How far the lift has carried the camera at t, and the walk's own clock,
+// which stops for the ride (easing over a second either side).
+inline double liftHeight(const Scenario& sc, double t) {
+    if (sc.lift_height == 0 || sc.lift_time <= 0) return 0;
+    const double x = std::min(1.0, std::max(0.0, (t - sc.lift_at) / sc.lift_time));
+    return sc.lift_height * x * x * x * (10 + x * (6 * x - 15));
+}
+inline double walkClock(const Scenario& sc, double t) {
+    if (sc.lift_height == 0 || sc.lift_time <= 0) return t;
+    auto eased = [](double x) { return x <= 0 ? 0.0 : x >= 1 ? x - 0.5 : x * x * x - 0.5 * x * x * x * x; };
+    return t - (eased(t - (sc.lift_at - 1.0)) - eased(t - (sc.lift_at + sc.lift_time)));
+}
+
 // Camera-to-world pose of the walk at t: an arc with a bob and a wobble.
-inline void poseAt(const Scenario& sc, double t, Mat3& R_wc, Vec3& p) {
+inline void poseAt(const Scenario& sc, double t_video, Mat3& R_wc, Vec3& p) {
+    const double t = walkClock(sc, t_video);
     const double m = sc.motion, q = sc.turning;
     const double w = 2 * M_PI / 60;
     // A walk round a circle with speed changes and turns of about 0.5 m/s^2:
@@ -60,7 +82,8 @@ inline void poseAt(const Scenario& sc, double t, Mat3& R_wc, Vec3& p) {
     const Mat3 Ry = angleAxisToRotation({0, roll, 0});
     // Base: camera z = world x (forward), camera y = world -z (down), camera x = world -y.
     const Mat3 base = {0, -1, 0, 0, 0, -1, 1, 0, 0};   // columns are camera axes in world
-    R_wc = mul(mul(mul(Rz, Rx), Ry), transpose(base));
+    R_wc = mul(mul(mul(mul(Rz, Rx), Ry), transpose(base)), angleAxisToRotation({0, 0, sc.image_roll}));
+    p.z += liftHeight(sc, t_video);
 }
 
 // libstdc++'s std::normal_distribution, draw for draw. The standard leaves the
@@ -135,6 +158,22 @@ inline Telemetry synthesize(const Scenario& sc, const Mat3& R_ci) {
         t.accel.push_back({tv, am.x, am.y, am.z});
     }
     if (sc.declare_up) t.attitude_world_up[2] = sc.z_down_world ? -1.0 : 1.0;
+    if (sc.odometry) {
+        const Mat3 F = sc.z_down_world ? Mat3{1, 0, 0, 0, -1, 0, 0, 0, -1} : mat3Identity();
+        Mat3 R;
+        Vec3 prev, o;
+        poseAt(sc, -0.5, R, prev);
+        o = prev * sc.odometry_scale;
+        for (double ti = -0.5; ti <= sc.duration + 0.5; ti += 0.005) {
+            Vec3 p;
+            poseAt(sc, ti, R, p);
+            const bool slip = std::fmod(ti + 0.5, 20.0) < 20.0 * sc.odometry_slip;
+            o = o + (p - prev) * (sc.odometry_scale * (slip ? 0.4 : 1.0));
+            prev = p;
+            const Vec3 w = mul(F, o) + Vec3{N(rng), N(rng), N(rng)} * 0.01;
+            t.position.push_back({ti + sc.clock_offset, w.x, w.y, w.z});
+        }
+    }
     if (sc.gps) {
         const double lat0 = 43.66, lon0 = -79.39;
         const double Re = 6378137.0;

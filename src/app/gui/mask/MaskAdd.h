@@ -19,8 +19,7 @@ struct RegionBox {
     bool set = false;
 };
 
-// A detection as the seam takes it: a 0/255 plane at the size the model was
-// handed, and the box the model gave it.
+// A detection's 0/255 plane and box in the working mask grid.
 struct AddRegion {
     int w = 0, h = 0;
     std::vector<uint8_t> mask;

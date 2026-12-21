@@ -10,25 +10,21 @@ nearest neighbours between keypoints and predicted points, early-stop checks
 after layers 2, 4, 6 and 8, `min_covisibility 0.5`, `early_stop_decay 0.5`.
 `tools/flexglue_ref/ARCHITECTURE.md` has every shape and constant.
 
-## Weights and licences
+## Weights
 
-`flexglue.pth` from the authors' release, read by `nn::TorchCheckpoint` by
-name. It bundles Meta's DINOv3 ConvNeXt-B, so it needs the DINOv3 licence as
-well as FlexGlue's MIT one. Both are one family, `flexglue`, registered in
-`app/ModelLicenses.h` the way RoMa v2's are. The licence is asked for before any
-checkpoint is opened, including one named with `--flexglue-model`. Never
-bundled.
+`flexglue.pth` from the authors' release (or a safetensors copy), read by
+`nn::TorchCheckpoint` by name. It is a file the user brings (`spirula weights
+set flexglue <file>`, or `--flexglue-model`); never bundled or downloaded.
 
 ## Layout
 
 ```
 FlexGlue.h            Model: describe() an image, match() two
 model/Model.cpp       the forward pass, next to descriptor.py and flexglue.py
-model/Fetch.{h,cpp}   the checkpoint URL + SHA-256, the licence gate
+model/Variants.{h,cpp} the id, the published file's SHA-256, telling the file apart
 shaders/flexglue.slang  the 1.5-entmax window readout, the offset head's
                         binned expectation, the 4-D mutual nearest neighbour
 tests/flexglue_test.cpp parity against a tools/flexglue_ref/ pair
-tests/flexglue_license_test.cpp  the gate, on any path
 ```
 
 ## In SfM
@@ -63,6 +59,8 @@ outer half-cell, so its border padding is unobservable.
 
 ## Speed
 
-This is the fp32 path, with no cooperative-matrix kernels. Per pair the cost is
-dominated by attention: nine layers of 4096 x 4096 tokens, 8 heads, self and
-cross, for both images. An early stop after layer 4 skips about half of it.
+Activation buffers are FP32. On devices with the NVIDIA fast attention kernel,
+only the final layer uses FP16 probabilities and values for `P @ V`. The earlier
+layers feed the cache and early-stop checks. `SS_NN_COOPMAT2=0` restores the
+baseline for reference comparisons. Attention over 4096 tokens dominates the
+cost per pair. An early stop after layer 4 skips about half of it.

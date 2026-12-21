@@ -2,6 +2,7 @@
 
 #include "app/gui/RoiEditor.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/Ui.h"
 #include "app/webviewer/RegionOverlay.h"
@@ -639,8 +640,7 @@ void RoiEditor::save() {
         _status = e.what();
         return;
     }
-    // A new name renames the file rather than leaving the old one behind.
-    if (!_path.empty() && fs::path(_path) != target) fs::remove(_path, ec);
+    // A new name saves a copy: the file it was opened from stays as it was last saved.
     _path = target.string();
     _name = name;
     _saved = _doc;
@@ -1772,14 +1772,15 @@ void RoiEditor::draw_viewport_overlay(const ViewportOverlay& v) {
                                      : _mode == Mode::Resize ? rmsg::hint_resize
                                                              : rmsg::hint_rotate;
     if (_editable) {
+        const std::string text = spirula::i18n::format(hint, {ctrl_key_label()});
         const float wrap = std::max(px(120.0f), v.w - px(20.0f));
-        const ImVec2 size = ImGui::CalcTextSize(hint.get(), nullptr, false, wrap);
+        const ImVec2 size = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
         const ImVec2 p0(v.x + px(8.0f), v.y + v.h - size.y - px(12.0f));
         dl->AddRectFilled(ImVec2(p0.x - px(5), p0.y - px(4)),
                           ImVec2(p0.x + size.x + px(5), p0.y + size.y + px(4)),
                           IM_COL32(0, 0, 0, 150), px(4.0f));
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), p0, IM_COL32(235, 235, 235, 255),
-                    hint.get(), nullptr, wrap);
+                    text.c_str(), nullptr, wrap);
     }
 }
 
@@ -1866,7 +1867,7 @@ void RoiEditor::draw() {
             draw_stats();
         }
     } else if (!_status.empty()) {
-        ui::TextColoredWrappedRaw(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), _status);
+        ui::TextColoredWrappedRaw(kErr, _status);
     }
     ImGui::EndChild();
     ImGui::SameLine();
@@ -1920,9 +1921,9 @@ void RoiEditor::draw_file_row() {
         _confirm_open = true;
     }
     ImGui::EndDisabled();
-    if (!_status.empty()) ui::TextColoredWrappedRaw(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), _status);
-    if (!_editable) ui::TextColoredWrapped(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), rmsg::not_editable);
-    else if (dirty()) ui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), rmsg::unsaved);
+    if (!_status.empty()) ui::TextColoredWrappedRaw(kErr, _status);
+    if (!_editable) ui::TextColoredWrapped(kWarn, rmsg::not_editable);
+    else if (dirty()) ui::TextColored(kWarn, rmsg::unsaved);
     else if (!_notice.empty()) ui::TextDisabledWrapped(rmsg::saved_to, {_path});
 }
 
@@ -2065,16 +2066,14 @@ void RoiEditor::draw_properties() {
     const double unit = std::max(1e-9, shared_size() / std::max(_S.s, 1e-300));
     const float speed = (float)(unit * 0.002);
     const char* fmt = unit > 100 ? "%.2f" : unit > 1 ? "%.3f" : "%.4f";
-    const float lw = px(-90.0f);
     auto edited = [this] {
         if (ImGui::IsItemDeactivatedAfterEdit()) commit();
     };
 
-    ImGui::SetNextItemWidth(lw);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ::gui::form_label(rmsg::lbl_position.get());
     if (ui::DragDoubleNRaw("##pos", raw.origin, 3, speed, 0.0, 0.0, fmt)) touch();
     edited();
-    ImGui::SameLine();
-    ui::Text(rmsg::lbl_position);
     ui::help_on_hover(rmsg::position_help);
 
     // Angles in the shared frame, where +Z is up.
@@ -2086,7 +2085,8 @@ void RoiEditor::draw_properties() {
         deg[k] = e[k] * 180 / kPi;
         if (std::fabs(deg[k]) < 0.05) deg[k] = 0.0;   // not "-0.0"
     }
-    ImGui::SetNextItemWidth(lw);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ::gui::form_label(rmsg::lbl_rotation.get());
     if (ui::DragDoubleNRaw("##rot", deg, 3, 0.5f, 0.0, 0.0, "%.1f")) {
         for (int k = 0; k < 3; k++) e[k] = deg[k] * kPi / 180;
         rotation_of(e, s.R);
@@ -2094,8 +2094,6 @@ void RoiEditor::draw_properties() {
         touch();
     }
     edited();
-    ImGui::SameLine();
-    ui::Text(rmsg::lbl_rotation);
     ui::help_on_hover(rmsg::rotation_help);
 
     // Each pair of sides along the shape's own axes, from the pivot.
@@ -2179,8 +2177,9 @@ void RoiEditor::draw_properties() {
             edited();
             ImGui::SameLine();
             ImGui::BeginDisabled(n <= 3);
-            if (ui::ButtonRaw("x##del")) remove = (int)i;
+            if (ui::IconButtonRaw("##del", Icon::Close)) remove = (int)i;
             ImGui::EndDisabled();
+            ui::help_on_hover_disabled(rmsg::btn_delete);
             ImGui::PopID();
         }
         if (remove >= 0) {

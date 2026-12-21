@@ -3,6 +3,7 @@
 #include "backend/api/BackendTypes.h"
 #include <cstdint>
 #include <cmath>
+#include <type_traits>
 
 
 // Per-cell decode wrapper for bilagrid value (16-bit linear quantization).
@@ -46,6 +47,12 @@ struct BilagridReader {
         BilagridReader r; r.q16 = q; r.bounds = b; return r;
     }
 };
+
+// The type the samplers compute cell offsets in: int, the math a table under
+// 2^31 cells always had, or int64_t in their Wide instantiation, which costs
+// up to 28 more registers; bilagrid_with_width picks it per table.
+template <bool Wide>
+using BilagridIndex = std::conditional_t<Wide, int64_t, int>;
 
 
 // 16-bit linear-codec encode of a single cell value into the packed buffer.

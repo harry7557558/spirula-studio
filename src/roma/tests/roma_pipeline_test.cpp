@@ -85,7 +85,9 @@ template<class F> void rejects(F action) {
 }
 
 void identical(const spirula::roma::PairPrediction& a, const spirula::roma::PairPrediction& b) {
-    for (const auto& pair : {std::make_pair(&a.forward, &b.forward), std::make_pair(&a.backward, &b.backward)}) {
+    using Prediction = spirula::roma::Prediction;
+    const std::pair<const Prediction*, const Prediction*> pairs[] = {{&a.forward, &b.forward}, {&a.backward, &b.backward}};
+    for (const auto& pair : pairs) {
         NN_CHECK(pair.first->width == pair.second->width && pair.first->height == pair.second->height &&
                  pair.first->warp == pair.second->warp && pair.first->overlap == pair.second->overlap &&
                  pair.first->precision == pair.second->precision, "feature caching changed the prediction");
@@ -157,7 +159,9 @@ void run_session(const std::string& checkpoint, const std::filesystem::path& roo
     rejects([&] { session.match(a.data(), 53, 37, b.data(), 61, 43, opts); });
     opts.progress = {};
     const auto pred = session.match(a.data(), 53, 37, b.data(), 61, 43, opts);
-    for (const auto& direction : {std::make_pair(&pred.forward, "AB"), std::make_pair(&pred.backward, "BA")}) {
+    const std::pair<const spirula::roma::Prediction*, const char*> directions[] = {{&pred.forward, "AB"},
+                                                                                   {&pred.backward, "BA"}};
+    for (const auto& direction : directions) {
         NN_CHECK(direction.first->width == 64 && direction.first->height == 48, "session returned incorrect dimensions");
         for (float v : direction.first->overlap) NN_CHECK(v >= 0 && v <= 1, "invalid overlap probability");
         dump(direction.first->warp, root, std::string("session_") + direction.second + "_warp");

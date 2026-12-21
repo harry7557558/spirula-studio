@@ -2,6 +2,7 @@
 
 #include "backend/api/BackendTypes.h"
 #include "core/SourcePath.h"
+#include "core/Tensor.h"
 #ifdef __CUDACC__
 #include <cuda_fp16.h>
 #endif
@@ -159,20 +160,12 @@ struct CameraDistortionCoeffsT {
 struct CameraDistortionCoeffsBuffer {
     float* __restrict__ coeffs;
 
-    CameraDistortionCoeffsBuffer(const TorchTensorView &tensor) {
-        const auto &shape = std::get<2>(tensor);
-        // This converts implicitly at every kernel launch site, so the
-        // received shape is the only clue to which caller got it wrong.
-        if (shape.size() != 2 || shape[1] != kCameraDistortionParams) {
-            std::string got;
-            for (size_t i = 0; i < shape.size(); i++)
-                got += (i ? ", " : "") + std::to_string(shape[i]);
+    // Host-side; a null tensor reads as zero distortion.
+    CameraDistortionCoeffsBuffer(const DeviceTensor2D<float>& t) : coeffs(t.data_ptr()) {
+        if (coeffs != nullptr && t.size<1>() != kCameraDistortionParams)
             throw std::runtime_error("dist coeffs must have shape (C, " +
-                std::to_string(kCameraDistortionParams) + "), got (" + got + ")");
-        }
-        if (std::get<1>(tensor) != sizeof(float))
-            throw std::runtime_error("dist coeffs must be float");
-        coeffs = (float*)std::get<0>(tensor);
+                std::to_string(kCameraDistortionParams) + "), got (" +
+                std::to_string(t.size<0>()) + ", " + std::to_string(t.size<1>()) + ")");
     }
 
     CameraDistortionCoeffsBuffer(float* ptr) : coeffs(ptr) {}

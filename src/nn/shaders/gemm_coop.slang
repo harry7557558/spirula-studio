@@ -1,50 +1,15 @@
-// The same GEMM as gemm.slang, on tensor cores.
-//
-//   out[M, N] = act(alpha * (x[M, K] @ W[N, K]^T) + bias[N] + residual)
-//
-// This module is compiled unconditionally but must only ever be *instantiated*
-// on a device that advertises VK_KHR_cooperative_matrix: it declares the
-// CooperativeMatrixKHR, Float16 and VulkanMemoryModel capabilities, and
-// vkCreateShaderModule may reject the whole blob elsewhere. That is why it is a
-// separate file rather than two more entry points in gemm.slang -- Pipelines
-// creates one VkShaderModule per module, lazily, the first time an entry from
-// it is acquired, so a device without the feature never sees these words.
-// `OpGemm.cpp` gates the dispatch on `nn::coop_matrix_enabled()`.
-//
-// Arithmetic. Operands are fp16, accumulation is fp32. The weights are already
-// fp16 -- it is what the checkpoint holds -- so the only new rounding is on the
-// activations, which is what every reference implementation of these models
-// does (PyTorch runs them under autocast). The accumulator stays fp32 because
-// that is where a 4736-long dot product would actually lose digits.
-//
-// Tiling. One 256-thread workgroup owns a TM x 128 output tile; each subgroup
-// owns a 32 x 64 quarter of it as 2 x 4 accumulator fragments, 8 multiplies per
-// K step of 16.
-//
-// **W is not staged through shared memory.** The B operand of A(MxK) @ B(KxN)
-// is a 16x16 block of W read column-major with stride K -- which is exactly
-// what W already is on the wire, in exactly the fp16 the fragment wants. Going
-// through shared instead cost a global load, a 16-bit shared store, a shared
-// read and a transpose per element, and that staging, not the multiply, is what
-// this kernel is short of: with both operands staged it measured no faster than
-// the fp32 kernel it replaces, while the same multiplies in isolation ran five
-// times quicker. Only `x` needs the round trip, because it is fp32 and the
-// fragment is not.
-//
-// Reading W directly is also why the launcher requires N and K to be multiples
-// of 16: a cooperative-matrix load has no bounds checking, so a fragment must
-// lie either wholly inside the matrix or wholly outside it (those are skipped).
-//
-// Subgroup width is not assumed: the host passes it as `kSgRows` (the number of
-// subgroup rows in the workgroup), from the width it pinned at device creation.
-// 32-wide -> 8 subgroups -> 4 x 2 -> a 128 x 128 tile; 64-wide -> 4 -> 2 x 2 ->
-// 64 x 128. Both give every thread the same 64 accumulator registers.
+// Cooperative-matrix GEMM with FP16 operands and FP32 accumulation.
+// OpGemm.cpp gates this module on VK_KHR_cooperative_matrix support.
+// W is read directly as column-major K x N fragments from row-major N x K.
+// N and K are multiples of 16 so each W fragment is wholly in bounds or skipped.
+// The wide tile covers 128 x 128 on wave32 and 64 x 128 on wave64.
+// The small tile covers 16 x 64 on both subgroup widths.
 
 #include "_common.slang"
 
 using namespace linalg;
 
-// Specialization constants, module-wide, in declaration order (ids 0..4).
+// Specialization constants, module-wide, in declaration order (ids 0..5).
 // NOTE this is NOT the same list as gemm.slang's -- there is no kWeightF16,
 // because a cooperative-matrix dispatch is only chosen for an fp16 weight.
 [SpecializationConstant] const int kInputF16    = 0;
@@ -55,11 +20,11 @@ using namespace linalg;
 [SpecializationConstant] const int kGatherCi    = 0;   // as gemm.slang's
 
 struct GemmParams {
-    float* out;       // [M, N] f32
+    float* out;       // [M, N]
     uint*  x;         // [M, K] f32 or packed f16
     uint*  w;         // [N, K] packed f16
     uint*  bias;      // [N]    f32 (never null: launchers substitute a zeroed block)
-    float* residual;  // [M, N] f32 (never null)
+    float* residual;  // [M, N], same dtype as out
     uint   M;
     uint   N;
     uint   K;
@@ -76,11 +41,18 @@ struct GemmParams {
 };
 
 float load_x(GemmParams p, uint m, uint k) {
-    if (kGatherCi == 0) return load_elem(p.x, m * p.x_row_stride + k, kInputF16 != 0);
+    if (kGatherCi == 0) return load_activation(p.x, m * p.x_row_stride + k, kInputF16 != 0);
     const uint tap = k / uint(kGatherCi);
     const int id = int(p.nbr[m * p.taps + tap]);
     if (id < 0 || uint(id) >= p.n_in) return 0.0f;
-    return load_elem(p.x, uint(id) * uint(kGatherCi) + (k - tap * uint(kGatherCi)), false);
+    return load_activation(p.x, uint(id) * uint(kGatherCi) + (k - tap * uint(kGatherCi)), false);
+}
+
+void store_output(GemmParams p, uint m, uint n, float v) {
+    if (kHasBias != 0) v += asfloat(p.bias[n]);
+    const uint i = m * p.N + n;
+    if (kHasResidual != 0) v += load_output(p.residual, i);
+    store_activation(p.out, i, apply_act(v, kAct));
 }
 
 typealias MatA = CoopMat<float16_t, MemoryScope::Subgroup, 16, 16, CoopMatMatrixUse::MatrixA>;
@@ -118,8 +90,6 @@ void gemm_nt_coop(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 
     const uint tile_m = gid.y * TM;
     const uint tile_n = gid.x * TN;
-    // W as halves. The launcher guarantees K is a multiple of 16 and the buffer
-    // is 256-byte aligned, so every fragment base below is 32-byte aligned.
     float16_t* wh = (float16_t*)p.w;
 
     MatC acc[RF][CF];
@@ -131,10 +101,7 @@ void gemm_nt_coop(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     const uint load_row = tid.x >> 4;
     const uint MAX_RA = MAX_TM / 16u;   // rows of x staged per thread
 
-    // Literal trip counts with a predicate rather than `u * 16 < TM`: TM comes
-    // from a specialization constant, so a loop bounded by it is not a
-    // compile-time count in Slang and `ra` would land in scratch memory instead
-    // of registers. The predicate folds away when the driver specializes.
+    // A literal trip count keeps ra in registers. Specialization folds the TM predicate.
     float ra[MAX_RA];
     [ForceUnroll] for (uint u = 0; u < MAX_RA; ++u) {
         const uint m = tile_m + u * 16u + load_row;
@@ -196,11 +163,79 @@ void gemm_nt_coop(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                 const uint m = m0 + (e >> 4);
                 const uint n = n0 + (e & 15u);
                 if (m >= p.M || n >= p.N) continue;
-                float v = sEpi[sg * 256u + e] * out_scale;
-                if (kHasBias != 0) v += asfloat(p.bias[n]);
-                if (kHasResidual != 0) v += p.residual[m * p.N + n];
-                p.out[m * p.N + n] = apply_act(v, kAct);
+                store_output(p, m, n, sEpi[sg * 256u + e] * out_scale);
             }
         }
+    }
+}
+
+static const uint SMALL_M = 16;
+static const uint SMALL_N = 64;
+static const uint SMALL_THREADS = 128;
+static const uint SMALL_CF = 2;
+groupshared float16_t sSmallA[SMALL_M * SA_STRIDE];
+groupshared float sSmallEpi[SMALL_M * SMALL_N];
+
+[shader("compute")]
+[numthreads(SMALL_THREADS, 1, 1)]
+void gemm_nt_coop_small_m(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
+                          uniform GemmParams p) {
+    const uint tile_m = gid.y * SMALL_M;
+    const uint tile_n = gid.x * SMALL_N;
+    // kSgRows is 128 / subgroup width. Each subgroup owns 16 or 32 columns.
+    const uint cf = 4u / uint(kSgRows);
+    const uint sg_size = 128u / uint(kSgRows);
+    const uint sg_col = (tid.x / sg_size) * cf * 16u;
+    float16_t* wh = (float16_t*)p.w;
+
+    MatC acc[SMALL_CF];
+    [ForceUnroll] for (uint j = 0; j < SMALL_CF; ++j) acc[j] = MatC(0.0f);
+
+    const uint load_k = tid.x % CK;
+    const uint load_row = tid.x / CK;
+    static const uint ROW_STEP = SMALL_THREADS / CK;
+    float ra[SMALL_M / ROW_STEP];
+    [ForceUnroll] for (uint u = 0; u < SMALL_M / ROW_STEP; ++u) {
+        const uint m = tile_m + load_row + u * ROW_STEP;
+        ra[u] = m < p.M ? load_x(p, m, load_k) * p.x_scale : 0.0f;
+    }
+
+    for (uint k0 = 0; k0 < p.K; k0 += CK) {
+        MatB b[SMALL_CF];
+        [ForceUnroll] for (uint j = 0; j < SMALL_CF; ++j) {
+            const uint n = tile_n + sg_col + j * 16u;
+            b[j] = j < cf && n < p.N ? MatB.Load<CoopMatMatrixLayout::ColumnMajor>(
+                                          wh, n * p.K + k0, p.K)
+                                     : MatB(float16_t(0.0f));
+        }
+
+        [ForceUnroll] for (uint u = 0; u < SMALL_M / ROW_STEP; ++u)
+            sSmallA[(load_row + u * ROW_STEP) * SA_STRIDE + load_k] = float16_t(ra[u]);
+        GroupMemoryBarrierWithGroupSync();
+
+        if (k0 + CK < p.K) {
+            [ForceUnroll] for (uint u = 0; u < SMALL_M / ROW_STEP; ++u) {
+                const uint m = tile_m + load_row + u * ROW_STEP;
+                ra[u] = m < p.M ? load_x(p, m, k0 + CK + load_k) * p.x_scale : 0.0f;
+            }
+        }
+
+        MatA a = MatA.Load<CoopMatMatrixLayout::RowMajor>(sSmallA, 0u, SA_STRIDE);
+        [ForceUnroll] for (uint j = 0; j < SMALL_CF; ++j)
+            if (j < cf) acc[j] = coopMatMulAdd<float, false>(a, b[j], acc[j]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    // Subgroups store disjoint columns before threads read the full tile.
+    [ForceUnroll] for (uint j = 0; j < SMALL_CF; ++j)
+        if (j < cf)
+            acc[j].Store<CoopMatMatrixLayout::RowMajor>(sSmallEpi, sg_col + j * 16u, SMALL_N);
+    GroupMemoryBarrierWithGroupSync();
+
+    const float out_scale = p.alpha / p.x_scale;
+    for (uint i = tid.x; i < SMALL_M * SMALL_N; i += SMALL_THREADS) {
+        const uint m = tile_m + i / SMALL_N;
+        const uint n = tile_n + i % SMALL_N;
+        if (m < p.M && n < p.N) store_output(p, m, n, sSmallEpi[i] * out_scale);
     }
 }

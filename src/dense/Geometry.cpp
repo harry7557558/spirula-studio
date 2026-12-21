@@ -35,12 +35,18 @@ bool valid(const Observation& o) {
             1e-6 * std::max(o.precision_xx * o.precision_yy, o.precision_xy * o.precision_xy);
 }
 
-double error(const Observation& o, const sfm::Vec3& point) {
-    sfm::Vec3 ray;
-    if (!bearing(*o.view,o.pixel,ray) || camera_point(*o.view,point).dot(ray) <= 0) return std::numeric_limits<double>::infinity();
+// `ray` is the observation's bearing, which a caller that already inverted the pixel passes on.
+double error_along(const Observation& o, const sfm::Vec3& ray, const sfm::Vec3& point) {
+    if (camera_point(*o.view,point).dot(ray) <= 0) return std::numeric_limits<double>::infinity();
     sfm::Vec2 pixel;
     if (!project(*o.view, point, pixel)) return std::numeric_limits<double>::infinity();
     return residual_length(*o.view, pixel_residual(*o.view, pixel, o.pixel));
+}
+
+double error(const Observation& o, const sfm::Vec3& point) {
+    sfm::Vec3 ray;
+    if (!bearing(*o.view,o.pixel,ray)) return std::numeric_limits<double>::infinity();
+    return error_along(o, ray, point);
 }
 
 template<class Observations, class Indices>
@@ -246,8 +252,8 @@ bool triangulate(const Observation& a, const Observation& b, const GeometryOptio
     } else candidate = origin + sfm::triangulateDLT(projection(*a.view, origin), projection(*b.view, origin), ba, bb);
     if (!finite(candidate) || depth(*a.view, candidate) <= 0 || depth(*b.view, candidate) <= 0) return false;
     const double angle = sfm::triangulationAngle(candidate, a.view->center, b.view->center) * 57.29577951308232;
-    if (std::min(angle, 180 - angle) < options.min_angle_degrees || error(a, candidate) > options.max_reprojection_error ||
-        error(b, candidate) > options.max_reprojection_error) return false;
+    if (std::min(angle, 180 - angle) < options.min_angle_degrees || error_along(a, ba, candidate) > options.max_reprojection_error ||
+        error_along(b, bb, candidate) > options.max_reprojection_error) return false;
     point = candidate;
     return true;
 }

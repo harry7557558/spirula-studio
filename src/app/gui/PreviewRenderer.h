@@ -83,6 +83,9 @@ public:
         _mesh_flat = flat;
         _mesh_color_on = color;
     }
+    // A white backdrop (the light theme), with the grid, frusta, region and
+    // dimmed points in colours that read on it. Live; no rebuild.
+    void set_light(bool on) { _light = on; }
 
     // Render into the internal FBO; returns the color texture (0 on error).
     // view is a row-major 4x4 world-to-view matrix. sx/sy are the engine
@@ -147,6 +150,7 @@ private:
     // 0 = flat grey, 1 = vertex color, 2 = texture atlas
     int _mesh_mode = 0;
     bool _mesh_shade = true, _mesh_flat = false, _mesh_color_on = true;
+    bool _light = false;
     void ensure_grid(float scene_radius, float view_dist,
                      const float target_norm[3]);
 
@@ -157,6 +161,7 @@ private:
     float _grid_spacing = 0.0f;      // minor cell size (train units) built at
     int _grid_half = 0;              // half-extent (minor cells) built at
     float _grid_center[2] = {0, 0};  // patch center (train units) built at
+    bool _grid_light = false;        // the backdrop its colours were built for
     // train -> normalized similarity (set in build; identity by default):
     // the grid is generated in the training/saved frame so its lines mark
     // round coordinates of the exported model, then mapped into the
@@ -168,15 +173,16 @@ private:
     std::vector<float> _pick_xyz;
     std::vector<float> _pts_rgb;   // the displayed points' own colours
     int64_t _pts_stride = 1;
-    bool _pts_tinted = false;
+    bool _pts_tinted = false, _tint_light = false;
     std::shared_ptr<const std::vector<uint8_t>> _tint_flags;
     // Frustum verts, in draw order: the selected cameras' lines, then the
     // rest's borders and anchors, then the rest's dimmed interior gridlines.
     int64_t _num_cam_verts = 0;
     int64_t _num_cam_sel = 0;
     int64_t _num_cam_bright = 0;
-    // With per-camera colours instead: one draw per distinct colour.
-    struct CamGroup { int64_t first, count; float rgb[3]; };
+    // With per-camera colours instead: one draw per distinct colour, and
+    // per brightness: `dim` holds interior gridlines.
+    struct CamGroup { int64_t first, count; float rgb[3]; bool dim; };
     std::vector<CamGroup> _cam_groups;
     float _base_cam_size = 0.1f;
 

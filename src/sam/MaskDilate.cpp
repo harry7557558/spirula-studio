@@ -44,13 +44,15 @@ void accumulate_dilated(const Mask& m, int radius, std::vector<uint8_t>& hit) {
 
 void compose_hit(const Result& positive, const Result& negative,
                  float dilate_ratio, std::vector<uint8_t>& hit) {
+    const unsigned threads = nn::parallel_threads();
     for (const Detection& d : positive.detections) {
         if (d.mask.data.size() != hit.size()) continue;
         const Mask& m = d.mask;
         if (dilate_ratio == 0.0f || (size_t)m.width * m.height != m.data.size())
             or_into(m, hit);
         else
-            margin::accumulate_components(m.data.data(), m.width, m.height, dilate_ratio, hit);
+            margin::accumulate_components(m.data.data(), m.width, m.height, dilate_ratio,
+                                          hit, threads);
     }
     // After, never before: the margin is a guess about where the object really
     // ends, and a negative phrase is the user saying it does not end there.

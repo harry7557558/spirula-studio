@@ -249,11 +249,12 @@ float fx_sat(float x) { return clamp(x, 0.0, 1.0); }
 float fx_smooth(float a, float b, float x) { return smoothstep(a, b, x); }
 float fx_local(float t, float s0, float w) { return fx_sat((t - s0 * (1.0 - w)) / w); }
 float fx_phase(float t, float a, float b) { return fx_sat((t - a) / (b - a)); }
-float fx_hashu(uint x) {
+uint fx_pcg(uint x) {
     x = x * 747796405u + 2891336453u;
     x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
-    return float((x >> 22u) ^ x) * (1.0 / 4294967296.0);
+    return (x >> 22u) ^ x;
 }
+float fx_hashu(uint x) { return float(fx_pcg(x)) * (1.0 / 4294967296.0); }
 // fx_cdf, once per table: GLSL 1.50 passes no uniform array by reference.
 float fx_cdf_h(float v) {
     if (!(v > u_fx_qh[0])) return 0.0;
@@ -288,7 +289,11 @@ float fx_cdf_r(float v) {
     float span = u_fx_qr[hi] - u_fx_qr[lo];
     return (float(lo) + (span > 0.0 ? (v - u_fx_qr[lo]) / span : 0.5)) / 32.0;
 }
-float fx_h3(vec3 c) { return fract(sin(dot(c, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+// Integer hash of a cell: a sin() hash differs between GPU drivers.
+float fx_h3(vec3 c) {
+    uvec3 u = uvec3(ivec3(c));
+    return fx_hashu(u.x ^ fx_pcg(u.y ^ fx_pcg(u.z)));
+}
 // Smooth over space, for a mesh, whose shared vertices must move together.
 float fx_noise(vec3 x) {
     vec3 i = floor(x), f = fract(x);

@@ -45,15 +45,6 @@ namespace cg = cooperative_groups;
 
 inline constexpr float kSh0 = 0.28209479177387814f;
 
-// Helper: compute total number of elements from a TorchTensorView
-static inline int64_t _tv_numel(const TorchTensorView& tv) {
-    int64_t n = 1;
-    for (auto d : std::get<2>(tv)) n *= d;
-    return n;
-}
-// Helper: get float* from TorchTensorView
-static inline float* _tv_f(const TorchTensorView& tv) { return (float*)std::get<0>(tv); }
-
 __forceinline__ __device__ float3 fmaxf(float3 v, float k) {
     return {
         fmaxf(v.x, k),

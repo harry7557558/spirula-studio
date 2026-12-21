@@ -24,7 +24,7 @@ using namespace bilagrid_ppisp;
 //
 // NEEDS_IMAGE_GRAD folds out the image-gradient write for GT-side grids
 // (depth/normal pass v_rgb_in == nullptr); for RGB PPISP it is always true.
-template <bool NEEDS_IMAGE_GRAD, int kF = -1>
+template <bool NEEDS_IMAGE_GRAD, int kF = -1, bool Wide = false>
 __global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
     BilagridReader bilagrid,               // [N,L,H,W,9]
     PixelPtr rgb_in,      // [N,h,w,3]
@@ -85,7 +85,7 @@ __global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
     // scattered into the per-batch buffer indexed by ni (matches v1's split:
     // reads use g_id, writes use ni). With grid_indices these differ, and the
     // grad buffer is only [C_batch, ...] -- scattering to g_id would be OOB.
-    const int grid_base = g_id * L * H * W * 9;
+    const auto grid_base = BilagridIndex<Wide>(g_id) * L * H * W * 9;
     const int out_base  = ni  * L * H * W * 9;
     const int corner_cell[8] = {
         ((z0 * H + y0) * W + x0) * 9,
@@ -163,7 +163,7 @@ __global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
         float wc = wcx[cx] * wcy[cy] * wcz[cz];
         // d(weight)/dz: swap the z factor for +-1 (see v1 `_rgb` dwdz).
         float dwdz = wcx[cx] * wcy[cy] * (cz ? 1.0f : -1.0f);
-        int rbase = grid_base + corner_cell[corner];  // read grid values
+        auto rbase = grid_base + corner_cell[corner];  // read grid values
         int wbase = out_base + corner_cell[corner];   // scatter grad (per-batch)
         float trilerp = 0.0f;
         #pragma unroll

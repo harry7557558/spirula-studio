@@ -2,6 +2,7 @@
 
 #include "app/gui/RigGuess.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -69,6 +70,33 @@ int main() {
         std::vector<RigCandidate> f = {{"front", frames(0, 100)}, {"back", frames(3, 95)},
                                        {"notes", {}}};
         check(same(gui::guess_rigs(f), {0, 0, -1}), "a few dropped frames are tolerated");
+    }
+    // Flights extracted one per folder, each numbered from zero: three of
+    // similar length share most names, and are still separate captures.
+    {
+        std::vector<RigCandidate> f;
+        const int lengths[] = {230, 120, 236, 241, 90};
+        const char* names[] = {"DJI_0101", "DJI_0103", "DJI_0106", "DJI_0112", "DJI_0116"};
+        for (int k = 0; k < 5; k++) {
+            std::vector<std::string> stems;
+            char buf[32];
+            for (int i = 0; i < lengths[k]; i++) {
+                std::snprintf(buf, sizeof buf, "%05d", 6 * i);
+                stems.push_back(buf);
+            }
+            std::sort(stems.begin(), stems.end());
+            f.push_back({names[k], stems});
+        }
+        check(same(gui::guess_rigs(f), {-1, -1, -1, -1, -1}), "numbered flights are no rig");
+    }
+    // Names a counter cannot explain, such as timestamps, are evidence enough.
+    {
+        std::vector<std::string> stamps;
+        for (int i = 0; i < 60; i++)
+            stamps.push_back("1756371636." + std::to_string(290711 + 33367 * i));
+        std::sort(stamps.begin(), stamps.end());
+        std::vector<RigCandidate> f = {{"unit1", stamps}, {"unit2", stamps}};
+        check(same(gui::guess_rigs(f), {0, 0}), "shared timestamps are a rig");
     }
     return g_failures == 0 ? 0 : 1;
 }

@@ -542,6 +542,10 @@ struct VerificationOptions {
     const PriorSource* priors = nullptr;
     const std::vector<Camera>* cameras = nullptr;
     double prior_agree = 0.7;
+    // A pair whose source also knows where the two cameras stood
+    // (PriorSource::relativePlace) is dropped when its matches put them
+    // somewhere else: the same-looking place the camera was not at.
+    bool place_veto = true;
 };
 
 // What the rotation prior did over one verifyPairs call.
@@ -552,6 +556,10 @@ struct VerifyPriorStats {
     std::atomic<uint64_t> dropped{0};    // matches the free estimate kept and the prior rejected
     std::atomic<uint64_t> rescued{0};    // pairs only the prior could verify
     std::atomic<uint64_t> contradicted{0};  // pairs dropped: turned far from the gyro, nothing held
+    std::atomic<uint64_t> placed{0};        // pairs a known place could be checked on
+    std::atomic<uint64_t> misplaced{0};     // ... and dropped: matched across to another place
+    std::atomic<uint64_t> still{0};         // ... and dropped: matched as if the camera had not moved
+    std::atomic<uint64_t> stilled{0};       // matches removed for that, pairs kept or not
 };
 
 inline int verificationThreadCount(const VerificationOptions& opt) {
@@ -598,7 +606,8 @@ inline std::vector<TwoViewMatches> verifyPairs(
         TwoViewGeometry g;
         Mat3 R_prior;
         double prior_sigma = 0;
-        if (priors && opt.priors->relativeRotation(i, j, R_prior, prior_sigma)) {
+        bool prior_fits = true;
+        if (priors && opt.priors->pairRotation(i, j, R_prior, prior_sigma, prior_fits)) {
             // Both estimates: the free one is the fallback and the yardstick,
             // the fixed-rotation one is what a wrong copy or the camera's own
             // equipment cannot pass.
@@ -620,7 +629,6 @@ inline std::vector<TwoViewMatches> verifyPairs(
             ko.max_rotation_only_ratio = tv.max_H_inlier_ratio;
             ko.rot_sigma = prior_sigma;
             ko.start = g.has_pose ? &g.pose : nullptr;
-            const KnownRotationGeometry k = estimateTwoViewKnownRotation(b1, b2, R_prior, ko);
             const int free_inl = g.config == TwoViewConfig::Degenerate ||
                                          g.config == TwoViewConfig::Undefined
                                      ? 0
@@ -635,8 +643,12 @@ inline std::vector<TwoViewMatches> verifyPairs(
                 free_deg = std::acos(tr) * 180.0 / M_PI;
             }
             const double contradict_deg = std::max(10.0, 5.0 * prior_sigma * 180.0 / M_PI);
-            const bool contradicted = free_inl && free_deg > contradict_deg &&
-                                      (!k.ok || k.num_inliers < opt.prior_agree * (double)free_inl);
+            const bool turned = free_inl && free_deg > contradict_deg;
+            // A rotation that only refuses is asked only of a pair that turned.
+            const KnownRotationGeometry k = prior_fits || turned
+                                                ? estimateTwoViewKnownRotation(b1, b2, R_prior, ko)
+                                                : KnownRotationGeometry();
+            const bool contradicted = turned && (!k.ok || k.num_inliers < opt.prior_agree * (double)free_inl);
             if (prior_stats) prior_stats->pairs++;
             if (prior_dump)
                 slog::diag(slog::Tag::Match,
@@ -649,17 +661,94 @@ inline std::vector<TwoViewMatches> verifyPairs(
                 if (prior_stats) prior_stats->contradicted++;
                 return 0;
             }
-            if (k.ok && k.num_inliers >= opt.prior_agree * (double)free_inl) {
-                if (prior_stats) {
-                    prior_stats->kept++;
-                    if (free_inl > k.num_inliers) prior_stats->dropped += (uint64_t)(free_inl - k.num_inliers);
-                    if (!free_inl) prior_stats->rescued++;
+            // A rotation only good for that says no more: the pair's own
+            // geometry stands as it was found.
+            if (!prior_fits && prior_stats) prior_stats->kept++;
+            if (prior_fits) {
+                // Where the matches put camera j against where the source has it.
+                // Only a baseline well over its own uncertainty has a direction,
+                // and only matches with parallax measure one.
+                RelativePlace place;
+                bool counted = false;   // among the pairs a place was checked on
+                const Pose* est = k.ok && !k.panoramic ? &k.pose
+                                  : g.has_pose && g.config == TwoViewConfig::Uncalibrated ? &g.pose
+                                                                                           : nullptr;
+                if (opt.place_veto && est && opt.priors->relativePlace(i, j, place) &&
+                    place.t.norm() > 3.0 * place.sigma) {
+                    const std::vector<char>& mask = est == &k.pose ? k.inlier_mask : g.inlier_mask;
+                    std::vector<double> par;
+                    for (size_t q = 0; q < m.size(); q++)
+                        if (mask[q]) par.push_back(mul(est->R, b1[q]).cross(b2[q]).norm());
+                    if (par.size() >= 8) {
+                        std::nth_element(par.begin(), par.begin() + (std::ptrdiff_t)(par.size() / 2), par.end());
+                        const Vec3 at = mul(transpose(est->R), est->t) * -1.0;
+                        const double off = std::atan2(at.cross(place.t).norm(), at.dot(place.t));
+                        const double tol = std::max(25.0 * M_PI / 180.0,
+                                                    3.0 * std::atan(place.sigma / place.t.norm()));
+                        if (par[par.size() / 2] > 0.035) {
+                            counted = true;
+                            if (prior_stats) prior_stats->placed++;
+                            if (prior_dump)
+                                slog::diag(slog::Tag::Match,
+                                           "[prior] pair %u-%u: placed %.1f deg from the track's direction "
+                                           "(tolerance %.1f, baseline %.2f +- %.2f)", i, j,
+                                           off * 180.0 / M_PI, tol * 180.0 / M_PI, place.t.norm(),
+                                           place.sigma);
+                            if (off > tol) {
+                                if (prior_stats) prior_stats->misplaced++;
+                                return 0;
+                            }
+                        }
+                    }
                 }
-                g.config = k.panoramic ? TwoViewConfig::PlanarOrPanoramic : TwoViewConfig::Uncalibrated;
-                g.inlier_mask = k.inlier_mask;
-                g.num_inliers = k.num_inliers;
-            } else if (prior_stats && free_inl) {
-                prior_stats->disagreed++;
+                // The other way to be elsewhere: matches that did not move between
+                // cameras the source has well apart. The same corridor a floor up
+                // from the same spot on it, or the operator, who rides along.
+                std::vector<char> still;
+                if (opt.place_veto && opt.priors->relativePlace(i, j, place) && place.depth > 0 &&
+                    place.t.norm() > 3.0 * place.sigma && place.t.norm() > 0.3 * place.depth) {
+                    const double least = 0.15 * std::min(0.5, place.t.norm() / place.depth);
+                    still.resize(m.size());
+                    for (size_t q = 0; q < m.size(); q++)
+                        still[q] = mul(R_prior, b1[q]).cross(b2[q]).norm() < least;
+                }
+                if (k.ok && k.num_inliers >= opt.prior_agree * (double)free_inl) {
+                    if (prior_stats) {
+                        prior_stats->kept++;
+                        if (free_inl > k.num_inliers) prior_stats->dropped += (uint64_t)(free_inl - k.num_inliers);
+                        if (!free_inl) prior_stats->rescued++;
+                    }
+                    g.config = k.panoramic ? TwoViewConfig::PlanarOrPanoramic : TwoViewConfig::Uncalibrated;
+                    g.inlier_mask = k.inlier_mask;
+                    g.num_inliers = k.num_inliers;
+                } else if (prior_stats && free_inl) {
+                    prior_stats->disagreed++;
+                }
+                // Those matches go; a pair left with too few moved ones goes whole.
+                if (!still.empty() && g.inlier_mask.size() == still.size()) {
+                    int left = 0, gone = 0;
+                    for (size_t q = 0; q < still.size(); q++) {
+                        if (g.inlier_mask[q] && still[q]) {
+                            g.inlier_mask[q] = 0;
+                            gone++;
+                        }
+                        left += g.inlier_mask[q] ? 1 : 0;
+                    }
+                    if (prior_stats && gone) {
+                        if (!counted) prior_stats->placed++;
+                        prior_stats->stilled += (uint64_t)gone;
+                    }
+                    if (prior_dump && gone)
+                        slog::diag(slog::Tag::Match,
+                                   "[prior] pair %u-%u: %d match(es) stood still where the track has "
+                                   "%.2f +- %.2f across a depth of %.2f; %d left", i, j, gone,
+                                   place.t.norm(), place.sigma, place.depth, left);
+                    if (gone && left < tv.min_num_inliers) {
+                        if (prior_stats) prior_stats->still++;
+                        return 0;
+                    }
+                    g.num_inliers = left;
+                }
             }
         } else if (opt.bearings && opt.bearings->has(i) && opt.bearings->has(j)) {
             const BearingCache& bc = *opt.bearings;

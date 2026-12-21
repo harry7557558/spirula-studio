@@ -1,7 +1,9 @@
 #include "core/Camera.h"         // camera_model_to_string
 #include "core/ColorSpace.h"
 #include "data/DataManager.h"
+#include "engine/BackgroundLuma.h"
 #include "engine/Engine.h"
+#include "engine/EngineCommon.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
 #include "i18n/catalog/Log.h"
@@ -15,6 +17,8 @@
 #include <stdexcept>
 #include <vector>
 
+
+static int _val_fetched_index = -1;
 
 void engine_setup_data_manager(
     DataManagerConfig         cfg,
@@ -43,6 +47,8 @@ void engine_setup_data_manager(
 {
     // Drop the existing manager first so its scheduler / worker threads are
     // joined before we begin spinning up new ones.
+    _val_fetched_index = -1;
+    engine().val_dm.reset();
     engine().dm.reset();
     engine().gt_mean_luma.clear();
     engine().visit.num_post = (int32_t)(viewmats.size() / 16);
@@ -163,7 +169,7 @@ static EngineStepConfig _resolve_split_vs_fpbo(const EngineStepConfig& cfg,
 
 
 // Mean Rec.709 luma of one reference image, in display code values.
-static float _sampled_mean_luma(uint64_t base, int64_t n_px, int64_t width,
+static float _sampled_mean_luma(const uint8_t* base, int64_t n_px, int64_t width,
                                 uint32_t elem) {
     int64_t stride = std::max<int64_t>(1, n_px / 256);
     // Coprime with the row length, or the walk samples one column of pixels.
@@ -176,7 +182,7 @@ static float _sampled_mean_luma(uint64_t base, int64_t n_px, int64_t width,
     double sum = 0.0;
     int64_t n = 0;
     for (int64_t i = 0; i < n_px; i += stride, n++) {
-        const void* p = (const void*)(base + (uint64_t)i * pitch);
+        const void* p = base + (uint64_t)i * pitch;
         float c[3];
         if (elem == 1) {
             const uint8_t* q = (const uint8_t*)p;
@@ -203,20 +209,19 @@ static float _sampled_mean_luma(uint64_t base, int64_t n_px, int64_t width,
 
 
 static bool _sub_has_gt_rgb(const DecodedBatch& sub) {
-    const auto& shape = std::get<2>(sub.rgb_view);
-    return std::get<0>(sub.rgb_view) != 0 && shape.size() == 4 &&
-           shape[3] == 3 && shape[1] * shape[2] > 0;
+    const auto& shape = sub.rgb_view.shape;
+    return sub.rgb_view.data != nullptr && shape[3] == 3 && shape[1] * shape[2] > 0;
 }
 
 // Mean display luma of row `j` of a sub-batch's reference images, through the
 // per-camera cache when the rows are whole input images (indices per row).
 static float _gt_row_luma(const DecodedBatch& sub, int64_t j) {
-    const TorchTensorView& rgb = sub.rgb_view;
-    const auto& shape = std::get<2>(rgb);
+    const BufferView<4>& rgb = sub.rgb_view;
+    const auto& shape = rgb.shape;
     const int64_t px = shape[1] * shape[2];
-    const uint32_t elem = std::get<1>(rgb);
+    const uint32_t elem = rgb.elem_size;
     auto compute = [&] {
-        return _sampled_mean_luma(std::get<0>(rgb) + (uint64_t)(j * px) * 3 * elem,
+        return _sampled_mean_luma((const uint8_t*)rgb.data + (uint64_t)(j * px) * 3 * elem,
                                   px, shape[2], elem);
     };
     if ((int64_t)sub.indices.size() != shape[0]) return compute();
@@ -237,7 +242,7 @@ static void _normalize_weights_by_luminance(LossConfig& loss, const TrainStep& s
     double sum = 0.0, total_px = 0.0;
     for (const auto& sub : stp.subs) {
         if (!_sub_has_gt_rgb(*sub)) continue;
-        const auto& shape = std::get<2>(sub->rgb_view);
+        const auto& shape = sub->rgb_view.shape;
         const int64_t B = shape[0], px = shape[1] * shape[2];
         if ((int64_t)sub->indices.size() != B) continue;
         for (int64_t j = 0; j < B; j++) {
@@ -292,7 +297,7 @@ static void _update_background_exponents(const TrainStep& stp,
     bool any = false;
     for (const auto& sub : stp.subs) {
         if (!_sub_has_gt_rgb(*sub)) continue;
-        const int64_t B = std::get<2>(sub->rgb_view)[0];
+        const int64_t B = sub->rgb_view.shape[0];
         const int K = std::max(sub->K, 1);
         if ((int64_t)sub->post_offsets.size() * K < B) continue;
         for (int64_t j = 0; j < B; j++) {
@@ -302,8 +307,7 @@ static void _update_background_exponents(const TrainStep& stp,
                 expo.resize(slot + 1, 1.0f);   // the plain draw for slots never seen
             }
             luma[slot] = _gt_row_luma(*sub, j);
-            const float e = (slot + 1) * (size_t)P <= ppisp_host.size()
-                                ? ppisp_host[slot * (size_t)P] : 0.0f;
+            const float e = ppisp_exposure(ppisp_host, slot, P);
             expo[slot] = _bg_luma_exponent(luma[slot], e, ppisp_before_color_space);
             any = true;
         }
@@ -328,6 +332,10 @@ std::map<std::string, float> engine_train_step_managed(
             "engine_train_step_managed: DataManager not configured -- "
             "call engine_setup_data_manager(...) first.");
     }
+    struct TrainingScope {
+        TrainingScope() { engine().in_train_step = true; DevicePool::global().set_training(true); }
+        ~TrainingScope() { engine().in_train_step = false; DevicePool::global().set_training(false); }
+    } training_scope;
 
     // Resolve split_batch vs FPBO using the DataManager's view of the
     // dataset (max train batch size × max K). Done once per session via
@@ -376,8 +384,7 @@ std::map<std::string, float> engine_train_step_managed(
         const DecodedBatch& b = *stp.subs[0];
         static std::vector<int32_t> _bg_idx_buf;   // reused across steps
         build_bg_idx(b, _bg_idx_buf);
-        TorchTensorView bilagrid_cam_indices(
-            (uint64_t)_bg_idx_buf.data(), 4, {(int64_t)b.num, 1LL});
+        BufferView<1> bilagrid_cam_indices(_bg_idx_buf.data(), 4, {(int64_t)b.num});
 
         if (b.K <= 1 && b.input_source_models.empty()) {
             // Standard path: GT is already at engine shape, no warp needed.
@@ -446,8 +453,7 @@ std::map<std::string, float> engine_train_step_managed(
         hs.gt_depth     = b.depth_view;
         hs.gt_normal    = b.normal_view;
         hs.gt_alpha     = b.mask_view;
-        hs.bilagrid_cam_indices = TorchTensorView(
-            (uint64_t)bg_bufs[i].data(), 4, {(int64_t)b.num, 1LL});
+        hs.bilagrid_cam_indices = BufferView<1>(bg_bufs[i].data(), 4, {(int64_t)b.num});
         hsubs.push_back(std::move(hs));
     }
 
@@ -472,28 +478,18 @@ void engine_resolve_data_error(bool retry) {
     if (engine().dm) engine().dm->resolve_data_error(retry);
 }
 
+std::vector<int32_t> engine_take_empty_masks() {
+    return engine().dm ? engine().dm->take_empty_masks() : std::vector<int32_t>{};
+}
+
+void engine_stop_train_prefetch() {
+    if (engine().dm) engine().dm->stop_prefetch();
+}
+
 
 // ---------------------------------------------------------------------------
 // Forward-only paths: take a batch, install it, render it. See Engine.h.
 // ---------------------------------------------------------------------------
-static TorchTensorView _tv_null() { return {0, 0, {}}; }
-
-// Slice [k_start, k_start + k_count) off the leading dim; null passes through.
-static TorchTensorView _slice_rows(const TorchTensorView& tv, int64_t k_start,
-                                   int64_t k_count) {
-    uint64_t base = std::get<0>(tv);
-    if (base == 0) return tv;
-    const auto& shape = std::get<2>(tv);
-    if (shape.empty()) return tv;
-    int64_t inner = 1;
-    for (size_t i = 1; i < shape.size(); ++i) inner *= shape[i];
-    std::vector<int64_t> out = shape;
-    out[0] = k_count;
-    return TorchTensorView(base + (uint64_t)k_start * (uint64_t)inner *
-                                      (uint64_t)std::get<1>(tv),
-                           std::get<1>(tv), std::move(out));
-}
-
 // How many post-split views one pass of a batch renders.
 static int _batch_views(const DecodedBatch& b, int pass) {
     if (b.K <= 1 && b.input_source_models.empty()) return (int)b.num;
@@ -514,8 +510,8 @@ static void _install_batch(const DecodedBatch& b, bool with_geometry,
                           camera_distortion_to_string(b.distortion),
                           b.viewmats_view, b.intrins_view, b.dist_coeffs_view);
         set_training_data(b.rgb_view,
-                          geom ? b.depth_view : _tv_null(),
-                          geom ? b.normal_view : _tv_null(),
+                          geom ? b.depth_view : BufferView<4>{},
+                          geom ? b.normal_view : BufferView<4>{},
                           b.mask_view, input_depth_is_ray_depth);
     } else {
         // Faces of unequal size render one pass at a time; the rows of a pass
@@ -543,9 +539,9 @@ static void _install_batch(const DecodedBatch& b, bool with_geometry,
             b.input_num, (int)b.input_height, (int)b.input_width,
             Kc, Hc, Wc,
             b.rgb_view, b.mask_view, (int)b.mask_height, (int)b.mask_width,
-            geom ? b.depth_view : _tv_null(),
+            geom ? b.depth_view : BufferView<4>{},
             geom ? (int)b.depth_height : 0, geom ? (int)b.depth_width : 0,
-            geom ? b.normal_view : _tv_null(),
+            geom ? b.normal_view : BufferView<4>{},
             geom ? (int)b.normal_height : 0, geom ? (int)b.normal_width : 0,
             input_depth_is_ray_depth,
             b.input_intrins_view, b.input_dist_coeffs_view,
@@ -554,13 +550,43 @@ static void _install_batch(const DecodedBatch& b, bool with_geometry,
     }
 }
 
-// Install a decoded batch and run the forward pass alone, for eval.
-static int _install_and_forward(const DecodedBatch& b, std::string primitive,
-                                int sh_degree, bool packed) {
-    _install_batch(b, /*with_geometry=*/false, true, 0);
+// One pass of a decoded batch, rendered to be scored: the base background
+// without the suppression draw or a step's armed flags, every Gaussian kept,
+// no depth. The engine state it touches is put back after.
+static int _score_forward(const DecodedBatch& b, std::string primitive, int sh_degree,
+                          bool packed, int pass) {
+    auto& st = engine();
+    struct StateGuard {
+        EngineState& s;
+        bool view_active, view_draw, view_base, appearance_allow;
+        float kernel_cut;
+        ~StateGuard() {
+            s.background.view_active = view_active;
+            s.background.view_draw = view_draw;
+            s.background.view_base = view_base;
+            s.appearance.allow = appearance_allow;
+            s.fwd.kernel_cut = kernel_cut;
+        }
+    } guard{st, st.background.view_active, st.background.view_draw,
+            st.background.view_base, st.appearance.allow, st.fwd.kernel_cut};
+
+    st.background.view_active = true;
+    st.background.view_draw = false;
+    st.background.view_base = true;
+    st.appearance.allow = true;
+    st.fwd.kernel_cut = 0.0f;
+    st.fwd.skip_depth_pending = true;
+    st.fwd.score_pending = false;
+    st.fwd.image_fmt_pending = PixelFormat::F32;
+    st.ppisp.forward_pending = false;
+    st.ppisp.forward_pending_after_encode = false;
+    st.background.match_luma_pending = false;
+    st.fwd.tile_active = DeviceVector<int32_t>();
+
+    _install_batch(b, /*with_geometry=*/false, true, pass);
     forward_3dgs(std::move(primitive), sh_degree, packed,
                  /*output_median=*/false, 0);
-    return _batch_views(b, 0);
+    return _batch_views(b, pass);
 }
 
 int engine_eval_forward(int index, std::string primitive, int sh_degree, bool packed) {
@@ -575,7 +601,42 @@ int engine_eval_forward(int index, std::string primitive, int sh_degree, bool pa
         throw std::runtime_error(
             "engine_eval_forward: the eval split must be baked with uniform "
             "faces, which is what TrainerCore does");
-    return _install_and_forward(b, std::move(primitive), sh_degree, packed);
+    return _score_forward(b, std::move(primitive), sh_degree, packed, 0);
+}
+
+void engine_prefetch_eval_view(int index) {
+    if (engine().dm) engine().dm->prefetch_one(index);
+}
+
+void engine_prefetch_val_view(int index) {
+    DataManager* dm = engine().val_dm ? engine().val_dm.get() : engine().dm.get();
+    if (dm) dm->prefetch_one(index);
+}
+
+void engine_set_val_data_manager(std::unique_ptr<DataManager> dm) {
+    _val_fetched_index = -1;
+    engine().val_dm = std::move(dm);
+}
+
+int engine_val_forward(int index, std::string primitive, int sh_degree,
+                       bool packed, int pass, int* out_passes) {
+    DataManager* dm = engine().val_dm ? engine().val_dm.get() : engine().dm.get();
+    if (!dm)
+        throw std::runtime_error(
+            "engine_val_forward: DataManager not configured -- call "
+            "engine_setup_data_manager(...) first.");
+
+    // Static storage keeps batch host views live across the forward pass while
+    // running sequentially under TrainerSession::engine_mutex.
+    static DecodedBatch b;
+    if (pass <= 0 || _val_fetched_index != index) {
+        dm->fetch_one((int32_t)index, b);
+        _val_fetched_index = index;
+    }
+    const int passes = std::max<int>(1, (int)b.face_passes.size());
+    if (out_passes) *out_passes = passes;
+    return _score_forward(b, std::move(primitive), sh_degree, packed,
+                          std::min(std::max(pass, 0), passes - 1));
 }
 
 int engine_preview_forward(int index, std::string primitive, int sh_degree,
@@ -600,29 +661,23 @@ int engine_preview_forward(int index, std::string primitive, int sh_degree,
     if (out_passes) *out_passes = passes;
     pass = std::min(std::max(pass, 0), passes - 1);
     const int k0 = b.face_passes.empty() ? 0 : b.face_passes[(size_t)pass].k0;
-    // With the geometry GT and the training step's distortion channels: this
-    // renders what the loss compares, so a loss map read off this forward
-    // carries the same terms the trainer's does.
-    const LossConfig& loss = cfg.loss;
-    const DistortionType dist_type = engine_distortion_type(
-        engine_primitive_pixel_type(primitive),
-        loss.weights[(int)LossWeightIndex::RgbDistReg],
-        loss.weights[(int)LossWeightIndex::DepthDistReg],
-        loss.weights[(int)LossWeightIndex::NormalDistReg]);
     // POST-split camera ids for this pass's faces, the same ones the training
     // step hands the per-image tables; the forward's fused stages read them.
     const int views = _batch_views(b, pass);
     std::vector<int32_t> cam_idx((size_t)views);
     for (int v = 0; v < views; ++v)
         cam_idx[(size_t)v] = b.post_offsets[0] + k0 + v;
-    TorchTensorView cam_view((uint64_t)cam_idx.data(), 4,
-                             {(int64_t)views, 1LL});
+    const BufferView<1> cam_view(cam_idx.data(), 4, {(int64_t)views});
     _set_cur_cam_indices(cam_view);
 
-    _install_batch(b, /*with_geometry=*/true, loss.input_depth_is_ray_depth, pass);
-    _engine_arm_step_forward(cfg, dist_type, apply_color_correction);
+    // With the geometry GT and the training step's normal and distortion
+    // channels: this renders what the loss compares, so a loss map read off
+    // this forward carries the same terms the trainer's does.
+    _install_batch(b, /*with_geometry=*/true, cfg.loss.input_depth_is_ray_depth, pass);
+    const StepRender render =
+        _engine_arm_step_forward(cfg, primitive, apply_color_correction);
     forward_3dgs(std::move(primitive), sh_degree, packed,
-                 /*output_median=*/false, (int)dist_type);
+                 /*output_median=*/false, (int)render.dist_type, render.normal);
     if (apply_color_correction) _engine_step_image_stages(cam_view);
     if (apply_calib_warp) _engine_calib_warp_preview();
     return views;

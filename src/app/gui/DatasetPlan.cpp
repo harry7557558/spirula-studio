@@ -6,8 +6,11 @@
 #include "app/CubeLut.h"
 #include "app/FrameMask.h"
 #include "app/gui/ColmapRunner.h"
+#include "app/gui/SfmOptions.h"
 #include "app/gui/SfmRunner.h"
+#include "core/ColorSpace.h"
 #include "data/Yaml.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Log.h"
 
 #include <algorithm>
@@ -113,6 +116,20 @@ std::string stencil_digest(const app::FrameStencil& st) {
     return digest(s);
 }
 
+// The rows each cutting lens of `in` fits one circle with; "" when none.
+std::string share_digest(const PrepJob& job, const PrepInput& in) {
+    std::string s;
+    for (const auto& [camera, own] : in.stencil_follow) {
+        if (!own.share || !in.stencil.for_camera(camera).detect_border) continue;
+        std::vector<std::string> with;
+        for (const PrepInput& o : job.inputs)
+            for (const auto& [c, f] : o.stencil_follow)
+                if (f.share == own.share) with.push_back(o.subdir + "/" + c);
+        s += camera + "|" + joined(with) + "\n";
+    }
+    return s.empty() ? s : digest(s);
+}
+
 std::string clicks_digest(const std::vector<MaskClick>& clicks) {
     std::string s;
     for (const MaskClick& c : clicks)
@@ -165,8 +182,16 @@ void add_lenses(StepFields& f, const PrepJob& p, const std::string& camera_model
                     model = models[(size_t)best];
                 focal = group_focal(p.inputs, g);
             }
+            // A bag's cameras each have a row (SfmRunner::append_bag_captures).
+            if (in.is_bag) {
+                const size_t cut = in.subdir.empty() ? 0 : in.subdir.size() + 1;
+                model = bag_folder_lens(in, leaf.substr(std::min(leaf.size(), cut)), model);
+            }
             add(f, "lens", scope_of(leaf), model);
             if (focal > 0) add(f, "focal", scope_of(leaf), num(focal));
+            // Listed only when on, so a record from before it compares equal.
+            if (focal > 0 && best >= 0 && p.inputs[rows[(size_t)best].input].lens_exact)
+                add(f, "focal_exact", scope_of(leaf), "on");
         }
     }
 }
@@ -185,6 +210,16 @@ void add_rigs(StepFields& f, const PrepJob& p) {
     for (const PrepInput& in : p.inputs) {
         std::vector<std::string> own;
         bool own_dual = false;
+        if (in.is_bag) {
+            // Only the cameras triggered together: the rest are not a rig.
+            if (in.rig == kRigOwn)
+                for (const std::vector<std::string>& g : bag_rigs(in)) {
+                    std::vector<std::string> members;
+                    for (const std::string& m : g) members.push_back(join(in.subdir, m));
+                    add(f, "rig", joined(members), "bag");
+                }
+            continue;
+        }
         if (in.subcameras.empty()) {
             std::vector<std::string> lenses;
             for (const std::string& l : lens_dirs(p, in)) lenses.push_back(join(in.subdir, l));
@@ -239,11 +274,18 @@ std::string image_dir_field(const PrepJob& p) {
                                                           : std::string("images");
 }
 
-int effective_camera_mode(const PrepJob& p, int mode) {
+// As the run decides: "one shared camera" over several folders is one per
+// folder, for the built-in engine only over a file's own lenses (lens_folders).
+int effective_camera_mode(const PrepJob& p, int mode, bool builtin) {
     size_t folders = 0;
-    for (const PrepInput& in : p.inputs)
-        if (in.scan.empty()) folders += leaf_folders(p, in).size();
-    return mode == 0 && folders > 1 ? 1 : mode;
+    bool lenses = false;
+    for (const PrepInput& in : p.inputs) {
+        if (!in.scan.empty()) continue;
+        folders += leaf_folders(p, in).size();
+        lenses = lenses ||
+                 (in.subcameras.empty() && !in.pano360.valid() && lens_dirs(p, in).size() > 1);
+    }
+    return mode == 0 && (builtin ? lenses : folders > 1) ? 1 : mode;
 }
 
 // Model fields that describe the masks it was given rather than how it was
@@ -254,25 +296,54 @@ bool soft_model_key(const std::string& key) {
 }
 
 // The first `spirula sfm` stage whose signature (sfm::stageSignature) carries
-// what a model field becomes on its command line. Unlisted counts as
-// extraction: overstating the work beats hiding it.
+// what a model field becomes on its command line. An option is filed by its
+// table row; anything unlisted counts as extraction, which overstates the work.
 ModelPart field_part(const std::string& key) {
     static const char* const matching[] = {
-        "lens",        "focal",        "camera_mode", "data_type", "matcher",
-        "pairs",       "overlap",      "loop_closure", "prefilter_sequential",
-        "focal_px",    "distortion",   "sequence",    "rig",        "scan_views",
-        "imu",         "gps",
+        "lens",        "focal",        "focal_exact", "camera_mode", "matcher",
+        "pairs",       "overlap",      "loop_closure", "focal_px",
+        "distortion",  "sequence",     "rig",          "scan_views",
+        "imu",         "gps",          "track_use",    "factory",
     };
     static const char* const mapping[] = {
         "mapper",         "distortion_refine", "final_per_image_intrinsics",
         "final_free_rig", "metric_gps",        "sensor_gauge",
-        "exif_attitude",  "attitude",
+        "exif_attitude",  "attitude", "point_color", "point_color_gamut", "point_color_linear",
     };
     for (const char* k : matching)
         if (key == k) return ModelPart::Matching;
     for (const char* k : mapping)
         if (key == k) return ModelPart::Mapping;
-    return ModelPart::Features;
+    ModelPart part = ModelPart::Features;
+    sfm_option_part(key, part);
+    return part;
+}
+
+// An older model record, read as what it ran: no capture type, "auto" as pair selection,
+// `overlap` / `loop_closure` only under sequential (`prefilter_sequential` only ever ran
+// off), and a capture-type record's learned-detector feature count under its own key.
+void migrate_model_fields(StepFields& fields) {
+    auto value = [&](const char* key) {
+        for (const StepField& f : fields)
+            if (f.key == key) return f.value;
+        return std::string();
+    };
+    if (value("engine") != "builtin") return;
+    const bool typed = !value("data_type").empty();
+    const std::string pairs = value("pairs") == "auto" ? "prefilter" : value("pairs");
+    const std::string detector = value("features");
+    const char* count = detector.rfind("aliked", 0) == 0 ? "aliked_max_features"
+                        : detector.rfind("loma", 0) == 0 ? "loma_max_features"
+                                                          : "max_features";
+    StepFields out;
+    for (StepField& f : fields) {
+        if (f.key == "data_type" || f.key == "prefilter_sequential") continue;
+        if ((f.key == "overlap" || f.key == "loop_closure") && pairs != "sequential") continue;
+        if (f.key == "pairs") f.value = pairs;
+        if (typed && f.key == "max_features") f.key = count;
+        out.push_back(std::move(f));
+    }
+    fields = std::move(out);
 }
 
 std::vector<FieldChange> diff(const StepFields& was, const StepFields& now,
@@ -337,13 +408,22 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
         return false;
     };
 
+    // An interrupted run's record holds the settings it started with; only
+    // the stages it finished were made with them, and what else is on disk is
+    // an earlier run's, which `spirula sfm` judges by its own signature.
+    auto unfinished = [&](const char* stage) {
+        return rr.present && !rr.complete &&
+               std::find(rr.made.begin(), rr.made.end(), stage) == rr.made.end();
+    };
+
     if (job.staged && makes(md.act)) {
         if (rr.present)
             for (const FieldChange& c : diff(rr.fields, job.model))
                 p[field_part(c.key)].changes.push_back(c);
 
         const std::string dir = image_dir_field(job.prep);
-        const fs::path images = dir == "images" ? fs::path(job.prep.workspace) / dir : fs::path(dir);
+        const fs::path images =
+            fs::path(dir).is_absolute() ? fs::path(dir) : fs::path(job.prep.workspace) / dir;
         const bool moved = !ws.extracted_images.empty() && !same_dir(ws.extracted_images, images);
 
         // The runner deletes features/ and matches.bin under new frames.
@@ -362,7 +442,7 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
         } else if (masks_feed && (makes(mk.act) || rr.masks_id != rec.step(Step::Masks).id)) {
             // An image is extracted again when its mask file is newer.
             set(fe, Act::Redo, Why::Masks);
-        } else if (!rr.complete && !ws.matched) {
+        } else if (unfinished(kMadeFeatures)) {
             set(fe, Act::Run, Why::Resume);
             fe.lock = Lock::Nothing;
         } else {
@@ -385,11 +465,13 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
             set(ma, Act::Reuse, Why::Unrecorded);
         } else if (!ma.changes.empty()) {
             set(ma, Act::Redo, Why::Settings);
+        } else if (unfinished(kMadeMatches)) {
+            set(ma, Act::Run, Why::Resume);
         } else {
             set(ma, Act::Reuse);
         }
-        if (ma.lock == Lock::None && changed(ma, {"lens", "focal", "camera_mode", "focal_px",
-                                                  "distortion", "data_type", "scan_views"}))
+        if (ma.lock == Lock::None && changed(ma, {"lens", "focal", "focal_exact", "camera_mode", "focal_px",
+                                                  "distortion", "scan_views", "factory"}))
             ma.lock = Lock::Lens;
         choose(ModelPart::Matching, ma);
 
@@ -446,9 +528,12 @@ bool apply_legacy_frames(const std::vector<std::string>& a, const PrepJob& now,
         if (flag == "--fps") j.video_fps = to_float(v);
         else if (flag == "--adaptive") j.adaptive_fps = v == "1";
         else if (flag == "--range") j.adaptive_range = to_float(v);
+        else if (flag == "--track") j.track_camera = v == "1";
+        else if (flag == "--overlap") j.track_overlap = to_float(v);
         else if (flag == "--sharp") j.sharp_window = (int)to_float(v);
         else if (flag == "--sync") j.sync_tracks = v == "1";
-        else if (flag == "--max-frames") j.max_frames = (int)to_float(v);
+        else if (flag == "--max-frames")
+            j.max_frames = (int)to_float(v) == kRetiredMaxFrames ? 0 : (int)to_float(v);
         else if (flag == "--rotate") j.auto_rotate = v == "1";
         else if (flag == "--photos") j.photo_import = (PhotoImport)(int)to_float(v);
         else if (flag == "--360") j.pano.mode = (app::Pano360Mode)(int)to_float(v);
@@ -468,8 +553,7 @@ StepRecord legacy_frames(const std::string& workspace, const PrepJob& now) {
     r.fields = frames_fields(j);
     r.fields.erase(std::remove_if(r.fields.begin(), r.fields.end(),
                                   [](const StepField& f) {
-                                      return f.key == "frame_indices" || f.key == "source_inventory" ||
-                                             f.key == "source_content";
+                                      return f.key == "frame_indices" || f.key == "source_inventory";
                                   }),
                    r.fields.end());
     for (StepField& f : r.fields)
@@ -490,27 +574,28 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
                         SfmJob& job, StepFields& fields) {
     std::string manifest;
     // What a flag the run left out stood for.
-    job.pairs = 0;
+    job.pairs = kPairsPrefilter;
     job.overlap = 10;
-    job.prefilter_sequential = true;
     job.loop_closure = true;
     job.metric_gps = 0;
     job.sensor_gauge = job.exif_attitude = 2;
+    job.track_use = 3;
     job.distortion_refine = 0;
     job.final_per_image_intrinsics = job.final_free_rig = false;
     job.init_focal_px = 0.0f;
+    job.init_focal_exact = -1;
     job.init_distortion.clear();
-    job.max_features = job.max_image_size = 0;
+    job.options.clear();
     job.image_gamut.clear();
     job.image_is_linear.reset();
     job.image_exposure.clear();
-    job.point_color_in_image_space = false;
+    job.point_color = {"Rec.709", false};
     for (size_t k = 1; k < a.size(); k++) {
         const std::string& flag = a[k];
         const std::string v = k + 1 < a.size() ? a[k + 1] : std::string();
         auto take = [&]() { k++; return v; };
         if (flag == "--quality") job.quality = index_in(kSfmQuality, take(), 2);
-        else if (flag == "--data-type") job.data_type = index_in(kSfmDataType, take(), 0);
+        else if (flag == "--data-type") take();
         else if (flag == "--camera-model") job.camera_model = take();
         else if (flag == "--camera-mode") job.camera_mode = index_in(kSfmCameraMode, take(), 1);
         else if (flag == "--mapper") job.mapper = index_in(kSfmMapper, take(), 0);
@@ -519,11 +604,11 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
             const std::string m = take();
             job.matcher = m == "bruteforce" ? 0 : m == "flexglue" ? 2 : 1;
         }
-        else if (flag == "--pairs") job.pairs = index_in(kSfmPairs, take(), 0);
+        else if (flag == "--pairs") job.pairs = sfm_pairs(index_in(kSfmPairs, take(), 0));
         else if (flag == "--overlap") job.overlap = (int)to_float(take());
         else if (flag == "--no-loop-closure") job.loop_closure = false;
-        else if (flag == "--no-prefilter-sequential") job.prefilter_sequential = false;
         else if (flag == "--focal") job.init_focal_px = to_float(take());
+        else if (flag == "--exact-intrinsics") job.init_focal_exact = 1;
         else if (flag == "--distortion") job.init_distortion = take();
         else if (flag == "--no-refine-extra-params")
             job.distortion_refine = std::max(job.distortion_refine, 1);
@@ -532,18 +617,20 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
         else if (flag == "--final-free-rig") job.final_free_rig = true;
         else if (flag == "--manifest") manifest = take();
         else if (flag == "--max-features" || flag == "--aliked-max-features" ||
-                 flag == "--loma-max-features")
-            job.max_features = (int)to_float(take());
-        else if (flag == "--max-image-size") job.max_image_size = (int)to_float(take());
+                 flag == "--loma-max-features" || flag == "--max-image-size")
+            job.options[flag.substr(2)] = take();
         else if (flag == "--metric-gps") job.metric_gps = index_in(kSfmMetricGps, take(), 0);
         else if (flag == "--sensor-gauge") job.sensor_gauge = index_in(kSfmSensorGauge, take(), 2);
+        else if (flag == "--track-use") job.track_use = index_in(kSfmTrackUse, take(), 3);
         else if (flag == "--exif-attitude")
             job.exif_attitude = index_in(kSfmExifAttitude, take(), 2);
         else if (flag == "--image-gamut") job.image_gamut = take();
         else if (flag == "--image-linear") job.image_is_linear = true;
         else if (flag == "--no-image-linear") job.image_is_linear = false;
         else if (flag == "--image-exposure") job.image_exposure = take();
-        else if (flag == "--point-color") job.point_color_in_image_space = take() == "image";
+        else if (flag == "--point-color") {
+            if (take() == "image") job.point_color = {};
+        }
         else if (flag == "--masks") { take(); job.mask_features = true; }
         else if (flag == "--no-masks") job.mask_features = false;
     }
@@ -551,6 +638,10 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
     try {
         if (!manifest.empty()) m = yaml_parse(manifest);
     } catch (const std::exception&) {
+    }
+    if (const auto* point = m.find("point_color")) {
+        try { job.point_color = spirula::read_image_color(*point); }
+        catch (const std::exception&) {}
     }
     std::vector<std::pair<std::string, std::string>> cameras;   // prefix, model
     if (const JsonValue* cs = m.find("cameras"); cs && cs->is_array())
@@ -662,26 +753,128 @@ bool blur_rule_applies(const PrepJob& job) {
 StepFields frames_fields(const PrepJob& job) {
     StepFields f;
     bool video = false, rate = false, multi = false, pano = false;
+    // The job's width is the first input's of the job's mode, as records from
+    // before inputs had their own list it; an input of another is listed.
+    int pano_size = job.pano.size;
+    for (const PrepInput& in : job.inputs)
+        if (pano_size <= 0 && in.pano360.valid() && input_pano(job, in).mode == job.pano.mode)
+            pano_size = input_pano_size(job.pano, in);
+    const auto own_size = [&](const std::string& scope, const PrepInput& in) {
+        const int size = input_pano_size(job.pano, in);
+        if (size != pano_size) add(f, "pano_size", scope, num(size));
+    };
     for (const PrepInput& in : job.inputs) {
         if (input_in_dataset(job, in)) continue;
         const std::string scope = scope_of(in.subdir);
         add(f, "input", scope, norm_path(in.path));
-        add(f, "source_inventory", scope, frame_source_identity(job, in, false));
         const size_t index = input_index(job, in);
-        if (index < job.source_content.size())
-            add(f, "source_content", scope, job.source_content[index]);
-        if (in.active_lens >= 0) add(f, "active_lens", scope, lens_dirs(job, in).front());
+        add(f, "source_inventory", scope,
+            index < job.source_identity.size() ? job.source_identity[index]
+                                                 : frame_source_identity(job, in));
+        // A 360 file's lens is half its sphere, listed as pano_lenses below.
+        if (in.active_lens >= 0 && !in.pano360.valid())
+            add(f, "active_lens", scope, lens_dirs(job, in).front());
+        // Photos stitched are other images; the job's mode and size say which.
+        if (!in.is_video && in.pano360.is_fisheye()) {
+            add(f, "pano_layout", scope, "stitch");
+            add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+            own_size(scope, in);
+            if (in.pano360.lenses != 3)
+                add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
+            pano = true;
+        }
         if (!in.is_video) continue;
         video = true;
         const bool every = every_frame(job, in);
         rate = rate || !every;
         add(f, "fps", scope, every ? "every" : num(input_fps(job, in)));
+        // Listed only for a row repeating the rate above as its own choice,
+        // so a record from before that could be said compares equal.
+        if (job.adaptive_fps && !every && index > 0 && fps_group(job.inputs, index) == index &&
+            input_fps(job.inputs, job.video_fps, index - 1) == input_fps(job, in))
+            add(f, "own_motion_budget", scope, "on");
+        // A lens given by hand is what the camera is followed through; listed
+        // only when it is, so a record from before that compares equal.
+        const std::string lens = input_lens(job, in);
+        if (job.track_camera && !every && in.focal_factor > 0)
+            add(f, "track_lens", scope,
+                num(in.focal_factor) + (stated_fisheye(lens) ? " fisheye" : "") +
+                    (in.lens_exact ? " exact" : ""));
+        else if (job.track_camera && !every && in.track_focal_px > 0)
+            add(f, "track_lens", scope,
+                num(in.track_focal_px) + " px" + (stated_fisheye(lens) ? " fisheye" : "") +
+                    (in.track_focal_exact ? " exact" : ""));
+        else if (job.track_camera && !every && lens == "equirectangular" && !in.pano360.valid())
+            add(f, "track_lens", scope, "equirectangular");
+        // Any other lens model is another track; listed off the default only,
+        // so a record from before that kept it compares equal.
+        if (job.track_camera && !every && !in.pano360.valid() && lens != "opencv" && lens != "equirectangular")
+            add(f, "track_model", scope, lens);
+        if (job.track_camera && !every && !in.track_factory) add(f, "track_factory", scope, "off");
+        // A bag's later groups are followed through their first camera, in its own model.
+        if (job.track_camera && !every && in.is_bag) {
+            std::set<std::string> member;
+            for (const std::vector<std::string>& g : bag_rigs(in)) member.insert(g.begin() + 1, g.end());
+            const std::vector<std::string> folders = bag_folders(in);
+            for (size_t k = 1; k < folders.size(); k++) {
+                const std::string m = bag_folder_lens(in, folders[k], lens);
+                if (!member.count(folders[k]) && m != "opencv")
+                    add(f, "track_model", scope_of(join(in.subdir, folders[k])), m);
+            }
+        }
+        // So are the areas drawn as never scene, which it is not followed through.
+        if (job.track_camera && !every && !in.pano360.valid()) {
+            std::string drawn;
+            auto one = [&](const std::string& cam, const app::CameraStencil& c) {
+                if (c.mask.empty()) return;
+                drawn += cam + "|" + app::format_mask_shapes(c.mask.shapes) + "|" + c.mask.image + "|" +
+                         (c.mask.border ? app::format_mask_shapes({*c.mask.border}) : "") + "\n";
+            };
+            one("", in.stencil);
+            for (const auto& [cam, c] : in.stencil.cameras) one(cam, c);
+            if (!drawn.empty()) add(f, "track_drawn", scope, digest(drawn));
+        }
         if (in.clipped())
             add(f, "clip", scope,
                 num(in.clip_start) + "-" + (in.clip_end > 0.0 ? num(in.clip_end) : "end"));
+        // What a bag writes: its cameras, the sensor logs beside them, its rigs' frame names.
+        if (in.is_bag) {
+            std::string topics;
+            for (const std::string& t : in.bag.topics) topics += (topics.empty() ? "" : ",") + t;
+            add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
+            add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
+            if (!in.bag.rig) add(f, "bag_rig", scope, "off");
+            const float fps = input_fps(job, in);
+            spirula::rosbag::Choice c;
+            std::string error;
+            if (fps > 0 && in.bag_scan &&
+                spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", in.bag.rig, c, error)) {
+                const auto rate = [&](int t) { return in.bag_scan->topics[(size_t)t].frame_rate_hz(); };
+                const double first = rate(c.topics.front());
+                const int previous = app::frame_skip(fps, first > 1.0 ? first : 30.0);
+                for (const auto& group : c.groups) {
+                    const int skip = app::frame_skip(fps, rate(group.front()));
+                    if (skip == previous) continue;
+                    const auto lead = std::find(c.topics.begin(), c.topics.end(), group.front());
+                    const size_t k = (size_t)(lead - c.topics.begin());
+                    add(f, "bag_stride", scope_of(join(in.subdir, c.folders[k])), num(skip));
+                }
+            }
+        }
         // The colours are baked into the frames, so another LUT is other frames.
         if (const std::string lut = input_lut(job, in); !lut.empty())
             add(f, "lut", scope, app::is_builtin_lut(lut) ? lut : norm_path(lut));
+        // Listed only for the newer packing, so a cube map's record from before compares equal.
+        if (in.pano360.sphere()) add(f, "pano_layout", scope, "pair");
+        if (in.pano360.is_fisheye()) add(f, "pano_layout", scope, "stitch");
+        // ... and only for one lens, for the same reason.
+        if (in.pano360.valid() && in.pano360.lenses != 3)
+            add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
+        // ... and only for a row unwrapped unlike the job, for the same reason.
+        if (in.pano360.valid() && input_pano(job, in).mode != job.pano.mode)
+            add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+        // ... and only for a row sized unlike the job, for the same reason.
+        if (in.pano360.valid() && input_pano(job, in).mode != app::Pano360Mode::Off) own_size(scope, in);
         multi = multi || (!in.pano360.valid() && in.video_tracks >= 2);
         pano = pano || in.pano360.valid();
     }
@@ -704,22 +897,34 @@ StepFields frames_fields(const PrepJob& job) {
     }
     add(f, "decoder", "", job.force_external_decode ? "ffmpeg" : "auto");
     add(f, "frame_indices", "", kStreamingFrameExtraction ? "source" : "candidates");
-    add(f, "max_frames", "", num(job.max_frames));
+    if (job.max_frames > 0) add(f, "max_frames", "", num(job.max_frames));
     add(f, "auto_rotate", "", onoff(job.auto_rotate));
     if (rate) {
         add(f, "sharp_window", "", num(job.sharp_window));
-        add(f, "adaptive_fps", "", onoff(job.adaptive_fps));
-        if (job.adaptive_fps) add(f, "adaptive_range", "", num(job.adaptive_range));
+        // Listed only when on, so a record from before tracking compares equal.
+        if (job.track_camera) {
+            add(f, "track_camera", "", "on");
+            add(f, "track_overlap", "", num(job.track_overlap));
+        } else {
+            add(f, "adaptive_fps", "", onoff(job.adaptive_fps));
+            if (job.adaptive_fps) add(f, "adaptive_range", "", num(job.adaptive_range));
+        }
     }
     rule();
     if (multi) add(f, "sync_tracks", "", onoff(job.sync_tracks));
     if (pano) {
         add(f, "pano_mode", "", num((int)job.pano.mode));
-        add(f, "pano_size", "", num(job.pano.size));
+        add(f, "pano_size", "", num(pano_size));
         add(f, "pano_orient", "",
             num(job.pano.yaw) + "," + num(job.pano.pitch) + "," + num(job.pano.roll));
     }
     return f;
+}
+
+void add_source_color(StepFields& fields, const std::string& scope,
+                      const spirula::ImageColor& color) {
+    add(fields, "source_gamut", scope, color.gamut.empty() ? "auto" : color.gamut);
+    add(fields, "source_linear", scope, color.linear ? onoff(*color.linear) : "auto");
 }
 
 StepFields masks_fields(const PrepJob& job) {
@@ -732,8 +937,11 @@ StepFields masks_fields(const PrepJob& job) {
         else if (!input_masks_in_dataset(job, in))
             add(f, "found_masks", scope, norm_path(in.mask_dir));
         if (!in.mask_dir.empty() && job.flip_found_masks) add(f, "flip_masks", scope, "on");
-        if (!in.stencil.empty() && in.scan.empty())
+        if (!in.stencil.empty() && in.scan.empty()) {
             add(f, "stencil", scope, stencil_digest(in.stencil));
+            const std::string shared = share_digest(job, in);
+            if (!shared.empty()) add(f, "stencil_share", scope, shared);
+        }
     }
     // Under the scan, which the plan knows before its photographs are inputs.
     for (const auto& [scan, st] : job.scan_stencils)
@@ -745,6 +953,12 @@ StepFields masks_fields(const PrepJob& job) {
     if (!job.mask_detector_path.empty()) {
         add(f, "mask_detector", "", file_name(job.mask_detector_path));
         add(f, "mask_box_threshold", "", num(job.mask_detector_threshold));
+    }
+    for (const PrepInput& in : job.inputs) {
+        if (!feature && !in.mask_dir.empty()) continue;
+        const auto color = in.color.value_or(spirula::ImageColor{job.image_gamut, job.image_is_linear});
+        if (in.color || !color.gamut.empty() || color.linear)
+            add_source_color(f, scope_of(in.subdir), color);
     }
     add(f, "mask_max_size", "", num(job.mask_max_image_size));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
@@ -761,8 +975,13 @@ StepFields masks_fields(const PrepJob& job) {
             add(f, "mask_detect_every", "", num(job.mask_detect_every));
             add(f, "mask_memory_frames", "", num(job.mask_memory_frames));
         }
-        if (!job.mask_clicks.empty())
+        if (!job.mask_clicks.empty()) {
             add(f, "mask_clicks", "", clicks_digest(job.mask_clicks));
+            if (!job.mask_prompt.empty() && job.mask_detector_path.empty() &&
+                (!job.mask_memory || std::any_of(job.inputs.begin(), job.inputs.end(),
+                                                [](const PrepInput& in) { return !in.is_video; })))
+                add(f, "mask_text_tracking", "", "off");
+        }
     }
     if (feature) add(f, "feature_prompt", "", job.mask_feature_prompt);
     return f;
@@ -775,30 +994,66 @@ StepFields model_fields(const SfmJob& job) {
     add(f, "image_dir", "", image_dir_field(p));
     add_lenses(f, p, job.camera_model);
     add(f, "camera_mode", "",
-        sfm_pick(kSfmCameraMode, effective_camera_mode(p, job.camera_mode), 1));
+        sfm_pick(kSfmCameraMode, effective_camera_mode(p, job.camera_mode, true), 1));
     add(f, "quality", "", sfm_pick(kSfmQuality, job.quality, 2));
-    add(f, "data_type", "", sfm_pick(kSfmDataType, job.data_type));
     add(f, "mapper", "", sfm_pick(kSfmMapper, job.mapper));
     add(f, "features", "", sfm_pick(kSfmFeatures, job.features));
     add(f, "matcher", "", sfm_matcher_for(job.features, job.matcher));
-    add(f, "pairs", "", sfm_pick(kSfmPairs, job.pairs));
-    if (sequential_window_applies(job)) add(f, "overlap", "", num(job.overlap));
-    add(f, "loop_closure", "", onoff(job.loop_closure));
-    add(f, "prefilter_sequential", "", onoff(job.prefilter_sequential));
+    add(f, "pairs", "", sfm_pick(kSfmPairs, sfm_pairs(job.pairs)));
+    if (sequential_pairing(job)) {
+        add(f, "overlap", "", num(job.overlap));
+        add(f, "loop_closure", "", onoff(job.loop_closure));
+    }
+    // The lens table as typed: its first row is the job's, unscoped as it was
+    // when it was the only one; what is automatic follows from the rest.
     if (job.init_focal_px > 0) add(f, "focal_px", "", num(job.init_focal_px));
+    if (job.init_focal_exact >= 0) add(f, "focal_exact", "", onoff(job.init_focal_exact != 0));
     if (!job.init_distortion.empty()) add(f, "distortion", "", job.init_distortion);
+    if (!job.init_centre.empty()) add(f, "centre", "", job.init_centre);
+    if (!job.init_factory) add(f, "factory", "", "off");
+    const std::vector<LensRow> lenses = lens_rows(p, job.camera_model);
+    for (size_t k = 1; k < lenses.size(); k++) {
+        const LensPrior& prior = lens_prior(p.inputs, lenses[k]);
+        const std::string scope = scope_of(lenses[k].prefix);
+        if (!prior.focal.empty()) add(f, "focal_px", scope, prior.focal);
+        if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
+        if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
+        if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+        if (prior.factory == 0) add(f, "factory", scope, "off");
+    }
+    // A photo folder's groups are rows only once it has been read, so their
+    // boxes are listed by the key they are kept under (PhotoGroup::key).
+    for (const PrepInput& in : p.inputs)
+        for (const auto& [key, prior] : in.lens_priors) {
+            if (key.empty() || key[0] != '@') continue;
+            const std::string scope = scope_of(in.subdir) + key;
+            if (!prior.focal.empty()) add(f, "focal_px", scope, prior.focal);
+            if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
+            if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
+            if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+            if (prior.factory == 0) add(f, "factory", scope, "off");
+        }
     add(f, "distortion_refine", "", num(job.distortion_refine));
     add(f, "final_per_image_intrinsics", "", onoff(job.final_per_image_intrinsics));
     add(f, "final_free_rig", "", onoff(job.final_free_rig));
-    if (job.max_features > 0) add(f, "max_features", "", num(job.max_features));
-    if (job.max_image_size > 0) add(f, "max_image_size", "", num(job.max_image_size));
+    for (const auto& [flag, value] : active_sfm_options(job))
+        add(f, sfm_option_field(flag).c_str(), "", value);
     add(f, "metric_gps", "", sfm_pick(kSfmMetricGps, job.metric_gps));
     add(f, "sensor_gauge", "", sfm_pick(kSfmSensorGauge, job.sensor_gauge, 2));
     add(f, "exif_attitude", "", sfm_pick(kSfmExifAttitude, job.exif_attitude, 2));
+    if (job.prep.track_camera) add(f, "track_use", "", sfm_pick(kSfmTrackUse, job.track_use, 3));
     if (!job.image_gamut.empty()) add(f, "image_gamut", "", job.image_gamut);
     if (job.image_is_linear) add(f, "image_linear", "", onoff(*job.image_is_linear));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
-    add(f, "point_color", "", job.point_color_in_image_space ? "image" : "srgb");
+    for (const auto& [scope, color] : source_colors(p))
+        add_source_color(f, scope, color);
+    const auto point = resolve_point_color(job, p.inputs);
+    if (colorspace::is_identity(point.gamut, *point.linear)) {
+        add(f, "point_color", "", "srgb");
+    } else {
+        add(f, "point_color_gamut", "", point.gamut);
+        add(f, "point_color_linear", "", onoff(*point.linear));
+    }
     if (!job.extra_args.empty()) add(f, "extra_args", "", job.extra_args);
     add_rigs(f, p);
     add_sequences(f, p);
@@ -828,7 +1083,7 @@ StepFields model_fields(const ColmapJob& job, const PrepJob& p) {
     add(f, "engine", "", "colmap");
     add(f, "image_dir", "", image_dir_field(p));
     add(f, "lens", "", job.camera_model);
-    add(f, "camera_mode", "", num(effective_camera_mode(p, job.camera_mode)));
+    add(f, "camera_mode", "", num(effective_camera_mode(p, job.camera_mode, false)));
     if (!job.camera_params.empty()) add(f, "camera_params", "", job.camera_params);
     if (job.init_focal_factor > 0) add(f, "focal", "", num(job.init_focal_factor));
     add(f, "features", "", job.feature_type == 1 ? "aliked" : "sift");
@@ -864,6 +1119,8 @@ StepFields model_fields(const ColmapJob& job, const PrepJob& p) {
 StepFields geometry_fields(const GeometryJob& g) {
     StepFields f;
     add(f, "geometry_model", "", g.model);
+    if (!g.weights_revision.empty())
+        add(f, "geometry_weights", "", "#" + g.weights_revision);
     add(f, "geometry_max_size", "", num(g.max_size));
     if (g.model.rfind("moge", 0) == 0) add(f, "geometry_tokens", "", num(g.num_tokens));
     add(f, "ray_depth", "", num(g.ray_depth));
@@ -872,17 +1129,18 @@ StepFields geometry_fields(const GeometryJob& g) {
     add(f, "depth_mm", "", onoff(g.depth_mm));
     add(f, "normal_jpg", "", onoff(g.normal_jpg));
     if (g.normal_jpg) add(f, "jpeg_quality", "", num(g.jpeg_quality));
+    for (const auto& [scope, color] : g.image_colors)
+        add_source_color(f, scope, color);
     if (!g.image_gamut.empty()) add(f, "image_gamut", "", g.image_gamut);
     if (g.image_is_linear) add(f, "image_linear", "", onoff(*g.image_is_linear));
     if (!g.image_exposure.empty()) add(f, "image_exposure", "", g.image_exposure);
     return f;
 }
 
-void verify_dense_reuse(DatasetPlan& plan, const std::string& dataset, const std::atomic<bool>& cancel) {
+void verify_dense_reuse(DatasetPlan& plan, const std::string& dataset) {
     auto& step = plan[Step::Dense];
     if (step.act != Act::Reuse) return;
-    auto check = [&] { if (cancel.load()) throw std::runtime_error("dense verification cancelled"); };
-    if (!spirula::dense::artifact_inputs_verified(dataset,check)) {
+    if (!spirula::dense::artifact_complete(dataset, true)) {
         step.act = Act::Redo; step.why = Why::Stale; step.ask = false;
     }
 }
@@ -907,13 +1165,15 @@ StepFields dense_fields(const DenseJob& job) {
     StepFields fields;
     const auto object = json_parse(spirula::dense::config_json(job.config));
     for (const auto& [key, value] : object.obj) {
-        if (key == "preset" || key == "device" || key == "memory_budget_bytes" || key == "image_cache_bytes" ||
-            key == "cpu_workers" || key == "resume" || key == "rebuild" || key == "keep_cache") continue;
+        if (key == "image_colors" || key == "preset" || key == "device" || key == "memory_budget_bytes" || key == "image_cache_bytes" ||
+            key == "cpu_workers" || key == "resume" || key == "rebuild" || key == "keep_cache" || key == "temp_dir") continue;
         // A record from before reference spacing existed means 0, so such a cloud stays fresh.
         if (key == "reference_coverage" && value.num == 0) continue;
         JsonWriter writer; json_write(writer, value);
         fields.push_back({key, "", writer.str()});
     }
+    for (const auto& [scope, color] : job.config.image_colors)
+        add_source_color(fields, scope, color);
     return fields;
 }
 
@@ -931,12 +1191,14 @@ PlanJob plan_job(const SfmJob& job) {
     p.model = model_fields(job);
     p.mask_features = job.mask_features;
     p.geometry = job.geometry;
+    p.geometry.image_colors = source_colors(p.prep);
     // The scans give the run its depth and normals.
     if (job.lidar.enabled()) p.geometry.enable = false;
     p.staged = true;
     p.lidar_clouds = job.lidar.clouds;
     p.lidar_in_frame = job.lidar.in_frame;
     p.dense = job.dense;
+    p.dense.config.image_colors = source_colors(p.prep);
     return p;
 }
 
@@ -946,7 +1208,9 @@ PlanJob plan_job(const ColmapJob& job, const PrepJob& prep) {
     p.model = model_fields(job, prep);
     p.mask_features = job.mask_features;
     p.geometry = job.geometry;
+    p.geometry.image_colors = source_colors(p.prep);
     p.dense = job.dense;
+    p.dense.config.image_colors = source_colors(p.prep);
     return p;
 }
 
@@ -964,6 +1228,14 @@ DatasetRecord read_plan_record(const std::string& workspace, const PrepJob& job)
     DatasetRecord rec = read_dataset_record(workspace);
     if (!rec.steps[(int)Step::Frames].present)
         rec.steps[(int)Step::Frames] = legacy_frames(workspace, job);
+    StepFields& frames = rec.steps[(int)Step::Frames].fields;
+    const std::string retired_cap = num(kRetiredMaxFrames);
+    frames.erase(std::remove_if(frames.begin(), frames.end(),
+                                [&](const StepField& f) {
+                                    return f.key == "max_frames" && f.value == retired_cap;
+                                }),
+                 frames.end());
+    migrate_model_fields(rec.steps[(int)Step::Model].fields);
     return rec;
 }
 
@@ -980,7 +1252,14 @@ std::vector<PrepCapture> captures_behind(const PrepJob& job) {
         const fs::path images = dir.has_filename() ? dir : dir.parent_path();
         if (images.filename() != "images") continue;
         for (PrepCapture c : recorded_captures(images.parent_path().string(), job)) {
-            if (!fs::is_regular_file(c.path, ec)) continue;
+            if (!fs::is_regular_file(c.path, ec)) {
+                const fs::path ws_parent = images.parent_path().parent_path();
+                const fs::path name = fs::path(c.path).filename();
+                const fs::path sibling = ws_parent / name;
+                if (name.empty() || ws_parent.empty() || !fs::is_regular_file(sibling, ec))
+                    continue;
+                c.path = sibling.string();
+            }
             c.subdir = in.subdir.empty() ? c.subdir
                        : c.subdir.empty() ? in.subdir
                                           : in.subdir + "/" + c.subdir;
@@ -1014,10 +1293,11 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
         fr.can_keep = false;
         fr.ask = true;
     } else {
+        // Older records also carry a SHA-256 of the source bytes, which is no
+        // longer taken; the inventory beside it identifies the source.
         StepFields recorded = rf.fields;
-        if (job.prep.source_content.empty())
-            recorded.erase(std::remove_if(recorded.begin(), recorded.end(),
-                [](const StepField& f) { return f.key == "source_content"; }), recorded.end());
+        recorded.erase(std::remove_if(recorded.begin(), recorded.end(),
+            [](const StepField& f) { return f.key == "source_content"; }), recorded.end());
         compare(fr, rf, diff(recorded, frames_fields(job.prep)));
         // A rule no looser than the one the frames were made with keeps only
         // frames the dataset already has, each with its camera. It is applied
@@ -1051,9 +1331,13 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
                     return c.subdir == in.subdir && norm_path(c.path) == norm_path(in.path);
                 });
             if (!recorded) {
-                set(fr, Act::Redo, req.redo_frames ? Why::Requested : Why::Unrecorded);
+                // An extraction that never finished left nothing complete to
+                // lose, so making its frames again needs no asking.
+                const bool interrupted = rf.present && !rf.complete;
+                set(fr, Act::Redo,
+                    req.redo_frames ? Why::Requested : interrupted ? Why::Resume : Why::Unrecorded);
                 fr.can_keep = false;
-                fr.ask = !req.redo_frames;
+                fr.ask = !req.redo_frames && !interrupted;
                 break;
             }
         }
@@ -1061,8 +1345,7 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
     if (!fixed(Step::Frames) && ws.frames && !req.redo_frames) {
         bool identity_changed = false;
         for (const FieldChange& c : fr.changes)
-            identity_changed = identity_changed || c.key == "source_inventory" ||
-                               c.key == "source_content";
+            identity_changed = identity_changed || c.key == "source_inventory";
         if (identity_changed) {
             set(fr, Act::Redo, Why::Stale);
             fr.can_keep = false;
@@ -1084,9 +1367,11 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
     } else {
         const StepFields now = masks_fields(job.prep);
         // Masks that came with the input are there already; only a feature
-        // prompt still has something to make.
+        // prompt still has something to fold in, which may be over the input's
+        // own folder: its record is what says it was done.
         const bool features = job.prep.mask_enable && !job.prep.mask_feature_prompt.empty();
-        const bool have = masks_adopted ? (!features || ws.masks) : ws.masks;
+        const bool none = rm.complete && std::count(rm.made.begin(), rm.made.end(), kMadeNoMasks) > 0;
+        const bool have = masks_adopted ? (!features || ws.masks || rm.present) : ws.masks || none;
         if (!have) {
             set(mk, Act::Run);
         } else if (!rm.present) {
@@ -1097,6 +1382,8 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
         } else {
             compare(mk, rm, diff(rm.fields, now, masks_adopted));
             if (mk.act == Act::Reuse && masks_adopted) mk.why = Why::InDataset;
+            // Resuming skips masks on disk, and an interrupted redo left old ones among them.
+            if (mk.act == Act::Run && rm.replaces) set(mk, Act::Redo, Why::Resume);
         }
     }
 
@@ -1149,7 +1436,7 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
     StepPlan& dense = p[Step::Dense];
     const auto& rd = rec.step(Step::Dense);
     const auto& dc = job.dense.config;
-    const bool dense_masks = dc.use_masks && (dc.training_masks || dc.alpha_masks || dc.feature_masks);
+    const bool dense_masks = dc.use_masks && (dc.training_masks || dc.alpha_masks);
     if (fixed(Step::Dense)) dense = (*done)[Step::Dense];
     else if (!job.dense.enable) {}
     else if (makes(fr.act) && ws.dense) set(dense, Act::Redo, Why::Frames);
@@ -1225,16 +1512,24 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
     // Each half of a row as the run that made its step left it.
     auto made_by = [&](Step s) {
         const JsonValue& v = rec.step_inputs[(int)s];
-        return decode_record_inputs(v.is_object() ? v : rec.inputs);
+        return decode_record_inputs(v.is_object() ? v : rec.inputs, job.workspace);
     };
     const RecordInputs lenses = made_by(Step::Model), rates = made_by(Step::Frames);
-    const RecordInputs clicks = made_by(Step::Masks);
+    RecordInputs masks = made_by(Step::Masks);
     std::vector<PrepInput>& rows = job.inputs;
     auto same_rows = [&](const RecordInputs& was) {
         bool same = !was.rows.empty() && was.rows.size() == rows.size();
-        for (size_t i = 0; same && i < rows.size(); i++) same = was.rows[i].path == rows[i].path;
+        for (size_t i = 0; same && i < rows.size(); i++)
+            same = norm_path(was.rows[i].path) == norm_path(rows[i].path);
         return same;
     };
+    const bool same_mask_rows = same_rows(masks);
+    if (same_mask_rows)
+        for (size_t i = 0; i < rows.size(); i++) {
+            if (!masks.has_stencil[i]) continue;
+            rows[i].stencil = std::move(masks.rows[i].stencil);
+            rows[i].stencil_follow = std::move(masks.rows[i].stencil_follow);
+        }
     auto split = [](const std::string& list) {
         std::vector<std::string> out;
         size_t at = 0;
@@ -1264,11 +1559,14 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
             const PrepInput& r = lenses.rows[i];
             in.camera_model = r.camera_model;
             in.focal_factor = r.focal_factor;
+            in.lens_exact = r.lens_exact;
             in.rig = r.rig;
             in.rig_dual_fisheye = r.rig_dual_fisheye;
+            in.lens_priors = r.lens_priors;
             in.sequential = r.sequential || (in.is_video && ran_in_order(in));
             in.use_imu = r.use_imu;
             in.use_gps = r.use_gps;
+            in.color = r.color;
             for (SubCamera& sc : in.subcameras)
                 for (const SubCamera& o : r.subcameras)
                     if (o.rel == sc.rel) sc = o;
@@ -1280,8 +1578,25 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].clip_start = rates.rows[i].clip_start;
                 rows[i].clip_end = rates.rows[i].clip_end;
                 rows[i].active_lens = rates.rows[i].active_lens;
+                rows[i].pano_mode = rates.rows[i].pano_mode;
+                rows[i].pano_read = rates.rows[i].pano_read;
+                rows[i].pano_follows = rates.rows[i].pano_follows;
+                rows[i].stitch = rates.rows[i].stitch;
+                rows[i].pano_size = rates.rows[i].pano_size;
+                if (rates.rows[i].is_bag) rows[i].bag = rates.rows[i].bag;
+                if (rows[i].pano360_fit.any()) rows[i].pano360 = input_layout(job.pano, rows[i]);
             }
-        if (same_rows(clicks)) job.mask_clicks = clicks.clicks;
+        if (same_mask_rows) {
+            job.mask_clicks = std::move(masks.clicks);
+            for (MaskClick& c : job.mask_clicks) {
+                if (c.source.empty()) continue;
+                for (size_t i = 0; i < masks.rows.size(); i++)
+                    if (norm_path(c.source) == norm_path(masks.rows[i].path)) {
+                        c.source = rows[i].path;
+                        break;
+                    }
+            }
+        }
         if (!rows.empty()) camera_model = rows[0].camera_model;
         return;
     }
@@ -1433,12 +1748,12 @@ std::vector<std::string> plan_log_lines(Step step, const StepPlan& s,
 // Writing it down
 // ---------------------------------------------------------------------------
 
-StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec)
-    : _ws(std::move(workspace)) {
+StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec, MaskRecordDraft mask_draft)
+    : _ws(std::move(workspace)), _mask_draft(std::move(mask_draft)) {
     for (int k = 0; k < kNumSteps; k++) _ids[k] = rec.steps[k].id;
 }
 
-void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> made) {
+StepRecord& StepRecorder::open(Step s, StepFields fields, std::vector<std::string> made) {
     StepRecord r;
     r.present = true;
     r.id = new_step_id();
@@ -1449,13 +1764,36 @@ void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> mad
     if (s == Step::Geometry) r.model_id = _ids[(int)Step::Model];
     if (s == Step::Dense) { r.model_id = _ids[(int)Step::Model]; r.masks_id = _ids[(int)Step::Masks]; }
     _ids[(int)s] = r.id;
-    _open[(int)s] = r;
+    _open[(int)s] = std::move(r);
+    return _open[(int)s];
+}
+
+void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> made) {
+    write_step_record(_ws, s, open(s, std::move(fields), std::move(made)));
+}
+
+void StepRecorder::begin_masks(const PrepJob& job) {
+    StepRecord& r = open(Step::Masks, masks_fields(job));
+    r.replaces = job.redo_masks;
+    write_step_record(_ws, Step::Masks, r, mask_record_inputs(_mask_draft.inputs, job, _ws),
+                      _mask_draft.settings);
+}
+
+void StepRecorder::note(Step s, const std::string& made) {
+    StepRecord& r = _open[(int)s];
+    if (!r.present || std::find(r.made.begin(), r.made.end(), made) != r.made.end()) return;
+    r.made.push_back(made);
     write_step_record(_ws, s, r);
 }
 
 void StepRecorder::finish(Step s, std::vector<PrepCapture> captures) {
     StepRecord& r = _open[(int)s];
     if (!r.present) return;
+    // probe_workspace's test: no folder, or an empty one.
+    std::error_code ec;
+    const fs::path masks = fs::path(_ws) / "masks";
+    if (s == Step::Masks && !(fs::is_directory(masks, ec) && !fs::is_empty(masks, ec)))
+        r.made.push_back(kMadeNoMasks);
     r.complete = true;
     r.captures = std::move(captures);
     write_step_record(_ws, s, r);

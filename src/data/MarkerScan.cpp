@@ -1,4 +1,5 @@
 #include "data/MarkerScan.h"
+#include "core/HardwareThreads.h"
 #include "data/MarkerDetector.h"
 #include "data/SparseEdit.h"
 #include "data/Json.h"
@@ -16,7 +17,7 @@ MarkerScanResult scan_markers(const ParsedDataset& ds, MarkerFamily family,
                               const std::atomic<bool>* cancel,
                               const std::function<void(int, int)>& progress) {
     MarkerScanResult result;
-    MarkerDetector detector(family, threads, decimate);
+    MarkerDetector detector(family, limit_threads(threads), decimate);
     std::vector<MarkerObservation> observations;
     const int total = (int)ds.image_filenames.size();
     if (progress) progress(0, total);
@@ -112,10 +113,8 @@ MarkerDataset resolve_marker_dataset(const std::string& path) {
                     fs::path dataset(data->as_string());
                     if (!use(dataset.is_absolute() ? dataset : dir / dataset) &&
                         !use(dataset)) return {};
-                    for (auto field : {std::make_pair("image_dir", &result.config.image_dir),
-                                       std::make_pair("colmap_recon_dir", &result.config.recon_dir)}) {
-                        if (const auto* value = root.find(field.first)) *field.second = value->as_string();
-                    }
+                    if (const auto* value = root.find("image_dir")) result.config.image_dir = value->as_string();
+                    if (const auto* value = root.find("colmap_recon_dir")) result.config.recon_dir = value->as_string();
                     SceneTransform transform;
                     if (read_scene_transform_json((dir / "scene_transform.json").string(), transform)) {
                         result.file_from_dataset.s = transform.scale;

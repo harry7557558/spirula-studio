@@ -39,16 +39,10 @@ for A/B testing):
   `atomic_add_f32` is compiled twice by `shaders/spirv_tool.cpp`: the base
   blob uses a CAS-loop emulation (Intel ANV), and a
   `.atomicadd`-suffixed blob uses native `OpAtomicFAddEXT`; the pipeline
-  layer picks per device at module load (no in-shader branch). Unlike
-  VkSplat, both variants are always built. In Windows builds the CAS-loop
-  blob has a second shape behind the spec constant `kXchgFloatAdd` (ID 1000,
-  clear of every kernel's own 0..n-1): an add built from two float atomic
-  exchanges. Its float atomics are in the module whether the constant takes
-  them or not, so every device loading a CAS-loop blob there enables
-  `shaderBufferFloat32Atomics` where it has it; elsewhere the path is not
-  compiled, since SPIRV-Cross emits it as `atomic_float`, which MSL lacks
-  before 3.0. The pipeline layer sets the constant only on AMD's Windows
-  driver without native fp32 add (`amd_windows_emulated_fadd`,
+  layer picks a blob at pipeline creation. Windows builds add a separate
+  `.xchg` blob that implements add with two float atomic exchanges. The
+  device enables `shaderBufferFloat32Atomics` for that variant on AMD's
+  Windows driver without native fp32 add (`amd_windows_emulated_fadd`,
   `VulkanContext.cpp`); such a device without the exchange either is what
   still reports `backend::DeviceIssue::AmdWindowsFloatAtomics`. That driver drops the
   index of an indexed float pointer once it is reinterpreted as `uint*`
@@ -61,6 +55,9 @@ for A/B testing):
   the 148 ".int8" ones (ppl_fwd, ppl_bwd, fused_adam_qq, ...) crash its
   compiler in amdvlk64.dll, and the gindex_t loads index before they cast,
   the shape the float CAS was miscompiled in.
+  On an RDNA4 R9700 (driver 26.10.44) the plain CAS blobs run correctly.
+  Where native add exists, the entries in `FloatAddChoice.cpp` keep both
+  blobs and choose per launch from measured GPU time (docs/backends.md).
 - `shaderInt64` — 64-bit sort keys, morton codes, large-buffer indexing.
   Entries in an int64_compat-including source get a `.noint64` variant
   compiled with `-DSS_EMULATE_INT64` (`backend/vulkan/shaders/int64_compat.slang`),
@@ -99,6 +96,17 @@ for A/B testing):
   forces one width on every kernel: A/B timing, and on RDNA a stand-in for
   wave64-only GCN (docs/testing.md). A device whose narrowest compute
   subgroup is over 64 is refused in `probe_device`.
+- Pipeline cache: compute pipelines are created through one `VkPipelineCache`,
+  loaded from `vk-pipeline-cache-<vendorID>-<deviceID>.bin` in the app cache
+  directory (`app::cache_dir()`) and written back at exit when its serialized
+  size changed, merged with what another process saved meanwhile (a process
+  that finds the save lock taken skips its save). On MoltenVK it holds the
+  SPIR-V -> MSL translation: on an M3 the first training step took 4.1 s
+  without it and 0.06 s with it, nearly all of the difference in SPIRV-Cross.
+  The header carries a build key from the blobs' names, sizes and ends, so a
+  rebuild usually starts afresh (stale entries never match), and a payload hash
+  (a damaged file is dropped; MoltenVK throws on some bad payloads).
+  `SS_VK_PIPELINE_CACHE=<file>` moves it, `=0` turns it off.
 
 ## Memory model
 
@@ -123,7 +131,11 @@ grows.
   staging hop, mirroring CUDA's pinned fast path.
 - Pageable-host copies go through a persistently-mapped staging ring with
   timeline-based reclamation; sync copies wait, async-to-pageable degrades
-  to sync (same as CUDA).
+  to sync (same as CUDA). A sync copy into the device from pageable or
+  device memory submits every stream and then the copy, without a host
+  wait: one queue keeps it in order. Draining the queue for each one idled
+  the GPU 3 ms of a 27 ms step on a full-body rig (camera, ground truth and
+  scalar uploads), 28 s of a 237 s run.
 - `memset` = `vkCmdFillBuffer` with the byte replicated to a 32-bit word.
   Allocation sizes are rounded up to 4 so whole-tensor fills (the only
   pattern in the engine) never need a byte tail; non-4-aligned fills are
@@ -201,7 +213,7 @@ Variant axes follow the CUDA instantiation structure
   constants on ONE SPIR-V module, folded at pipeline creation. Pipelines are
   created lazily and cached by (entry point, spec-constant tuple, device
   capability set). So is **kSbLobes**, the spherical-beta lobe count, which
-  only this backend has (below).
+  CUDA reads at run time instead (below).
 
 ### The lens-distortion tier (`kDistortion`)
 
@@ -215,19 +227,17 @@ only the ten compiled (model, tier) pairs, with the rest falling through
 to the nearest compiled tier. Launchers reject an uncompiled pair up front
 (`vkk::cam_dist_spec`), so the fallthrough is never reached.
 
-**`kDistortion` is declared LAST in every module, and its value appended last
-in every `SpecList`.** Spec-constant IDs are assigned by declaration order
-within a module and the host passes `SpecList` by index, so a constant
-inserted mid-module silently renumbers every axis after it (the class of bug
-the densify copy kernel hit — see "Spec IDs follow declaration order" below).
-The resulting IDs: warp 0; background_sh / pixel_wise_{render,train} /
-meshing_raster / visualizer 1; rasterize_moments 3; rasterize_fwd 5;
-projection_fwd 6; rasterize_bwd 7; projection_bwd 7; projection_qgrad 9;
+Spec-constant IDs are assigned by declaration order within a module and the
+host passes `SpecList` by index. Append new axes to keep the existing IDs.
+The resulting IDs: warp / background_sv 0; background_sh / pixel_wise_{render,train} /
+meshing_raster / visualizer 1; rasterize_moments 3; rasterize_fwd 7;
+projection_fwd 6; rasterize_bwd 9; projection_bwd 7; projection_qgrad 9;
 fpbo 12 (13 axes, still under `SpecList::kMax` = 16).
 
-The one axis declared after `kDistortion` is warp's `kFromSource` (ID 1),
-which selects the source-camera projection in the wide warps: it trails so the
-launches that never re-distort keep passing their one-element `SpecList`.
+Warp appends `kFromSource` (ID 1) for wide warps that use the source-camera
+projection. Forward and backward 2D rasterization append `kWrapX` (IDs 8 and
+10), the horizontal panorama period in pixels. A zero period lets pipeline
+creation fold away the seam adjustment for other cameras.
 
 ### The colour row (`kShDegree`, `kSbLobes`)
 
@@ -239,13 +249,13 @@ accumulator, densify's copies -- treats the row as opaque cells, so the lobes
 ride through them unchanged. What knows the split:
 `backend/vulkan/shaders/view_color.slang` (the colour and its VJP, shared by
 the whole projection family through `ColorRow`), the per-cell optimizers
-(`sb_cells.slang`: their own rate, the regularizer on the amplitude only, no
-colour trust region), and FPBO, whose writeback walks the row's cells in
-order across the active bands, the warmup's zero bands and the lobes.
-Launchers resolve the lobes' first coefficient once (`vkk::color_spec`) and
-pass it as `sb_base`; `kShDegree` is the warmup's degree, so the stored bands
-cannot be inferred from it. The CUDA kernels carry no lobes and refuse a
-launch that asks for any.
+(`sb_cells.slang`: their own rate, no regularizer, no colour trust region),
+and FPBO, whose writeback walks the row's cells in order across the active
+bands, the warmup's zero bands and the lobes. Launchers resolve the lobes'
+first coefficient once (`color_spec`, core/ColorBasis.h) and pass it as
+`sb_base`; `kShDegree` is the warmup's degree, so the stored bands cannot be
+inferred from it. CUDA evaluates the same row through one run-time-basis
+instantiation per primitive (`kDynamicColor`) rather than a spec constant.
 
 ## Shaders: build and shipping
 
@@ -259,14 +269,44 @@ compiled once via `try_compile`, driven by `shaders/SpirvShaders.cmake` —
 transitive #include closure), and CMake emits one slangc `-target spirv`
 custom command per blob so the build's `-j` bounds how many run at once
 (each blob is a normal Ninja edge, printed `[n/m] SPIR-V <name>`, and only
-stale blobs recompile). The same tool then `embed`s the blobs into one
-generated TU (byte arrays + name registry), so binaries are self-contained.
+stale blobs recompile). The same tool then `embed`s the blobs, so binaries are
+self-contained: one pack of the distinct blobs, which a small generated TU
+(the name registry) pulls in with the assembler's `.incbin`, or on MSVC an
+object file the tool writes. As C++ array literals the same 225 MB cost g++
+6.7 GB and 40 s in one compile.
 The embed also fails on an entry with no row in `engine/StepTimingTable.h`,
 the step-time breakdown's table, and on a row that names no entry.
 CMake locates slangc in PATH / `-DSS_SLANGC=`, checks
 `slangc -v` against the pinned `SS_SLANG_VERSION`, and on miss or
 mismatch downloads + extracts the pinned GitHub release into the build tree
 (platform-detected archive; verified again after extraction).
+
+### spirv_tool modes
+
+- `discover -I <dir>... <source.slang>...` scans the compute shaders and
+  prints one blob per line: `<name>\t<source>\t<entry>\t<defines>\t<dep>...`.
+  `<defines>` is space-separated (`-` when empty). The deps, the source's
+  transitive `#include` closure, are one tab-separated field each, so source
+  paths may contain spaces. `SpirvShaders.cmake` turns each line into its own
+  slangc custom command.
+- `embed <out.cpp> --list <listfile>` reads the compiled blobs named in
+  `<listfile>`, drops the `.noint64` variants whose base does not declare the
+  Int64 capability, verifies no capability leaks, and emits the TU consumed by
+  `VulkanPipelines.cpp`.
+- `embed --nn <tag> ...` does the same for a library of the inference layer
+  (`cmake/SsNn.cmake`). It emits a blob table named after `<tag>`, which the
+  owning library hands to the registry `nn/vk/EmbeddedSpirv.h` declares, so
+  `src/nn/`, `src/sam/` and `src/video/` share one pipeline cache with
+  distinct symbols.
+- `embed --sfm ...` does the same for the SfM module (`cmake/SsSfm.cmake`).
+  Its blobs are whole-module compiles with no feature variants, so the variant
+  gate and the capability audit are skipped; the TU is the one
+  `sfm/vk/EmbeddedSpirv.h` declares.
+- `nocontract <in.spv> <out.spv>` decorates every float arithmetic result with
+  NoContraction. slangc does not emit it, and drivers that contract or reorder
+  float expressions break the error-free transforms of the SfM bundle
+  adjuster's emulated double-float type. Used only by the SfM `df` blobs; see
+  `src/sfm/ba/README.md`.
 
 ## Slang compiler notes (2026-07: pinned 2026.12.0.1 for SPIR-V)
 
@@ -355,7 +395,10 @@ every pipeline in it fails to create. So `(int*)(float* addr)` is out
 `(float3*)(float* p)`. `float3*` is worse than the cast: `packed_float3`
 pointer arithmetic hits the same bug with the pointer's own `ulong`, so
 `background_sh.slang` addresses SH coefficients as flat `float*` and calls
-the `float*` overloads.
+the `float*` overloads. The cast is kept on the address when the pointer is a
+function parameter, so macOS builds compile `atomic_add_f32`'s CAS loop
+`[noinline]` (`SS_CAS_FLOAT_ADD_CALL`; SPIRV-Cross still inlines it in MSL).
+The float-add selector loads those CAS blobs on Apple GPUs too.
 
 Beyond those, MoltenVK compiles every shader with Metal fast-math unless
 told not to. `VulkanContext::init()` turns it off through
@@ -373,10 +416,8 @@ the 64-bit requirement is DECIDED — tile keys are `(tile_id << 32) |
 ordered_float_depth` and 32-bit packing overflows on large real-world
 scenes). Values int32. Host side ping-pongs the caller's `DoubleBuffer`
 exactly like CUB. `inclusive_sum`/`exclusive_sum` = two-level
-workgroup-scan (int32/int64, plus a float inclusive_sum for the densify
-MCMC sampling cumsum — deterministic per device, but its summation
-association differs from CUB's so cross-backend float cumsums agree only
-to rounding); `select_flagged` = scan + scatter + count readback.
+workgroup-scan (int32/int64); `select_flagged` = scan + scatter + count
+readback.
 Parity-tested against CPU references on every available device. Float
 keys are sorted by emitting the order-preserving uint32 flip transform
 from the producing kernel and sorting raw-unsigned via the int32 overload
@@ -463,17 +504,19 @@ Vulkan.
 - `kernels/BackgroundShFwd.cpp` + `backend/vulkan/shaders/background_sh.slang`:
   per-pixel skybox via the same `generate_ray` / `transform_ray_d` /
   `sh{N}_to_color_dir` exports the CUDA kernel wraps. SH degree is a spec
-  constant; camera model is a runtime int (as in CUDA). The backward throws
-  until the training phase (`TODO` in the file).
+  constant; camera model is a runtime int (as in CUDA).
 - `kernels/IntersectTile.cpp` + `backend/vulkan/shaders/intersect_tile.slang`:
   `do_intersect_tile_generic` = count -> `backend::inclusive_sum<int32>` ->
   4-byte n_isects readback -> key write -> `backend::sort_pairs<int64,int32>`
   (begin 0, end 32 + tile bits, exactly the CUB call) -> offset kernel, per
-  band of tile rows when the pairs are many (docs/notes/vram-splat-x-img.md,
+  band of tile rows when the pairs are many (docs/notes/vram-splat-x-pixel.md,
   "Sorting in bands"). The sort starts in the payload buffer that leaves its
   result in the caller's list: one swap per 8 key bits.
   Ellipse-vs-AABB mode is a runtime null-check on proj_conic (the CUDA
-  template bool only folds that check).
+  template bool only folds that check). The eval3d primitives take a third
+  mode, `kFootprint`, with a `FootprintView` of the splats and cameras: an
+  exact ellipse sweep for undistorted pinhole and orthographic views, a ray
+  test against `tile_quad_rays` otherwise (docs/notes/footprint.md).
 - `kernels/RasterizeFwd.cpp` + `backend/vulkan/shaders/rasterize_fwd.slang`: closely
   follows RasterizationEval3DFwd_kernel.cuh (the CUDA source of both the 2D
   and eval3D kernels). Two entries (2D shared by 3DGS/MIP; 3DGUT eval3d
@@ -507,8 +550,8 @@ the engine level.
   visualizer — frustum geometry, LBVH build (morton keys over
   `backend::sort_pairs<int64,int32>` bits 0..63, Karras internal nodes,
   bottom-up AABBs), depth min/max, the annotate/colormap/overlay blit, the
-  thumbnail capture, and both entry points (`engine_blit_view` cached path +
-  legacy `blit_train_cameras_tensor`). Portability substitutions: float
+  thumbnail capture, and the `engine_blit_view` entry point. Portability
+  substitutions: float
   atomicMin/Max as InterlockedMin/Max over an ORDER-PRESERVING u32 mapping
   (exact; tree AABBs unmapped by a small pass, min_max decoded by the
   consumer), the 8x4 warp-ballot gray fit as a groupshared serial reduction
@@ -550,7 +593,7 @@ the engine level.
   fallback (the identity distortion tier reads nothing at all: a large
   camera index would run past the 4 KB fallback);
   "null selects a mode" moved to specialization constants
-  (intersect_tile kEllipse/kHasXy/kPacked, rasterize_fwd kRasterPacked —
+  (intersect_tile kEllipse/kHasXy/kPacked/kFootprint, rasterize_fwd kRasterPacked —
   spec-folding removes the dead load entirely) or explicit flag fields
   (blit has_lss/has_tri, thumbnails has_alpha, optimizer has_steps/
   grad_quant, densify use_opacs/use_w2). Guarded STORES are fine (never
@@ -587,12 +630,10 @@ the engine level.
   `atomic_float.slang` provides the portable float atomic add: a
   compare-exchange loop over the u32 bit image (no VK_EXT_shader_atomic_float
   dependency; same nondeterministic ordering as CUDA atomicAdd).
-  render_background_sh_backward replaces CUDA's warp==32 block-atomic SH
-  reduction (`sh_block_atomic_add_f3_512`) with an atomics-free design: a
-  fixed grid of 16384 grid-striding threads each accumulates a private
-  float3 scratch slice through the plain `sh{N}_to_color_dir_vjp_inplace`
-  exports, then a single-workgroup deterministic reduce folds slices into
-  v_sh_coeffs. `pwtrain_parity` covers all of it (incl. bg SH fwd+bwd at
+  render_background_sh_backward sums each thread's pixels in registers
+  (`sh_dir_coeffs_grad_add`, shared with CUDA), writes one row of partials
+  per workgroup, and a reduce pass folds the rows into v_sh_coeffs: no
+  atomics, and deterministic. `pwtrain_parity` covers all of it (incl. bg SH fwd+bwd at
   degrees 1/3): 221k floats, <=0.003% violations x 3 devices (the outliers
   are fisheye-boundary pixels of the undistort iteration).
 - **Rasterization backward (phase 5, third slice)**: `kernels/RasterizeBwd.cpp`
@@ -680,13 +721,12 @@ the engine level.
     `count` and beyond) — NVIDIA segfaulted inside pipeline creation,
     llvmpipe silently ran with garbage spec values. kMax is now 16 with an
     assert; if a kernel ever needs more axes, raise kMax explicitly.
-- **Densify/MCMC + remaining optimizer variants (phase 5, fifth slice)**:
+- **Densify + remaining optimizer variants (phase 5, fifth slice)**:
   `kernels/Densify.cpp` implements the full densification API
-  (densify_clip_scale, MCMC/revised noise, long-axis-split relocate/add,
-  MCMC relocate/add) over `backend/vulkan/shaders/densify.slang`, which includes the
+  (densify_clip_scale, exploration noise, long-axis-split relocate/add)
+  over `backend/vulkan/shaders/densify.slang`, which includes the
   canonical `shaders/densify.slang` device code (long_axis_split_3dgs, the
-  Gaussian noise kernels) and mirrors the McmcRelocation.cu-only mcmc_relocation
-  math; `kernels/Optimizer.cpp` gains the adamtr trust-region color
+  Gaussian noise kernel); `kernels/Optimizer.cpp` gains the adamtr trust-region color
   variants (`backend/vulkan/shaders/optim_color.slang`) and the fused 3DGS geometry
   step (`backend/vulkan/shaders/optim_geometry.slang`, sharing the FPBO helpers
   refactored into optim_quant.slang: oq_state_read/oq_accum_us/
@@ -698,13 +738,6 @@ the engine level.
     identical key bits. The `u` draw hashes (seed, blockIdx, threadIdx)
     with an integer hash (bit-exact both backends); the kernels keep
     CUDA's 256-thread linearized geometry so hashes match.
-  - **Float cumsum**: `backend::inclusive_sum<float>` (new
-    scan_blocks/spine/add_f32 entries in sort_scan.slang) feeds the MCMC
-    binary-search draws. Its summation association differs from CUB's, so
-    cross-backend cumsums agree only to rounding — rare boundary flips in
-    the sampled indices are expected and the parity tool budgets for them
-    (loose channel / code violation caps; each flip rewrites one splat's
-    row).
   - **Relocation compaction** keeps CUDA's atomic-counter form, so the
     src→dst PAIRING is scheduling-dependent (true on CUDA alone);
     densify_parity's relocate configs are built with exactly one
@@ -782,7 +815,7 @@ the engine level.
     pixel-range partition determines the writeback structure), but run as
     flat 64-wide workgroups with an in-shader 8x8 decode — full subgroups
     need workgroup X to be a multiple of the pinned width (VUID-02757;
-    same reason the TV/channel-mean 4x4x4 blocks and the single-thread
+    same reason the TV-backward/channel-mean 4x4x4 blocks and the single-thread
     reg-loss finals are 64-/32-wide with logical decode / a tid-0 guard).
     `bg_block_add_64` folds across subgroups in shared memory, then finishes
     with subgroup reads in the shared tree's original addition order.
@@ -821,6 +854,13 @@ the engine level.
     shift by a fixed offset (~300 codes = ~0.007 in value space on
     NVIDIA). Same +-1-flip amplification class as fpbo_parity; the code
     violation caps budget for it.
+  - **TV loss forward** does not mirror CUDA's 4x4x4 blocks: a coalesced
+    grid-stride pass writes one partial per workgroup (1024 of them) and a
+    single workgroup sums them in a fixed order, so the loss is the same on
+    every run. CUDA's geometry read lanes 12 KB apart and ended in a float
+    atomic per block, which serializes on RDNA 4: 338 -> 41 us a call on an
+    R9700, 25 -> 24 us on an RTX 5070 Ti (garden, `3dgs`). CUDA keeps its
+    kernel; `bilagrid_parity` against a CUDA dump passes on both GPUs.
   - Parity: `bilagrid_parity` (372K tight + 207K loose floats + 20K
     codes; all 30 sampler launchers incl. q16 readers, grid_indices,
     mult>1 block-reduce path, mi batching, packed int64 indices; TV /
@@ -844,6 +884,14 @@ the engine level.
     chunks. Garden at 2594x1681, 2.5M splats: grid + rgb 4.65 ms ->
     1.31 ms a step. Reducing per subgroup instead cost more than v1 did:
     a tile's pixels spread over most of the levels.
+  - **Uniform depth and normal backward**: the same tile reduction
+    (`bilagrid_depth_bwd_tile`, `bilagrid_normal_bwd_tile`, shared
+    `bg_tile_reduce`) replaces v1 under the same condition when the input
+    gradient is discarded, as the engine always does. CUDA has a port in
+    `kernels/bilagrid/BilagridTileBwd.cuh`. Grid gradients match v1 to 2e-6
+    relative. A full-body capture rig at 300k splats with 8x8x4 geometry
+    grids: depth and normals 3.70 -> 1.59 ms a step, the run 260 s -> 237 s
+    (CUDA 252 s -> 233 s).
 - **Multi-scale per-pixel loss stack (phase 5, seventh slice)**:
   `kernels/PerPixelLoss.cpp` mirrors `compute_multi_scale_per_pixel_losses`
   (PerPixelLoss.cu) end to end — pyramid construction, per-scale grad

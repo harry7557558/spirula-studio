@@ -8,6 +8,7 @@
 
 #include "sfm/core/Matches.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -145,6 +146,7 @@ struct State {
     uint64_t live_bytes = 0;
 
     bool gauge_oriented = false, gauge_metric = false;
+    uint32_t capture_images = 0;
 
     Clock::time_point status_at{};
     bool status_started = false;
@@ -235,6 +237,7 @@ void set_dir(const std::string& dir) {
     std::lock_guard<std::mutex> lk(s.mu);
     s.dir = dir;
     s.gauge_oriented = s.gauge_metric = false;
+    s.capture_images = 0;
     if (dir.empty()) return;
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -244,6 +247,12 @@ bool enabled() {
     State& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
     return !s.dir.empty();
+}
+
+void capture_images(uint32_t total) {
+    State& s = state();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.capture_images = total;
 }
 
 void model(const Reconstruction& rec, bool force, const PointColor& color) {
@@ -265,7 +274,7 @@ void model(const Reconstruction& rec, bool force, const PointColor& color) {
     put(b, "VKPM", 4);
     put_u32(b, 4);
     put_u32(b, (s.gauge_oriented ? 1u : 0u) | (s.gauge_metric ? 2u : 0u));
-    put_u32(b, (uint32_t)rec.images.size());
+    put_u32(b, std::max(s.capture_images, (uint32_t)rec.images.size()));
     put_u32(b, (uint32_t)imgs.size());
     put_u64(b, n_pts);
     for (const Image* im : imgs) {

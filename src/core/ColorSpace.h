@@ -23,7 +23,7 @@ namespace colorspace {
 using Mat3 = std::array<float, 9>;
 
 inline constexpr const char* kGamuts[] = {
-    "Rec.709", "ACES2065-1", "ACEScg", "Rec.2020", "AdobeRGB", "DCI-P3",
+    "Rec.709", "ACES2065-1", "ACEScg", "Rec.2020", "AdobeRGB", "ProPhotoRGB", "DCI-P3",
 };
 
 // The same gamuts as CIE xy: Rx Ry Gx Gy Bx By Wx Wy. A file's primaries match
@@ -40,6 +40,7 @@ inline constexpr GamutPrimaries kGamutPrimaries[] = {
     {"ACEScg",     {0.713f, 0.293f, 0.165f, 0.830f, 0.128f, 0.044f, 0.32168f, 0.33767f}},
     {"Rec.2020",   {0.708f, 0.292f, 0.170f, 0.797f, 0.131f, 0.046f, 0.3127f, 0.3290f}},
     {"AdobeRGB",   {0.640f, 0.330f, 0.210f, 0.710f, 0.150f, 0.060f, 0.3127f, 0.3290f}},
+    {"ProPhotoRGB", {0.7347f, 0.2653f, 0.1596f, 0.8404f, 0.0366f, 0.0001f, 0.3457f, 0.3585f}},
     {"DCI-P3",     {0.680f, 0.320f, 0.265f, 0.690f, 0.150f, 0.060f, 0.314f, 0.351f}},
 };
 
@@ -63,6 +64,10 @@ inline Mat3 gamut_to_rec709(const std::string& name) {
         1.3983671735f, -0.3983451225f, 0.0000054016f,
         -0.0000103176f, 0.9999916496f, -0.0000039459f,
         -0.0000003709f, -0.0429269510f, 1.0429319656f};
+    if (name == "ProPhotoRGB") return {
+        2.0343675435f, -0.7276344742f, -0.3067330693f,
+        -0.2288267982f, 1.2317533962f, -0.0029265980f,
+        -0.0085584243f, -0.1532682035f, 1.1618266279f};
     if (name == "DCI-P3") return {
         1.1548337042f, -0.1451763523f, -0.0096573518f,
         -0.0393300117f, 1.0378282998f, 0.0015017119f,

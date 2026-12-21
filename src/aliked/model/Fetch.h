@@ -7,14 +7,13 @@
 // there is no converter to keep in step with an upstream re-export, and the
 // bytes we run are the bytes the reference implementation runs.
 //
-// Both models are permissively licensed -- ALIKED is BSD-3-Clause, LightGlue
-// Apache-2.0 -- so unlike the segmentation checkpoints
-// (src/app/gui/ModelCache.cpp) this needs no consent gate. It still never
-// downloads behind the user's back: `spirula sfm` prints what it is fetching
-// and from where, and --aliked-model points at a file instead.
+// It never downloads behind the user's back: `spirula sfm` prints what it is
+// fetching and from where, and --aliked-model points at a file instead.
 
 #include "nn/io/Fetch.h"
+#include "nn/io/OwnWeights.h"
 
+#include <cstddef>
 #include <string>
 
 namespace aliked {
@@ -35,10 +34,14 @@ const ModelSource* find_model_source(const std::string& id);
 // sits below src/app/ in the layering and may not include it.
 std::string model_cache_path(const ModelSource& src);
 
-// Returns a path to a verified local copy, downloading through the system
-// `curl` if needed. Throws nn::Error with an actionable message -- including
-// the URL to fetch by hand -- when curl is missing, the download fails, or the
-// hash does not match.
+// The published files, and what a file the user chose in place of one holds.
+// identify() never throws.
+const nn::KnownWeights* known_weights(size_t& n);
+nn::WeightsIdentity identify(const std::string& path);
+
+// The file chosen for the id (nn::chosen_weights), else a verified copy fetched
+// with `curl` if needed. Throws nn::Error naming the URL to fetch by hand when
+// curl is missing, the download fails, or the hash does not match.
 std::string ensure_model(const ModelSource& src);
 
 // Resolve what the user asked for: an explicit path is used as-is (and, when

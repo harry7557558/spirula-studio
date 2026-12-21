@@ -1,0 +1,203 @@
+// Spirula geometry / masks packs on the inference layer: identification, the
+// arena plan against what a pass really uses, and sane maps at several sizes.
+// The network's numbers are checked against the training code elsewhere; the
+// weights are not in the tree.
+//
+//   ./build_vulkan/ssnet_test                    # SKIP: no pack given
+//   ./build_vulkan/ssnet_test --model FILE.sswp [--image IMG] [--repeat N]
+//   SS_SSNET_DUMP=/tmp/ours ./build_vulkan/ssnet_test --model F --image IMG
+
+#include "ssnet/Ssnet.h"
+
+#include "nn/core/Error.h"
+#include "nn/core/Log.h"
+#include "nn/io/Fetch.h"
+#include "nn/io/Image.h"
+#include "nn/io/Resize.h"
+#include "nn/vk/Stream.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool ok, const char* what) {
+    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+
+// A smooth gradient with a few edges: enough structure for finite, varied maps.
+std::vector<float> synthetic(int w, int h) {
+    std::vector<float> rgb((size_t)w * h * 3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float* p = &rgb[((size_t)y * w + x) * 3];
+            const float u = (x + 0.5f) / w, v = (y + 0.5f) / h;
+            p[0] = u;
+            p[1] = v;
+            p[2] = ((x / 37 + y / 29) & 1) ? 0.8f : 0.2f;
+        }
+    return rgb;
+}
+
+// PIL's bilinear filter at a 2x shrink is the tent [1, 3, 3, 1] / 8 on each
+// axis, which is what torch's antialias=True computes too.
+void test_resize() {
+    std::printf("resize_rgb_bilinear\n");
+    const int w = 64, h = 48;
+    const std::vector<float> rgb = synthetic(w, h);
+    const std::vector<float> half = nn::resize_rgb_bilinear(rgb.data(), w, h, w / 2, h / 2);
+    const float tent[4] = {0.125f, 0.375f, 0.375f, 0.125f};
+    double worst = 0;
+    for (int y = 1; y < h / 2 - 1; ++y)
+        for (int x = 1; x < w / 2 - 1; ++x)
+            for (int c = 0; c < 3; ++c) {
+                double want = 0;
+                for (int dy = 0; dy < 4; ++dy)
+                    for (int dx = 0; dx < 4; ++dx)
+                        want += tent[dy] * tent[dx] *
+                                rgb[((size_t)(2 * y - 1 + dy) * w + 2 * x - 1 + dx) * 3 + c];
+                worst = std::fmax(worst, std::fabs(want - half[((size_t)y * (w / 2) + x) * 3 + c]));
+            }
+    check(worst < 1e-5, "a 2x shrink is the [1,3,3,1]/8 tent");
+    const std::vector<float> same = nn::resize_rgb_bilinear(rgb.data(), w, h, w, h);
+    check(same == rgb, "the same size is a copy");
+}
+
+void test_model(const std::string& path, const std::string& image, int repeat) {
+    const nn::WeightsIdentity who = ssnet::identify(path);
+    std::printf("%s: %s\n", path.c_str(),
+                who.ids.empty() ? who.what.c_str() : ssnet::model_name(who.ids[0]));
+    check(who.family, "identified as a Spirula pack");
+    size_t n = 0;
+    const nn::KnownWeights* known = ssnet::known_weights(n);
+    const auto published = nn::find_known(known, n, nn::sha256_file(path));
+    if (!published.empty())
+        check(who.serves(published[0]->id), "its published hash names the id its metadata does");
+    const bool geometry = ssnet::is_task(path, ssnet::Task::Geometry);
+    check(geometry != ssnet::is_task(path, ssnet::Task::Masks), "one task");
+
+    ssnet::Predictor p;
+    p.load(path);
+    check(p.loaded() && p.channels() > 0, "loads");
+
+    struct Case { int w, h, ow, oh, tokens; };
+    const Case cases[] = {
+        {640, 480, 640, 480, 0},    {1920, 1080, 960, 540, 0}, {1008, 1008, 512, 512, 0},
+        {333, 1001, 333, 1001, 0},  {97, 61, 97, 61, 0},       {1600, 1200, 1600, 1200, 1200},
+    };
+    for (const Case& c : cases) {
+        char what[160];
+        const std::vector<float> rgb = synthetic(c.w, c.h);
+        ssnet::GeometryOptions o;
+        o.max_tokens = c.tokens;
+        const double t0 = nn::now_ms();
+        if (geometry) {
+            o.fx = o.fy = 0.8 * c.ow;
+            const ssnet::Geometry g = p.geometry(rgb.data(), c.w, c.h, c.ow, c.oh, o);
+            size_t kept = 0, finite = 0, unit = 0;
+            for (size_t i = 0; i < g.mask.size(); ++i) {
+                if (g.mask[i] < 0.5f) continue;
+                ++kept;
+                const float* n = &g.normal[i * 3];
+                if (std::isfinite(g.depth[i]) && g.depth[i] > 0) ++finite;
+                if (std::fabs(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0f) < 1e-3f) ++unit;
+            }
+            std::snprintf(what, sizeof what,
+                          "%dx%d -> %dx%d: %zu of %zu kept, scale %.2f, median %.2f, %.0f ms",
+                          c.w, c.h, c.ow, c.oh, kept, g.mask.size(), g.log_scale, g.median,
+                          nn::now_ms() - t0);
+            check(g.width == c.ow && g.height == c.oh && finite == kept && unit == kept &&
+                      std::isfinite(g.log_scale),
+                  what);
+        } else {
+            const std::vector<float> raw = p.forward(rgb.data(), c.w, c.h, c.ow, c.oh, o);
+            size_t finite = 0;
+            for (float v : raw) finite += std::isfinite(v);
+            std::snprintf(what, sizeof what, "%dx%d -> %dx%d: %d channels, %.0f ms", c.w, c.h,
+                          c.ow, c.oh, p.channels(), nn::now_ms() - t0);
+            check(raw.size() == (size_t)c.ow * c.oh * p.channels() && finite == raw.size(), what);
+        }
+    }
+
+    if (image.empty()) return;
+    const nn::Image img = nn::load_image(image);
+    NN_CHECK(!img.empty(), "cannot read '%s'", image.c_str());
+    std::vector<float> rgb(img.data.size());
+    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = img.data[i] / 255.0f;
+    for (int r = 0; r < std::max(1, repeat); ++r) {
+        const double t0 = nn::now_ms();
+        if (geometry) {
+            const ssnet::Geometry g = p.geometry(rgb.data(), img.width, img.height, img.width,
+                                                 img.height, ssnet::GeometryOptions{});
+            size_t kept = 0;
+            for (float m : g.mask) kept += m >= 0.5f;
+            std::printf("  %s: scale %.3f median %.3f, %.1f%% kept, %.0f ms\n", image.c_str(),
+                        g.log_scale, g.median, 100.0 * kept / g.mask.size(), nn::now_ms() - t0);
+        } else {
+            const std::vector<float> raw =
+                p.forward(rgb.data(), img.width, img.height, img.width, img.height);
+            std::printf("  %s:", image.c_str());
+            for (const ssnet::Output& o : p.outputs()) {
+                size_t on = 0;
+                for (size_t i = (size_t)o.first; i < raw.size(); i += (size_t)p.channels())
+                    on += raw[i] > 0.0f;
+                std::printf(" %s %.1f%%", o.name.c_str(),
+                            100.0 * on / ((double)raw.size() / p.channels()));
+            }
+            std::printf(", %.0f ms\n", nn::now_ms() - t0);
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::vector<std::string> models;
+    std::string image;
+    int repeat = 1;
+    bool profile = false;   // with SS_PROFILE=1: per-kernel GPU time after the runs
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--model") && i + 1 < argc) models.push_back(argv[++i]);
+        else if (!std::strcmp(argv[i], "--image") && i + 1 < argc) image = argv[++i];
+        else if (!std::strcmp(argv[i], "--repeat") && i + 1 < argc) repeat = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--profile")) profile = true;
+    }
+    try {
+        test_resize();
+        check(ssnet::is_task("spirula-geometry-base", ssnet::Task::Geometry) &&
+                  ssnet::is_task("spirula-masks-small", ssnet::Task::Masks) &&
+                  !ssnet::is_task("spirula-masks-small", ssnet::Task::Geometry),
+              "ids name their task");
+        {
+            size_t n = 0;
+            const nn::KnownWeights* known = ssnet::known_weights(n);
+            bool ok = n == 2 && !ssnet::download("moge2-vitb");
+            for (const char* id : {"spirula-geometry-base", "spirula-masks-small"}) {
+                const nn::FetchFile* f = ssnet::download(id);
+                const auto hit = f ? nn::find_known(known, n, f->sha256)
+                                   : std::vector<const nn::KnownWeights*>();
+                ok = ok && f && std::strlen(f->sha256) == 64 && hit.size() == 1 &&
+                     std::strcmp(hit[0]->id, id) == 0;
+            }
+            check(ok, "each id downloads one published pack");
+        }
+        check(!ssnet::identify(argv[0]).family, "a non-pack file is not a Spirula pack");
+        if (models.empty()) {
+            std::printf("SKIP: no --model pack given\n");
+            return g_failures ? 1 : 0;
+        }
+        for (const std::string& m : models) test_model(m, image, repeat);
+        if (profile) nn::vk::Stream::get().report();
+    } catch (const std::exception& e) {
+        std::printf("FAIL %s\n", e.what());
+        return 1;
+    }
+    std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

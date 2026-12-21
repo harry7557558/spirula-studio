@@ -319,11 +319,12 @@ inline KnownRotationGeometry estimateTwoViewKnownRotation(const std::vector<Vec3
 }
 
 // PnP with the rotation given: b x (R X + t) = 0 is linear in t, so two
-// correspondences solve it and the RANSAC needs no P3P. The result is judged
-// on the same residual `ransacPnP` uses, so the two are comparable.
+// correspondences solve it without P3P. Judged on the residual `ransacPnP`
+// uses, so the two are comparable. `workers`: RansacOptions::workers.
 inline PnPResult ransacPnPKnownRotation(const std::vector<Vec3>& X, const std::vector<Vec3>& b,
                                         const Mat3& R, double focal, double max_error_px = 4.0,
-                                        unsigned seed = 0, int max_trials = 1000) {
+                                        unsigned seed = 0, int max_trials = 1000,
+                                        int workers = 1) {
     PnPResult out;
     const int n = (int)X.size();
     if (n < 2) return out;
@@ -353,6 +354,7 @@ inline PnPResult ransacPnPKnownRotation(const std::vector<Vec3>& X, const std::v
     ro.seed = seed;
     ro.min_num_trials = std::min(100, max_trials);
     ro.max_num_trials = max_trials;
+    ro.workers = workers;
     RansacReport<Pose> rep = loransac<Pose>(n, 2, solve, solve, res, ro);
     out.pose = rep.model;
     out.inlier_mask = rep.inlier_mask;

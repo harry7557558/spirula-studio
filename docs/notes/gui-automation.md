@@ -39,8 +39,8 @@ same in all thirteen languages, and it is a name a person can read.
 
 ```
 $ python3 tools/guictl.py tree -q open
-home_open_dataset     Open a Dataset...        800,264  ##host/##home_...
-home_open_splat       View a Trained Model     800,348  ##host/##home_...
+home_open_dataset     Open a Dataset...        512,394  ##host/##main_.../##home_...
+home_open_splat       Open a Model or Reco...  767,394  ##host/##main_.../##home_...
 $ python3 tools/guictl.py click home_open_splat
 ```
 
@@ -117,7 +117,7 @@ sharing an id.
 
 | | |
 |---|---|
-| `/ui/state` | frame counter, item count, queue depth, display and framebuffer size, plus what `GuiApp::state_json()` reports: screen, training phase and step, whether a dialog is open, how many models are loaded. `app_ready` is false until that half exists; `launch` waits for it |
+| `/ui/state` | frame counter, item count, queue depth, display and framebuffer size, plus what `GuiApp::state_json()` reports: screen, where Back goes (`back_to`, `history`, `viewer_mode`), training phase and step, whether a dialog is open, how many models are loaded. `app_ready` is false until that half exists; `launch` waits for it |
 | `/ui/tree` | the widgets of the last finished frame: `q=` substring, `window=`, `named=0` to include unnamed items |
 | `/ui/click` | `button=` 0/1/2, `double=1`, `settle=` |
 | `/ui/move` | hover, for tooltips and hover-only state |

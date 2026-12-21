@@ -42,6 +42,11 @@ public:
     bool animating() const {
         return _blend_playing && ImGui::GetFrameCount() - _blend_play_frame <= 1;
     }
+    bool render_work_active() {
+        if (!_in_flight) return false;
+        std::lock_guard<std::mutex> lk(_mu);
+        return _result.id != _in_flight;
+    }
 
     // Draw into the current window. `step` is the training iteration that has
     // just finished (< 0 when unknown); `training` enables the follow-along
@@ -94,6 +99,9 @@ private:
         std::vector<uint8_t> err_map;
         float err_mean = 0.0f, err_max = 0.0f;
         std::vector<uint8_t> mask;         // the same grid; empty when there is none
+        // A segment is marked too, except in segment_and_ignore, which only
+        // marks what it ignores.
+        bool mark_segments = true;
         int  src_w = 0, src_h = 0;
         std::vector<uint8_t> src;          // the file itself, when asked for
         float psnr = -1.0f;                // < 0 = no unmasked pixel to score

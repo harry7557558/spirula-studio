@@ -16,6 +16,13 @@
 #include <thread>
 #include <utility>
 
+namespace spirula::rosbag {
+struct BagScan;
+}  // namespace spirula::rosbag
+namespace app {
+struct BagSelect;
+}  // namespace app
+
 namespace gui {
 
 struct TelemetryInfo {
@@ -24,6 +31,7 @@ struct TelemetryInfo {
     // A video's streams, and the carrier they came in ("" when none did).
     bool gyro = false, accel = false, attitude = false, gps = false;
     std::string carrier;
+    int lenses = 0;         // lenses the file states a calibration for
     // A photo folder: files carrying a position, and an attitude, out of
     // those read.
     int with_gps = 0, with_attitude = 0, photos = 0;
@@ -32,6 +40,9 @@ struct TelemetryInfo {
         return gyro || accel || attitude || gps || with_gps || with_attitude;
     }
 };
+
+// A ROS bag's, from its scan and the topics chosen; not done before the scan.
+TelemetryInfo bag_sensors(const spirula::rosbag::BagScan* scan, const app::BagSelect& select);
 
 class TelemetryProbe {
 public:

@@ -11,7 +11,7 @@
 #include "loma/Loma.h"
 
 #include "loma/Common.h"
-#include "loma/model/Fetch.h"
+#include "loma/model/Variants.h"
 #include "loma/model/Weights.h"
 #include "nn/Blocks.h"
 #include "nn/Ops.h"
@@ -77,7 +77,7 @@ int  Matcher::descriptorDim() const { return (int)impl_->w.hparams().input_dim; 
 
 void Matcher::load(const std::string& model) {
     NN_ENSURE_EMBEDDED_MODULES(loma);
-    impl_->w.load(resolve_model(model, "matcher"));
+    impl_->w.load(resolve_model(model, Role::Matcher));
 }
 
 std::vector<Match> Matcher::match(const MatchInput& A, const MatchInput& B,
@@ -147,6 +147,7 @@ std::vector<Match> Matcher::match(const MatchInput& A, const MatchInput& B,
     }
 
     for (int l = 0; l < hp.n_layers; ++l) {
+        const bool allow_fp16_pv = hp.n_layers == 9 && hp.input_dim == 128 && l >= hp.n_layers - 2;
         for (int s = 0; s < 2; ++s) {
             const int64_t n = ns[s];
             vk::ArenaScope scope(arena);
@@ -165,6 +166,7 @@ std::vector<Match> Matcher::match(const MatchInput& A, const MatchInput& B,
 
             Tensor ctx = nn::arena_tensor(arena, DType::F32, n, d);
             AttnOpts ao;
+            ao.allow_fp16_pv = allow_fp16_pv;
             ao.n_heads = hp.n_heads;
             ao.head_dim = (int)hd;
             ao.q_stride = ao.k_stride = ao.v_stride = 3 * d;
@@ -198,6 +200,7 @@ std::vector<Match> Matcher::match(const MatchInput& A, const MatchInput& B,
                 const int o = 1 - s;
                 Tensor ctx = nn::arena_tensor(arena, DType::F32, ns[s], d);
                 AttnOpts ao;
+                ao.allow_fp16_pv = allow_fp16_pv;
                 ao.n_heads = hp.n_heads;
                 ao.head_dim = (int)hd;
                 ao.arena = &arena;

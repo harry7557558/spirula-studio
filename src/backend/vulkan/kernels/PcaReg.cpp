@@ -104,7 +104,7 @@ std::tuple<DeviceVector<int32_t>, DeviceVector<uint32_t>> pca_reg_order_tensor(
     else if (keep.data_ptr())
         backend::memcpy_async(keep.data_ptr(), vals, (size_t)num_splats * sizeof(int32_t),
                               backend::MemcpyKind::DeviceToDevice);
-    return {DeviceVector<int32_t>(TorchTensorView((uint64_t)vals, 4, {num_splats, 1})), box};
+    return {DeviceVector<int32_t>(vals, num_splats), box};
 }
 
 void pca_reg_gather_tensor(int64_t num_splats, DeviceVector<float3> means,

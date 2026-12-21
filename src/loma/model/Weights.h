@@ -1,15 +1,12 @@
 #pragma once
-// A LoMa checkpoint: an .onnx file in, named device tensors and the shape of
-// the network out.
-//
-// Nothing is folded here, unlike aliked/model/Weights.h: these exports have
-// BatchNorm already folded into the convolutions before them, so a conv
-// carries a bias and there is no `running_var` in the file to look for.
+// A LoMa checkpoint -- an ONNX export, or one role of a torch bundle that
+// loma::read_role renames and folds to look like one -- in; named device
+// tensors and the shape of the network out.
 //
 // What IS here is the hyperparameter derivation. The detector and the two
 // descriptors are the same network at different widths, depths and pyramid
 // heights, and every difference is visible in the tensor shapes -- see
-// PyramidHparams -- so there is one code path and the variant is only a URL.
+// PyramidHparams -- so there is one code path and the variant is only a file.
 
 #include "loma/Common.h"
 #include "nn/Tensor.h"

@@ -5,7 +5,8 @@
 
 #include "app/LidarDataset.h"
 #include "app/gui/Ui.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
+#include "data/ImageDiscovery.h"
 #include "data/PointCloudFile.h"
 #include "data/XbinReader.h"
 #include "i18n/catalog/Dataset.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <optional>
@@ -28,8 +30,6 @@ using spirula::i18n::format;
 namespace gui {
 namespace {
 
-const ImVec4 kWarnColor(0.95f, 0.75f, 0.30f, 1.0f);
-
 std::string lower_ext(const std::string& path) {
     std::string ext = fs::path(path).extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
@@ -40,7 +40,8 @@ std::vector<std::string> las_files_in(const fs::path& dir) {
     std::vector<std::string> out;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".las")
+        if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()) &&
+            lower_ext(it->path().string()) == ".las")
             out.push_back(it->path().string());
     std::sort(out.begin(), out.end());
     return out;
@@ -56,7 +57,8 @@ bool find_xgrids_export(const fs::path& dir, fs::path& raw, std::vector<std::str
     std::vector<fs::path> roots{at, at / "colmap"};
     std::vector<fs::path> subs;
     for (fs::directory_iterator it(at, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_directory(ec)) subs.push_back(it->path());
+        if (it->is_directory(ec) && !image_discovery::is_hidden(it->path()))
+            subs.push_back(it->path());
     std::sort(subs.begin(), subs.end());
     for (const fs::path& s : subs) {
         roots.push_back(s);
@@ -78,6 +80,7 @@ bool find_xgrids_export(const fs::path& dir, fs::path& raw, std::vector<std::str
 }  // namespace
 
 bool GuiApp::is_lidar_drop(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
     const std::string ext = lower_ext(path);
     return ext == ".e57" || ext == ".las" || ext == ".laz" || ext == ".xbin";
 }
@@ -90,7 +93,8 @@ int64_t GuiApp::taken_photos(const LidarInput& in) {
 }
 
 bool GuiApp::ply_is_point_cloud(const std::string& path) {
-    return lower_ext(path) == ".ply" && !spirula::is_splat_ply(path) &&
+    if (image_discovery::is_hidden(path)) return false;
+    return lower_ext(path) == ".ply" && !spirula::sniff_splat_format(path) &&
            !meshing::ply_is_mesh(path);
 }
 
@@ -101,7 +105,7 @@ bool GuiApp::read_lidar_input(const std::string& path, LidarInput& in) {
     // A trained splat reads as points too, but it holds no scanner position
     // and keeps its colour in f_dc_*: no view of it can place the photos, and
     // the Align step would fail only after the whole reconstruction.
-    if (spirula::is_splat_ply(in.path)) {
+    if (spirula::sniff_splat_format(in.path)) {
         log(format(ldmsg::scan_is_splat, {in.path}));
         return false;
     }
@@ -236,13 +240,13 @@ void GuiApp::draw_lidar_rows(float path_w, bool one_line) {
         if (ImGui::IsItemDeactivatedAfterEdit() && _lidar[i].edit != _lidar[i].path)
             replace_lidar_source(i, _lidar[i].edit);
         ImGui::SameLine();
-        if (ui::Button(dmsg::browse)) {
+        if (ui::IconButton(dmsg::browse, Icon::Folder, ui::Tone::Normal)) {
             _pick_lidar = (int)i;
             open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
                       {".e57", ".las", ".ply", ".xbin"});
         }
         ImGui::SameLine();
-        if (ui::Button(dmsg::remove)) remove = (int)i;
+        if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         // Where a video row has its rate box, which a camera's lines below use too.
         ImGui::SameLine();
         const float rate_x = ImGui::GetCursorScreenPos().x;
@@ -325,9 +329,113 @@ void GuiApp::draw_lidar_options() {
         ui::help_on_hover(ldmsg::scan_in_frame_help);
     }
     if (effective_engine() != Engine::BuiltIn)
-        ui::TextColoredWrapped(kWarnColor, ldmsg::scan_needs_builtin);
+        ui::TextColoredWrapped(kWarn, ldmsg::scan_needs_builtin);
     else
         ui::TextDisabled(ldmsg::scan_replaces_geometry);
+}
+
+bool GuiApp::scan_photos_busy() const {
+    return _scan_photos.valid() &&
+           _scan_photos.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+}
+
+bool GuiApp::scan_preview_needs_workspace(size_t scan) const {
+    return scan < _lidar.size() && _lidar[scan].cameras.empty();
+}
+
+void GuiApp::open_scan_mask_preview(size_t scan, const std::string& camera, bool edit_camera) {
+    if (native_work_busy() || scan >= _lidar.size() ||
+        (scan_preview_needs_workspace(scan) && _workspace.empty()))
+        return;
+    const LidarInput& l = _lidar[scan];
+    std::string cam = camera;
+    if (!l.cameras.empty() &&
+        std::none_of(l.cameras.begin(), l.cameras.end(), [&](const LidarInput::Camera& c) {
+            return c.name == cam && c.pick.taken;
+        }))
+        for (const LidarInput::Camera& c : l.cameras)
+            if (c.pick.taken) {
+                cam = c.name;
+                break;
+            }
+    _mask_try_camera = cam;
+    const LidarJob job = lidar_job();
+    const std::string ws = _workspace;
+    // The cameras already decoded stay while the panel is on this capture.
+    const std::string scratch =
+        !_scan_scratch.empty() && _scan_scratch_for == l.path
+            ? _scan_scratch
+            : (fs::temp_directory_path() /
+               ("spirula-scan-preview-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+                  .string();
+    _scan_photos_for = scan;
+    _scan_camera = edit_camera ? std::optional<std::string>(cam) : std::nullopt;
+    _scan_photos_cancel = false;
+    log(format(ldmsg::scan_photos_extracting, {l.path}));
+    _scan_photos = std::async(std::launch::async, [this, job, scan, ws, scratch, cam] {
+        ScanPhotos out;
+        out.scratch = scratch;
+        if (!extract_scan_photos(job, scan, ws, scratch, cam, _scan_photos_cancel, out.dir,
+                                 out.error) &&
+            out.error.empty())
+            out.error = "-";
+        return out;
+    });
+}
+
+void GuiApp::drop_scan_scratch() {
+    std::error_code ec;
+    if (!_scan_scratch.empty()) fs::remove_all(_scan_scratch, ec);
+    _scan_scratch.clear();
+    _scan_scratch_for.clear();
+}
+
+void GuiApp::pump_scan_photos() {
+    if (!_scan_photos.valid() || scan_photos_busy()) return;
+    ScanPhotos got = _scan_photos.get();
+    // Removed on every way out but the panel opening on them, which takes the
+    // ones it showed until now instead: opening joins the threads reading them.
+    struct Drop {
+        std::string dir;
+        ~Drop() { std::error_code ec; if (!dir.empty()) fs::remove_all(dir, ec); }
+    } drop{got.scratch == _scan_scratch ? std::string() : got.scratch};
+    const std::optional<SegmentPanel::EditRequest> edit = std::exchange(_scan_edit, std::nullopt);
+    const std::optional<std::string> camera = std::exchange(_scan_camera, std::nullopt);
+    const size_t scan = _scan_photos_for;
+    if (scan >= _lidar.size()) return;   // removed meanwhile (forget_scan)
+    if (!got.error.empty()) {
+        log(format(ldmsg::scan_photos_failed, {_lidar[scan].path, got.error}));
+        return;
+    }
+    if (native_work_busy()) return;
+    stop_inference_users();
+    close_splat();
+    if (!freeze_native_device()) return;
+    _mask_preview_scan = (int)scan;
+    PrepInput photos;
+    photos.path = got.dir;
+    open_segment(preview_source_for(photos, ""));
+    if (camera) _segment.edit_camera(*camera);
+    drop.dir = got.scratch == _scan_scratch ? std::string() : std::exchange(_scan_scratch, got.scratch);
+    _scan_scratch_for = _lidar[scan].path;
+    if (edit) _segment.edit_saved(*edit);
+}
+
+void GuiApp::forget_scan(size_t scan) {
+    auto shift = [&](int& row) {
+        if (row == (int)scan) row = -1;
+        else if (row > (int)scan) row--;
+    };
+    if (_mask_preview_scan == (int)scan) _segment.close();
+    shift(_mask_preview_scan);
+    shift(_mask_try_scan);
+    // Its photographs, still being taken out, open nothing.
+    if (_scan_photos_for == scan) {
+        _scan_photos_for = SIZE_MAX;
+        _scan_photos_cancel = true;
+    }
+    else if (_scan_photos_for > scan && _scan_photos_for != SIZE_MAX) _scan_photos_for--;
 }
 
 }  // namespace gui

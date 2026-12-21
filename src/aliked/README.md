@@ -4,8 +4,11 @@ The learned SfM frontend: ALIKED keypoints and 128-D float descriptors, on the
 inference layer (`src/nn/`), with no onnxruntime, no PyTorch and no converter.
 
 Status: **done and wired in.** The extractor and LightGlue both match COLMAP's
-ONNX implementations, and `spirula sfm --features aliked-n16rot --matcher
-lightglue` runs the whole pipeline.
+ONNX implementations. To run the pipeline:
+
+```sh
+spirula sfm auto images -o workspace --features aliked-n16rot --matcher lightglue
+```
 
 ## Rules
 
@@ -17,7 +20,8 @@ lightglue` runs the whole pipeline.
   in `shaders/aliked.slang` is only what could not be general: the detector's
   suppression rule, its soft-argmax, and two coordinate conversions.
 - **The checkpoint is COLMAP's, fetched from COLMAP's release URL and parsed in
-  process.** We host nothing and convert nothing.
+  process.** We host nothing and convert nothing. A file the user chooses for an
+  id (`spirula weights set aliked-n16rot <file>`) takes the download's place.
 
 ## The checkpoint is an ONNX file
 

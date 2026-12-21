@@ -23,10 +23,22 @@ struct RmsNormHeadsParams {
 };
 
 struct GroupNormStatsParams {
-    uint64_t stats, x;
+    uint64_t stats, x, partial;
     uint32_t n, channels, groups;
     float    eps;
+    uint32_t chunks, finish;
 };
+
+// Rows per partial sum: enough work to hide a workgroup's start, and enough
+// workgroups to fill the device at full resolution.
+constexpr int64_t kGroupNormChunkElems = 16384;
+constexpr int64_t kGroupNormMaxChunks = 256;
+
+int64_t group_norm_chunks(int64_t n, int64_t channels, int groups) {
+    const int64_t per_group = n * (channels / std::max(groups, 1));
+    return std::clamp<int64_t>((per_group + kGroupNormChunkElems - 1) / kGroupNormChunkElems,
+                               1, kGroupNormMaxChunks);
+}
 
 struct GroupNormApplyParams {
     uint64_t out, x, stats, weight, bias;
@@ -39,27 +51,31 @@ void layer_norm(const Tensor& out, const Tensor& x, const Tensor& w, const Tenso
                 float eps, const Tensor& residual) {
     const int64_t rows = out.rows();
     const int64_t cols = out.cols();
-    NN_CHECK(out.dtype == DType::F32, "layer_norm output must be f32");
+    NN_CHECK(out.dtype == DType::F32 || out.dtype == DType::F16,
+             "layer_norm output must be float");
     NN_CHECK(x.cols() == cols, "layer_norm: x has %lld columns, out has %lld",
                (long long)x.cols(), (long long)cols);
+    if (residual.valid())
+        NN_CHECK(residual.dtype == out.dtype && residual.numel() >= out.numel(),
+                 "layer_norm: residual must match the output dtype and cover all elements");
     if (w.valid())
         NN_CHECK(w.numel() >= cols && b.numel() >= cols,
                    "layer_norm: affine parameters are shorter than %lld", (long long)cols);
 
     check_span("layer_norm", {w, b});
 
-    vk::SpecList spec{(uint32_t)(residual.valid() ? 1 : 0),
-                      (uint32_t)(x.dtype == DType::F16)};
-    const int64_t xe = dtype_size(x.dtype);
-    const int64_t per = span_rows_even("layer_norm", cols * std::max<int64_t>(4, xe));
+    const KernelName entry = activation_entry("norm.layer_norm", out.dtype);
+    vk::SpecList spec{(uint32_t)residual.valid(), (uint32_t)(x.dtype == DType::F16)};
+    const int64_t xe = dtype_size(x.dtype), oe = dtype_size(out.dtype);
+    const int64_t per = span_rows_even("layer_norm", cols * std::max(xe, oe));
     for (int64_t r0 = 0; r0 < rows; r0 += per) {
         LayerNormParams p{};
-        p.out = out.ptr + (uint64_t)(r0 * cols) * 4;
+        p.out = out.ptr + (uint64_t)(r0 * cols) * oe;
         p.x = x.ptr + (uint64_t)(r0 * cols) * xe;
         p.weight = vk::or_fallback(w.ptr);
         p.bias = vk::or_fallback(b.ptr);
         p.residual = vk::or_fallback(
-            residual.valid() ? residual.ptr + (uint64_t)(r0 * cols) * 4 : 0);
+            residual.valid() ? residual.ptr + (uint64_t)(r0 * cols) * oe : 0);
         p.rows = (uint32_t)std::min(per, rows - r0);
         p.cols = (uint32_t)cols;
         p.eps = eps;
@@ -71,7 +87,7 @@ void layer_norm(const Tensor& out, const Tensor& x, const Tensor& w, const Tenso
         // map has 82944), so fold across y.
         vk::Stream::Fold f = vk::Stream::fold1D(p.rows, 1);
         p.groups_per_row = f.per_row;
-        vk::Stream::get().dispatch("norm.layer_norm", spec, f.per_row, f.rows, 1, &p,
+        vk::Stream::get().dispatch(entry, spec, f.per_row, f.rows, 1, &p,
                                    sizeof(p), (double)p.rows * cols * vk::Stream::kElemWork);
     }
 }
@@ -97,6 +113,12 @@ void rms_norm_heads(const Tensor& x, const Tensor& w, int64_t n, int n_heads, in
                                (double)p.heads * head_dim * vk::Stream::kElemWork);
 }
 
+uint64_t group_norm_scratch_bytes(int64_t n, int64_t channels, int groups) {
+    const int64_t chunks = group_norm_chunks(n, channels, groups);
+    return vk::Arena::alignedBytes((uint64_t)groups * 2 * 4) +
+           (chunks > 1 ? vk::Arena::alignedBytes((uint64_t)groups * chunks * 2 * 4) : 0);
+}
+
 void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tensor& w,
                 const Tensor& b, int groups, float eps, Act act) {
     const int64_t channels = out.cols();
@@ -105,6 +127,8 @@ void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tens
                (long long)channels, groups);
 
     Tensor stats = arena_tensor(arena, DType::F32, groups, 2);
+    const int64_t chunks = group_norm_chunks(n, channels, groups);
+    Tensor partial = chunks > 1 ? arena_tensor(arena, DType::F32, groups * chunks, 2) : Tensor();
     // Both passes index the whole map from its base, so it cannot be split.
     const KernelName stats_entry = span_entry("norm.group_norm_stats", {x});
     const KernelName apply_entry = span_entry("norm.group_norm_apply", {out, x});
@@ -113,13 +137,20 @@ void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tens
     GroupNormStatsParams sp{};
     sp.stats = stats.ptr;
     sp.x = x.ptr;
+    sp.partial = vk::or_fallback(partial.ptr);
     sp.n = (uint32_t)n;
     sp.channels = (uint32_t)channels;
     sp.groups = (uint32_t)groups;
     sp.eps = eps;
+    sp.chunks = (uint32_t)chunks;
     vk::SpecList spec{0u, (uint32_t)(x.dtype == DType::F16)};
-    vk::Stream::get().dispatch(stats_entry, spec, (uint32_t)groups, 1, 1, &sp,
+    vk::Stream::get().dispatch(stats_entry, spec, (uint32_t)groups, (uint32_t)chunks, 1, &sp,
                                sizeof(sp), (double)n * channels * vk::Stream::kElemWork);
+    if (chunks > 1) {
+        sp.finish = 1;
+        vk::Stream::get().dispatch(stats_entry, spec, (uint32_t)groups, 1, 1, &sp, sizeof(sp),
+                                   (double)groups * chunks * vk::Stream::kElemWork);
+    }
 
     GroupNormApplyParams ap{};
     ap.out = out.ptr;

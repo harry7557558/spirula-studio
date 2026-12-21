@@ -1,6 +1,7 @@
 #include "kernels/bilagrid/BilagridConfig.cuh"
 
 
+template <bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_patched_sample_forward_kernel(
 #else
@@ -94,15 +95,15 @@ __global__ void bilagrid_uniform_sample_forward_kernel(
     // Channel-last: the 12 channels of one corner are contiguous in memory,
     // so each ci iter loads from 8 nearby cache lines instead of 8 different
     // (L*H*W)-strided planes.
-    int corner_base = g_id * L * H * W * 12;
-    int off000 = corner_base + ((z0*H + y0)*W + x0) * 12;
-    int off001 = corner_base + ((z0*H + y0)*W + x1) * 12;
-    int off010 = corner_base + ((z0*H + y1)*W + x0) * 12;
-    int off011 = corner_base + ((z0*H + y1)*W + x1) * 12;
-    int off100 = corner_base + ((z1*H + y0)*W + x0) * 12;
-    int off101 = corner_base + ((z1*H + y0)*W + x1) * 12;
-    int off110 = corner_base + ((z1*H + y1)*W + x0) * 12;
-    int off111 = corner_base + ((z1*H + y1)*W + x1) * 12;
+    const auto corner_base = BilagridIndex<Wide>(g_id) * L * H * W * 12;
+    auto off000 = corner_base + ((z0*H + y0)*W + x0) * 12;
+    auto off001 = corner_base + ((z0*H + y0)*W + x1) * 12;
+    auto off010 = corner_base + ((z0*H + y1)*W + x0) * 12;
+    auto off011 = corner_base + ((z0*H + y1)*W + x1) * 12;
+    auto off100 = corner_base + ((z1*H + y0)*W + x0) * 12;
+    auto off101 = corner_base + ((z1*H + y0)*W + x1) * 12;
+    auto off110 = corner_base + ((z1*H + y1)*W + x0) * 12;
+    auto off111 = corner_base + ((z1*H + y1)*W + x1) * 12;
 
     // interpolate and and affine in one loop
     #pragma unroll

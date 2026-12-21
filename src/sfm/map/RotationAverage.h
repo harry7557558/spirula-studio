@@ -34,6 +34,10 @@ struct RotationAverageOptions {
     double irls_step_tolerance = 1e-3;
     double ridge_regularization = 1e-9;
     double max_error_radians = 0.20;
+    // Per pair, non-zero for neighbours along a walk somebody vouched for (a
+    // sequence, a camera track): the first tree is laid through those, so a
+    // look-alike far along the walk is an outlier and not the start.
+    const std::vector<uint8_t>* preferred = nullptr;
     double cg_tolerance = 1e-6;
     std::function<void(int, int)> progress;
 };
@@ -149,7 +153,11 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
         }
         if (checked) consistency[e] = (double)agreed / checked;
     }
+    auto preferred = [&](size_t e) {
+        return opt.preferred && e < opt.preferred->size() && (*opt.preferred)[e];
+    };
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        if (preferred(a) != preferred(b)) return preferred(a);
         return consistency[a] != consistency[b] ? consistency[a] > consistency[b]
                                                : views[a].inliers > views[b].inliers;
     });

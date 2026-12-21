@@ -17,9 +17,9 @@ __global__ void set_zero_kernel(size_t numel, float4* data) {
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void set_zero_tensor(TorchTensorView x) {
-    int64_t numel = _tv_numel(x);
-    float* ptr = _tv_f(x);
+void set_zero_tensor(DeviceVector<float> x) {
+    int64_t numel = x.size();
+    float* ptr = x.data_ptr();
     if (numel % 4 == 0)
         set_zero_kernel<<<_LAUNCH_ARGS_1D(numel/4, 512)>>>
             (numel/4, (float4*)ptr);

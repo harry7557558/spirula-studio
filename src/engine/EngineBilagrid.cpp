@@ -119,24 +119,21 @@ static void _validate_value_bits(const char* fn, int bits) {
     }
 }
 
-// The bilagrid sampler kernels address the [N, L, H, W, C] table with 32-bit
-// cell indices on both backends (BilagridReader in the CUDA kernels, BgReader
-// in bilagrid_tv.slang / bilagrid_common.slang), so a table with more than
-// INT_MAX float cells would silently wrap. Refuse it up front with a message
-// that names the knob to turn -- for the default 16x16x8 affine grid the
-// ceiling is ~87k images, and shrinking `bilagrid_shape` buys headroom.
-static void _validate_cell_count(const char* fn, int n_grids,
-                                 int L, int H, int W, int C) {
-    int64_t cells = (int64_t)n_grids * L * H * W * C;
-    if (cells > (int64_t)INT32_MAX) {
+// The kernels address the table from a per-grid base built in 64 bits, then
+// in 32 bits within a grid and within one step's gradient rows; a sweep of
+// the whole table splits into dispatches of whole grids under 2^30 cells.
+static constexpr int64_t kBilagridMaxGridCells = int64_t(1) << 22;
+static constexpr int64_t kBilagridMaxGradCells = int64_t(1) << 30;
+
+static void _validate_cell_count(const char* fn, int L, int H, int W, int C) {
+    const int64_t cells = (int64_t)L * H * W * C;
+    if (cells > kBilagridMaxGridCells) {
         throw std::runtime_error(
-            std::string(fn) + ": bilagrid table too large -- " +
-            std::to_string(n_grids) + " grids x " + std::to_string(L) + "x" +
-            std::to_string(H) + "x" + std::to_string(W) + "x" +
+            std::string(fn) + ": one bilagrid grid of " + std::to_string(L) +
+            "x" + std::to_string(H) + "x" + std::to_string(W) + "x" +
             std::to_string(C) + " = " + std::to_string(cells) +
-            " cells exceeds the 32-bit cell indexing limit (" +
-            std::to_string((int64_t)INT32_MAX) +
-            "). Reduce bilagrid_shape or the number of images.");
+            " cells exceeds " + std::to_string(kBilagridMaxGridCells) +
+            ". Reduce bilagrid_shape.");
     }
 }
 
@@ -192,7 +189,7 @@ void engine_init_bilagrid_rgb(int n_grids, std::string type, int L, int H, int W
     else throw std::runtime_error("engine_init_bilagrid_rgb: unknown type " + type);
     if (n_grids <= 0)
         throw std::runtime_error("engine_init_bilagrid_rgb: n_grids must be > 0");
-    _validate_cell_count("engine_init_bilagrid_rgb", n_grids, L, H, W, C);
+    _validate_cell_count("engine_init_bilagrid_rgb", L, H, W, C);
 
     engine().bilagrid_rgb.type = type;
     engine().bilagrid_rgb.C = C;
@@ -228,7 +225,7 @@ void engine_init_bilagrid_depth(int n_grids, int L, int H, int W,
     _validate_value_bits("engine_init_bilagrid_depth", value_bits);
     if (n_grids <= 0)
         throw std::runtime_error("engine_init_bilagrid_depth: n_grids must be > 0");
-    _validate_cell_count("engine_init_bilagrid_depth", n_grids, L, H, W, 2);
+    _validate_cell_count("engine_init_bilagrid_depth", L, H, W, 2);
     engine().bilagrid_depth.optim_bits = optim_bits;
     engine().bilagrid_depth.value_bits = value_bits;
     engine().bilagrid_depth.use_adagrad = use_adagrad;
@@ -253,7 +250,7 @@ void engine_init_bilagrid_normal(int n_grids, int L, int H, int W,
     _validate_value_bits("engine_init_bilagrid_normal", value_bits);
     if (n_grids <= 0)
         throw std::runtime_error("engine_init_bilagrid_normal: n_grids must be > 0");
-    _validate_cell_count("engine_init_bilagrid_normal", n_grids, L, H, W, 3);
+    _validate_cell_count("engine_init_bilagrid_normal", L, H, W, 3);
     engine().bilagrid_normal.optim_bits = optim_bits;
     engine().bilagrid_normal.value_bits = value_bits;
     engine().bilagrid_normal.use_adagrad = use_adagrad;
@@ -293,19 +290,19 @@ void _engine_bilagrid_tv_into(float* tv_buf3_device) {
     if (engine().bilagrid_normal.enabled) run(engine().bilagrid_normal, 2);
 }
 
-void _set_cur_cam_indices(TorchTensorView tv) {
+void _set_cur_cam_indices(BufferView<1> cams) {
     auto& s = engine();
     s.optim.projective_one_center = false;
     s.optim.projective_center_id = -1;
-    if (std::get<0>(tv) == 0 || std::get<2>(tv).empty() || std::get<2>(tv)[0] <= 0) {
+    if (cams.data == nullptr || cams.shape[0] <= 0) {
         s.bilagrid_cur_cam_indices = DeviceVector<int32_t>();
         return;
     }
-    s.bilagrid_cur_cam_indices = _hv_to_dv<int32_t>(PoolSlot::EngBgCamIndices,tv);
-    int64_t n = std::get<2>(tv)[0];
+    s.bilagrid_cur_cam_indices = _hv_to_dv<int32_t>(PoolSlot::EngBgCamIndices,cams);
+    int64_t n = cams.shape[0];
     const auto& centers = s.projective_centers_host;
     if (centers.empty()) { s.optim.projective_one_center = n == 1; return; }
-    const int32_t* indices = reinterpret_cast<const int32_t*>(std::get<0>(tv));
+    const int32_t* indices = static_cast<const int32_t*>(cams.data);
     std::vector<int32_t> host;
     if (_is_device_ptr(indices)) {
         host.resize(n);
@@ -333,7 +330,7 @@ void _set_cur_cam_indices(TorchTensorView tv) {
 // a multi-image batch with different per-image cam_idx values to be processed
 // in a single kernel launch without any gather of grid params. When
 // `cam_indices` is empty/null, kernels fall back to identity (ni -> ni).
-void engine_bilagrid_forward(TorchTensorView cam_indices) {
+void engine_bilagrid_forward(BufferView<1> cam_indices) {
     StepTimingScope timing(
         engine().bilagrid_rgb.enabled ? StepPart::Appearance : StepPart::Geometry,
         StepScale::Pixels);
@@ -410,10 +407,9 @@ void engine_bilagrid_forward(TorchTensorView cam_indices) {
         float* scalar_full = engine().bilagrid_depth.scalars.data_ptr();
         float* tmp_scalars = DevicePool::global().acquire<float>(
             PoolSlot::EngBgDepthTmpScalars, (size_t)C_batch);
-        TorchTensorView depth_tv((uint64_t)engine().bilagrid_depth.fwd_pre.data_ptr(),
-            4, {C_batch, H_d, W_d, 1, 1});
-        TorchTensorView scalar_tv((uint64_t)tmp_scalars, 4, {C_batch});
-        compute_depth_scalars_tensor(depth_tv, /*patched=*/false, scalar_tv);
+        compute_depth_scalars(DeviceTensor3D<float>(engine().bilagrid_depth.fwd_pre.data_ptr(),
+                                                    C_batch, H_d, W_d),
+                              /*patched=*/false, DeviceVector<float>(tmp_scalars, C_batch));
         // Scatter tmp_scalars -> scalar_full at cam_indices.
         if (cam_idx_dev != nullptr) {
             bilagrid_scatter_floats(tmp_scalars, cam_idx_dev, C_batch,
@@ -485,6 +481,12 @@ static void _ensure_bilagrid_batch_grad(
     int H = (int)grids.size<2>();
     int W = (int)grids.size<3>();
     int C = (int)grids.size<4>();
+    if ((int64_t)C_batch * L * H * W * C > kBilagridMaxGradCells)
+        throw std::runtime_error(
+            "bilagrid: one step's " + std::to_string(C_batch) +
+            " images need a gradient past " +
+            std::to_string(kBilagridMaxGradCells) +
+            " cells. Reduce the batch size or bilagrid_shape.");
     grad.resize(key, C_batch, L, H, W, C);
     grad.zero();
 }
@@ -500,16 +502,15 @@ void _engine_bilagrid_step_rows(int64_t total) {
     rows.cams.assign((size_t)rows.total, -1);
 }
 
-void _engine_bilagrid_pass_rows(int64_t row, TorchTensorView cam_indices) {
+void _engine_bilagrid_pass_rows(int64_t row, BufferView<1> cam_indices) {
     auto& rows = engine().bilagrid_rows;
     if (rows.total == 0) return;
     const int64_t n = engine().camera.num;
     if (row < 0 || row + n > rows.total)
         throw std::runtime_error("bilagrid: a pass's cameras exceed the step's");
     rows.row = (int)row;
-    const int32_t* idx = reinterpret_cast<const int32_t*>(std::get<0>(cam_indices));
-    const auto& shape = std::get<2>(cam_indices);
-    const int64_t have = idx != nullptr && !shape.empty() ? shape[0] : 0;
+    const int32_t* idx = static_cast<const int32_t*>(cam_indices.data);
+    const int64_t have = idx != nullptr ? cam_indices.shape[0] : 0;
     std::vector<int32_t> host;
     if (have > 0 && _is_device_ptr(idx)) {
         host.resize((size_t)have);
@@ -547,17 +548,16 @@ static float* _bilagrid_pass_grad(
 }
 
 void _engine_bilagrid_backward_hook(
-    TorchTensorView v_render_rgb,   // [C, H, W, 3] -- overwritten when RGB enabled
-    TorchTensorView v_ref_depth,    // [C, H, W, 1] -- input only
-    TorchTensorView v_ref_normal    // [C, H, W, 3] -- input only
+    const DeviceTensor3D<float3>& v_render_rgb,  // overwritten when RGB enabled
+    const DeviceTensor3D<float>& v_ref_depth,    // input only
+    const DeviceTensor3D<float3>& v_ref_normal   // input only
 ) {
     int H = engine().camera.height;
     int W = engine().camera.width;
     int C_batch = (int)engine().camera.num;
     const int* cam_idx_dev = engine().bilagrid_cur_cam_indices.data_ptr();
 
-    // Harvest the previous iteration's backward timings (safe/non-stalling:
-    // those events are >= 1 iteration old). Phase 2 only logs them.
+    // Use the previous iteration's timings before choosing again.
     const bool bg_timing = _bg_bwd_timing_on();
     if (bg_timing) {
         using namespace spirula::bilagrid;
@@ -580,7 +580,7 @@ void _engine_bilagrid_backward_hook(
     }
 
     // --- RGB backward ---
-    if (engine().bilagrid_rgb.enabled && std::get<0>(v_render_rgb) != 0 &&
+    if (engine().bilagrid_rgb.enabled && v_render_rgb.data_ptr() != nullptr &&
         engine().bilagrid_rgb.fwd_pre.data_ptr() != nullptr)
     {
         int L = (int)engine().bilagrid_rgb.grids.size<1>();
@@ -593,7 +593,7 @@ void _engine_bilagrid_backward_hook(
 
         // v_render_rgb is the gradient w.r.t. POST-bilagrid rgb (what entered loss).
         // The backward overwrites it with the gradient w.r.t. PRE-bilagrid rgb.
-        float* v_rgb_ptr = (float*)std::get<0>(v_render_rgb);
+        float* v_rgb_ptr = (float*)v_render_rgb.data_ptr();
         if (engine().bilagrid_rgb.fwd_pre_transient) {
             pool_begin_phase(PoolPhase::ImageBwd);
             engine().bilagrid_rgb.fwd_pre = _engine_appearance_replay();
@@ -606,14 +606,15 @@ void _engine_bilagrid_backward_hook(
         spirula::bilagrid::ContextKey bg_key_rgb{
             spirula::bilagrid::family_id(bg_type), H, W, L, gH, gW};
 
-        // PPISP (tile arms) and affine (tile arms + v2) are selector-driven;
-        // loglinear keeps the fixed v1 default until its arms land.
         int bg_fam = spirula::bilagrid::family_id(bg_type);
         spirula::bilagrid::BilagridBwdSelector* bg_sel =
             _bg_selector_on() ? _bg_selector_for(bg_fam) : nullptr;
-        int bg_arm = bg_sel ? bg_sel->sample(bg_key_rgb) : -1;
+        const bool rgb_timed = bg_timing &&
+            g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_RGB);
+        int bg_arm = bg_sel && (rgb_timed || bg_sel->pinned())
+            ? bg_sel->sample(bg_key_rgb) : -1;
 
-        if (bg_timing)
+        if (rgb_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_RGB, bg_key_rgb, bg_arm,
                                  kBilagridStream);
 
@@ -674,7 +675,7 @@ void _engine_bilagrid_backward_hook(
                 /*N=*/C_batch, L, gH, gW, H, W,
                 5, kBilagridStream, cam_idx_dev);
         }
-        if (bg_timing)
+        if (rgb_timed)
             g_bg_bwd_timer.end(spirula::bilagrid::BWD_RGB, kBilagridStream);
     }
 
@@ -683,7 +684,7 @@ void _engine_bilagrid_backward_hook(
     // would compute the ∂L/∂pre-bilagrid (= ∂L/∂gt_depth) buffer. That kernel's
     // output is never consumed downstream (GT isn't a parameter), and skipping
     // it eliminates a full-resolution C*H*W*4 byte scratch + one kernel launch.
-    if (engine().bilagrid_depth.enabled && std::get<0>(v_ref_depth) != 0 &&
+    if (engine().bilagrid_depth.enabled && v_ref_depth.data_ptr() != nullptr &&
         engine().bilagrid_depth.fwd_pre.data_ptr() != nullptr)
     {
         int L = (int)engine().bilagrid_depth.grids.size<1>();
@@ -702,13 +703,16 @@ void _engine_bilagrid_backward_hook(
         float* scalars = engine().bilagrid_depth.scalars.data_ptr();
         const float* depth_pre =
             (const float*)engine().bilagrid_depth.fwd_pre.data_ptr();
-        const float* v_depth_out = (const float*)std::get<0>(v_ref_depth);
+        const float* v_depth_out = (const float*)v_ref_depth.data_ptr();
         spirula::bilagrid::ContextKey bg_key_depth{
             spirula::bilagrid::family_id("depth"), H_d, W_d, L, gH, gW};
         spirula::bilagrid::BilagridBwdSelector* dsel =
             _bg_selector_on() ? _bg_selector_for(3) : nullptr;
-        int d_arm = dsel ? dsel->sample(bg_key_depth) : -1;
-        if (bg_timing)
+        const bool depth_timed = bg_timing &&
+            g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_DEPTH);
+        int d_arm = dsel && (depth_timed || dsel->pinned())
+            ? dsel->sample(bg_key_depth) : -1;
+        if (depth_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_DEPTH, bg_key_depth,
                                  d_arm, kBilagridStream);
         if (d_arm >= 0 &&
@@ -724,14 +728,14 @@ void _engine_bilagrid_backward_hook(
                 /*N=*/C_batch, L, gH, gW, H_d, W_d,
                 tile, kBilagridStream, cam_idx_dev);
         }
-        if (bg_timing)
+        if (depth_timed)
             g_bg_bwd_timer.end(spirula::bilagrid::BWD_DEPTH, kBilagridStream);
     }
 
     // --- Normal backward (accumulate; discard input grad) ---
     // Same reasoning as depth: v_rgb=nullptr skips the unused gt-side grad
     // kernel, saving a C*H*W*12 byte scratch + one kernel launch.
-    if (engine().bilagrid_normal.enabled && std::get<0>(v_ref_normal) != 0 &&
+    if (engine().bilagrid_normal.enabled && v_ref_normal.data_ptr() != nullptr &&
         engine().bilagrid_normal.fwd_pre.data_ptr() != nullptr)
     {
         int L = (int)engine().bilagrid_normal.grids.size<1>();
@@ -745,13 +749,16 @@ void _engine_bilagrid_backward_hook(
             C_batch, PoolSlot::EngBgNormalImageGrad, 2);
         const float* normal_pre =
             (const float*)engine().bilagrid_normal.fwd_pre.data_ptr();
-        const float* v_normal_out = (const float*)std::get<0>(v_ref_normal);
+        const float* v_normal_out = (const float*)v_ref_normal.data_ptr();
         spirula::bilagrid::ContextKey bg_key_normal{
             spirula::bilagrid::family_id("normal"), H_n, W_n, L, gH, gW};
         spirula::bilagrid::BilagridBwdSelector* nsel =
             _bg_selector_on() ? _bg_selector_for(4) : nullptr;
-        int n_arm = nsel ? nsel->sample(bg_key_normal) : -1;
-        if (bg_timing)
+        const bool normal_timed = bg_timing &&
+            g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_NORMAL);
+        int n_arm = nsel && (normal_timed || nsel->pinned())
+            ? nsel->sample(bg_key_normal) : -1;
+        if (normal_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_NORMAL, bg_key_normal,
                                  n_arm, kBilagridStream);
         if (n_arm >= 0 &&
@@ -767,7 +774,7 @@ void _engine_bilagrid_backward_hook(
                 /*N=*/C_batch, L, gH, gW, H_n, W_n,
                 tile, kBilagridStream, cam_idx_dev);
         }
-        if (bg_timing)
+        if (normal_timed)
             g_bg_bwd_timer.end(spirula::bilagrid::BWD_NORMAL, kBilagridStream);
     }
 }
@@ -950,13 +957,9 @@ void engine_bilagrid_optim_step(int step, const BilagridStepConfig& cfg) {
     auto& brgb = engine().bilagrid_rgb;
     auto& bdep = engine().bilagrid_depth;
     auto& bnor = engine().bilagrid_normal;
-    // Use the value-bit-aware shape source for dims (when value-quant, fp32
-    // grids is empty so we need to fall back to grids_quant cell count).
-    auto get_dims = [](auto& bg, int channels) {
-        // Returns (N, L, H, W, C). When grids is alive use its size<>(); else
-        // derive from grids_quant.n_cells and channels (grids cells = N*L*H*W*C).
-        // We stash L/H/W in bg.value_LHW... actually simpler: keep grids
-        // alive as a shape-only descriptor (data_ptr can be null).
+    // (N, L, H, W, C). Under value quantization `grids` stays alive as a
+    // shape-only descriptor (null data), so its sizes are always valid.
+    auto get_dims = [](auto& bg) {
         return std::make_tuple(
             (int)bg.grids.template size<0>(),
             (int)bg.grids.template size<1>(),
@@ -965,7 +968,7 @@ void engine_bilagrid_optim_step(int step, const BilagridStepConfig& cfg) {
             (int)bg.grids.template size<4>());
     };
     {
-        auto [N, L, H, W, C] = get_dims(brgb, brgb.C);
+        auto [N, L, H, W, C] = get_dims(brgb);
         run(0, brgb.grids, brgb.image_grad, brgb.g1, brgb.g2,
             brgb.quant_state, brgb.accum_f, brgb.adagrad_quant,
             brgb.grids_quant,
@@ -974,7 +977,7 @@ void engine_bilagrid_optim_step(int step, const BilagridStepConfig& cfg) {
             cfg.lr_rgb, cfg.tv_weight_rgb);
     }
     {
-        auto [N, L, H, W, C] = get_dims(bdep, 2);
+        auto [N, L, H, W, C] = get_dims(bdep);
         run(1, bdep.grids, bdep.image_grad, bdep.g1, bdep.g2,
             bdep.quant_state, bdep.accum_f, bdep.adagrad_quant,
             bdep.grids_quant,
@@ -983,7 +986,7 @@ void engine_bilagrid_optim_step(int step, const BilagridStepConfig& cfg) {
             cfg.lr_depth, cfg.tv_weight_depth);
     }
     {
-        auto [N, L, H, W, C] = get_dims(bnor, 3);
+        auto [N, L, H, W, C] = get_dims(bnor);
         run(2, bnor.grids, bnor.image_grad, bnor.g1, bnor.g2,
             bnor.quant_state, bnor.accum_f, bnor.adagrad_quant,
             bnor.grids_quant,

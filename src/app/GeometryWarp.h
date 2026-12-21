@@ -56,17 +56,26 @@ public:
               int max_face, FaceRes res = FaceRes::Output, int64_t min_face_px = 0,
               bool source_indices = false, FaceLayout layout = FaceLayout::Ring);
 
+    // For a model that reads lenses: the frame as it is at out_w x out_h, depth as
+    // distance along each ray. A panorama becomes two opposite 200-degree
+    // equidistant fisheyes, sized as plan() sizes faces, cross-faded where both reach.
+    void planNative(const GeometryCamera& cam, int out_w, int out_h, int patch = 1,
+                    int max_face = 0, FaceRes res = FaceRes::Output, int64_t min_face_px = 0);
+
     bool split() const { return faces_.size() > 1; }
+    bool native() const { return native_; }
     int  faces() const { return (int)faces_.size(); }
     int  faceWidth(int k) const { return faces_[(size_t)k].w; }
     int  faceHeight(int k) const { return faces_[(size_t)k].h; }
     int  outWidth() const { return out_w_; }
     int  outHeight() const { return out_h_; }
-    // A split keeps the wide capture's ray semantics; one face keeps z.
-    bool defaultRayDepth() const { return split(); }
+    // Ray depth exactly where the trainer will read ray depth: a split, or a
+    // native frame of a lens wide enough to split (TrainerCore.cpp).
+    bool defaultRayDepth() const { return native_ ? native_ray_ : split(); }
 
     // [faces(), 3, 3], or null for one face. Rows 0 and 1 span the face and
-    // carry its half-extent in their LENGTH; row 2 is the unit optical axis.
+    // carry its half-extent in their LENGTH (unit for a fisheye face); row 2
+    // is the unit optical axis.
     const double* faceAxes() const { return axes_.empty() ? nullptr : axes_.data(); }
 
     // The pinhole face k IS, in its own pixels. Metric3D's depth is canonical
@@ -109,6 +118,7 @@ private:
     struct Face {
         int    w = 0, h = 0;
         double fx = 0, fy = 0, cx = 0, cy = 0;
+        double half = 0;   // an equidistant fisheye's half field of view; 0: a pinhole
         // [fh*fw*2] coordinates in the sampleWidth() grid, NaN where the
         // camera has no ray at all, and [fh*fw] of how much is in frame.
         std::vector<float> to_src;
@@ -125,11 +135,14 @@ private:
     };
 
     std::vector<double> alignFaces(const std::vector<std::vector<float>>& depth) const;
+    void planFisheyes(const GeometryCamera& cam, int patch, int max_face, FaceRes res,
+                      int64_t min_face_px);
 
     std::vector<Face>   faces_;
     GeometryCamera camera_;
     std::vector<double> axes_;   // [faces, 3, 3], empty for one face
     int out_w_ = 0, out_h_ = 0, sw_ = 0, sh_ = 0;
+    bool native_ = false, native_ray_ = false;
     // Which faces reach each output pixel. Row offsets rather than a fixed
     // slot per face: only the overlap names more than one.
     std::vector<int64_t> contrib_off_;

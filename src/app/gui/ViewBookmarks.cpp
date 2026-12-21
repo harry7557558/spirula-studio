@@ -3,6 +3,7 @@
 #include "app/gui/ViewBookmarks.h"
 
 #include "app/TrainerCore.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
 #include "data/Json.h"
@@ -275,7 +276,7 @@ void bind_file_views(ViewportPanel& panel, const std::string& asked,
 
 void ViewportPanel::set_views(std::shared_ptr<ViewBookmarkSet> set,
                               const Sim3& model_to_store) {
-    if (set && set != _views) _show_cams = true;
+    if (set && set != _views && !_show_cams) _show_cams = _dirty = true;
     _views = std::move(set);
     _views_m2s = model_to_store;
 }
@@ -365,19 +366,13 @@ void ViewportPanel::handle_view_keys() {
     }
 }
 
-float ViewportPanel::views_width() const {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    return ImGui::CalcTextSize(msg::viewport_views.get()).x +
-           kNumViews * (ImGui::GetFrameHeight() + st.ItemSpacing.x);
-}
-
 void ViewportPanel::draw_view_buttons() {
     ImGui::PushID("##views");
     ImGui::AlignTextToFramePadding();
     if (_views->error.empty()) {
         ui::Text(msg::viewport_views);
     } else {
-        ui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), msg::viewport_views);
+        ui::TextColored(kErr, msg::viewport_views);
         ui::help_on_hover(msg::view_save_failed, {_views->error});
     }
     int rename = -1;
@@ -386,10 +381,10 @@ void ViewportPanel::draw_view_buttons() {
         ViewBookmark& b = _views->slot[(size_t)i];
         ImGui::SameLine();
         ImGui::PushID(i);
-        char face[4], go[16], put[16];
+        char face[4], go[16];
         std::snprintf(face, sizeof face, "%d", i + 1);
         std::snprintf(go, sizeof go, "Shift+%d", i + 1);
-        std::snprintf(put, sizeof put, "Ctrl+%d", i + 1);
+        const std::string put = chord_label(ImGuiMod_Ctrl | ImGuiKey(ImGuiKey_1 + i));
         if (!b.set) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.4f);
         const bool hit = ui::ButtonRaw(face, ImVec2(fh, 0));
         if (!b.set) ImGui::PopStyleVar();
@@ -411,7 +406,7 @@ void ViewportPanel::draw_view_buttons() {
             else save_view(i);
         }
         if (ImGui::BeginPopupContextItem("##viewmenu")) {
-            if (ui::MenuItem(msg::view_save_here, put)) save_view(i);
+            if (ui::MenuItem(msg::view_save_here, put.c_str())) save_view(i);
             if (ui::MenuItem(msg::view_rename, nullptr, false, b.set)) rename = i;
             if (ui::MenuItem(msg::view_clear, nullptr, false, b.set)) {
                 b = ViewBookmark();

@@ -170,6 +170,7 @@ Features Model::encode(const Tensor& image) {
 
             Tensor attn = nn::arena_tensor(arena, DType::F32, N, D);
             nn::AttnOpts ao;
+            ao.allow_fp16_pv = true;
             ao.n_heads = h.num_heads;
             ao.head_dim = h.head_dim();
             ao.arena = &arena;

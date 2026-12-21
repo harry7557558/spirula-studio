@@ -128,6 +128,30 @@ float3 rgb_to_yuv(float3 rgb) {
     return float3(Y, U, V);
 }
 
+// Blown-highlight ring: the share of the 11x11 SSIM window that is clipped
+// photo at which the pull from above starts to fade, where it bottoms out,
+// and what is left of it there (docs/notes/color-transfer.md).
+static const float kClipRingStart = 0.002f;
+static const float kClipRingFull = 0.02f;
+static const float kClipRingPull = 0.05f;
+
+// The render as the camera could have recorded it. A photo channel at its
+// ceiling is a lower bound, and next to a blown pixel the photo cannot bound
+// that pixel's spill either, so there the pull from above nearly goes too.
+[ForceInline]
+[Differentiable]
+float3 censor_clipped(float3 render, float3 ref, no_diff float thr,
+                      no_diff float clip_cover) {
+    float near = clamp((clip_cover - kClipRingStart) /
+                       (kClipRingFull - kClipRingStart), 0.0f, 1.0f);
+    float ring = lerp(1.0f, kClipRingPull, near);
+    float3 over = render - ref;
+    float3 keep = float3(over.x <= 0.0f ? 1.0f : (ref.x >= thr ? 0.0f : ring),
+                         over.y <= 0.0f ? 1.0f : (ref.y >= thr ? 0.0f : ring),
+                         over.z <= 0.0f ? 1.0f : (ref.z >= thr ? 0.0f : ring));
+    return ref + over * detach(keep);
+}
+
 [Differentiable]
 [CudaDeviceExport]
 float[RawLossIndex::length] per_pixel_losses(
@@ -145,8 +169,11 @@ float[RawLossIndex::length] per_pixel_losses(
     float median_depth,
     float3 median_normal,
     bool ref_alpha,
+    no_diff bool rgb_mask,
     no_diff bool has_mask,
+    no_diff bool alpha_mask,
     no_diff float saturation_threshold,
+    no_diff float clip_cover,
     no_diff float[LossWeightIndex::length] weights
 ) {
     float[RawLossIndex::length] losses;
@@ -158,7 +185,10 @@ float[RawLossIndex::length] per_pixel_losses(
     // Per-pixel validity. 0 depth is the "no gt" sentinel; normal_mask is
     // gt_normal_valid, spelled out here because core/Interpolation.cuh is
     // CUDA-only. No mask means ref_alpha is false everywhere, not "empty".
-    bool mask = has_mask ? ref_alpha : true;
+    bool mask = has_mask ? rgb_mask : true;
+    bool keep = has_mask ? ref_alpha : true;  // GT geometry: never a preserved background
+    if (saturation_threshold > 0.0f)
+        render_rgb = censor_clipped(render_rgb, ref_rgb, saturation_threshold, clip_cover);
     // Both images clipped at the same ceiling: nothing about the pixel is
     // recoverable, so it leaves the loss the way a masked pixel does.
     if (saturation_threshold > 0.0f &&
@@ -168,7 +198,6 @@ float[RawLossIndex::length] per_pixel_losses(
     bool depth_mask = (ref_depth != 0.0f);
     bool normal_mask = (ref_normal.x + ref_normal.y + ref_normal.z > -2.366f &&
                         dot(ref_normal, ref_normal) > 0.25f);
-    bool alpha_mask = has_mask;
 
     // RGB - L1 and L2, plus YUV (BT.601) per-channel L1/L2, for training.
     // RgbL2 stays plain-RGB (PSNR calculation).
@@ -189,7 +218,7 @@ float[RawLossIndex::length] per_pixel_losses(
         clamp(l2_loss(render_rgb, ref_rgb), 0.0f, 1.0f);
 
     // Depth - Pearson correlation in log space
-    depth_mask &= mask;
+    depth_mask &= mask && keep;
     render_depth = float(depth_mask) * max(render_depth, 1e-4);
     ref_depth = float(depth_mask) * max(ref_depth, 1e-4);
     losses[RawLossIndex::DepthSupX] = render_depth;
@@ -199,7 +228,7 @@ float[RawLossIndex::length] per_pixel_losses(
     losses[RawLossIndex::DepthSupXY] = render_depth * ref_depth;
 
     // Normal - Supervision and regularization - Pairwise loss between different normals
-    normal_mask &= mask;
+    normal_mask &= mask && keep;
     bool render_normal_mask = true,
          depth_normal_mask = true;
     render_normal = normalize_normal(render_normal, render_normal_mask);
@@ -285,8 +314,11 @@ void per_pixel_losses_bwd(
     float median_depth,
     float3 median_normal,
     bool ref_alpha,
+    bool rgb_mask,
     bool has_mask,
+    bool alpha_mask,
     float saturation_threshold,
+    float clip_cover,
     no_diff float[LossWeightIndex::length] weights,
     float[RawLossIndex::length] v_losses,
     out float3 v_render_rgb,
@@ -331,8 +363,11 @@ void per_pixel_losses_bwd(
         dp_median_depth,
         dp_median_normal,
         ref_alpha,
+        rgb_mask,
         has_mask,
+        alpha_mask,
         saturation_threshold,
+        clip_cover,
         weights,
         v_losses
     );
@@ -380,8 +415,10 @@ float[LossIndex::length] per_pixel_losses_reduce(
     // image loss
     losses[LossIndex::RgbLoss] = 
         raw_losses[RawLossIndex::RgbLoss] / max(raw_losses[RawLossIndex::MaskTotal], 1);
-    losses[LossIndex::RgbPSNR] = -10.0 * log10(
-        raw_losses[RawLossIndex::RgbL2] / max(raw_losses[RawLossIndex::MaskTotal], 1));
+    // 0 (left out of the reduce) when every pixel is masked. The floor keeps log10's
+    // derivative finite: inf times psnr's zero weight is NaN.
+    losses[LossIndex::RgbPSNR] = raw_losses[RawLossIndex::MaskTotal] > 0.0 ? -10.0 * log10(max(
+        raw_losses[RawLossIndex::RgbL2] / max(raw_losses[RawLossIndex::MaskTotal], 1), 1e-10)) : 0.0;
 
     // depth supervision loss - Pearson correlation
     losses[LossIndex::DepthSup] = (

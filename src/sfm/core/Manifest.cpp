@@ -2,9 +2,11 @@
 
 #include "sfm/core/Manifest.h"
 
+#include "core/ColorSpace.h"
 #include "data/Yaml.h"
 #include "sfm/core/CameraSetup.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 
@@ -75,6 +77,24 @@ Manifest manifest_read(const std::string& path) {
         if (!m.camera_mode.empty() && !parseCameraMode(m.camera_mode, parsed))
             bad(path, "camera_mode: expected single, folder or image");
     }
+    if (const JsonValue* v = root.find("image_colors")) {
+        try {
+            m.image_colors = spirula::read_image_colors(*v);
+        } catch (const std::exception& e) {
+            bad(path, e.what());
+        }
+    }
+    if (const JsonValue* v = root.find("point_color")) {
+        try {
+            m.point_color = spirula::read_image_color(*v);
+            if (m.point_color->gamut.empty() || m.point_color->gamut == "none")
+                m.point_color->gamut = "Rec.709";
+            m.point_color->linear = m.point_color->linear.value_or(false);
+            (void)colorspace::gamut_to_rec709(m.point_color->gamut);
+        } catch (const std::exception& e) {
+            bad(path, e.what());
+        }
+    }
     if (const JsonValue* v = root.find("image_gamut"))
         m.image_gamut = str_of(*v, path, "image_gamut");
     if (const JsonValue* v = root.find("image_linear")) {
@@ -95,6 +115,18 @@ Manifest manifest_read(const std::string& path) {
                     bad(path, "cameras." + mc.prefix + ".model: unknown camera model '" +
                                   mc.model + "'");
             }
+            if (const JsonValue* v = c.find("exact")) {
+                if (v->type != JsonValue::Type::Bool) bad(path, "exact: expected true or false");
+                mc.exact = v->b;
+            }
+            if (const JsonValue* v = c.find("factory")) {
+                if (v->type != JsonValue::Type::Bool) bad(path, "factory: expected true or false");
+                mc.factory = v->b;
+            }
+            if (const JsonValue* v = c.find("from")) {
+                if (str_of(*v, path, "from") != "factory") bad(path, "from: expected factory");
+                mc.from_factory = true;
+            }
             if (const JsonValue* v = c.find("focal")) {
                 if (v->type != JsonValue::Type::Number) bad(path, "focal: expected a number");
                 mc.focal = v->num;
@@ -106,6 +138,41 @@ Manifest manifest_read(const std::string& path) {
                         bad(path, "distortion: expected a list of numbers");
                     mc.distortion.push_back(d.num);
                 }
+            }
+            if (const JsonValue* v = c.find("principal_point")) {
+                if (!v->is_array() || v->arr.size() != 2)
+                    bad(path, "principal_point: expected [cx, cy]");
+                for (const JsonValue& p : v->arr) {
+                    if (p.type != JsonValue::Type::Number || !std::isfinite(p.num))
+                        bad(path, "principal_point: expected finite numbers");
+                    mc.principal_point.push_back(p.num);
+                }
+            }
+            if (const JsonValue* v = c.find("size")) {
+                int w = 0, h = 0;
+                char x = 0;
+                if (v->type == JsonValue::Type::String) {
+                    if (std::sscanf(v->str.c_str(), "%d%c%d", &w, &x, &h) != 3 || x != 'x') w = 0;
+                } else if (v->is_array() && v->arr.size() == 2 && v->arr[0].type == JsonValue::Type::Number &&
+                           v->arr[1].type == JsonValue::Type::Number) {
+                    w = (int)v->arr[0].num;
+                    h = (int)v->arr[1].num;
+                }
+                if (w <= 0 || h <= 0) bad(path, "size: expected WIDTHxHEIGHT");
+                mc.size[0] = w;
+                mc.size[1] = h;
+            }
+            if (const JsonValue* v = c.find("exif_camera")) {
+                mc.exif_camera = str_of(*v, path, "exif_camera");
+                mc.has_exif_camera = true;
+            }
+            if (const JsonValue* v = c.find("exif_focal")) {
+                if (v->type == JsonValue::Type::Number) mc.exif_focal = {v->num, v->num};
+                else if (v->is_array() && v->arr.size() == 2 && v->arr[0].type == JsonValue::Type::Number &&
+                         v->arr[1].type == JsonValue::Type::Number)
+                    mc.exif_focal = {v->arr[0].num, v->arr[1].num};
+                if (mc.exif_focal.size() != 2 || mc.exif_focal[0] < 0 || mc.exif_focal[1] < mc.exif_focal[0])
+                    bad(path, "exif_focal: expected [low, high] in pixels, or 0 for none");
             }
             if (const JsonValue* v = c.find("params")) {
                 CamModel model;
@@ -215,7 +282,9 @@ Manifest manifest_read(const std::string& path) {
             ManifestCapture mc;
             if (const JsonValue* v = c.find("prefix")) mc.prefix = str_of(*v, path, "prefix");
             if (const JsonValue* v = c.find("telemetry")) mc.telemetry = str_of(*v, path, "telemetry");
-            if (mc.telemetry.empty()) bad(path, "captures: each entry names its telemetry file");
+            if (const JsonValue* v = c.find("track")) mc.track = str_of(*v, path, "track");
+            if (mc.telemetry.empty() && mc.track.empty())
+                bad(path, "captures: each entry names its telemetry file or its track");
             if (const JsonValue* v = c.find("fps")) {
                 if (v->type != JsonValue::Type::Number || v->num < 0) bad(path, "fps: expected a number");
                 mc.fps = v->num;
@@ -226,6 +295,7 @@ Manifest manifest_read(const std::string& path) {
             }
             mc.imu = flag_of(c, "imu", path, "captures");
             mc.gps = flag_of(c, "gps", path, "captures");
+            mc.lens = flag_of(c, "lens", path, "captures");
             m.captures.push_back(std::move(mc));
         }
     }
@@ -272,6 +342,13 @@ std::string manifest_write(const Manifest& m, bool json) {
     if (!m.mask_dir.empty()) root.obj.emplace_back("mask_dir", text(m.mask_dir));
     if (m.has_mask_flipped) root.obj.emplace_back("mask_flipped", boolean(m.mask_flipped));
     if (!m.camera_mode.empty()) root.obj.emplace_back("camera_mode", text(m.camera_mode));
+    if (!m.image_colors.empty())
+        root.obj.emplace_back("image_colors", json_parse(spirula::write_image_colors(m.image_colors)));
+    if (m.point_color) {
+        JsonWriter point;
+        spirula::write_image_color(point, *m.point_color);
+        root.obj.emplace_back("point_color", json_parse(point.str()));
+    }
     if (!m.image_gamut.empty()) root.obj.emplace_back("image_gamut", text(m.image_gamut));
     if (m.image_linear >= 0) root.obj.emplace_back("image_linear", boolean(m.image_linear != 0));
     if (!m.cameras.empty()) {
@@ -283,6 +360,9 @@ std::string manifest_write(const Manifest& m, bool json) {
             e.obj.emplace_back("prefix", text(c.prefix));
             if (!c.model.empty()) e.obj.emplace_back("model", text(c.model));
             if (c.focal > 0) e.obj.emplace_back("focal", number(c.focal));
+            if (c.exact) e.obj.emplace_back("exact", boolean(true));
+            if (!c.factory) e.obj.emplace_back("factory", boolean(false));
+            if (c.from_factory) e.obj.emplace_back("from", text("factory"));
             if (!c.distortion.empty()) {
                 JsonValue d;
                 d.type = JsonValue::Type::Array;
@@ -294,6 +374,21 @@ std::string manifest_write(const Manifest& m, bool json) {
                 p.type = JsonValue::Type::Array;
                 for (double x : c.params) p.arr.push_back(number(x));
                 e.obj.emplace_back("params", std::move(p));
+            }
+            if (c.principal_point.size() == 2) {
+                JsonValue p;
+                p.type = JsonValue::Type::Array;
+                for (double x : c.principal_point) p.arr.push_back(number(x));
+                e.obj.emplace_back("principal_point", std::move(p));
+            }
+            if (c.size[0] > 0)
+                e.obj.emplace_back("size", text(std::to_string(c.size[0]) + "x" + std::to_string(c.size[1])));
+            if (c.has_exif_camera) e.obj.emplace_back("exif_camera", text(c.exif_camera));
+            if (c.exif_focal.size() == 2) {
+                JsonValue p;
+                p.type = JsonValue::Type::Array;
+                for (double x : c.exif_focal) p.arr.push_back(number(x));
+                e.obj.emplace_back("exif_focal", std::move(p));
             }
             cams.arr.push_back(std::move(e));
         }
@@ -360,11 +455,13 @@ std::string manifest_write(const Manifest& m, bool json) {
             JsonValue e;
             e.type = JsonValue::Type::Object;
             e.obj.emplace_back("prefix", text(c.prefix));
-            e.obj.emplace_back("telemetry", text(c.telemetry));
+            if (!c.telemetry.empty()) e.obj.emplace_back("telemetry", text(c.telemetry));
+            if (!c.track.empty()) e.obj.emplace_back("track", text(c.track));
             if (c.fps > 0) e.obj.emplace_back("fps", number(c.fps));
             if (c.time_offset != 0) e.obj.emplace_back("time_offset", number(c.time_offset));
             if (!c.imu) e.obj.emplace_back("imu", boolean(false));
             if (!c.gps) e.obj.emplace_back("gps", boolean(false));
+            if (!c.lens) e.obj.emplace_back("lens", boolean(false));
             caps.arr.push_back(std::move(e));
         }
         root.obj.emplace_back("captures", std::move(caps));
@@ -397,6 +494,8 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
         cfg.camera_mode = m.camera_mode;
         cfg.camera_mode_pinned = true;
     }
+    cfg.image_colors = m.image_colors;
+    if (!seen.count("point-color")) cfg.point_color = m.point_color;
     if (!m.image_gamut.empty() && !seen.count("image-gamut")) cfg.image_gamut = m.image_gamut;
     if (m.image_linear >= 0 && !seen.count("image-linear"))
         cfg.image_is_linear = m.image_linear != 0;
@@ -404,13 +503,20 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
     for (const ManifestCamera& c : m.cameras) {
         // The dataset-wide entry is the same thing --camera-model sets, so it
         // goes to the same field rather than becoming an override of everything.
-        if (c.prefix.empty()) {
+        if (c.prefix.empty() && !c.selects()) {
             if (!c.model.empty() && !seen.count("camera-model")) cfg.camera_model = c.model;
             if (c.focal > 0 && !seen.count("focal")) cfg.focal = c.focal;
             if (!c.distortion.empty() && !seen.count("distortion"))
                 cfg.camera.extra = c.distortion;
             if (!c.params.empty() && cfg.camera_model == c.model)
                 cfg.camera.params = c.params;
+            if (c.principal_point.size() == 2 && !seen.count("principal-point")) {
+                cfg.camera.has_pp = true;
+                cfg.camera.cx = c.principal_point[0];
+                cfg.camera.cy = c.principal_point[1];
+            }
+            if (c.exact) cfg.camera.exact = true;
+            if (!c.factory) cfg.camera.no_factory = true;
             continue;
         }
         CameraOverride o;
@@ -431,6 +537,24 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
             o.extra = c.distortion;
         }
         o.params = c.params;
+        if (c.principal_point.size() == 2) {
+            o.has_pp = true;
+            o.cx = c.principal_point[0];
+            o.cy = c.principal_point[1];
+        }
+        o.exact = c.exact;
+        o.no_factory = !c.factory;
+        if (c.from_factory) o.from = FocalFrom::Factory;
+        o.has_size = c.size[0] > 0;
+        o.width = c.size[0];
+        o.height = c.size[1];
+        o.has_exif_camera = c.has_exif_camera;
+        o.exif_camera = c.exif_camera;
+        o.has_exif_focal = c.exif_focal.size() == 2;
+        if (o.has_exif_focal) {
+            o.exif_focal_lo = c.exif_focal[0];
+            o.exif_focal_hi = c.exif_focal[1];
+        }
         // Among equal-length prefixes the earliest entry wins
         // (cameraOverrideFor), and the command line's were pushed while argv
         // was parsed -- so appending here is what lets a flag beat the file.
@@ -438,7 +562,9 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
     }
     for (const ManifestCapture& c : m.captures)
         cfg.telemetry_inputs.push_back(
-            {c.prefix, resolve(c.telemetry, base), c.fps, c.time_offset, c.imu, c.gps});
+            {c.prefix, c.telemetry.empty() ? std::string() : resolve(c.telemetry, base), c.fps,
+             c.time_offset, c.imu, c.gps, c.track.empty() ? std::string() : resolve(c.track, base),
+             c.lens});
     for (const ManifestExif& x : m.exif) {
         if (!x.gps) cfg.exif_gps_off.push_back(x.prefix);
         if (!x.attitude) cfg.exif_attitude_off.push_back(x.prefix);

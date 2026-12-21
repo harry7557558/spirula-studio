@@ -9,9 +9,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iterator>
 #include <thread>
 #include <vector>
+#include "core/CrashNotes.h"
 #include "core/Env.h"
 #include "core/GpuStall.h"
 #include "core/VulkanDeviceSelection.h"
@@ -174,6 +176,17 @@ bool amd_windows_emulated_fadd(const DeviceProbe& p) {
     (void)p;
     return false;
 #endif
+}
+
+// RDNA4 by PCI id (RADV and AMD's Windows driver name these devices
+// differently; both report the ids): Navi 48 0x7550/0x7551, Navi 44 0x7590,
+// as in ROCm's rocm_agent_enumerator.
+bool amd_rdna4(const DeviceProbe& p) {
+    const bool driver = p.driver_id == VK_DRIVER_ID_MESA_RADV ||
+                        p.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
+    return p.props.vendorID == 0x1002 && driver &&
+           (p.props.deviceID == 0x7550 || p.props.deviceID == 0x7551 ||
+            p.props.deviceID == 0x7590);
 }
 
 // What is left once Context::init has applied its workarounds.
@@ -458,6 +471,7 @@ void Context::init() {
     }
 
     _physical = devices[chosen.device.index];
+    spirula::set_crash_note_line("gpu (training)", sel::reportLine(here[chosen.device.index]));
     const DeviceProbe probe = probe_device(_physical);
     if (!probe.required_ok) {
         set_error("selected Vulkan device lost required features", VK_SUCCESS);
@@ -509,11 +523,9 @@ void Context::init() {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
     fatomic.shaderBufferFloat32AtomicAdd = VK_TRUE;
 
-    // SS_VK_NATIVE_ATOMICS=0 forces the CAS-loop shader variants on a
-    // native-capable device (A/B timing, exercising the fallback blobs).
-    // SS_VK_NATIVE_INT64=0 / SS_VK_NATIVE_INT8=0 likewise force the
-    // ".noint64" emulation / word-packed byte-access blobs; the device
-    // features stay enabled, only blob selection changes.
+    // SS_VK_NATIVE_ATOMICS=0/1 force CAS / native float add in every kernel,
+    // SS_VK_NATIVE_INT64=0 and SS_VK_NATIVE_INT8=0 the emulation blobs: A/B
+    // timing and fallback coverage. Device features stay enabled.
     if (const char* env = spirula::env("VK_NATIVE_ATOMICS");
         env && env[0] == '0')
         _caps.float32_atomic_add = false;
@@ -555,12 +567,15 @@ void Context::init() {
         extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
         f12.pNext = &fatomic;
         _caps.xchg_float_add = false;
+        // Measured on a Radeon AI PRO R9700 with RADV and AMD's Windows driver;
+        // other GPUs and drivers are untested.
+        const char* env = spirula::env("VK_NATIVE_ATOMICS");
+        _caps.slow_float_atomic_add =
+            amd_rdna4(probe) && !(env && env[0] == '1');
     } else {
         _caps.float32_atomic_add = false;
 #ifdef _WIN32
-        // Each CAS-loop module holds the exchange's float atomics whether its
-        // spec constant takes them or not (VUID-RuntimeSpirv-None-06338).
-        if (has_fatomic && probe.atomic_float_xchg) {
+        if (_caps.xchg_float_add && has_fatomic && probe.atomic_float_xchg) {
             fatomic.shaderBufferFloat32AtomicAdd = VK_FALSE;
             fatomic.shaderBufferFloat32Atomics = VK_TRUE;
             extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
@@ -636,7 +651,7 @@ void Context::init() {
     if (const char* env = spirula::env("VK_POLL_WAIT"); env && env[0])
         _poll_waits = env[0] != '0';
 
-    for (int i = 0; i < VK_UUID_SIZE; i++)
+    for (uint32_t i = 0; i < VK_UUID_SIZE; i++)
         g_context_uuid[i] = chosen.device.uuid[i];
     g_context_uuid_set.store(true);
     g_context_created.store(true);
@@ -662,7 +677,9 @@ void Context::init() {
             "float-atomic-add %s, int64 %s, int8 %s, timestamps %s\n",
             _device_name.c_str(), deviceTypeName(probe.props.deviceType),
             subgroup, _caps.max_push_constants,
-            _caps.float32_atomic_add ? "native"
+            _caps.float32_atomic_add ? (_caps.slow_float_atomic_add
+                                            ? "native (CAS where listed)"
+                                            : "native")
             : _caps.xchg_float_add   ? "EMULATED (exchange)"
                                      : "EMULATED",
             _caps.shader_int64 ? "native" : "EMULATED",
@@ -674,7 +691,12 @@ void Context::init() {
 Context::~Context() {
     if (_device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(_device);
-        if (_shutdown_hook) _shutdown_hook();
+        // Runs at exit: a throw escaping here would abort a run that succeeded.
+        try {
+            if (_shutdown_hook) _shutdown_hook();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[spirula-vk] teardown: %s\n", e.what());
+        }
         vkDestroySemaphore(_device, _timeline, nullptr);
         vkDestroyDevice(_device, nullptr);
     }
@@ -704,6 +726,13 @@ uint64_t Context::submit(VkCommandBuffer cb) {
     }
     _last_value = value;
     return value;
+}
+
+bool Context::reached(uint64_t value) {
+    uint64_t current = 0;
+    return vkGetSemaphoreCounterValue(_device, _timeline, &current) ==
+               VK_SUCCESS &&
+           current >= value;
 }
 
 bool Context::wait(uint64_t value) {
@@ -825,7 +854,7 @@ bool device_select_identity(const char* selector) {
         vk::set_selection_error({});
         return true;
     }
-    for (int i = 0; i < VK_UUID_SIZE; i++)
+    for (uint32_t i = 0; i < VK_UUID_SIZE; i++)
         vk::g_requested_uuid[i] = res.device.uuid[i];
     vk::g_requested_uuid_set.store(true);
     vk::set_selection_error({});

@@ -121,6 +121,7 @@ void hiera_block(const SamModel& m, vk::Arena& arena, const Tensor& out, const T
         const Tensor qkv_w = wt("attn.qkv.weight");   // [3*Co, Ci]
         const Tensor qkv_b = wt("attn.qkv.bias");
         nn::AttnOpts ao;
+        ao.allow_fp16_pv = true;
         ao.arena = &arena;
         ao.n_heads = b.n_heads;
         ao.head_dim = HD;

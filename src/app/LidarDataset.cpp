@@ -1,4 +1,5 @@
 #include "core/BufferedFile.h"
+#include "core/FileStamp.h"
 #include "app/LidarDataset.h"
 
 #ifdef SS_TOOL_SFM
@@ -11,8 +12,10 @@
 #include "app/E57Dataset.h"
 #include "app/ScanDepth.h"
 #include "core/CameraModel.h"
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 #include "data/ImageProbe.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
@@ -361,15 +364,18 @@ std::string resolve_image(const fs::path& root, const std::string& name) {
     const fs::path rel(name);
     const fs::path dir = root / rel.parent_path();
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_regular_file(ec) && e.path().stem() == rel.stem())
+        if (e.is_regular_file(ec) && !image_discovery::is_hidden(e.path()) &&
+            e.path().stem() == rel.stem())
             return (rel.parent_path() / e.path().filename()).generic_string();
     return "";
 }
 
 bool holds_files(const fs::path& dir) {
     std::error_code ec;
-    for (fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec))
+    for (fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec)) return true;
+    }
     return false;
 }
 
@@ -423,8 +429,8 @@ uint64_t fnv1a(const std::string& s) {
     return h;
 }
 
-// FNV-1a of a file: what tells the model this step wrote from one a new
-// reconstruction wrote over it.
+// FNV-1a of a file. Markers written before `images_bin_stamp` hold one of
+// images.bin; the anchors are small.
 uint64_t file_hash(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     uint64_t h = 1469598103934665603ull;
@@ -725,7 +731,7 @@ int64_t render_views_of(const std::vector<std::string>& clouds,
     constexpr int kSide = 1024;
     int64_t written = 0;
     std::mutex mu;
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
     for (int k = 0; k < (int)views.size(); k++) {
         if (cancel && cancel->load()) continue;
         const View& v = views[(size_t)k];
@@ -1055,10 +1061,13 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         } catch (const std::exception&) {
         }
     }
+    // A new reconstruction over the model this step wrote rewrites images.bin.
+    const fs::path images_bin = sparse / "0" / "images.bin";
+    const JsonValue* last_stamp = last.find("images_bin_stamp");
     const JsonValue* last_hash = last.find("images_bin");
     const bool ours = fs::exists(marker, ec) &&
-                      (!last_hash || last_hash->as_string() ==
-                                         hex(file_hash(sparse / "0" / "images.bin")));
+                      (last_stamp ? last_stamp->as_string() == spirula::size_time_stamp(images_bin)
+                                  : !last_hash || last_hash->as_string() == hex(file_hash(images_bin)));
     // An export's model written flat into sparse/ is read where it is and
     // never moved; numbered models not yet aligned are set aside at the end.
     const bool flat = fs::exists(sparse / "cameras.bin", ec);
@@ -1117,18 +1126,15 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     }
 
     // ---- one pass over the clouds ----
+    // One reader open at a time: each keeps its file open (Windows allows 512
+    // streams), and an E57 one a 16 MiB buffer.
     int64_t total = 0;
     bool any_color = false;
-    std::vector<std::unique_ptr<spirula::cloud::Reader>> readers;
     for (size_t k = 0; k < n_clouds; k++) {
-        readers.push_back(groups.frame[k] < 0
-                              ? nullptr
-                              : std::make_unique<spirula::cloud::Reader>(opt.clouds[k]));
-        if (!readers.back()) continue;
-        if (const auto c = corrections.find(k); c != corrections.end() && readers.back()->xbin())
-            readers.back()->xbin()->set_correction(c->second);
-        total += readers.back()->info().points;
-        any_color = any_color || readers.back()->info().has_color;
+        if (groups.frame[k] < 0) continue;
+        const spirula::cloud::Reader r(opt.clouds[k]);
+        total += r.info().points;
+        any_color = any_color || r.info().has_color;
     }
     const uint64_t draw_below = draw_threshold(kDrawCap, total);
     std::vector<double> draw_xyz, all_xyz;
@@ -1136,10 +1142,13 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     // Where each cloud's points end in the draw (and in all_xyz).
     std::vector<size_t> draw_end(n_clouds, 0), all_end(n_clouds, 0);
     uint64_t serial = 0;
-    for (size_t k = 0; k < readers.size(); k++) {
-        if (readers[k]) {
+    for (size_t k = 0; k < n_clouds; k++) {
+        if (groups.frame[k] >= 0) {
             log(format(lmsg::reading_cloud, {opt.clouds[k]}));
-            const bool whole = readers[k]->read([&](const spirula::e57::Point* p, size_t n) {
+            spirula::cloud::Reader r(opt.clouds[k]);
+            if (const auto c = corrections.find(k); c != corrections.end() && r.xbin())
+                r.xbin()->set_correction(c->second);
+            const bool whole = r.read([&](const spirula::e57::Point* p, size_t n) {
                 for (size_t i = 0; i < n; i++) {
                     if (opt.all_points) {
                         all_xyz.insert(all_xyz.end(), p[i].xyz, p[i].xyz + 3);
@@ -1155,7 +1164,6 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         draw_end[k] = draw_xyz.size() / 3;
         all_end[k] = all_xyz.size() / 3;
     }
-    readers.clear();
 
     // Random subsets of the draw (of the clouds `only` marks): every k-th by
     // a hash, so they are repeatable.
@@ -1461,7 +1469,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         fs::create_directories(ds / "normals", ec);
     }
     const int nf = (int)frames.size();
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
     for (int fi = 0; fi < nf; fi++) {
         if (cancelled()) continue;
         {
@@ -1721,7 +1729,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         w.end();
         w.field("residual_m", res.residual_m);
         w.field("signature", sig);
-        w.field("images_bin", hex(file_hash(model_dir / "images.bin")));
+        w.field("images_bin_stamp", spirula::size_time_stamp(model_dir / "images.bin"));
         w.end();
         std::ofstream f(model_dir / kAlignedMarker, std::ios::trunc);
         f << w.str();

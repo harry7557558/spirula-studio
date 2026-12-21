@@ -106,35 +106,31 @@ __global__ void _normalize_clip_map_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void normalize_clip_map_inplace_tensor(
-    TorchTensorView data,  // [B, ...], rows normalized independently
+    const DeviceTensor3D<float>& data,  // [B, H, W], rows normalized independently
     bool normalize_median,
     float clip_quantile,
     float power,
     // The learned score's rendered map, same shape: the result is then the
     // map, conditioned but not powered, over it -- the ratio the score update
     // reads (docs/notes/learned-densify-score.md). Null skips.
-    TorchTensorView fit
+    const DeviceTensor3D<float>& fit
 ) {
     // Quantiles are scale-equivariant and x -> x^p is monotone, so clipping
     // against the un-normalized cutoff and rescaling and powering after is
     // the normalize-then-clip-then-power result in one pass.
     const bool do_clip = (clip_quantile > 0.0f && clip_quantile < 1.0f);
     const bool do_power = (power != 1.0f);
-    const float* fit_ptr = (const float*)std::get<0>(fit);
+    const float* fit_ptr = fit.data_ptr();
     if (!normalize_median && !do_clip && !do_power && fit_ptr == nullptr)
         return;
-    float* ptr = (float*)std::get<0>(data);
+    float* ptr = data.data_ptr();
     if (ptr == nullptr)
         return;
-    const auto& shape = std::get<2>(data);
-    if (shape.empty())
+    const int64_t total = data.numel();
+    if (data.size<0>() <= 0 || total <= 0)
         return;
-    int64_t total = 1;
-    for (size_t i = 0; i < shape.size(); i++) total *= shape[i];
-    if (shape[0] <= 0 || total <= 0)
-        return;
-    int B = (int)shape[0];
-    int N = (int)(total / shape[0]);
+    int B = (int)data.size<0>();
+    int N = (int)(total / data.size<0>());
 
     float* norm = DevicePool::global().acquire<float>(
         PoolSlot::DensifyMapNorm, 2 * (size_t)B);
@@ -339,7 +335,6 @@ __global__ void iota_kernel(
 int32_t* weighted_sample_without_replacement_internal(
     int64_t numel,
     float* weights_ptr,
-    int64_t weights_numel,
     bool* masks_ptr,
     uint32_t num_sample,
     uint32_t seed,
@@ -454,7 +449,6 @@ void weighted_sample_without_replacement_tensor(
     int32_t* result = weighted_sample_without_replacement_internal(
         numel,
         weights.data_ptr(),
-        weights.size(),
         masks_ptr,
         num_sample,
         seed

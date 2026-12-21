@@ -2,6 +2,7 @@
 // consumes, one pinhole face per K (camhost::plan_split_faces), from the
 // PER-INPUT cameras a parser returns.
 
+#include "core/HardwareThreads.h"
 #include "data/DatasetParser.h"
 
 #include "core/CameraModel.h"
@@ -86,7 +87,7 @@ PostSplitCameras bake_post_split(const ParsedDataset& ds,
     const camhost::FaceFit face_fit = fit == WarpFaceFit::PerFace
         ? camhost::FaceFit::PerFace : camhost::FaceFit::Uniform;
     std::vector<std::vector<camhost::SplitFace>> plans(plan_cams.size());
-    #pragma omp parallel for schedule(dynamic)
+    #pragma omp parallel for schedule(dynamic) num_threads(spirula::omp_threads())
     for (int p = 0; p < (int)plan_cams.size(); p++)
         plans[(size_t)p] = camhost::plan_split_faces(plan_cams[(size_t)p], face_fit,
                                                     back_face);

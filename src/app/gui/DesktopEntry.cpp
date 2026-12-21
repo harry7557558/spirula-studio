@@ -5,7 +5,7 @@
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include "app/AppPaths.h"
 #include "app/Tools.h"
-#include "app_generated/app_icon.h"
+#include "app/gui/Artwork.h"
 #include "i18n/catalog/Brand.h"
 
 #include <cstdlib>
@@ -22,9 +22,6 @@ namespace gui {
 namespace fs = std::filesystem;
 
 namespace {
-
-// An entry without it was written by hand or by a package, and is not ours.
-constexpr const char* kGeneratedKey = "X-Spirula-Generated=true";
 
 fs::path data_home() {
     const char* xdg = std::getenv("XDG_DATA_HOME");
@@ -86,19 +83,23 @@ std::string exec_arg(const std::string& s) {
 
 }  // namespace
 
-void register_desktop_entry() {
+void register_desktop_entry(int design) {
     const std::string exe = app::exe_path();
     const fs::path base = data_home();
     if (exe.empty() || base.empty()) return;
 
     const std::string id = kDesktopAppId;
     const fs::path entry = base / "applications" / (id + ".desktop");
-    const std::string current = read_file(entry);
-    if (!current.empty() && current.find(kGeneratedKey) == std::string::npos)
-        return;
+    // Before the entry is examined: one that was customized keeps its text but still gets the icon.
+    // Each other design has a path of its own, so the entry changes with it and the shell reloads.
+    const Artwork art = artwork(design);
+    const fs::path icon = design == 0
+        ? base / "icons" / "hicolor" / "128x128" / "apps" / (id + ".png")
+        : base / "icons" / "hicolor" / "256x256" / "apps" / (id + "-" + art.id + ".png");
+    write_if_changed(icon, std::string((const char*)art.icon, art.icon_size));
 
-    const fs::path icon = base / "icons" / "hicolor" / "128x128" / "apps" / (id + ".png");
-    write_if_changed(icon, std::string((const char*)kAppIcon, kAppIconSize));
+    const std::string current = read_file(entry);
+    if (!current.empty() && !desktop_entry_generated(current)) return;
 
     using spirula::i18n::Lang;
     namespace brand = spirula::i18n::msg::brand;
@@ -112,13 +113,13 @@ void register_desktop_entry() {
     text += "TryExec=" + entry_string(exe) + "\n";
     text += "Exec=" + entry_string(exec_arg(exe) + " " + app::kToolGui + " %F") + "\n";
     text += "Categories=Graphics;3DGraphics;\n";
-    text += std::string(kGeneratedKey) + "\n";
+    text += std::string(kDesktopGeneratedKey) + "=true\n";
     write_if_changed(entry, text);
 }
 
 #else
 
-void register_desktop_entry() {}
+void register_desktop_entry(int) {}
 
 #endif
 

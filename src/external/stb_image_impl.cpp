@@ -5,9 +5,9 @@
 
 // Compile-time slim-down: drop formats nothing here reads. PNG / JPEG / BMP /
 // TGA cover everything the dataparser sees; PNM is kept because the SfM module
-// accepts .ppm/.pgm inputs and masks (src/sfm/core/Image.h, Mask.h).
+// accepts .ppm/.pgm inputs and masks (src/sfm/core/Image.h, Mask.h); HDR is
+// kept because a render's backdrop can be an .hdr panorama.
 #define STBI_NO_PSD
-#define STBI_NO_HDR
 #define STBI_NO_PIC
 #define STBI_NO_GIF
 

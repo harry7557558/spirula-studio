@@ -2,15 +2,16 @@
 
 #include "app/gui/SplatViewer.h"
 #include "app/gui/SceneFrame.h"
+#include "core/Env.h"
 
 #include "backend/api/BackendRuntime.h"
 #include "checkpoint/BackgroundExport.h"
 #include "checkpoint/Resume.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "config/TrainConfig.h"
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
-#include "dense/Generation.h"
+#include "dense/Clouds.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Gui.h"
 #include "app/TrainerCore.h"
@@ -28,8 +29,9 @@ namespace gui {
 
 namespace {
 
-TorchTensorView tv(const std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)v.data(), (uint32_t)sizeof(float), std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 }  // namespace
@@ -41,7 +43,7 @@ SplatViewer::~SplatViewer() {
 }
 
 void SplatViewer::open(const std::string& path, int scene_slot,
-                       std::mutex* engine_mutex) {
+                       std::mutex* engine_mutex, int hardware) {
     close();
     {
         std::lock_guard<std::mutex> lk(_mu);
@@ -54,6 +56,9 @@ void SplatViewer::open(const std::string& path, int scene_slot,
     _sb_lobes = 0;
     _engine_mutex = engine_mutex;
     _pending_slot = scene_slot;
+    _hardware = hardware < 0 ? spirula::env_on("VIEWER_OPENGL") : hardware != 0;
+    _hardware_fallback = hardware < 0;
+    _hardware_supported = true;
     _state = State::Loading;
     _worker = std::thread([this, path] { run(path); });
 }
@@ -188,8 +193,9 @@ void SplatViewer::run(std::string path) {
     };
     try {
         path = spirula::dense::resolve_dense_file(path);
-        // PLY faces distinguish meshes from point clouds before checkpoint lookup.
-        if (meshing::is_mesh_path(path) &&
+        // A splat GLB is Gaussians, not a mesh; PLY faces tell meshes from clouds.
+        const auto sniffed = spirula::sniff_splat_format(path);
+        if (meshing::is_mesh_path(path) && sniffed != spirula::SplatFormat::Glb &&
             (fs::path(path).extension() != ".ply" ||
              meshing::ply_is_mesh(path))) {
             {
@@ -237,11 +243,11 @@ void SplatViewer::run(std::string path) {
             return;
         }
 
-        // Probed before find_splat_ply, which would read the directory as a
+        // Probed before find_splat, which would read the directory as a
         // run; a .ply is left to the readers below.
         std::error_code dir_ec;
         const std::string recon =
-            fs::path(path).extension() == ".ply"
+            fs::path(path).extension() == ".ply" || sniffed
                 ? std::string()
                 : spirula::resolve_sparse_dir(path);
         if (!recon.empty()) {
@@ -286,7 +292,7 @@ void SplatViewer::run(std::string path) {
             return;
         }
 
-        auto [ply, run_dir] = spirula::find_splat_ply(path);
+        auto [ply, run_dir] = spirula::find_splat(path);
         {
             std::lock_guard<std::mutex> lk(_mu);
             _file = ply;
@@ -294,7 +300,7 @@ void SplatViewer::run(std::string path) {
         // A .ply holding points rather than Gaussians -- an SfM cloud, a
         // Metashape export -- is a thing a user reasonably drops here, and
         // the GL preview already draws exactly that.
-        if (!spirula::is_splat_ply(ply)) {
+        if (!spirula::is_splat_file(ply)) {
             log(format(msg::viewer_reading, {ply}));
             ColmapPoints3D pts = read_ply_points(ply);
             if (pts.num() <= 0) return fail(format(msg::viewer_not_a_splat_file, {ply}));
@@ -339,42 +345,50 @@ void SplatViewer::run(std::string path) {
         int sh_degree = 0, sb_lobes = 0;
         std::string file_primitive;
         std::vector<float> sampled;
-        spirula::read_splat_ply_chunks(ply, int64_t(1) << 18,
+        const auto shape = _hardware ? spirula::splat_shape(ply) : spirula::SplatCloud{};
+        // Only a PLY leans on its run: the other formats carry their own tags.
+        const auto file_format = spirula::sniff_splat_format(ply);
+        const bool own_tags = file_format && *file_format != spirula::SplatFormat::Ply;
+        spirula::read_splat_chunks(ply, int64_t(1) << 18,
             [&](const spirula::SplatCloud& c, int64_t first, int64_t total) {
                 std::lock_guard<std::mutex> lk(*_engine_mutex);
                 if (first == 0) {
                     num = total;
-                    sh_degree = c.sh_degree;
-                    sb_lobes = c.sb_lobes;
+                    sh_degree = _hardware ? shape.sh_degree : c.sh_degree;
+                    sb_lobes = _hardware ? shape.sb_lobes : c.sb_lobes;
                     file_primitive = c.primitive;
                     step = std::max<int64_t>(1, total / (1 << 20));
                     sampled.reserve((size_t)(total / step + 1) * 3);
                     // Claimed before the upload, not after: an upload that
                     // throws part way still leaves buffers for close() to free.
-                    _scene_slot = _pending_slot;
-                    engine_scene_begin_3dgs(_pending_slot, total, (int)c.coeffs(),
+                    if (!_hardware) _scene_slot = _pending_slot;
+                    if (!_hardware) engine_scene_begin_3dgs(_pending_slot, total, (int)c.coeffs(),
                                             c.sb_lobes);
                 }
                 for (int64_t i = (step - first % step) % step; i < c.num; i += step)
                     sampled.insert(sampled.end(), c.means.begin() + i * 3,
                                    c.means.begin() + i * 3 + 3);
-                engine_scene_upload_3dgs(_pending_slot, first,
+                if (!_hardware) engine_scene_upload_3dgs(_pending_slot, first,
                                          tv(c.means, {c.num, 3}),
                                          tv(c.quats, {c.num, 4}),
                                          tv(c.scales, {c.num, 3}),
                                          tv(c.opacities, {c.num, 1}),
                                          tv(c.features_dc, {c.num, 3}),
                                          tv(c.features_sh, {c.num, c.coeffs(), 3}));
-            });
+            }, !_hardware);
         if (num <= 0) return fail(msg::viewer_no_splats.get());
 
-        // PLY omits the primitive and rasterization settings stored in config.json.
         TrainConfig cfg;
+        if (!file_primitive.empty()) cfg.primitive = file_primitive;
+        if (file_format == spirula::SplatFormat::Glb && spirula::splat_file_info(ply).linear)
+            cfg.splat_color_is_linear = true;
         const fs::path cfg_path = fs::path(run_dir) / "config.json";
         std::error_code ec;
-        if (fs::is_regular_file(cfg_path, ec)) {
+        if (!own_tags && fs::is_regular_file(cfg_path, ec)) {
             try {
-                cfg = ckpt::config_from_json(cfg_path);
+                TrainConfig run_cfg = ckpt::config_from_json(cfg_path, cfg);
+                if (run_cfg.primitive.empty()) run_cfg.primitive = cfg.primitive;
+                cfg = std::move(run_cfg);
                 log(format(msg::viewer_using_run_config, {cfg_path.string()}));
             } catch (const std::exception& e) {
                 log(format(msg::viewer_run_config_unreadable, {e.what()}));
@@ -382,12 +396,18 @@ void SplatViewer::run(std::string path) {
         }
 
         const spirula::ColorResolution color = spirula::resolve_color(cfg);
-        int bg_deg = 0, bg_transfer = (int)color.splat_transfer;
+        int bg_transfer = (int)color.splat_transfer;
         bool bg_is_linear = color.splat_linear;
-        std::vector<float3> bg_coeffs;
+        ckpt::Skybox sky;
         fs::path ckpt_dir = fs::path(ply).parent_path();
-        bool has_bg = ckpt::load_background_sh(ckpt_dir, bg_deg, bg_coeffs,
-                                               bg_transfer, bg_is_linear);
+        bool has_bg = !own_tags && ckpt::load_skybox(ckpt_dir, sky, bg_transfer, bg_is_linear);
+        _hardware_supported = !has_bg;
+        if (_hardware && !_hardware_supported) {
+            _hardware = false;
+            _hardware_fallback = false;
+            run(path);
+            return;
+        }
 
         {
             std::lock_guard<std::mutex> lk(_mu);
@@ -403,9 +423,11 @@ void SplatViewer::run(std::string path) {
         set_frame(center, unit);
 
         ViewerRenderConfig vc;
-        vc.primitive = !cfg.primitive.empty() ? cfg.primitive : file_primitive;
+        vc.primitive = cfg.primitive;
         vc.packed = cfg.packed;
         vc.sh_degree_warmup_every = 1;
+        vc.sh_degree = sh_degree;
+        vc.sb_lobes = sb_lobes;
         // Median and distortion buffers are training diagnostics computed from
         // regularizers this file has none of, so the viewer does not offer
         // them. rgb / depth / alpha / normals all come from the same render.
@@ -436,17 +458,21 @@ void SplatViewer::run(std::string path) {
             auto vec = [](const spirula::Mat3f& m) {
                 return std::vector<float>(m.begin(), m.end());
             };
-            engine_scene_set_color_space(
+            if (!_hardware) engine_scene_set_color_space(
                 _pending_slot, cs_on, (int)color.splat_transfer,
                 color.splat_linear,
                 cs_on ? vec(spirula::gamut_to_rec709(color.splat_gamut))
                       : std::vector<float>{});
-            if (has_bg && !bg_coeffs.empty()) {
-                const int64_t n_bg = (int64_t)bg_coeffs.size();
-                TorchTensorView bg_tv((uint64_t)(uintptr_t)bg_coeffs.data(),
-                                      (uint32_t)sizeof(float), {n_bg, 3LL});
-                engine_scene_set_background_sh(_pending_slot, bg_deg, bg_tv,
-                                               bg_transfer, bg_is_linear);
+            if (!_hardware && has_bg && !sky.data.empty()) {
+                const int64_t n_bg = (int64_t)sky.data.size();
+                if (sky.format == ckpt::Skybox::Format::Sv)
+                    engine_scene_set_background_sv(_pending_slot, sky.size, sky.sv_version,
+                                                   tv(sky.data, {n_bg}),
+                                                   bg_transfer, bg_is_linear);
+                else
+                    engine_scene_set_background_sh(_pending_slot, sky.size,
+                                                   tv(sky.data, {n_bg / 3, 3}),
+                                                   bg_transfer, bg_is_linear);
             }
         }
 
@@ -464,7 +490,22 @@ void SplatViewer::run(std::string path) {
             log(format(msg::viewer_loaded, {(long long)num, (long long)sh_degree}));
         _state = State::Ready;
     } catch (const std::exception& e) {
-        fail(e.what());
+        const std::string error = e.what();
+        if (_engine_mutex && _hardware_fallback && !_hardware &&
+            (error.find("GPU allocation failed:") == 0 ||
+             error.find("out of GPU memory:") == 0 ||
+             error.find("out of memory") != std::string::npos ||
+             error.find("OUT_OF_DEVICE_MEMORY") != std::string::npos)) {
+            const int slot = _scene_slot.exchange(-1);
+            if (slot >= 0) {
+                std::lock_guard<std::mutex> lk(*_engine_mutex);
+                engine_scene_free(slot);
+            }
+            _hardware = true;
+            run(path);
+            return;
+        }
+        fail(error);
     }
 }
 

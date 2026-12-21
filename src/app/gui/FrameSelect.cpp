@@ -1,5 +1,6 @@
 // FrameSelect.cpp -- see FrameSelect.h.
 
+#include "data/ImageDiscovery.h"
 #include "app/gui/FrameSelect.h"
 #include "core/BufferedFile.h"
 
@@ -133,6 +134,7 @@ void move_file(const fs::path& from, const fs::path& to) {
 }
 
 bool is_picture(const fs::path& p) {
+    if (image_discovery::generated_cache(p) || image_discovery::is_hidden(p)) return false;
     std::string ext = p.extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
     return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp" || ext == ".tga" ||
@@ -183,7 +185,8 @@ int select_sharpest_frames(const std::string& cand_dir,
     std::error_code ec;
     std::vector<fs::path> files;
     for (fs::directory_iterator it(cand_dir, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file(ec)) files.push_back(it->path());
+        if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()))
+            files.push_back(it->path());
     std::sort(files.begin(), files.end());
     if (files.empty()) return -1;
 
@@ -203,7 +206,11 @@ int select_sharpest_frames(const std::string& cand_dir,
         if (options.eac.valid()) {
             mo.eac = options.eac;
             mo.eac.margin = 0;
-            if (options.eac.sphere()) {
+            if (options.eac.is_fisheye()) {
+                // Both lenses side by side, as one packed frame.
+                mo.eac.track_w = options.eac.canvasW();
+                mo.eac.packed = true;
+            } else if (options.eac.sphere()) {
                 mo.eac.track_w = options.eac.canvasW();
             } else {
                 mo.eac.strip = 0;
@@ -387,8 +394,10 @@ int judge_image_folder(const std::string& dir, const FrameSelectOptions& options
     std::error_code ec;
     const fs::path root(dir);
     std::vector<fs::path> files;
-    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && is_picture(it->path())) files.push_back(it->path());
+    }
     std::sort(files.begin(), files.end());
     app::PickRule rule{options.blur_reject, options.blur_neighbour, options.similar_bits};
     if (files.empty() || (!rule.on() && !options.judged)) return (int)files.size();

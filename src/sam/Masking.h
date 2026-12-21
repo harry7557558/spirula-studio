@@ -2,10 +2,11 @@
 // Prompt-to-mask policy, shared by the CLI, the GUI's preview and its run:
 // positive phrases unioned; negative ones carved back out (a region matching
 // one is KEPT); the mask says what to keep, so prompted objects come out black
-// unless `keep_prompted`; a longest-side cap on what the model sees. Also the
-// visual path (clicks, SeedPrompt), the two non-SAM models, BiRefNet's
-// subject and Grounding DINO's boxes (MaskOptions), and the second mask that
-// keeps the sky out of feature extraction only. src/sam/README.md.
+// unless `keep_prompted`; a longest-side cap on the working mask grid. Also the
+// visual path (clicks, SeedPrompt), the non-SAM models -- BiRefNet's subject,
+// Grounding DINO's boxes and Spirula's class masks (MaskOptions) -- and the
+// second mask that keeps the sky out of feature extraction only.
+// src/sam/README.md.
 
 #include "sam/Sam.h"
 
@@ -13,6 +14,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sam {
@@ -39,6 +41,7 @@ struct SeedPrompt {
 struct MaskOptions {
     // A SAM checkpoint, or a BiRefNet one (id or path): BiRefNet masks the
     // image's main subject and reads no prompt -- text and clicks are ignored.
+    // A Spirula masks pack reads text as class names (mask_class_names).
     std::string model;
     // Grounding DINO (id or path). Set, it finds the text prompts' boxes and
     // `model` segments them -- lang-segment-anything, which gives a SAM 2
@@ -58,7 +61,8 @@ struct MaskOptions {
     // checkpoint, and usable alongside text on a SAM 3 one.
     std::vector<SeedPrompt> seeds;
 
-    bool  video = true;           // track across frames vs. segment each alone
+    bool  video = false;          // carry tracking state across frames
+    bool  track_text = true;      // in video mode, track text prompts as well as clicks
     bool  keep_prompted = false;  // white = the prompted objects
     // Move each connected component's boundary by this share of its own bounding-box
     // mean side before the union. SIGNED: positive grows the region, covering
@@ -67,8 +71,8 @@ struct MaskOptions {
     float threshold = 0.5f, nms = 0.1f;
     int   detect_every = 1;
     int   memory_frames = 0;
-    // Longest side handed to the model; 0 = off. Masks still come back at the
-    // source resolution. mask.py's --max_image_size, same default.
+    // Longest side of the mask and prompt grid; 0 = off. BiRefNet and Grounding
+    // DINO also use capped RGB. Masks come back at the source resolution.
     int   max_size = 1600;
     int   img_size = 0;
     bool  validate = false;
@@ -78,6 +82,9 @@ struct MaskOptions {
 
 // "person; car;  bicycle" -> {"person", "car", "bicycle"}. Blank entries drop.
 std::vector<std::string> split_phrases(const std::string& s);
+
+// Working dimensions for masks and prompts, with the longest side capped.
+std::pair<int, int> mask_grid_size(int width, int height, int max_size);
 
 // Longest-side cap. Returns `src` unchanged when it already fits.
 nn::Image downscale_to_fit(const nn::Image& src, int max_size);
@@ -102,6 +109,30 @@ void compose_hit(const Result& positive, const Result& negative,
 // subject, so a job needs neither prompt nor clicks.
 bool is_subject_model(const std::string& model);
 
+// Whether `model` (id or path) is a Spirula masks pack: each phrase names one
+// of its classes, every frame is masked on its own and clicks are ignored.
+bool is_class_model(const std::string& model);
+// The class names such a pack answers to, "border" being outside the lens.
+const std::vector<std::string>& mask_class_names();
+// Whether a phrase names one of them, by name or synonym (people, car, window).
+bool is_mask_class(const std::string& phrase);
+
+// One frame between Masker's three steps; opaque.
+class MaskStage {
+public:
+    MaskStage();
+    ~MaskStage();
+    MaskStage(MaskStage&&) noexcept;
+    MaskStage& operator=(MaskStage&&) noexcept;
+    // Why the last step on this frame failed.
+    const std::string& error() const;
+
+private:
+    friend class Masker;
+    struct Data;
+    std::unique_ptr<Data> d_;
+};
+
 class Masker {
 public:
     Masker();
@@ -117,10 +148,21 @@ public:
     bool run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_out,
              int64_t frame_id = -1, sam::Mask* features_out = nullptr);
 
+    // run() in three steps, so one frame's host work can overlap another's
+    // model pass. prepare() and finish() touch no model and may run on any
+    // thread beside infer(), which takes frames in order on one thread.
+    bool prepare(const nn::Image& image, MaskStage& stage) const;
+    bool infer(const nn::Image& image, MaskStage& stage, int64_t frame_id = -1,
+               bool features = false);
+    bool finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
+                sam::Mask* features_out = nullptr) const;
+
     const std::string& lastError() const;
     sam::Session& session();
     // Whether init() chose BiRefNet: the mask is the subject, no prompt used.
     bool subjectMode() const;
+    // Whether init() chose a Spirula masks pack.
+    bool classMode() const;
     // Whether `out` answers anything: false when the only prompt is
     // `feature_text`, and run() then writes a mask that keeps every pixel.
     bool hasTarget() const;

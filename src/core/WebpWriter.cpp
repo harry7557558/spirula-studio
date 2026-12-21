@@ -251,10 +251,11 @@ void append_u32(std::vector<uint8_t>& output, uint32_t value) {
 }  // namespace
 
 bool encode_webp_lossless(const uint8_t* pixels, size_t size, int width, int height,
-                          int channels, std::vector<uint8_t>& output) {
+                          int channels, std::vector<uint8_t>& output, const WebpChunk* extra) {
     output.clear();
     if (!pixels || width < 1 || height < 1 || width > 16384 || height > 16384 ||
-        (channels != 3 && channels != 4) || size < size_t(width) * height * channels)
+        (channels != 3 && channels != 4) || size < size_t(width) * height * channels ||
+        (extra && extra->payload.size() > (1u << 20)))
         return false;
     std::vector<uint32_t> argb(size_t(width) * height);
     bool has_alpha = false;
@@ -277,12 +278,29 @@ bool encode_webp_lossless(const uint8_t* pixels, size_t size, int width, int hei
     write_image(out, argb, width, true);
     out.finish();
     uint32_t chunk_size = uint32_t(out.bytes.size());
+    const uint32_t extra_size = extra ? uint32_t(extra->payload.size()) : 0;
+    // RFC 9649: VP8X first, unknown chunks after the image data.
+    const uint32_t extended = extra ? 18 + 8 + extra_size + (extra_size & 1) : 0;
     output.insert(output.end(), {'R', 'I', 'F', 'F'});
-    append_u32(output, 12 + chunk_size + (chunk_size & 1));
-    output.insert(output.end(), {'W', 'E', 'B', 'P', 'V', 'P', '8', 'L'});
+    append_u32(output, 12 + chunk_size + (chunk_size & 1) + extended);
+    output.insert(output.end(), {'W', 'E', 'B', 'P'});
+    if (extra) {
+        output.insert(output.end(), {'V', 'P', '8', 'X'});
+        append_u32(output, 10);
+        output.insert(output.end(), {uint8_t(has_alpha ? 0x10 : 0), 0, 0, 0});
+        for (uint32_t v : {uint32_t(width - 1), uint32_t(height - 1)})
+            for (int i = 0; i < 3; ++i) output.push_back(uint8_t(v >> (8 * i)));
+    }
+    output.insert(output.end(), {'V', 'P', '8', 'L'});
     append_u32(output, chunk_size);
     output.insert(output.end(), out.bytes.begin(), out.bytes.end());
     if (chunk_size & 1) output.push_back(0);
+    if (extra) {
+        output.insert(output.end(), extra->tag, extra->tag + 4);
+        append_u32(output, extra_size);
+        output.insert(output.end(), extra->payload.begin(), extra->payload.end());
+        if (extra_size & 1) output.push_back(0);
+    }
     return true;
 }
 

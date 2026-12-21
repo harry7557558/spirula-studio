@@ -207,7 +207,7 @@ bool decode(const XbinDecoder& how, const fs::path& stream, const fs::path& dir,
     const std::string& ffmpeg_exe = how.ffmpeg_exe;
     if (!gui::command_exists(ffmpeg_exe))
         throw std::runtime_error(spirula::i18n::format(lmsg::err_ffmpeg_not_found, {ffmpeg_exe}));
-    static const bool fps_mode = ffmpeg_has_fps_mode(ffmpeg_exe);
+    static const bool fps_mode = ffmpeg_spelling(ffmpeg_exe).fps_mode;
     const std::string pattern = (dir / (std::string(kDecodedPrefix) + "%06d.jpg")).string();
     const std::vector<std::string> argv = {
         ffmpeg_exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "h264", "-i", stream.string(),

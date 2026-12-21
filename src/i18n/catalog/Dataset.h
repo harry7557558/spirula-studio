@@ -1,6 +1,6 @@
 #pragma once
 
-// The New Dataset screen, the mask preview, and the model licence prompt --
+// The New Dataset screen, the mask preview, and the model catalogue --
 // everything between "here are my photos" and "here is a dataset to train on".
 //
 // This is where most of the beginner-facing copy lives, so it is also where a
@@ -26,6 +26,15 @@ namespace dataset {
 // ===========================================================================
 // Screen chrome
 // ===========================================================================
+
+SS_MSG(preview_choose_source,
+    EN("Add photos, a video or a scan to preview your input."), JA("写真、動画、スキャンを追加すると、ここで確認できます。"),
+    ZH_HANS("添加照片、视频或扫描数据即可预览输入。"), ZH_HANT("新增照片、影片或掃描資料即可預覽輸入。"),
+    KO("사진, 동영상 또는 스캔을 추가해 입력을 미리 보세요."), DE("Fotos, ein Video oder einen Scan für die Vorschau hinzufügen."),
+    FR("Ajoutez des photos, une vidéo ou un scan pour voir un aperçu."), ES("Añade fotos, un vídeo o un escaneo para ver la vista previa."),
+    PT("Adicione fotos, um vídeo ou uma digitalização para ver a prévia."), IT("Aggiungi foto, un video o una scansione per vedere l’anteprima."),
+    NL("Voeg foto’s, een video of een scan toe voor een voorbeeld."), RU("Добавьте фотографии, видео или скан для предпросмотра."),
+    TR("Önizleme için fotoğraf, video veya tarama ekleyin."));
 
 SS_MSG(title_from_video,
     EN("Create Dataset from Video"),
@@ -75,12 +84,15 @@ SS_MSG(section_color_space,
     ES("Espacio de color"), PT("Espaço de cor"), IT("Spazio colore"),
     NL("Kleurruimte"),    RU("Цветовое пространство"), TR("Renk uzayı"));
 
-SS_MSG(input_gamut,
-    EN("Input colour space"), JA("入力の色域"),  ZH_HANS("输入色域"),  ZH_HANT("輸入色域"),
-    KO("입력 색역"),          DE("Eingabefarbraum"), FR("Espace des entrées"),
-    ES("Espacio de entrada"), PT("Espaço de entrada"), IT("Spazio d'ingresso"),
-    NL("Invoerkleurruimte"),  RU("Цветовое пространство входа"),
-    TR("Girdi renk uzayı"));
+SS_MSG(source_color_lut,
+    EN("LUT"), JA("LUT"), ZH_HANS("LUT"), ZH_HANT("LUT"), KO("LUT"), DE("LUT"),
+    FR("LUT"), ES("LUT"), PT("LUT"), IT("LUT"), NL("LUT"), RU("LUT"), TR("LUT"));
+
+SS_MSG(source_color_encoding,
+    EN("Light encoding"), JA("光の符号化"), ZH_HANS("光编码"), ZH_HANT("光編碼"),
+    KO("광 인코딩"), DE("Lichtcodierung"), FR("Encodage"), ES("Codificación"),
+    PT("Codificação"), IT("Codifica"), NL("Lichtcodering"), RU("Кодировка света"),
+    TR("Işık kodlaması"));
 
 SS_MSG(input_gamut_help,
     EN("Photo color primaries. Reconstruction, AI masks and geometry estimation convert them to sRGB for their models."),
@@ -96,21 +108,6 @@ SS_MSG(input_gamut_help,
     NL("Kleurprimairen van foto’s. Reconstructie, AI-maskers en geometrieschatting zetten ze om naar sRGB voor hun modellen."),
     RU("Цветовые первичные фото. Реконструкция, ИИ-маски и оценка геометрии переводят их в sRGB для своих моделей."),
     TR("Fotoğrafın ana renkleri. Yeniden oluşturma, AI maskeleri ve geometri kestirimi modelleri için sRGB’ye dönüştürür."));
-
-SS_MSG(input_is_linear,
-    EN("Input light encoding"),
-    JA("入力の光エンコード"),
-    ZH_HANS("输入的光编码"),
-    ZH_HANT("輸入的光編碼"),
-    KO("입력 광 인코딩"),
-    DE("Lichtcodierung der Eingabe"),
-    FR("Encodage de la lumière"),
-    ES("Codificación de la luz de entrada"),
-    PT("Codificação da luz de entrada"),
-    IT("Codifica della luce in ingresso"),
-    NL("Lichtcodering van de invoer"),
-    RU("Кодировка света на входе"),
-    TR("Girdi ışık kodlaması"));
 
 // Item 0 of BOTH colour-space pickers: an EXR or a TIFF with an ICC profile
 // declares its own, and this is what says "do not override it".
@@ -195,35 +192,38 @@ SS_MSG(input_exposure_help,
     RU("Осветляет в линейном свете входы реконструкции, масок и геометрии. Авто осветляет тёмные снимки. Файлы, входы обучения и цвета точек не меняются."),
     TR("Yeniden oluşturma, maskeleme ve geometri girdilerini doğrusal ışıkta aydınlatır. Otomatik koyu resimleri açar. Dosyalar, eğitim girdileri ve nokta renkleri değişmez."));
 
-SS_MSG(point_color_image_space,
-    EN("Point cloud colours in the input colour space"),
-    JA("点群の色を入力の色空間で"),
-    ZH_HANS("点云颜色使用输入色彩空间"),
-    ZH_HANT("點雲顏色使用輸入色彩空間"),
-    KO("점 구름 색을 입력 색 공간으로"),
-    DE("Punktwolkenfarben im Eingabefarbraum"),
-    FR("Couleurs du nuage de points dans l'espace d'entrée"),
-    ES("Colores de la nube de puntos en el espacio de entrada"),
-    PT("Cores da nuvem de pontos no espaço de entrada"),
-    IT("Colori della nuvola di punti nello spazio d'ingresso"),
-    NL("Puntenwolkkleuren in de invoerkleurruimte"),
-    RU("Цвета облака точек в цветовом пространстве входа"),
-    TR("Nokta bulutu renkleri girdi renk uzayında"));
+SS_MSG(point_cloud_gamut,
+    EN("Point cloud gamut"), JA("点群の色域"), ZH_HANS("点云色域"), ZH_HANT("點雲色域"),
+    KO("점 구름 색역"), DE("Farbraum der Punktwolke"), FR("Gamut du nuage de points"),
+    ES("Gama de la nube de puntos"), PT("Gama da nuvem de pontos"), IT("Gamut della nuvola di punti"),
+    NL("Kleurbereik van de puntenwolk"), RU("Цветовой охват облака точек"), TR("Nokta bulutu renk gamı"));
 
-SS_MSG(point_color_image_space_help,
-    EN("On writes the sparse point cloud in the photographs' own space, which is where training assumes it by default.\nOff leaves it in sRGB; train it with \"Seed point color space\" set to Rec.709."),
-    JA("オンなら疎な点群を写真と同じ空間で書き出します。学習側は既定でそう想定します。オフなら sRGB のままで、学習では「初期点群の色空間」を Rec.709 にしてください。"),
-    ZH_HANS("开启时稀疏点云以照片自身的空间写出，这也是训练端的默认假定。关闭则保持 sRGB，训练时请把\"初始点云色彩空间\"设为 Rec.709。"),
-    ZH_HANT("開啟時稀疏點雲以照片自身的空間寫出，這也是訓練端的預設假定。關閉則保持 sRGB，訓練時請把「初始點雲色彩空間」設為 Rec.709。"),
-    KO("켜면 희소 점 구름을 사진과 같은 공간으로 씁니다. 학습 쪽의 기본 가정도 그렇습니다. 끄면 sRGB로 남으며, 학습 시 \"초기 포인트 색 공간\"을 Rec.709로 설정하십시오."),
-    DE("An schreibt die dünne Punktwolke im Raum der Fotos, wovon das Training standardmäßig ausgeht.\nAus lässt sie in sRGB; dann im Training \"Farbraum der Startpunkte\" auf Rec.709 setzen."),
-    FR("Activé écrit le nuage épars dans l'espace des photographies, ce que l'entraînement suppose par défaut.\nDésactivé le laisse en sRGB ; entraînez alors avec « Espace colorimétrique des points initiaux » sur Rec.709."),
-    ES("Activado: nube dispersa en el espacio de las fotos, como espera el entrenamiento. Desactivado: sRGB; usa «Espacio de color de los puntos iniciales»: Rec.709."),
-    PT("Ligado escreve a nuvem esparsa no espaço das fotografias, que é o que o treino supõe por omissão.\nDesligado deixa-a em sRGB; treine então com «Espaço de cor dos pontos iniciais» em Rec.709."),
-    IT("Attivo: nuvola sparsa nello spazio delle foto, come atteso dal training. Spento: sRGB; usare «Spazio colore dei punti iniziali»: Rec.709."),
-    NL("Aan schrijft de dunne puntenwolk in de ruimte van de foto's, waar de training standaard van uitgaat.\nUit laat haar in sRGB; train dan met \"Kleurruimte van de startpunten\" op Rec.709."),
-    RU("Включено пишет разреженное облако в пространстве фотографий -- это и предполагает обучение по умолчанию.\nВыключено оставляет его в sRGB; тогда при обучении задайте «Цветовое пространство начальных точек» Rec.709."),
-    TR("Açık, seyrek nokta bulutunu fotoğrafların uzayında yazar; eğitim varsayılan olarak bunu kabul eder.\nKapalı onu sRGB'de bırakır; eğitimde \"Başlangıç noktası renk uzayı\"nı Rec.709 yapın."));
+SS_MSG(point_cloud_encoding,
+    EN("Point cloud light encoding"), JA("点群の光の符号化"), ZH_HANS("点云光编码"), ZH_HANT("點雲光編碼"),
+    KO("점 구름 광 인코딩"), DE("Lichtcodierung der Punktwolke"), FR("Encodage du nuage de points"),
+    ES("Codificación de la nube de puntos"), PT("Codificação da nuvem de pontos"),
+    IT("Codifica della nuvola di punti"), NL("Lichtcodering van de puntenwolk"),
+    RU("Кодировка света облака точек"), TR("Nokta bulutu ışık kodlaması"));
+
+SS_MSG(point_color_auto_value,
+    EN("Auto ({0})"), JA("自動（{0}）"), ZH_HANS("自动（{0}）"), ZH_HANT("自動（{0}）"),
+    KO("자동 ({0})"), DE("Auto ({0})"), FR("Auto ({0})"), ES("Auto ({0})"), PT("Auto ({0})"),
+    IT("Auto ({0})"), NL("Auto ({0})"), RU("Авто ({0})"), TR("Otomatik ({0})"));
+
+SS_MSG(point_color_auto_help,
+    EN("Auto uses the sources' shared setting. If they differ, it uses Rec.709 gamut or display encoding for that field."),
+    JA("自動では入力に共通する設定を使います。異なる項目には Rec.709 色域または表示用の符号化を使います。"),
+    ZH_HANS("自动使用各来源的共同设置。有差异的项目使用 Rec.709 色域或显示编码。"),
+    ZH_HANT("自動使用各來源的共同設定。有差異的項目使用 Rec.709 色域或顯示編碼。"),
+    KO("자동은 소스의 공통 설정을 사용합니다. 서로 다른 항목에는 Rec.709 색역 또는 디스플레이 인코딩을 사용합니다."),
+    DE("Auto übernimmt den gemeinsamen Quellwert. Bei Abweichungen gilt für das Feld Rec.709 oder Anzeigecodierung."),
+    FR("Auto suit le réglage commun aux sources. En cas d’écart, le champ utilise Rec.709 ou l’encodage pour l’affichage."),
+    ES("Auto sigue el ajuste común de las fuentes. Si difieren, el campo usa Rec.709 o codificación para pantalla."),
+    PT("Auto usa a configuração comum das fontes. Se houver diferenças, o campo usa Rec.709 ou codificação para exibição."),
+    IT("Auto segue l’impostazione comune. Se le sorgenti differiscono, il campo usa Rec.709 o la codifica per lo schermo."),
+    NL("Auto volgt de gedeelde broninstelling. Bij verschillen gebruikt het veld Rec.709 of weergavecodering."),
+    RU("Авто берёт общий параметр источников. При различиях поле использует Rec.709 или кодировку для дисплея."),
+    TR("Otomatik, kaynakların ortak ayarını kullanır. Fark varsa alan Rec.709 veya ekran kodlamasını kullanır."));
 
 SS_MSG(gamut_rec709,
     EN("sRGB / Rec.709"), JA("sRGB / Rec.709"), ZH_HANS("sRGB / Rec.709"),
@@ -254,6 +254,12 @@ SS_MSG(gamut_adobergb,
     KO("Adobe RGB"), DE("Adobe RGB"), FR("Adobe RGB"), ES("Adobe RGB"),
     PT("Adobe RGB"), IT("Adobe RGB"), NL("Adobe RGB"), RU("Adobe RGB"),
     TR("Adobe RGB"));
+
+SS_MSG(gamut_prophotorgb,
+    EN("ProPhoto RGB"), JA("ProPhoto RGB"), ZH_HANS("ProPhoto RGB"),
+    ZH_HANT("ProPhoto RGB"), KO("ProPhoto RGB"), DE("ProPhoto RGB"),
+    FR("ProPhoto RGB"), ES("ProPhoto RGB"), PT("ProPhoto RGB"),
+    IT("ProPhoto RGB"), NL("ProPhoto RGB"), RU("ProPhoto RGB"), TR("ProPhoto RGB"));
 
 SS_MSG(gamut_dcip3,
     EN("DCI-P3"), JA("DCI-P3"), ZH_HANS("DCI-P3"), ZH_HANT("DCI-P3"), KO("DCI-P3"),
@@ -407,6 +413,36 @@ SS_MSG(show_run_preview_help,
     NL("Toont uitgepakte beelden, koppelingen of het groeiende model van de huidige stap. Uitgesloten delen zijn rood om de prompt te controleren."),
     RU("Показывает извлечённые кадры, совпадения или строящуюся модель текущего этапа. Исключённые области красные: проверьте результат запроса."),
     TR("Geçerli adımın çıkarılan karelerini, eşleşmelerini veya oluşan modelini gösterir. İstemi denetlemek için dışlanan alanlar kırmızı gösterilir."));
+
+SS_MSG(preview_follow,
+    EN("Follow the run"),
+    JA("実行に追従"),
+    ZH_HANS("跟随运行进度"),
+    ZH_HANT("跟隨執行進度"),
+    KO("실행 따라가기"),
+    DE("Dem Lauf folgen"),
+    FR("Suivre l'exécution"),
+    ES("Seguir la ejecución"),
+    PT("Acompanhar a execução"),
+    IT("Segui l'esecuzione"),
+    NL("De run volgen"),
+    RU("Следить за запуском"),
+    TR("Çalışmayı izle"));
+
+SS_MSG(preview_follow_help,
+    EN("Show the view of the step that is running. Picking a view turns this off."),
+    JA("実行中の工程の表示に切り替え続けます。表示を選ぶとオフになります。"),
+    ZH_HANS("始终显示正在运行的步骤的视图。手动选择视图后会关闭。"),
+    ZH_HANT("一律顯示正在執行的步驟的檢視。手動選擇檢視後會關閉。"),
+    KO("지금 실행 중인 단계의 보기를 보여 줍니다. 보기를 직접 고르면 꺼집니다."),
+    DE("Zeigt die Ansicht des laufenden Schritts. Eine Ansicht zu wählen schaltet dies aus."),
+    FR("Affiche la vue de l'étape en cours. Choisir une vue désactive cette option."),
+    ES("Muestra la vista del paso en curso. Elegir una vista lo desactiva."),
+    PT("Mostra a vista da etapa em andamento. Escolher uma vista desativa esta opção."),
+    IT("Mostra la vista del passo in corso. Scegliere una vista disattiva l'opzione."),
+    NL("Toont de weergave van de lopende stap. Een weergave kiezen zet dit uit."),
+    RU("Показывает вид текущего этапа. Выбор вида отключает слежение."),
+    TR("Çalışan adımın görünümünü gösterir. Bir görünüm seçmek bunu kapatır."));
 
 // ---------------------------------------------------------------------------
 // What the preview panel shows: frames, the match matrix, the model
@@ -894,19 +930,19 @@ SS_MSG(pano360_unsupported,
     TR("360 yerleşimi tanınmadı"));
 
 SS_MSG(pano360_unsupported_help,
-    EN("Unsupported 360° track layout. Read as two ordinary lenses instead; reconstruction is unlikely to succeed."),
-    JA("未対応の360度トラック配置です。通常の2レンズとして読むため、再構成は成功しにくくなります。"),
-    ZH_HANS("不支持此 360° 轨道布局。改按两个普通镜头读取，重建很可能失败。"),
-    ZH_HANT("不支援此 360° 軌道配置。改按兩個普通鏡頭讀取，重建很可能失敗。"),
-    KO("지원하지 않는 360° 트랙 배치입니다. 일반 렌즈 두 개로 읽으므로 재구성 성공 가능성이 낮습니다."),
-    DE("Nicht unterstütztes 360°-Spurlayout. Wird als zwei gewöhnliche Objektive gelesen; Rekonstruktion gelingt wahrscheinlich nicht."),
-    FR("Disposition des pistes 360° non prise en charge. Lues comme deux objectifs ordinaires ; la reconstruction risque d’échouer."),
-    ES("Distribución de pistas 360° no compatible. Se leen como dos lentes normales; es probable que falle la reconstrucción."),
-    PT("Disposição de pistas 360° não suportada. Lidas como duas lentes normais; é provável que a reconstrução falhe."),
-    IT("Tracce 360° non supportate. Lette come due lenti normali; la ricostruzione probabilmente fallirà."),
-    NL("Niet-ondersteunde 360°-spoorindeling. Gelezen als twee gewone lenzen; reconstructie lukt waarschijnlijk niet."),
-    RU("Неподдерживаемая раскладка треков 360°. Читается как два обычных объектива; реконструкция вряд ли удастся."),
-    TR("Desteklenmeyen 360° iz düzeni. İki normal mercek olarak okunur; yeniden oluşturma muhtemelen başarısız olur."));
+    EN("Unsupported 360° track layout: read as two ordinary lenses, which rarely reconstructs. Pick a layout under “Unwrap into” to read it as one."),
+    JA("未対応の360度トラック配置です。通常の2レンズとして読むため、再構成は成功しにくくなります。「展開先」で配置を選ぶと、その配置として読みます。"),
+    ZH_HANS("不支持此 360° 轨道布局，改按两个普通镜头读取，重建很可能失败。在“展开为”中选择布局即可按其读取。"),
+    ZH_HANT("不支援此 360° 軌道配置，改按兩個普通鏡頭讀取，重建很可能失敗。在「展開為」中選擇配置即可按其讀取。"),
+    KO("지원하지 않는 360° 트랙 배치라 일반 렌즈 두 개로 읽으므로 재구성 성공 가능성이 낮습니다. ‘펼칠 형식’에서 배치를 고르면 그대로 읽습니다."),
+    DE("Nicht unterstütztes 360°-Spurlayout: als zwei gewöhnliche Objektive gelesen, was selten rekonstruiert. Unter „Entfalten zu“ ein Layout wählen."),
+    FR("Disposition 360° non prise en charge : lue comme deux objectifs ordinaires, ce qui reconstruit rarement. Choisissez-en une dans « Déplier en »."),
+    ES("Distribución de pistas 360° no compatible: se leen como dos lentes normales y es probable que falle la reconstrucción. Elige una en «Desplegar en» para leerlas así."),
+    PT("Disposição de pistas 360° não suportada: lidas como duas lentes normais, é provável que a reconstrução falhe. Escolha uma em “Desdobrar em” para lê-las assim."),
+    IT("Tracce 360° non supportate: lette come due lenti normali, la ricostruzione probabilmente fallirà. Scegli una disposizione in «Sviluppa in» per leggerle così."),
+    NL("Niet-ondersteunde 360°-spoorindeling: gelezen als twee gewone lenzen, reconstructie lukt waarschijnlijk niet. Kies een indeling bij ‘Uitvouwen naar’ om ze zo te lezen."),
+    RU("Неподдерживаемая раскладка треков 360°: читается как два обычных объектива, реконструкция вряд ли удастся. Выберите раскладку в «Развернуть в», чтобы читать их так."),
+    TR("Desteklenmeyen 360° iz düzeni: iki normal mercek olarak okunur, yeniden oluşturma muhtemelen başarısız olur. Böyle okumak için “Şuna aç” altında bir düzen seçin."));
 
 SS_MSG(view_motion,
     EN("Motion"),
@@ -969,19 +1005,19 @@ SS_MSG(sharpness_apply,
     TR("Veri kümesine uygula"));
 
 SS_MSG(sharpness_view_help,
-    EN("Green is sharp, red is twice the blur threshold; rejected frames are dimmed. Adjust settings, click to inspect, Ctrl+scroll to resize."),
-    JA("緑は鮮明、赤はぼけ閾値の2倍で、除外フレームは暗く表示します。設定を調整し、クリックで確認、Ctrl＋スクロールで拡縮します。"),
-    ZH_HANS("绿色表示清晰，红色表示模糊达到阈值两倍，被排除帧变暗。调整设置、点击查看，Ctrl+滚轮缩放。"),
-    ZH_HANT("綠色表示清晰，紅色表示模糊達到閾值兩倍，被排除影格變暗。調整設定、點擊查看，Ctrl+滾輪縮放。"),
-    KO("초록은 선명, 빨강은 흐림 기준의 두 배, 제외 프레임은 흐리게 표시됩니다. 설정 조정, 클릭으로 확인, Ctrl+스크롤로 크기를 바꿉니다."),
-    DE("Grün: scharf; Rot: doppelte Unschärfeschwelle; Ausschlüsse gedimmt. Einstellungen ändern, per Klick prüfen, Ctrl+Scroll ändert die Bildgröße."),
-    FR("Vert : net ; rouge : deux fois le seuil ; rejets assombris. Ajuster les réglages, cliquer pour inspecter, Ctrl+défilement redimensionne."),
-    ES("Verde: nítido; rojo: doble del umbral; descartes atenuados. Ajusta valores, haz clic para ver, Ctrl+rueda cambia el tamaño."),
-    PT("Verde: nítido; vermelho: dobro do limiar; rejeitados escurecidos. Ajuste valores, clique para ver, Ctrl+roda muda o tamanho."),
-    IT("Verde: nitido; rosso: doppio della soglia; scarti attenuati. Regolare i valori, clic per vedere, Ctrl+rotella cambia dimensione."),
-    NL("Groen: scherp; rood: dubbele drempel; afgewezen beelden gedimd. Wijzig instellingen, klik voor inspectie, Ctrl+scroll verandert de grootte."),
-    RU("Зелёный — резко, красный — двойной порог, отклонённые затемнены. Меняйте настройки, кликайте для просмотра; Ctrl+прокрутка меняет размер."),
-    TR("Yeşil net, kırmızı bulanıklık eşiğinin iki katı; elenenler soluktur. Ayarları değiştirin, incelemek için tıklayın, Ctrl+kaydırma boyutlandırır."));
+    EN("Green is sharp, red is twice the blur threshold; rejected frames are dimmed. Adjust settings, click to inspect, {0}+scroll to resize."),
+    JA("緑は鮮明、赤はぼけ閾値の2倍で、除外フレームは暗く表示します。設定を調整し、クリックで確認、{0}＋スクロールで拡縮します。"),
+    ZH_HANS("绿色表示清晰，红色表示模糊达到阈值两倍，被排除帧变暗。调整设置、点击查看，{0}+滚轮缩放。"),
+    ZH_HANT("綠色表示清晰，紅色表示模糊達到閾值兩倍，被排除影格變暗。調整設定、點擊查看，{0}+滾輪縮放。"),
+    KO("초록은 선명, 빨강은 흐림 기준의 두 배, 제외 프레임은 흐리게 표시됩니다. 설정 조정, 클릭으로 확인, {0}+스크롤로 크기를 바꿉니다."),
+    DE("Grün: scharf; Rot: doppelte Unschärfeschwelle; Ausschlüsse gedimmt. Einstellungen ändern, per Klick prüfen, {0}+Scroll ändert die Bildgröße."),
+    FR("Vert : net ; rouge : deux fois le seuil ; rejets assombris. Ajuster les réglages, cliquer pour inspecter, {0}+défilement redimensionne."),
+    ES("Verde: nítido; rojo: doble del umbral; descartes atenuados. Ajusta valores, haz clic para ver, {0}+rueda cambia el tamaño."),
+    PT("Verde: nítido; vermelho: dobro do limiar; rejeitados escurecidos. Ajuste valores, clique para ver, {0}+roda muda o tamanho."),
+    IT("Verde: nitido; rosso: doppio della soglia; scarti attenuati. Regolare i valori, clic per vedere, {0}+rotella cambia dimensione."),
+    NL("Groen: scherp; rood: dubbele drempel; afgewezen beelden gedimd. Wijzig instellingen, klik voor inspectie, {0}+scroll verandert de grootte."),
+    RU("Зелёный — резко, красный — двойной порог, отклонённые затемнены. Меняйте настройки, кликайте для просмотра; {0}+прокрутка меняет размер."),
+    TR("Yeşil net, kırmızı bulanıklık eşiğinin iki katı; elenenler soluktur. Ayarları değiştirin, incelemek için tıklayın, {0}+kaydırma boyutlandırır."));
 
 SS_MSG(sharpness_counts,
     EN("{0}: kept {1}, blurry {2}, too similar {3}"),
@@ -1817,19 +1853,34 @@ SS_MSG(existing_masks_tooltip,
     TR("Bölütleme yapmadan mevcut maskeleri kullanır: {0}"));
 
 SS_MSG(output_folder,
-    EN("output dataset folder"),
+    EN("Output dataset folder"),
     JA("出力先のデータセットフォルダ"),
     ZH_HANS("输出数据集文件夹"),
     ZH_HANT("輸出資料集資料夾"),
     KO("출력 데이터셋 폴더"),
     DE("Ausgabeordner des Datensatzes"),
-    FR("dossier du jeu de données de sortie"),
-    ES("carpeta del conjunto de datos de salida"),
-    PT("pasta do conjunto de dados de saída"),
-    IT("cartella del set di dati in uscita"),
-    NL("uitvoermap van de dataset"),
-    RU("папка выходного набора данных"),
-    TR("çıktı veri kümesi klasörü"));
+    FR("Dossier du jeu de données de sortie"),
+    ES("Carpeta del conjunto de datos de salida"),
+    PT("Pasta do conjunto de dados de saída"),
+    IT("Cartella del set di dati in uscita"),
+    NL("Uitvoermap van de dataset"),
+    RU("Папка выходного набора данных"),
+    TR("Çıktı veri kümesi klasörü"));
+
+SS_MSG(output_in_camera_folder,
+    EN("Inside a camera's DCIM folder: the camera may stop listing its own files once the run writes here. Choose a folder outside DCIM."),
+    JA("カメラの DCIM フォルダ内です。ここに書き込むと、カメラが自身のファイルを一覧に出さなくなることがあります。DCIM の外のフォルダを選んでください。"),
+    ZH_HANS("位于相机的 DCIM 文件夹内：在此写入后，相机可能不再列出自己的文件。请选择 DCIM 以外的文件夹。"),
+    ZH_HANT("位於相機的 DCIM 資料夾內：在此寫入後，相機可能不再列出自己的檔案。請選擇 DCIM 以外的資料夾。"),
+    KO("카메라의 DCIM 폴더 안입니다. 여기에 기록하면 카메라가 자신의 파일을 목록에 보여 주지 않을 수 있습니다. DCIM 밖의 폴더를 고르세요."),
+    DE("Liegt im DCIM-Ordner einer Kamera: Die Kamera zeigt ihre eigenen Dateien eventuell nicht mehr an, sobald der Lauf hier schreibt. Wählen Sie einen Ordner außerhalb von DCIM."),
+    FR("Dans le dossier DCIM d'un appareil : l'appareil peut cesser de lister ses propres fichiers dès que l'exécution écrit ici. Choisissez un dossier hors de DCIM."),
+    ES("Dentro de la carpeta DCIM de una cámara: la cámara puede dejar de mostrar sus propios archivos cuando la ejecución escriba aquí. Elija una carpeta fuera de DCIM."),
+    PT("Dentro da pasta DCIM de uma câmera: a câmera pode deixar de listar os próprios arquivos quando a execução gravar aqui. Escolha uma pasta fora de DCIM."),
+    IT("Dentro la cartella DCIM di una fotocamera: la fotocamera può smettere di elencare i propri file quando l'esecuzione scrive qui. Scegli una cartella fuori da DCIM."),
+    NL("In de DCIM-map van een camera: de camera kan zijn eigen bestanden niet meer tonen zodra de run hier schrijft. Kies een map buiten DCIM."),
+    RU("Внутри папки DCIM камеры: камера может перестать показывать свои файлы, когда запуск запишет сюда данные. Выберите папку вне DCIM."),
+    TR("Bir kameranın DCIM klasörünün içinde: çalıştırma buraya yazınca kamera kendi dosyalarını listelemeyebilir. DCIM dışında bir klasör seçin."));
 
 SS_MSG(resume_previous,
     EN("Resume previous run"),
@@ -1993,19 +2044,19 @@ SS_MSG(quality_high,
     NL("Hoge kwaliteit"), RU("Высокое качество"), TR("Yüksek kalite"));
 
 SS_MSG(quality_help_builtin,
-    EN("Working resolution, how many features are found per image, and how many image pairs are compared. Higher finds more cameras in difficult scenes and takes longer."),
-    JA("作業解像度、1枚あたりに検出する特徴の数、比較する画像ペアの数をまとめて決めます。上げるほど難しいシーンでもカメラが見つかりますが、時間は長くなります。"),
-    ZH_HANS("工作分辨率、每张图像找多少特征，以及比较多少对图像。调高在困难场景里能找到更多相机，但更耗时。"),
-    ZH_HANT("工作解析度、每張影像找多少特徵，以及比較多少對影像。調高在困難場景裡能找到更多相機，但更耗時。"),
-    KO("작업 해상도, 이미지당 찾는 특징점 수, 비교하는 이미지 쌍의 수를 함께 정합니다. 높일수록 어려운 장면에서도 카메라를 더 많이 찾지만 시간이 더 걸립니다."),
-    DE("Arbeitsauflösung, wie viele Merkmale je Bild gefunden werden und wie viele Bildpaare verglichen werden. Höher findet in schwierigen Szenen mehr Kameras und dauert länger."),
-    FR("Résolution de travail, nombre de points caractéristiques par image et nombre de paires d'images comparées.\nPlus haut trouve plus de caméras dans les scènes difficiles et prend plus de temps."),
-    ES("Resolución de trabajo, cuántas características se buscan por imagen y cuántos pares de imágenes se comparan. Más alto encuentra más cámaras en escenas difíciles y tarda más."),
-    PT("Define resolução de trabalho, características por imagem e pares comparados. Maior encontra mais câmaras em cenas difíceis e demora mais."),
-    IT("Risoluzione di lavoro, quante caratteristiche si cercano per immagine e quante coppie di immagini si confrontano.\nPiù alto trova più fotocamere nelle scene difficili e richiede più tempo."),
-    NL("Werkresolutie, hoeveel kenmerken per beeld worden gevonden en hoeveel beeldparen worden vergeleken. Hoger vindt meer camera's in lastige scènes en duurt langer."),
-    RU("Рабочее разрешение, сколько особых точек ищется на снимке и сколько пар снимков сравнивается. Выше — больше найденных камер в сложных сценах и дольше."),
-    TR("Çalışma çözünürlüğü, görüntü başına kaç öznitelik bulunacağı ve kaç görüntü çiftinin karşılaştırılacağı. Yüksek olan zor sahnelerde daha çok kamera bulur ve daha uzun sürer."));
+    EN("Resolution, features per image, pairs compared and the masking models. Higher finds more cameras in difficult scenes and takes longer."),
+    JA("解像度、1枚あたりの特徴数、比較するペア数、マスク用モデルを決めます。上げるほど難しいシーンでもカメラが見つかりますが、時間がかかります。"),
+    ZH_HANS("决定分辨率、每张图像的特征数、比较的图像对数和蒙版模型。调高在困难场景里能找到更多相机，但更耗时。"),
+    ZH_HANT("決定解析度、每張影像的特徵數、比較的影像對數和遮罩模型。調高在困難場景裡能找到更多相機，但更耗時。"),
+    KO("해상도, 이미지당 특징점 수, 비교하는 쌍의 수, 마스크 모델을 정합니다. 높일수록 어려운 장면에서 카메라를 더 찾지만 오래 걸립니다."),
+    DE("Auflösung, Merkmale je Bild, verglichene Paare und Maskierungsmodelle. Höher findet in schwierigen Szenen mehr Kameras und dauert länger."),
+    FR("Résolution, points par image, paires comparées et modèles de masquage. Plus haut trouve plus de caméras dans les scènes difficiles et prend plus de temps."),
+    ES("Resolución, características por imagen, pares comparados y modelos de máscara. Más alto encuentra más cámaras en escenas difíciles y tarda más."),
+    PT("Resolução, características por imagem, pares comparados e modelos de máscara. Maior encontra mais câmaras em cenas difíceis e demora mais."),
+    IT("Risoluzione, caratteristiche per immagine, coppie confrontate e modelli di mascheratura. Più alto trova più fotocamere nelle scene difficili e richiede più tempo."),
+    NL("Resolutie, kenmerken per beeld, vergeleken paren en maskeermodellen. Hoger vindt meer camera's in lastige scènes en duurt langer."),
+    RU("Разрешение, число особых точек на снимок, сравниваемые пары и модели маскирования. Выше — больше найденных камер в сложных сценах и дольше."),
+    TR("Çözünürlük, görüntü başına öznitelik, karşılaştırılan çiftler ve maskeleme modelleri. Yüksek olan zor sahnelerde daha çok kamera bulur ve daha uzun sürer."));
 
 SS_MSG(quality_help_colmap,
     EN("Feature count used for matching (4k / 8k / 16k). Higher finds more cameras in difficult scenes but matching is O(n^2) in feature count."),
@@ -2088,40 +2139,49 @@ SS_MSG(camera_lens_per_input,
     TR("Girdi başına kamera / objektif"));
 
 SS_MSG(camera_lens_per_input_help,
-    EN("Each input has its own lens model and focal length. A 360 file’s two lens tracks share this row, but reconstruct as separate cameras."),
-    JA("入力ごとにレンズモデルと焦点距離を指定します。360度ファイルの2つのレンズはこの行を共有しますが、別々のカメラとして再構成します。"),
-    ZH_HANS("每个输入可设独立镜头模型和焦距。360 文件的双镜头轨道共用此行，但作为独立相机重建。"),
-    ZH_HANT("每個輸入可設獨立鏡頭模型和焦距。360 檔案的雙鏡頭軌道共用此列，但作為獨立相機重建。"),
-    KO("입력마다 렌즈 모델과 초점 거리를 정합니다. 360 파일의 두 렌즈 트랙은 이 행을 공유하지만 별도 카메라로 재구성됩니다."),
-    DE("Jede Eingabe hat Objektivmodell und Brennweite. Die zwei Objektivspuren einer 360°-Datei teilen diese Zeile, werden aber getrennte Kameras."),
-    FR("Chaque entrée a son modèle d’objectif et sa focale. Les deux pistes d’un fichier 360° partagent cette ligne, mais restent deux caméras."),
-    ES("Cada entrada tiene modelo y focal propios. Las dos pistas de lentes de un archivo 360° comparten fila, pero se reconstruyen como cámaras separadas."),
-    PT("Cada entrada tem modelo e focal próprios. As duas pistas de lentes de um ficheiro 360° partilham a linha, mas são reconstruídas como câmaras separadas."),
-    IT("Ogni ingresso ha modello e focale propri. Le due tracce ottiche di un file 360° condividono la riga, ma sono ricostruite come camere distinte."),
-    NL("Elke invoer heeft een eigen lensmodel en brandpuntsafstand. Twee lenssporen van een 360°-bestand delen deze rij, maar worden aparte camera’s."),
-    RU("Каждый вход имеет свою модель объектива и фокус. Два трека линз файла 360° делят эту строку, но реконструируются как отдельные камеры."),
-    TR("Her girdinin mercek modeli ve odağı ayrıdır. 360° dosyasının iki mercek izi bu satırı paylaşır, ancak ayrı kameralar olarak oluşturulur."));
+    EN("Each input's lens model, and each camera's of a ROS bag. Starting focal lengths are under Advanced > Mapping. A 360 file's two lenses share a row."),
+    JA("入力ごと、ROS bag ではカメラごとのレンズモデルです。焦点距離の初期値は「詳細設定 > 再構成」にあります。360度ファイルの2つのレンズは1行を共有します。"),
+    ZH_HANS("每个输入的镜头模型，ROS bag 则每台相机一个。焦距初值在“高级 > 重建”中。360 文件的两个镜头共用一行。"),
+    ZH_HANT("每個輸入的鏡頭模型，ROS bag 則每台相機一個。焦距初值在「進階 > 重建」中。360 檔案的兩個鏡頭共用一列。"),
+    KO("입력마다, ROS bag은 카메라마다의 렌즈 모델입니다. 초점 거리 시작값은 고급 > 재구성에 있습니다. 360 파일의 두 렌즈는 한 행을 씁니다."),
+    DE("Objektivmodell je Eingabe, bei einem ROS-Bag je Kamera. Startbrennweiten unter Erweitert > Rekonstruktion. Die zwei Objektive einer 360°-Datei teilen eine Zeile."),
+    FR("Modèle d’objectif par entrée, et par caméra d’un bag ROS. Focales de départ dans Avancé > Reconstruction. Les deux objectifs d’un fichier 360° partagent une ligne."),
+    ES("Modelo de objetivo por entrada, y por cámara de un bag de ROS. Focales iniciales en Avanzado > Reconstrucción. Los dos objetivos de un archivo 360° comparten fila."),
+    PT("Modelo de lente por entrada, e por câmara de um bag ROS. Focais iniciais em Avançado > Reconstrução. As duas lentes de um ficheiro 360° partilham a linha."),
+    IT("Modello di obiettivo per ingresso, e per camera di un bag ROS. Focali iniziali in Avanzate > Ricostruzione. I due obiettivi di un file 360° condividono la riga."),
+    NL("Lensmodel per invoer, en per camera van een ROS-bag. Beginbrandpunten onder Geavanceerd > Reconstructie. De twee lenzen van een 360°-bestand delen een rij."),
+    RU("Модель объектива для каждого входа, а в ROS bag — для каждой камеры. Начальные фокусы — в «Дополнительно > Реконструкция». Два объектива файла 360° делят строку."),
+    TR("Girdi başına, ROS bag'de kamera başına mercek modeli. Başlangıç odakları Gelişmiş > Yeniden kurma altında. 360° dosyasının iki merceği bir satırı paylaşır."));
 
-SS_MSG(focal_x_width,
-    EN("x width"),       JA("×幅"),          ZH_HANS("× 宽度"),   ZH_HANT("× 寬度"),
-    KO("× 너비"),         DE("× Breite"),     FR("× largeur"),    ES("× ancho"),
-    PT("× largura"),     IT("× larghezza"),  NL("× breedte"),    RU("× ширина"),
-    TR("× genişlik"));
+SS_MSG(focal_exact,
+    EN("Exact"),
+    JA("正確"),
+    ZH_HANS("精确"),
+    ZH_HANT("精確"),
+    KO("정확"),
+    DE("Exakt"),
+    FR("Exacte"),
+    ES("Exacta"),
+    PT("Exata"),
+    IT("Esatta"),
+    NL("Exact"),
+    RU("Точный"),
+    TR("Kesin"));
 
-SS_MSG(focal_x_width_help,
-    EN("Starting focal length: fx = fy = factor × image width. 0 uses EXIF or an image-size estimate. Set it for fisheye lenses if reconstruction fails to start."),
-    JA("初期焦点距離：fx = fy = 係数 × 画像幅。0はEXIFか画像サイズから推定します。魚眼で再構成を開始できない場合に設定してください。"),
-    ZH_HANS("初始焦距：fx = fy = 系数 × 图像宽度。0 使用 EXIF 或按图像尺寸估计。鱼眼镜头无法开始重建时可手动设置。"),
-    ZH_HANT("初始焦距：fx = fy = 係數 × 影像寬度。0 使用 EXIF 或按影像尺寸估計。魚眼鏡頭無法開始重建時可手動設定。"),
-    KO("초기 초점 거리: fx = fy = 계수 × 이미지 너비. 0은 EXIF나 이미지 크기로 추정합니다. 어안 렌즈에서 재구성이 시작되지 않으면 설정하세요."),
-    DE("Anfangsbrennweite: fx = fy = Faktor × Bildbreite. 0 nutzt EXIF oder schätzt aus der Bildgröße. Bei Startproblemen mit Fischaugen einstellen."),
-    FR("Focale initiale : fx = fy = facteur × largeur. 0 utilise EXIF ou estime selon la taille. À régler si une reconstruction fisheye ne démarre pas."),
-    ES("Focal inicial: fx = fy = factor × ancho de imagen. 0 usa EXIF o estima según el tamaño. Ajústala si la reconstrucción con ojo de pez no arranca."),
-    PT("Focal inicial: fx = fy = fator × largura da imagem. 0 usa EXIF ou estima pelo tamanho. Ajuste se a reconstrução com olho de peixe não arrancar."),
-    IT("Focale iniziale: fx = fy = fattore × larghezza immagine. 0 usa EXIF o una stima dalla dimensione. Impostarla se il fisheye non avvia la ricostruzione."),
-    NL("Beginbrandpuntsafstand: fx = fy = factor × beeldbreedte. 0 gebruikt EXIF of een schatting uit de beeldgrootte. Stel in als fisheye-reconstructie niet start."),
-    RU("Начальный фокус: fx = fy = коэффициент × ширина снимка. 0 берёт EXIF или оценку по размеру. Задайте, если реконструкция с рыбьим глазом не начинается."),
-    TR("Başlangıç odağı: fx = fy = katsayı × görüntü genişliği. 0, EXIF veya boyut tahmini kullanır. Balıkgözünde yeniden oluşturma başlamıyorsa ayarlayın."));
+SS_MSG(focal_exact_help,
+    EN("Tick if this focal length is measured (a calibration). Camera tracking and reconstruction then hold it instead of refining it; a wrong value bends the result."),
+    JA("この焦点距離が実測値（キャリブレーション済み）ならオンにします。カメラ追跡と再構成は補正せずに固定します。値が誤っていると結果が歪みます。"),
+    ZH_HANS("如果该焦距是实测值（已标定）请勾选。相机跟踪和重建将保持该值而不再修正；数值有误会使结果变形。"),
+    ZH_HANT("如果該焦距是實測值（已校正）請勾選。相機追蹤和重建將保持該值而不再修正；數值有誤會使結果變形。"),
+    KO("이 초점 거리가 측정값(캘리브레이션)이면 선택하세요. 카메라 추적과 재구성이 보정하지 않고 그대로 유지합니다. 값이 틀리면 결과가 휘어집니다."),
+    DE("Ankreuzen, wenn die Brennweite gemessen ist (Kalibrierung). Verfolgung und Rekonstruktion halten sie dann fest; ein falscher Wert verbiegt das Ergebnis."),
+    FR("À cocher si cette focale est mesurée (étalonnage). Le suivi de caméra et la reconstruction la gardent alors au lieu de l’affiner ; une valeur fausse déforme le résultat."),
+    ES("Marque si esta focal está medida (calibración). El seguimiento de cámara y la reconstrucción la mantienen en vez de refinarla; un valor erróneo deforma el resultado."),
+    PT("Marque se esta focal é medida (calibração). O rastreamento da câmera e a reconstrução a mantêm em vez de refiná-la; um valor errado deforma o resultado."),
+    IT("Spuntare se questa focale è misurata (calibrazione). Tracciamento della camera e ricostruzione la mantengono invece di affinarla; un valore errato deforma il risultato."),
+    NL("Vink aan als deze brandpuntsafstand gemeten is (kalibratie). Tracking en reconstructie houden die dan vast; een foute waarde vervormt het resultaat."),
+    RU("Отметьте, если это фокусное расстояние измерено (калибровка). Тогда отслеживание камеры и реконструкция не уточняют его; неверное значение исказит результат."),
+    TR("Bu odak uzaklığı ölçülmüşse (kalibrasyon) işaretleyin. Kamera izleme ve yeniden oluşturma onu iyileştirmek yerine sabit tutar; yanlış değer sonucu büker."));
 
 SS_MSG(camera_sharing,
     EN("Camera sharing"), JA("カメラの共有"),  ZH_HANS("相机共享"),  ZH_HANT("相機共用"),
@@ -2178,71 +2238,74 @@ SS_MSG(image_matching,
     IT("Corrispondenza tra immagini"), NL("Beeldmatching"),
     RU("Сопоставление снимков"), TR("Görüntü eşleştirme"));
 
-SS_MSG(matching_automatic,
-    EN("Automatic"),     JA("自動"),          ZH_HANS("自动"),     ZH_HANT("自動"),
-    KO("자동"),           DE("Automatisch"),  FR("Automatique"),  ES("Automático"),
-    PT("Automático"),    IT("Automatico"),   NL("Automatisch"),  RU("Автоматически"),
-    TR("Otomatik"));
-
 SS_MSG(matching_every_pair,
-    EN("Every pair (best, slowest)"),
-    JA("すべての組み合わせ（最良・最遅）"),
-    ZH_HANS("所有配对（最好、最慢）"),
-    ZH_HANT("所有配對（最好、最慢）"),
-    KO("모든 쌍(가장 좋고 가장 느림)"),
-    DE("Jedes Paar (bestes, langsamstes)"),
-    FR("Toutes les paires (meilleur, plus lent)"),
-    ES("Todos los pares (mejor, más lento)"),
-    PT("Todos os pares (melhor, mais lento)"),
-    IT("Tutte le coppie (migliore, più lento)"),
-    NL("Elk paar (beste, traagste)"),
-    RU("Все пары (лучше всего, медленнее всего)"),
-    TR("Her çift (en iyi, en yavaş)"));
+    EN("Every pair"),
+    JA("すべての組み合わせ"),
+    ZH_HANS("所有图像对"),
+    ZH_HANT("所有影像對"),
+    KO("모든 이미지 쌍"),
+    DE("Jedes Bildpaar"),
+    FR("Toutes les paires"),
+    ES("Todos los pares"),
+    PT("Todos os pares"),
+    IT("Tutte le coppie"),
+    NL("Elk beeldpaar"),
+    RU("Все пары"),
+    TR("Tüm çiftler"));
 
 SS_MSG(matching_neighbours,
-    EN("Neighbouring frames (video)"),
-    JA("隣り合うフレーム（動画）"),
-    ZH_HANS("相邻帧（视频）"),
-    ZH_HANT("相鄰影格（影片）"),
-    KO("이웃 프레임(동영상)"),
-    DE("Benachbarte Bilder (Video)"),
-    FR("Images voisines (vidéo)"),
-    ES("Fotogramas vecinos (vídeo)"),
-    PT("Quadros vizinhos (vídeo)"),
-    IT("Fotogrammi vicini (video)"),
-    NL("Naburige beelden (video)"),
-    RU("Соседние кадры (видео)"),
-    TR("Komşu kareler (video)"));
+    EN("Neighbouring frames"),
+    JA("隣り合うフレーム"),
+    ZH_HANS("相邻帧"),
+    ZH_HANT("相鄰影格"),
+    KO("이웃 프레임"),
+    DE("Benachbarte Bilder"),
+    FR("Images voisines"),
+    ES("Fotogramas vecinos"),
+    PT("Quadros vizinhos"),
+    IT("Fotogrammi vicini"),
+    NL("Naburige beelden"),
+    RU("Соседние кадры"),
+    TR("Komşu kareler"));
 
 SS_MSG(matching_gpu_preselect,
-    EN("GPU pre-selection (large captures)"),
-    JA("GPU による事前選択（大規模な撮影）"),
-    ZH_HANS("GPU 预筛选（大规模拍摄）"),
-    ZH_HANT("GPU 預篩選（大規模拍攝）"),
-    KO("GPU 사전 선별(대규모 촬영)"),
-    DE("GPU-Vorauswahl (große Aufnahmen)"),
-    FR("Présélection GPU (grandes prises)"),
-    ES("Preselección en GPU (capturas grandes)"),
-    PT("Pré-seleção na GPU (capturas grandes)"),
-    IT("Preselezione su GPU (riprese grandi)"),
-    NL("GPU-voorselectie (grote opnamen)"),
-    RU("Предварительный отбор на GPU (крупные съёмки)"),
-    TR("GPU ön seçimi (büyük çekimler)"));
+    EN("GPU pre-selection"),
+    JA("GPU による事前選択"),
+    ZH_HANS("GPU 预筛选"),
+    ZH_HANT("GPU 預篩選"),
+    KO("GPU 사전 선별"),
+    DE("GPU-Vorauswahl"),
+    FR("Présélection GPU"),
+    ES("Preselección en GPU"),
+    PT("Pré-seleção na GPU"),
+    IT("Preselezione su GPU"),
+    NL("GPU-voorselectie"),
+    RU("Предварительный отбор на GPU"),
+    TR("GPU ön seçimi"));
 
 SS_MSG(matching_help_builtin,
-    EN("Image-pair strategy. Automatic: neighbors for short video, every pair below 100 images, GPU pre-selection for larger sets."),
-    JA("画像ペアの方式です。自動は短い動画で隣接、100枚未満で全ペア、それ以上でGPU事前選択を使います。"),
-    ZH_HANS("图像对策略。自动：短视频匹配相邻帧，少于 100 张匹配所有对，更大数据集用 GPU 预选。"),
-    ZH_HANT("影像對策略。自動：短影片匹配相鄰影格，少於 100 張匹配所有對，更大資料集用 GPU 預選。"),
-    KO("이미지 쌍 전략입니다. 자동: 짧은 영상은 이웃, 100장 미만은 모든 쌍, 더 큰 데이터셋은 GPU 사전 선택을 씁니다."),
-    DE("Bildpaarstrategie. Automatisch: Nachbarn bei kurzen Videos, alle Paare unter 100 Bildern, sonst GPU-Vorauswahl."),
-    FR("Stratégie de paires. Automatique : voisins pour les vidéos courtes, toutes les paires sous 100 images, puis présélection GPU."),
-    ES("Estrategia de pares. Automático: vecinos en vídeos cortos, todos los pares con menos de 100 imágenes, luego preselección GPU."),
-    PT("Estratégia de pares. Automático: vizinhos em vídeos curtos, todos os pares abaixo de 100 imagens, depois pré-seleção GPU."),
-    IT("Strategia delle coppie. Automatico: vicini per video brevi, tutte le coppie sotto 100 immagini, poi preselezione GPU."),
-    NL("Beeldpaarstrategie. Automatisch: buren bij korte video, alle paren onder 100 beelden, anders GPU-voorselectie."),
-    RU("Стратегия пар. Авто: соседи для короткого видео, все пары до 100 снимков, затем предварительный отбор GPU."),
-    TR("Resim çifti stratejisi. Otomatik: kısa videoda komşular, 100’den az resimde tüm çiftler, daha büyük kümelerde GPU ön seçimi."));
+    EN("Choose which images to compare. Pre-selection saves time on large sets. Neighboring frames need capture "
+       "order."),
+    JA("比較する画像を選ぶ方法です。大量の画像では事前選別が速く、近接フレームには撮影順が必要です。"),
+    ZH_HANS("选择要比较的图像。大型数据集使用预筛选可节省时间。邻近帧需要拍摄顺序。"),
+    ZH_HANT("選擇要比較的影像。大型資料集使用預篩選可節省時間。鄰近影格需要拍攝順序。"),
+    KO("비교할 이미지를 고릅니다. 큰 모음은 사전 선택이 빠릅니다. 이웃 프레임은 촬영 순서가 필요합니다."),
+    DE("Wählt die zu vergleichenden Bilder. Vorauswahl spart bei großen Mengen Zeit. Nachbarbilder brauchen die "
+       "Aufnahmereihenfolge."),
+    FR("Choisit les images à comparer. La présélection accélère les grandes séries. Les vues voisines doivent être "
+       "dans l’ordre."),
+    ES("Elige qué imágenes comparar. La preselección ahorra tiempo en conjuntos grandes. Los fotogramas vecinos "
+       "requieren orden."),
+    PT("Escolhe quais imagens comparar. A pré-seleção poupa tempo em grandes conjuntos. Quadros vizinhos exigem "
+       "ordem de captura."),
+    IT("Scegli quali foto confrontare. La preselezione accelera le serie grandi. I fotogrammi vicini richiedono "
+       "ordine di ripresa."),
+    NL("Kies welke beelden worden vergeleken. Voorselectie spaart tijd bij grote sets. Nabije beelden vereisen "
+       "opnamevolgorde."),
+    RU("Выбирает сравниваемые снимки. Предотбор экономит время на больших наборах. Для соседних кадров нужен "
+       "порядок съёмки."),
+    TR("Karşılaştırılacak görüntüleri seçer. Ön eleme büyük setlerde zaman kazandırır. Komşu kareler çekim sırası "
+       "ister."));
 
 SS_MSG(matching_exhaustive,
     EN("Exhaustive"),    JA("総当たり"),      ZH_HANS("穷举"),     ZH_HANT("窮舉"),
@@ -2264,19 +2327,21 @@ SS_MSG(matching_vocab_tree,
     RU("Словарное дерево"), TR("Sözcük ağacı"));
 
 SS_MSG(matching_help_colmap,
-    EN("How image pairs are matched. Exhaustive tries every pair (best quality, fine up to a few hundred images).\nSequential matches temporal neighbors (video). Vocabulary tree scales to thousands of unordered photos."),
-    JA("画像ペアのマッチング方法です。\n- 総当たりはすべての組み合わせを試します（品質は最良で、数百枚までなら問題ありません）。\n- 逐次は時間的に隣り合うフレームを照合します（動画向け）。 ボキャブラリツリーは順不同の数千枚規模まで対応できます。"),
-    ZH_HANS("图像配对的匹配方式。穷举会试遍所有配对（质量最好，几百张以内没问题）。顺序匹配时间上相邻的帧（视频用）。词汇树可以扩展到数千张无序照片。"),
-    ZH_HANT("影像配對的比對方式。窮舉會試遍所有配對（品質最好，幾百張以內沒問題）。循序比對時間上相鄰的影格（影片用）。詞彙樹可以擴展到數千張無序相片。"),
-    KO("전수: 모든 쌍을 매칭해 품질이 높고 수백 장까지 적합합니다. 순차: 동영상의 이웃 프레임. 어휘 트리: 순서 없는 수천 장에 적합합니다."),
-    DE("Wie Bildpaare zugeordnet werden.\n- Vollständig probiert jedes Paar (beste Qualität, bis zu einigen hundert Bildern unproblematisch).\n- Sequenziell ordnet zeitliche Nachbarn zu (Video). Der Vokabularbaum skaliert auf Tausende ungeordneter Fotos."),
-    FR("Comment les paires d'images sont appariées.\n- Exhaustif essaie chaque paire (meilleure qualité, sans problème jusqu'à quelques centaines d'images).\n- Séquentiel apparie les voisins temporels (vidéo). L'arbre de vocabulaire monte à des milliers de photos sans ordre."),
-    ES("Cómo se emparejan los pares de imágenes.\n- Exhaustivo prueba todos los pares (mejor calidad, sin problema hasta unos cientos de imágenes).\n- Secuencial empareja vecinos temporales (vídeo). El árbol de vocabulario escala a miles de fotos sin orden."),
-    PT("Como os pares de imagens são correspondidos.\n- Exaustivo tenta todos os pares (melhor qualidade, tranquilo até algumas centenas de imagens).\n- Sequencial casa vizinhos temporais (vídeo). A árvore de vocabulário escala para milhares de fotos sem ordem."),
-    IT("Come vengono messe in corrispondenza le coppie di immagini.\n- Esaustivo prova ogni coppia (qualità migliore, tranquillo fino a qualche centinaio di immagini).\n- Sequenziale abbina i vicini temporali (video). L'albero di vocabolario arriva a migliaia di foto senza ordine."),
-    NL("Hoe beeldparen worden gematcht.\n- Uitputtend probeert elk paar (beste kwaliteit, tot enkele honderden beelden prima).\n- Sequentieel matcht tijdelijke buren (video). De vocabulaireboom schaalt naar duizenden ongeordende foto's."),
-    RU("Как сопоставляются пары снимков.\n- Полный перебор пробует все пары (лучшее качество, до нескольких сотен снимков вполне нормально).\n- Последовательное сопоставляет соседей по времени (видео). Словарное дерево тянет тысячи неупорядоченных фотографий."),
-    TR("Görüntü çiftlerinin nasıl eşleştirileceği.\n- Kapsamlı her çifti dener (en iyi kalite, birkaç yüz görüntüye kadar sorunsuz).\n- Sıralı zamansal komşuları eşleştirir (video). Sözcük ağacı sırasız binlerce fotoğrafa ölçeklenir."));
+    EN("Choose which images COLMAP compares. Comparing every pair can take much longer on large captures."),
+    JA("COLMAPで比較する画像を選びます。大規模な撮影で全ペアを比較すると時間が大幅に増えます。"),
+    ZH_HANS("选择 COLMAP 比较哪些图像。大型采集中比较所有图像对可能慢得多。"),
+    ZH_HANT("選擇 COLMAP 比較哪些影像。大型拍攝中比較所有影像對可能慢很多。"),
+    KO("COLMAP에서 비교할 이미지를 고릅니다. 큰 촬영에서 모든 쌍을 비교하면 훨씬 오래 걸릴 수 있습니다."),
+    DE("Wählt, welche Bilder COLMAP vergleicht. Alle Paare zu prüfen kann bei vielen Bildern deutlich länger "
+       "dauern."),
+    FR("Choisit les images que COLMAP compare. Tester toutes les paires peut allonger fortement les grandes "
+       "séries."),
+    ES("Elige qué imágenes compara COLMAP. Probar todos los pares puede tardar mucho en capturas grandes."),
+    PT("Escolhe quais imagens o COLMAP compara. Testar todos os pares pode demorar muito em capturas grandes."),
+    IT("Scegli le immagini che COLMAP confronta. Provare tutte le coppie può essere molto lento con serie grandi."),
+    NL("Kiest welke beelden COLMAP vergelijkt. Alle paren vergelijken kan veel langer duren bij grote sets."),
+    RU("Выбирает кадры для сравнения в COLMAP. Все пары на большой съёмке могут занять намного больше времени."),
+    TR("COLMAP’ın karşılaştıracağı görüntüleri seçer. Büyük çekimlerde her çifti denemek çok daha uzun sürebilir."));
 
 SS_MSG(loop_closure,
     EN("Loop closure detection"),
@@ -2309,19 +2374,28 @@ SS_MSG(loop_closure_help_colmap,
     TR("Sözlük ağacıyla benzer ama komşu olmayan kareleri eşleştirip aynı yere dönüşte döngüleri kapatır. Yalnızca SIFT."));
 
 SS_MSG(loop_closure_help_builtin,
-    EN("Matches similar non-neighbor frames to close loops. On by default, roughly doubles matching time. Automatic only uses it below 100 frames."),
-    JA("似た非隣接フレームを照合してループを閉じます。既定で有効、照合時間は約2倍です。自動では100フレーム未満でのみ使います。"),
-    ZH_HANS("匹配相似的非相邻帧以闭合回环。默认开启，匹配耗时约翻倍。自动模式仅在少于 100 帧时使用。"),
-    ZH_HANT("匹配相似的非相鄰影格以閉合回環。預設開啟，匹配耗時約翻倍。自動模式僅在少於 100 影格時使用。"),
-    KO("비슷한 비인접 프레임을 매칭해 루프를 닫습니다. 기본으로 켜며 매칭 시간은 약 두 배입니다. 자동은 100프레임 미만에서만 씁니다."),
-    DE("Gleicht ähnliche Nicht-Nachbarn ab, um Schleifen zu schließen. Standardmäßig an, etwa doppelte Zuordnungszeit. Automatisch nur unter 100 Bildern."),
-    FR("Apparie les images similaires non voisines pour fermer les boucles. Activé par défaut, temps d’appariement ~doublé. Automatique sous 100 images seulement."),
-    ES("Empareja fotogramas similares no vecinos para cerrar bucles. Activado por defecto, tarda ~el doble. Automático solo con menos de 100 fotogramas."),
-    PT("Combina fotogramas semelhantes não vizinhos para fechar voltas. Ligado por padrão, demora ~o dobro. Automático só abaixo de 100 fotogramas."),
-    IT("Abbina fotogrammi simili non vicini per chiudere anelli. Attivo per default, tempo circa doppio. Automatico solo sotto 100 fotogrammi."),
-    NL("Koppelt gelijkende niet-buren om lussen te sluiten. Standaard aan, ongeveer dubbele koppeltijd. Automatisch alleen onder 100 beelden."),
-    RU("Сопоставляет похожие несоседние кадры для замыкания петель. По умолчанию включено, время ~вдвое. Авто лишь до 100 кадров."),
-    TR("Döngü kapatmak için benzer komşu olmayan kareleri eşleştirir. Varsayılan açık, süre yaklaşık iki katıdır. Otomatik yalnız 100 kare altında kullanır."));
+    EN("Also match similar frames far apart in the sequence. Useful when returning to a place you already filmed. "
+       "Adds work."),
+    JA("順番の離れた似たフレームも照合します。一度撮った場所に戻る場合に役立ちますが、処理が増えます。"),
+    ZH_HANS("也匹配序列中相距较远的相似帧。适合回到已拍过的地点，会增加计算量。"),
+    ZH_HANT("也配對序列中相距較遠的相似影格。適合回到已拍過的地點，會增加運算量。"),
+    KO("순서상 멀리 떨어진 비슷한 프레임도 맞춥니다. 이미 찍은 곳으로 돌아갈 때 유용하지만 작업이 늘어납니다."),
+    DE("Ordnet auch ähnliche, weit auseinanderliegende Bilder zu. Hilft bei Rückkehr an einen gefilmten Ort und "
+       "kostet Zeit."),
+    FR("Relie aussi des vues similaires éloignées dans la séquence. Utile si vous revenez sur un lieu déjà filmé. "
+       "Coût accru."),
+    ES("También empareja cuadros similares alejados en la secuencia. Útil al volver a un lugar ya filmado. "
+       "Requiere más trabajo."),
+    PT("Também liga quadros parecidos distantes na sequência. Útil ao voltar a um local já filmado. Custa mais "
+       "trabalho."),
+    IT("Abbina anche fotogrammi simili lontani nella sequenza. Utile tornando in un luogo già filmato. Aumenta il "
+       "lavoro."),
+    NL("Matcht ook gelijkende frames ver uit elkaar in de reeks. Handig als je terugkeert naar een gefilmde plek. "
+       "Kost tijd."),
+    RU("Сопоставляет похожие кадры далеко друг от друга. Полезно при возвращении на снятое место. Добавляет "
+       "работу."),
+    TR("Dizide uzak ama benzer kareleri de eşleştirir. Daha önce çekilen yere dönünce yararlıdır. Ek iş "
+       "gerektirir."));
 
 SS_MSG(frames_per_second_help,
     EN("How many frames to keep per second of video.\n- 1-3 is right for a slow walkthrough; more only helps if the camera moved fast.\n- A video with a rate of its own uses that instead. 0 keeps every frame."),
@@ -2426,45 +2500,19 @@ SS_MSG(video_lut_help,
     TR("Çıkarılan karelere log→Rec.709 3D LUT uygular.\nYerleşik yaklaşımlar veya .cube dosyası. Şimdi: {0}"));
 
 SS_MSG(video_fps_this_one_help,
-    EN("Frames per second for this video alone. \"^\" is following the video "
-       "above it; type that rate back in to go back to following. "
-       "0 keeps every frame of it."),
-    JA("この動画だけの毎秒フレーム数です。「^」は上の動画に従っている印で、"
-       "上と同じ値を入れ直すとまた従います。"
-       "0 にするとこの動画のすべてのフレームを残します。"),
-    ZH_HANS("仅用于这个视频的每秒帧数。「^」表示跟随上面那个视频；改回上面的值"
-            "就重新跟随。"
-            "设为 0 则保留它的每一帧。"),
-    ZH_HANT("僅用於這個影片的每秒影格數。「^」表示跟隨上面那個影片；改回上面的"
-            "值就重新跟隨。"
-            "設為 0 則保留它的每一影格。"),
-    KO("이 동영상에만 적용되는 초당 프레임 수입니다. \"^\"는 위 동영상을 따르고 "
-       "있다는 뜻이며, 그 값을 다시 입력하면 다시 따릅니다. "
-       "0이면 이 동영상의 모든 프레임을 남깁니다."),
-    DE("Bilder je Sekunde nur für dieses Video. \"^\" heißt, es folgt dem Video "
-       "darüber; die Rate wieder eintragen, und es folgt erneut. "
-       "0 behält jedes seiner Bilder."),
-    FR("Images par seconde pour cette vidéo seule. « ^ » signifie qu'elle suit "
-       "la vidéo au-dessus ; retapez ce débit pour qu'elle la suive à nouveau. "
-       "0 en conserve toutes les images."),
-    ES("Fotogramas por segundo solo para este vídeo. «^» es que sigue al vídeo "
-       "de arriba; vuelve a escribir esa tasa para que lo siga otra vez. "
-       "0 conserva todos sus fotogramas."),
-    PT("Quadros por segundo só para este vídeo. \"^\" é seguir o vídeo acima; "
-       "escreva essa taxa outra vez para voltar a segui-lo. "
-       "0 mantém todos os quadros dele."),
-    IT("Fotogrammi al secondo solo per questo video. \"^\" vuol dire che segue "
-       "il video qui sopra; riscrivi quella frequenza e torna a seguirlo. "
-       "0 ne tiene tutti i fotogrammi."),
-    NL("Beelden per seconde alleen voor deze video. \"^\" is de video hierboven "
-       "volgen; typ dat tempo terug om weer te volgen. "
-       "0 bewaart er elk beeld van."),
-    RU("Кадров в секунду только для этого видео. «^» значит, что оно следует за "
-       "видео выше; введите ту же частоту, чтобы снова следовать. "
-       "0 оставляет все его кадры."),
-    TR("Yalnızca bu video için saniyedeki kare sayısı. \"^\", üstündeki videoyu "
-       "izlediği anlamına gelir; o hızı yeniden yazınca yine izler. "
-       "0 onun her karesini tutar."));
+    EN("Frames per second for this video; 0 keeps every frame. \"^\" follows the video above and shares its adaptive budget; a number gives it its own."),
+    JA("この動画の毎秒フレーム数です。0 は全フレームを残します。「^」は上の動画に従い、動きに合わせた配分も共有します。数値を入れると独自の配分になります。"),
+    ZH_HANS("这个视频的每秒帧数，0 保留每一帧。「^」跟随上面的视频并共用按运动分配的帧数；填入数字则单独分配。"),
+    ZH_HANT("這個影片的每秒影格數，0 保留每一影格。「^」跟隨上面的影片並共用依運動分配的影格數；填入數字則單獨分配。"),
+    KO("이 동영상의 초당 프레임 수이며 0은 모든 프레임을 남깁니다. \"^\"는 위 동영상을 따르고 움직임 배분도 함께 씁니다. 숫자를 넣으면 따로 배분합니다."),
+    DE("Bilder pro Sekunde für dieses Video; 0 behält jedes Bild. „^“ folgt dem Video darüber und teilt dessen Budget; eine Zahl gibt ihm ein eigenes."),
+    FR("Images par seconde de cette vidéo ; 0 garde tout. « ^ » suit la vidéo du dessus et partage son budget adaptatif ; un nombre lui donne le sien."),
+    ES("Fotogramas por segundo de este vídeo; 0 los conserva todos. «^» sigue al vídeo de arriba y comparte su presupuesto; un número le da uno propio."),
+    PT("Quadros por segundo deste vídeo; 0 mantém todos. “^” segue o vídeo acima e partilha o orçamento adaptativo; um número dá-lhe um próprio."),
+    IT("Fotogrammi al secondo di questo video; 0 li tiene tutti. «^» segue il video sopra e ne condivide il budget; un numero gliene dà uno proprio."),
+    NL("Beelden per seconde voor deze video; 0 houdt elk beeld. ‘^’ volgt de video erboven en deelt diens budget; een getal geeft een eigen budget."),
+    RU("Кадров в секунду для этого видео; 0 оставляет все. «^» следует видео выше и делит его бюджет; число даёт этому видео собственный."),
+    TR("Bu videonun saniyedeki kare sayısı; 0 hepsini tutar. “^” üstteki videoyu izler ve bütçesini paylaşır; bir sayı kendi bütçesini verir."));
 
 SS_MSG(adaptive_fps,
     EN("Adapt the rate to the motion"),
@@ -2522,6 +2570,666 @@ SS_MSG(adaptive_fps_every_frame,
     TR("Her video her kareyi tutuyor (0 fps), bu yüzden hızı harekete göre "
        "ayarlamanın etkisi yok."));
 
+SS_MSG(track_camera,
+    EN("Track the camera (SLAM)"),
+    JA("カメラを追跡 (SLAM)"),
+    ZH_HANS("跟踪相机 (SLAM)"),
+    ZH_HANT("追蹤相機 (SLAM)"),
+    KO("카메라 추적 (SLAM)"),
+    DE("Kamera verfolgen (SLAM)"),
+    FR("Suivre la caméra (SLAM)"),
+    ES("Seguir la cámara (SLAM)"),
+    PT("Rastrear a câmera (SLAM)"),
+    IT("Traccia la camera (SLAM)"),
+    NL("Camera volgen (SLAM)"),
+    RU("Отслеживать камеру (SLAM)"),
+    TR("Kamerayı izle (SLAM)"));
+
+SS_MSG(track_camera_help,
+    EN("Follows the camera first: frames are kept by view overlap instead of rate, and reconstruction starts from its path. Helps long walks and look-alike places. Adds a video pass."),
+    JA("先にカメラを追跡し、レートではなく視野の重なりでフレームを残し、その経路から復元を始めます。長い歩行や似た場所に有効です。動画を1回追加で読みます。"),
+    ZH_HANS("先跟踪相机：按视野重叠而非帧率保留帧，并从相机路径开始重建。适合长距离行走和外观相似的场所。增加一次视频扫描。"),
+    ZH_HANT("先追蹤相機：按視野重疊而非影格率保留影格，並從相機路徑開始重建。適合長距離行走和外觀相似的場所。增加一次影片掃描。"),
+    KO("먼저 카메라를 추적합니다. 프레임은 속도가 아니라 시야 겹침으로 남기고, 그 경로에서 복원을 시작합니다. 긴 이동과 비슷해 보이는 장소에 유용합니다. 영상을 한 번 더 읽습니다."),
+    DE("Verfolgt zuerst die Kamera: Bilder nach Sichtüberlappung statt Rate, Rekonstruktion ab ihrem Weg. Für lange Wege und ähnliche Orte. Ein Videodurchlauf mehr."),
+    FR("Suit d’abord la caméra : images gardées par recouvrement de vue, reconstruction depuis son trajet. Pour longs parcours et lieux semblables. Une passe vidéo de plus."),
+    ES("Sigue primero la cámara: fotogramas por solape de vista, no por frecuencia; la reconstrucción parte de su recorrido. Para recorridos largos. Una pasada más."),
+    PT("Segue primeiro a câmera: quadros por sobreposição de vista, não por taxa; a reconstrução parte do seu percurso. Para percursos longos. Uma passagem a mais."),
+    IT("Segue prima la camera: fotogrammi per sovrapposizione di vista, non per frequenza; ricostruzione dal suo percorso. Per percorsi lunghi. Un passaggio in più."),
+    NL("Volgt eerst de camera: beelden op zichtoverlap in plaats van tempo, reconstructie vanaf haar pad. Voor lange routes en gelijkende plekken. Eén doorloop extra."),
+    RU("Сначала отслеживает камеру: кадры по перекрытию вида, а не по частоте; реконструкция с её пути. Для длинных маршрутов и похожих мест. Ещё один проход."),
+    TR("Önce kamerayı izler: kareler hıza değil görünüm örtüşmesine göre tutulur, yapılandırma onun yolundan başlar. Uzun yürüyüşler için. Bir geçiş daha ekler."));
+
+SS_MSG(view_track,
+    EN("Camera track"),
+    JA("カメラ軌跡"),
+    ZH_HANS("相机轨迹"),
+    ZH_HANT("相機軌跡"),
+    KO("카메라 궤적"),
+    DE("Kamerabahn"),
+    FR("Trajectoire"),
+    ES("Trayectoria"),
+    PT("Trajetória"),
+    IT("Traiettoria"),
+    NL("Camerabaan"),
+    RU("Траектория"),
+    TR("Kamera izi"));
+
+SS_MSG(track_live_line,
+    EN("{0}: frame {1} of {2}, {3} frames a second, {4} keyframes, chunk {5}"),
+    JA("{0}: {2} フレーム中 {1}、毎秒 {3} フレーム、キーフレーム {4}、区間 {5}"),
+    ZH_HANS("{0}：第 {1} / {2} 帧，每秒 {3} 帧，关键帧 {4} 个，第 {5} 段"),
+    ZH_HANT("{0}：第 {1} / {2} 個影格，每秒 {3} 個，關鍵影格 {4} 個，第 {5} 段"),
+    KO("{0}: {2}개 중 {1}번째 프레임, 초당 {3}프레임, 키프레임 {4}개, 구간 {5}"),
+    DE("{0}: Bild {1} von {2}, {3} Bilder pro Sekunde, {4} Keyframes, Abschnitt {5}"),
+    FR("{0} : image {1} sur {2}, {3} images par seconde, {4} images clés, segment {5}"),
+    ES("{0}: fotograma {1} de {2}, {3} fotogramas por segundo, {4} fotogramas clave, tramo {5}"),
+    PT("{0}: quadro {1} de {2}, {3} quadros por segundo, {4} quadros-chave, trecho {5}"),
+    IT("{0}: fotogramma {1} di {2}, {3} fotogrammi al secondo, {4} fotogrammi chiave, tratto {5}"),
+    NL("{0}: beeld {1} van {2}, {3} beelden per seconde, {4} keyframes, stuk {5}"),
+    RU("{0}: кадр {1} из {2}, {3} кадров в секунду, ключевых кадров: {4}, участок {5}"),
+    TR("{0}: {2} kareden {1}., saniyede {3} kare, {4} anahtar kare, parça {5}"));
+
+SS_MSG(track_live_done,
+    EN("{0}: {1} of {2} frames posed in {3} chunk(s)"),
+    JA("{0}: {2} フレーム中 {1} フレームの姿勢を {3} 区間で求めました"),
+    ZH_HANS("{0}：{2} 帧中有 {1} 帧得到位姿，分为 {3} 段"),
+    ZH_HANT("{0}：{2} 個影格中有 {1} 個得到位姿，分為 {3} 段"),
+    KO("{0}: {2}개 프레임 중 {1}개의 자세를 {3}개 구간으로 구했습니다"),
+    DE("{0}: {1} von {2} Bildern in {3} Abschnitt(en) verortet"),
+    FR("{0} : {1} images sur {2} positionnées en {3} segment(s)"),
+    ES("{0}: {1} de {2} fotogramas con pose en {3} tramo(s)"),
+    PT("{0}: {1} de {2} quadros com pose em {3} trecho(s)"),
+    IT("{0}: {1} fotogrammi su {2} con posa in {3} tratto/i"),
+    NL("{0}: {1} van {2} beelden geplaatst in {3} stuk(ken)"),
+    RU("{0}: позы для {1} из {2} кадров, участков: {3}"),
+    TR("{0}: {2} kareden {1} tanesi {3} parçada konumlandı"));
+
+SS_MSG(track_live_metric,
+    EN("In metres and upright: refitted to the accelerometer as the chunk grows."),
+    JA("メートル単位・鉛直合わせ済み: 区間が伸びるたびに加速度計へ合わせ直します。"),
+    ZH_HANS("以米为单位并已扶正：随着该段变长不断按加速度计重新拟合。"),
+    ZH_HANT("以公尺為單位並已扶正：隨著該段變長不斷依加速度計重新擬合。"),
+    KO("미터 단위이며 수직 정렬됨: 구간이 길어질 때마다 가속도계에 다시 맞춥니다."),
+    DE("In Metern und aufrecht: wird mit wachsendem Abschnitt neu an den Beschleunigungssensor angepasst."),
+    FR("En mètres et à la verticale : réajusté à l’accéléromètre à mesure que le segment grandit."),
+    ES("En metros y vertical: se reajusta al acelerómetro a medida que crece el tramo."),
+    PT("Em metros e na vertical: reajustado ao acelerômetro conforme o trecho cresce."),
+    IT("In metri e in verticale: riadattato all’accelerometro man mano che il tratto cresce."),
+    NL("In meters en rechtop: wordt opnieuw aan de versnellingsmeter aangepast terwijl het stuk groeit."),
+    RU("В метрах и по вертикали: подгоняется к акселерометру по мере роста участка."),
+    TR("Metre cinsinden ve dik: parça büyüdükçe ivmeölçere yeniden uydurulur."));
+
+SS_MSG(track_live_raw,
+    EN("In the tracker's own unit, which drifts, until the accelerometer fits."),
+    JA("加速度計に合うまでは、ドリフトする追跡器独自の単位で表示します。"),
+    ZH_HANS("在加速度计拟合之前，以跟踪器自身会漂移的单位显示。"),
+    ZH_HANT("在加速度計擬合之前，以追蹤器自身會漂移的單位顯示。"),
+    KO("가속도계에 맞춰질 때까지는 드리프트가 있는 추적기 자체 단위로 표시합니다."),
+    DE("In der eigenen, driftenden Einheit des Trackers, bis der Beschleunigungssensor passt."),
+    FR("Dans l’unité propre au suivi, qui dérive, jusqu’à ce que l’accéléromètre s’ajuste."),
+    ES("En la unidad propia del seguimiento, que deriva, hasta que el acelerómetro ajuste."),
+    PT("Na unidade própria do rastreio, que deriva, até o acelerômetro ajustar."),
+    IT("Nell’unità propria del tracciamento, che deriva, finché l’accelerometro non si adatta."),
+    NL("In de eigen, driftende eenheid van de tracker, tot de versnellingsmeter past."),
+    RU("В собственных дрейфующих единицах трекера, пока не подгонится акселерометр."),
+    TR("İvmeölçer uyana kadar izleyicinin kendi, kayan biriminde."));
+
+SS_MSG(track_live_no_imu,
+    EN("No IMU in this file: the unit is the tracker's own and drifts."),
+    JA("このファイルに IMU はありません: 単位は追跡器独自のもので、ドリフトします。"),
+    ZH_HANS("此文件没有 IMU：单位是跟踪器自身的，会漂移。"),
+    ZH_HANT("此檔案沒有 IMU：單位是追蹤器自身的，會漂移。"),
+    KO("이 파일에는 IMU가 없습니다. 단위는 추적기 자체의 것이며 드리프트합니다."),
+    DE("Keine IMU in dieser Datei: Die Einheit ist die des Trackers und driftet."),
+    FR("Pas d’IMU dans ce fichier : l’unité est celle du suivi et dérive."),
+    ES("Sin IMU en este archivo: la unidad es la del seguimiento y deriva."),
+    PT("Sem IMU neste arquivo: a unidade é a do rastreio e deriva."),
+    IT("Nessuna IMU in questo file: l’unità è quella del tracciamento e deriva."),
+    NL("Geen IMU in dit bestand: de eenheid is die van de tracker en drijft af."),
+    RU("В файле нет IMU: единицы — собственные единицы трекера, они дрейфуют."),
+    TR("Bu dosyada IMU yok: birim izleyicinin kendi birimidir ve kayar."));
+
+SS_MSG(track_live_lost,
+    EN("Not following the camera right now; a new chunk starts when it can."),
+    JA("現在カメラを追跡できていません。追跡できしだい新しい区間を始めます。"),
+    ZH_HANS("此刻未能跟上相机；一旦可以就开始新的一段。"),
+    ZH_HANT("此刻未能跟上相機；一旦可以就開始新的一段。"),
+    KO("지금은 카메라를 따라가지 못하고 있습니다. 가능해지면 새 구간을 시작합니다."),
+    DE("Die Kamera wird gerade nicht verfolgt; sobald möglich beginnt ein neuer Abschnitt."),
+    FR("La caméra n’est pas suivie en ce moment ; un nouveau segment commence dès que possible."),
+    ES("Ahora no se sigue la cámara; un tramo nuevo empieza en cuanto se pueda."),
+    PT("A câmera não está sendo seguida agora; um novo trecho começa assim que possível."),
+    IT("La camera non è seguita in questo momento; un nuovo tratto inizia appena possibile."),
+    NL("De camera wordt nu niet gevolgd; een nieuw stuk begint zodra het kan."),
+    RU("Сейчас камера не отслеживается; новый участок начнётся, как только получится."),
+    TR("Şu anda kamera izlenemiyor; mümkün olunca yeni bir parça başlar."));
+
+SS_MSG(track_live_wait,
+    EN("Waiting for the first tracked frames."),
+    JA("最初の追跡フレームを待っています。"),
+    ZH_HANS("正在等待最初的跟踪帧。"),
+    ZH_HANT("正在等待最初的追蹤影格。"),
+    KO("첫 추적 프레임을 기다리는 중입니다."),
+    DE("Warten auf die ersten verfolgten Bilder."),
+    FR("En attente des premières images suivies."),
+    ES("Esperando los primeros fotogramas seguidos."),
+    PT("Aguardando os primeiros quadros rastreados."),
+    IT("In attesa dei primi fotogrammi tracciati."),
+    NL("Wachten op de eerste gevolgde beelden."),
+    RU("Ожидание первых отслеженных кадров."),
+    TR("İlk izlenen kareler bekleniyor."));
+
+SS_MSG(track_live_bar,
+    EN("{0} m"),
+    JA("{0} m"),
+    ZH_HANS("{0} 米"),
+    ZH_HANT("{0} 公尺"),
+    KO("{0} m"),
+    DE("{0} m"),
+    FR("{0} m"),
+    ES("{0} m"),
+    PT("{0} m"),
+    IT("{0} m"),
+    NL("{0} m"),
+    RU("{0} м"),
+    TR("{0} m"));
+
+SS_MSG(adaptive_off_tracked,
+    EN("Not used while the camera is tracked: frames are then spaced by how far the view moved."),
+    JA("カメラ追跡中は使いません。フレームは視野の動いた量で間隔が決まります。"),
+    ZH_HANS("跟踪相机时不使用：此时按视野移动的多少来间隔帧。"),
+    ZH_HANT("追蹤相機時不使用：此時按視野移動的多少來間隔影格。"),
+    KO("카메라를 추적할 때는 쓰지 않습니다. 프레임 간격은 시야가 움직인 정도로 정해집니다."),
+    DE("Ohne Wirkung, solange die Kamera verfolgt wird: Die Bilder werden dann danach verteilt, wie weit sich die Ansicht bewegt hat."),
+    FR("Sans effet quand la caméra est suivie : les images sont alors espacées selon le déplacement de la vue."),
+    ES("No se usa mientras se sigue la cámara: los fotogramas se espacian según cuánto se movió la vista."),
+    PT("Não é usado enquanto a câmera é rastreada: os quadros são espaçados pelo quanto a vista se moveu."),
+    IT("Non usato mentre la camera è tracciata: i fotogrammi sono distanziati in base a quanto si è spostata la vista."),
+    NL("Niet gebruikt terwijl de camera wordt gevolgd: beelden worden dan verdeeld naar hoe ver het beeld bewoog."),
+    RU("Не используется при отслеживании камеры: кадры расставляются по тому, насколько сместился вид."),
+    TR("Kamera izlenirken kullanılmaz: kareler görünümün ne kadar kaydığına göre aralanır."));
+
+SS_MSG(track_blur_note,
+    EN("A frame skipped as blurry leaves a wider gap: its neighbours then share less of their view."),
+    JA("ぼけとして除いたフレームの所は間隔が広がり、前後のフレームの視野の重なりが減ります。"),
+    ZH_HANS("因模糊跳过的帧会留下更大的间隔：相邻帧共享的视野随之减少。"),
+    ZH_HANT("因模糊跳過的影格會留下更大的間隔：相鄰影格共享的視野隨之減少。"),
+    KO("흐림으로 건너뛴 프레임은 간격을 넓힙니다. 이웃 프레임이 공유하는 시야가 줄어듭니다."),
+    DE("Ein als unscharf übersprungenes Bild hinterlässt eine größere Lücke: Seine Nachbarn teilen dann weniger Ansicht."),
+    FR("Une image écartée car floue laisse un écart plus grand : ses voisines partagent alors moins de vue."),
+    ES("Un fotograma omitido por borroso deja un hueco mayor: sus vecinos comparten entonces menos vista."),
+    PT("Um quadro ignorado por estar borrado deixa um intervalo maior: seus vizinhos compartilham menos vista."),
+    IT("Un fotogramma saltato perché mosso lascia un vuoto più ampio: i vicini condividono meno vista."),
+    NL("Een als onscherp overgeslagen beeld laat een groter gat: de buren delen dan minder van hun beeld."),
+    RU("Пропущенный как размытый кадр оставляет больший разрыв: соседние кадры перекрываются меньше."),
+    TR("Bulanık diye atlanan kare daha geniş bir boşluk bırakır: komşuları görünümlerinin daha azını paylaşır."));
+
+SS_MSG(track_live_searching,
+    EN("Working out the lens from the first frames."),
+    JA("最初のフレームからレンズを求めています。"),
+    ZH_HANS("正在根据最初的帧推算镜头。"),
+    ZH_HANT("正在根據最初的影格推算鏡頭。"),
+    KO("첫 프레임들로 렌즈를 알아내는 중입니다."),
+    DE("Die Linse wird aus den ersten Bildern ermittelt."),
+    FR("Détermination de l’objectif à partir des premières images."),
+    ES("Calculando la lente a partir de los primeros fotogramas."),
+    PT("Calculando a lente a partir dos primeiros quadros."),
+    IT("Ricavo dell’obiettivo dai primi fotogrammi."),
+    NL("De lens wordt uit de eerste beelden bepaald."),
+    RU("Объектив определяется по первым кадрам."),
+    TR("Mercek ilk karelerden çıkarılıyor."));
+
+SS_MSG(track_auto,
+    EN("Automatic"),
+    JA("自動"),
+    ZH_HANS("自动"),
+    ZH_HANT("自動"),
+    KO("자동"),
+    DE("Automatisch"),
+    FR("Automatique"),
+    ES("Automático"),
+    PT("Automático"),
+    IT("Automatico"),
+    NL("Automatisch"),
+    RU("Автоматически"),
+    TR("Otomatik"));
+
+SS_MSG(track_auto_help,
+    EN("Show the video being tracked now. Pick a name to stay on that video."),
+    JA("いま追跡中の動画を表示します。名前を選ぶとその動画に固定します。"),
+    ZH_HANS("显示正在跟踪的视频。选择一个名称可固定显示该视频。"),
+    ZH_HANT("顯示正在追蹤的影片。選擇名稱可固定顯示該影片。"),
+    KO("지금 추적 중인 영상을 보여 줍니다. 이름을 고르면 그 영상에 머뭅니다."),
+    DE("Zeigt das gerade verfolgte Video. Einen Namen wählen, um bei diesem Video zu bleiben."),
+    FR("Affiche la vidéo suivie en ce moment. Choisissez un nom pour rester sur cette vidéo."),
+    ES("Muestra el vídeo que se sigue ahora. Elija un nombre para quedarse en ese vídeo."),
+    PT("Mostra o vídeo sendo rastreado agora. Escolha um nome para ficar nesse vídeo."),
+    IT("Mostra il video tracciato ora. Scegli un nome per restare su quel video."),
+    NL("Toont de video die nu gevolgd wordt. Kies een naam om bij die video te blijven."),
+    RU("Показывает видео, которое отслеживается сейчас. Выберите имя, чтобы остаться на этом видео."),
+    TR("Şu an izlenen videoyu gösterir. O videoda kalmak için bir ad seçin."));
+
+SS_MSG(track_latest,
+    EN("Latest"),
+    JA("最新"),
+    ZH_HANS("最新"),
+    ZH_HANT("最新"),
+    KO("최신"),
+    DE("Aktuell"),
+    FR("Dernière"),
+    ES("Último"),
+    PT("Mais recente"),
+    IT("Ultimo"),
+    NL("Laatste"),
+    RU("Последний"),
+    TR("En son"));
+
+SS_MSG(track_latest_help,
+    EN("Keep the picture and the view on the frame being tracked. Moving the slider looks back."),
+    JA("追跡中のフレームに画像と表示を合わせ続けます。スライダーを動かすと過去を見られます。"),
+    ZH_HANS("画面和视图始终跟随正在跟踪的帧。拖动滑块可回看。"),
+    ZH_HANT("畫面和視圖始終跟隨正在追蹤的影格。拖動滑桿可回看。"),
+    KO("그림과 보기를 추적 중인 프레임에 맞춥니다. 슬라이더를 움직이면 지난 장면을 봅니다."),
+    DE("Bild und Ansicht bleiben beim gerade verfolgten Bild. Der Regler blickt zurück."),
+    FR("Garde l’image et la vue sur l’image suivie. Le curseur permet de revenir en arrière."),
+    ES("Mantiene la imagen y la vista en el fotograma que se sigue. El deslizador mira atrás."),
+    PT("Mantém a imagem e a vista no quadro rastreado. O controle deslizante olha para trás."),
+    IT("Tiene immagine e vista sul fotogramma tracciato. Il cursore guarda indietro."),
+    NL("Houdt beeld en weergave bij het gevolgde beeld. De schuif kijkt terug."),
+    RU("Держит картинку и вид на отслеживаемом кадре. Ползунок позволяет вернуться назад."),
+    TR("Görüntüyü ve görünümü izlenen karede tutar. Kaydırıcı geriye bakar."));
+
+SS_MSG(track_frame_at,
+    EN("{0}, frame {1}"),
+    JA("{0}、フレーム {1}"),
+    ZH_HANS("{0}，第 {1} 帧"),
+    ZH_HANT("{0}，第 {1} 個影格"),
+    KO("{0}, {1}번 프레임"),
+    DE("{0}, Bild {1}"),
+    FR("{0}, image {1}"),
+    ES("{0}, fotograma {1}"),
+    PT("{0}, quadro {1}"),
+    IT("{0}, fotogramma {1}"),
+    NL("{0}, beeld {1}"),
+    RU("{0}, кадр {1}"),
+    TR("{0}, kare {1}"));
+
+SS_MSG(track_frame_help,
+    EN("Walk the video: the picture, and where the camera was on the path."),
+    JA("動画をたどります: 画像と、その時のカメラの経路上の位置。"),
+    ZH_HANS("浏览视频：画面，以及相机当时在路径上的位置。"),
+    ZH_HANT("瀏覽影片：畫面，以及相機當時在路徑上的位置。"),
+    KO("영상을 따라갑니다: 그림과 그때 카메라가 경로의 어디에 있었는지."),
+    DE("Durch das Video gehen: das Bild und wo die Kamera auf dem Weg war."),
+    FR("Parcourir la vidéo : l’image, et la place de la caméra sur le trajet."),
+    ES("Recorrer el vídeo: la imagen y dónde estaba la cámara en el recorrido."),
+    PT("Percorrer o vídeo: a imagem e onde a câmera estava no percurso."),
+    IT("Scorrere il video: l’immagine e dove si trovava la camera sul percorso."),
+    NL("Door de video lopen: het beeld en waar de camera op het pad was."),
+    RU("Пройти по видео: картинка и место камеры на пути."),
+    TR("Videoda gezinin: görüntü ve kameranın yolda nerede olduğu."));
+
+SS_MSG(track_layers,
+    EN("Show"),
+    JA("表示"),
+    ZH_HANS("显示"),
+    ZH_HANT("顯示"),
+    KO("표시"),
+    DE("Anzeigen"),
+    FR("Afficher"),
+    ES("Mostrar"),
+    PT("Mostrar"),
+    IT("Mostra"),
+    NL("Tonen"),
+    RU("Показать"),
+    TR("Göster"));
+
+SS_MSG(track_options_help,
+    EN("What is drawn over the map, and how big the picture is. Options has the camera and the points."),
+    JA("マップに重ねて描くものと画像の大きさ。カメラと点は「オプション」にあります。"),
+    ZH_HANS("叠加在地图上的内容和画面大小。相机与点的设置在“选项”中。"),
+    ZH_HANT("疊加在地圖上的內容和畫面大小。相機與點的設定在「選項」中。"),
+    KO("지도 위에 그릴 것과 그림의 크기. 카메라와 점은 옵션에 있습니다."),
+    DE("Was über der Karte gezeichnet wird und wie groß das Bild ist. Kamera und Punkte: Optionen."),
+    FR("Ce qui est tracé sur la carte et la taille de l’image. Caméra et points : Options."),
+    ES("Qué se dibuja sobre el mapa y el tamaño de la imagen. Cámara y puntos: Opciones."),
+    PT("O que é desenhado sobre o mapa e o tamanho da imagem. Câmera e pontos: Opções."),
+    IT("Cosa viene disegnato sulla mappa e quanto è grande l’immagine. Camera e punti: Opzioni."),
+    NL("Wat over de kaart wordt getekend en hoe groot het beeld is. Camera en punten: Opties."),
+    RU("Что рисуется поверх карты и каков размер картинки. Камера и точки — в «Параметрах»."),
+    TR("Haritanın üzerine çizilenler ve görüntünün boyutu. Kamera ve noktalar: Seçenekler."));
+
+SS_MSG(track_show_path,
+    EN("Path"),
+    JA("経路"),
+    ZH_HANS("路径"),
+    ZH_HANT("路徑"),
+    KO("경로"),
+    DE("Weg"),
+    FR("Trajet"),
+    ES("Recorrido"),
+    PT("Percurso"),
+    IT("Percorso"),
+    NL("Pad"),
+    RU("Путь"),
+    TR("Yol"));
+
+SS_MSG(track_show_active,
+    EN("Points being solved"),
+    JA("推定中の点"),
+    ZH_HANS("正在求解的点"),
+    ZH_HANT("正在求解的點"),
+    KO("계산 중인 점"),
+    DE("Punkte in der Lösung"),
+    FR("Points en cours de calcul"),
+    ES("Puntos que se calculan"),
+    PT("Pontos sendo calculados"),
+    IT("Punti in calcolo"),
+    NL("Punten in berekening"),
+    RU("Точки в расчёте"),
+    TR("Hesaplanan noktalar"));
+
+SS_MSG(track_show_active_help,
+    EN("The points the tracker is still adjusting, in a colour of their own."),
+    JA("追跡器がまだ調整している点を、専用の色で表示します。"),
+    ZH_HANS("跟踪器仍在调整的点，以专用颜色显示。"),
+    ZH_HANT("追蹤器仍在調整的點，以專用顏色顯示。"),
+    KO("추적기가 아직 조정 중인 점을 따로 정한 색으로 보여 줍니다."),
+    DE("Die Punkte, die der Tracker noch anpasst, in eigener Farbe."),
+    FR("Les points que le suivi ajuste encore, dans une couleur à part."),
+    ES("Los puntos que el seguimiento aún ajusta, en un color propio."),
+    PT("Os pontos que o rastreio ainda ajusta, em uma cor própria."),
+    IT("I punti che il tracciamento sta ancora regolando, in un colore a parte."),
+    NL("De punten die de tracker nog bijstelt, in een eigen kleur."),
+    RU("Точки, которые трекер ещё уточняет, своим цветом."),
+    TR("İzleyicinin hâlâ ayarladığı noktalar, kendi renginde."));
+
+SS_MSG(track_show_kept,
+    EN("Kept frames"),
+    JA("残すフレーム"),
+    ZH_HANS("保留的帧"),
+    ZH_HANT("保留的影格"),
+    KO("남길 프레임"),
+    DE("Behaltene Bilder"),
+    FR("Images gardées"),
+    ES("Fotogramas conservados"),
+    PT("Quadros mantidos"),
+    IT("Fotogrammi tenuti"),
+    NL("Bewaarde beelden"),
+    RU("Сохраняемые кадры"),
+    TR("Tutulan kareler"));
+
+SS_MSG(track_show_kept_help,
+    EN("Where frames will be written: a guess while tracking, grey; the plan once it is made, white."),
+    JA("フレームを書き出す位置: 追跡中は推定で灰色、計画が決まると白。"),
+    ZH_HANS("将写出帧的位置：跟踪中为估计，灰色；计划确定后为白色。"),
+    ZH_HANT("將寫出影格的位置：追蹤中為估計，灰色；計畫確定後為白色。"),
+    KO("프레임을 쓸 곳: 추적 중에는 추정이라 회색, 계획이 정해지면 흰색."),
+    DE("Wo Bilder geschrieben werden: beim Verfolgen geschätzt, grau; sobald geplant, weiß."),
+    FR("Où les images seront écrites : estimation en gris pendant le suivi, plan en blanc ensuite."),
+    ES("Dónde se escribirán los fotogramas: estimación en gris mientras se sigue; el plan, en blanco."),
+    PT("Onde os quadros serão gravados: estimativa em cinza durante o rastreio; o plano, em branco."),
+    IT("Dove saranno scritti i fotogrammi: stima in grigio durante il tracciamento; il piano, in bianco."),
+    NL("Waar beelden geschreven worden: tijdens volgen een schatting in grijs; het plan in wit."),
+    RU("Где будут записаны кадры: при отслеживании оценка серым, затем план белым."),
+    TR("Karelerin yazılacağı yer: izlerken tahmin, gri; plan yapılınca beyaz."));
+
+SS_MSG(track_show_camera,
+    EN("Camera"),
+    JA("カメラ"),
+    ZH_HANS("相机"),
+    ZH_HANT("相機"),
+    KO("카메라"),
+    DE("Kamera"),
+    FR("Caméra"),
+    ES("Cámara"),
+    PT("Câmera"),
+    IT("Camera"),
+    NL("Camera"),
+    RU("Камера"),
+    TR("Kamera"));
+
+SS_MSG(track_show_picture,
+    EN("Video picture"),
+    JA("動画の画像"),
+    ZH_HANS("视频画面"),
+    ZH_HANT("影片畫面"),
+    KO("영상 그림"),
+    DE("Videobild"),
+    FR("Image de la vidéo"),
+    ES("Imagen del vídeo"),
+    PT("Imagem do vídeo"),
+    IT("Immagine del video"),
+    NL("Videobeeld"),
+    RU("Кадр видео"),
+    TR("Video görüntüsü"));
+
+SS_MSG(track_picture_size,
+    EN("Picture {0} of the width"),
+    JA("画像は幅の {0}"),
+    ZH_HANS("画面占宽度的 {0}"),
+    ZH_HANT("畫面佔寬度的 {0}"),
+    KO("그림은 너비의 {0}"),
+    DE("Bild {0} der Breite"),
+    FR("Image {0} de la largeur"),
+    ES("Imagen {0} del ancho"),
+    PT("Imagem {0} da largura"),
+    IT("Immagine {0} della larghezza"),
+    NL("Beeld {0} van de breedte"),
+    RU("Картинка — {0} ширины"),
+    TR("Görüntü genişliğin {0}"));
+
+SS_MSG(fps_na,
+    EN("N/A fps"),
+    JA("N/A fps"),
+    ZH_HANS("N/A fps"),
+    ZH_HANT("N/A fps"),
+    KO("N/A fps"),
+    DE("N/A fps"),
+    FR("N/A fps"),
+    ES("N/A fps"),
+    PT("N/A fps"),
+    IT("N/A fps"),
+    NL("N/A fps"),
+    RU("N/A fps"),
+    TR("N/A fps"));
+
+SS_MSG(fps_na_help,
+    EN("Tracking keeps frames by overlap, not at a rate: adjust Overlap below. The rate comes back when tracking is off."),
+    JA("追跡中はレートではなく重なりでフレームを残します。下の「重なり」を調整してください。追跡を切るとレートが戻ります。"),
+    ZH_HANS("跟踪时按重叠而非帧率保留帧：请调整下方的“重叠”。关闭跟踪后帧率恢复。"),
+    ZH_HANT("追蹤時按重疊而非影格率保留影格：請調整下方的「重疊」。關閉追蹤後影格率恢復。"),
+    KO("추적 중에는 속도가 아니라 겹침으로 프레임을 남깁니다. 아래 겹침을 조정하세요. 추적을 끄면 속도가 돌아옵니다."),
+    DE("Beim Verfolgen zählt die Überlappung, nicht die Rate: unten Überlappung anpassen. Ohne Verfolgen gilt die Rate wieder."),
+    FR("Le suivi garde les images par recouvrement, pas à une cadence : réglez Recouvrement ci-dessous. La cadence revient sans suivi."),
+    ES("El seguimiento conserva fotogramas por solape, no por frecuencia: ajuste Solape abajo. La frecuencia vuelve sin seguimiento."),
+    PT("O rastreio mantém quadros por sobreposição, não por taxa: ajuste Sobreposição abaixo. A taxa volta sem rastreio."),
+    IT("Il tracciamento tiene i fotogrammi per sovrapposizione, non a frequenza: regola Sovrapposizione sotto. Senza tracciamento torna la frequenza."),
+    NL("Volgen bewaart beelden op overlap, niet op tempo: pas hieronder Overlap aan. Zonder volgen geldt het tempo weer."),
+    RU("При отслеживании кадры отбираются по перекрытию, а не по частоте: настройте «Перекрытие» ниже. Без отслеживания частота вернётся."),
+    TR("İzlerken kareler hıza göre değil örtüşmeye göre tutulur: aşağıdan Örtüşme’yi ayarlayın. İzleme kapanınca hız geri gelir."));
+
+SS_MSG(track_overlap,
+    EN("Overlap"),
+    JA("重なり"),
+    ZH_HANS("重叠度"),
+    ZH_HANT("重疊度"),
+    KO("겹침"),
+    DE("Überlappung"),
+    FR("Recouvrement"),
+    ES("Solape"),
+    PT("Sobreposição"),
+    IT("Sovrapposizione"),
+    NL("Overlap"),
+    RU("Перекрытие"),
+    TR("Örtüşme"));
+
+SS_MSG(track_overlap_help,
+    EN("Share of its view each kept frame has in common with the next. Higher keeps more frames: more robust, slower and larger. 0.8 suits most captures."),
+    JA("残した各フレームが次のフレームと共有する視野の割合。大きいほどフレームが増え、頑健になりますが遅く大きくなります。通常は 0.8 が適切です。"),
+    ZH_HANS("每个保留帧与下一帧共有的视野比例。越高保留的帧越多：更稳健，但更慢、更大。多数拍摄用 0.8 即可。"),
+    ZH_HANT("每個保留影格與下一影格共有的視野比例。越高保留的影格越多：更穩健，但更慢、更大。多數拍攝用 0.8 即可。"),
+    KO("남긴 각 프레임이 다음 프레임과 공유하는 시야 비율. 높을수록 프레임이 늘어 더 견고하지만 느리고 커집니다. 대부분 0.8이 적당합니다."),
+    DE("Anteil der Ansicht, den jedes behaltene Bild mit dem nächsten teilt. Höher behält mehr Bilder: robuster, langsamer und größer. 0.8 passt meist."),
+    FR("Part de la vue que chaque image gardée partage avec la suivante. Plus haut garde plus d’images : plus robuste, plus lent et plus lourd. 0.8 convient souvent."),
+    ES("Parte de la vista que cada fotograma conservado comparte con el siguiente. Más alto conserva más: más robusto, más lento y pesado. 0.8 suele bastar."),
+    PT("Parte da vista que cada quadro mantido compartilha com o seguinte. Maior mantém mais quadros: mais robusto, mais lento e pesado. 0.8 costuma bastar."),
+    IT("Quota di vista che ogni fotogramma tenuto condivide con il successivo. Più alto ne tiene di più: più robusto, più lento e pesante. 0.8 va bene di solito."),
+    NL("Deel van het beeld dat elk bewaard beeld met het volgende deelt. Hoger bewaart meer beelden: robuuster, trager en groter. 0.8 past meestal."),
+    RU("Доля вида, общая у каждого оставленного кадра со следующим. Выше — больше кадров: надёжнее, но медленнее и объёмнее. Обычно подходит 0.8."),
+    TR("Tutulan her karenin bir sonrakiyle paylaştığı görünüm oranı. Yükseldikçe daha çok kare tutulur: daha sağlam, daha yavaş ve büyük. Çoğu çekim için 0.8 uygundur."));
+
+SS_MSG(track_use,
+    EN("Use in mapping"),
+    JA("マッピングでの利用"),
+    ZH_HANS("用于建图"),
+    ZH_HANT("用於建圖"),
+    KO("매핑에 사용"),
+    DE("Im Mapping nutzen"),
+    FR("Usage au mappage"),
+    ES("Uso en el mapeo"),
+    PT("Uso no mapeamento"),
+    IT("Uso nella mappatura"),
+    NL("Gebruik bij mappen"),
+    RU("Учёт при построении"),
+    TR("Haritalamada kullan"));
+
+SS_MSG(track_use_help,
+    EN("Which tracked chunks the reconstruction starts from and checks pairs against. Frames are chosen by the track either way."),
+    JA("再構成がどの追跡区間から開始し、ペアの照合に使うか。フレームの選択はいずれの場合も軌跡に従います。"),
+    ZH_HANS("重建从哪些跟踪段开始并据此核对像对。无论如何，帧都按轨迹选取。"),
+    ZH_HANT("重建從哪些追蹤段開始並據此核對影像對。無論如何，影格都按軌跡選取。"),
+    KO("재구성이 어느 추적 구간에서 시작하고 쌍을 대조할지 정합니다. 프레임은 어느 경우든 궤적으로 고릅니다."),
+    DE("Von welchen verfolgten Abschnitten die Rekonstruktion ausgeht und Paare prüft. Die Bilder wählt die Bahn in jedem Fall."),
+    FR("Segments suivis dont la reconstruction part et qui servent à vérifier les paires. Les images sont choisies par la trajectoire dans tous les cas."),
+    ES("Tramos seguidos desde los que parte la reconstrucción y con los que comprueba los pares. Los fotogramas se eligen por la trayectoria en todo caso."),
+    PT("Trechos rastreados de onde a reconstrução parte e com os quais confere os pares. Os quadros são escolhidos pela trajetória em qualquer caso."),
+    IT("Tratti tracciati da cui parte la ricostruzione e con cui verifica le coppie. I fotogrammi sono scelti dalla traiettoria in ogni caso."),
+    NL("Van welke gevolgde stukken de reconstructie uitgaat en waarmee ze paren controleert. De beelden kiest het pad hoe dan ook."),
+    RU("С каких отслеженных участков начинается реконструкция и по каким проверяет пары. Кадры в любом случае отбираются по траектории."),
+    TR("Yeniden yapılandırmanın hangi izlenen parçalardan başlayıp çiftleri onlara göre denetleyeceği. Kareler her durumda ize göre seçilir."));
+
+SS_MSG(track_use_none,
+    EN("None"),
+    JA("なし"),
+    ZH_HANS("不使用"),
+    ZH_HANT("不使用"),
+    KO("사용 안 함"),
+    DE("Keine"),
+    FR("Aucun"),
+    ES("Ninguno"),
+    PT("Nenhum"),
+    IT("Nessuno"),
+    NL("Geen"),
+    RU("Никакие"),
+    TR("Hiçbiri"));
+
+SS_MSG(track_use_none_help,
+    EN("Reconstruct as if the camera had not been tracked."),
+    JA("カメラを追跡しなかった場合と同じように再構成します。"),
+    ZH_HANS("如同未跟踪相机一样进行重建。"),
+    ZH_HANT("如同未追蹤相機一樣進行重建。"),
+    KO("카메라를 추적하지 않은 것처럼 재구성합니다."),
+    DE("Rekonstruieren, als wäre die Kamera nicht verfolgt worden."),
+    FR("Reconstruire comme si la caméra n’avait pas été suivie."),
+    ES("Reconstruir como si no se hubiera seguido la cámara."),
+    PT("Reconstruir como se a câmera não tivesse sido rastreada."),
+    IT("Ricostruire come se la camera non fosse stata tracciata."),
+    NL("Reconstrueren alsof de camera niet gevolgd was."),
+    RU("Реконструировать так, будто камера не отслеживалась."),
+    TR("Kamera hiç izlenmemiş gibi yeniden yapılandır."));
+
+SS_MSG(track_use_firm,
+    EN("Firm only"),
+    JA("確かな区間のみ"),
+    ZH_HANS("仅可靠段"),
+    ZH_HANT("僅可靠段"),
+    KO("확실한 구간만"),
+    DE("Nur feste"),
+    FR("Fermes seulement"),
+    ES("Solo firmes"),
+    PT("Só firmes"),
+    IT("Solo solidi"),
+    NL("Alleen vaste"),
+    RU("Только надёжные"),
+    TR("Yalnız sağlam"));
+
+SS_MSG(track_use_firm_help,
+    EN("Only chunks tracked through the file's lens calibration and scaled by its accelerometer."),
+    JA("ファイルのレンズ校正で追跡し、加速度計で縮尺を定めた区間のみ。"),
+    ZH_HANS("仅使用以文件镜头标定跟踪并由加速度计定缩放的段。"),
+    ZH_HANT("僅使用以檔案鏡頭標定追蹤並由加速度計定縮放的段。"),
+    KO("파일의 렌즈 보정으로 추적하고 가속도계로 축척을 정한 구간만."),
+    DE("Nur Abschnitte, die mit der Objektivkalibrierung der Datei verfolgt und vom Beschleunigungssensor skaliert wurden."),
+    FR("Seulement les segments suivis avec l’étalonnage d’objectif du fichier et mis à l’échelle par son accéléromètre."),
+    ES("Solo tramos seguidos con la calibración de lente del archivo y escalados por su acelerómetro."),
+    PT("Só trechos rastreados com a calibração de lente do arquivo e escalados pelo seu acelerômetro."),
+    IT("Solo tratti tracciati con la calibrazione della lente del file e scalati dal suo accelerometro."),
+    NL("Alleen stukken gevolgd met de lenskalibratie uit het bestand en geschaald door de versnellingsmeter."),
+    RU("Только участки, отслеженные с калибровкой объектива из файла и масштабированные его акселерометром."),
+    TR("Yalnız dosyanın mercek kalibrasyonuyla izlenen ve ivmeölçeriyle ölçeklenen parçalar."));
+
+SS_MSG(track_use_auto,
+    EN("Auto"),
+    JA("自動"),
+    ZH_HANS("自动"),
+    ZH_HANT("自動"),
+    KO("자동"),
+    DE("Auto"),
+    FR("Auto"),
+    ES("Auto"),
+    PT("Auto"),
+    IT("Auto"),
+    NL("Auto"),
+    RU("Авто"),
+    TR("Otomatik"));
+
+SS_MSG(track_use_auto_help,
+    EN("Firm chunks, and image-only ones in which no slip of scale was found: the camera's speed and the scene's depth never changed together fourfold."),
+    JA("確かな区間と、縮尺の滑りが見つからなかった画像のみの区間（カメラの速さとシーンの奥行きが同時に 4 倍変わらなかったもの）。"),
+    ZH_HANS("可靠段，以及未发现缩放滑移的纯图像段：相机速度与场景深度从未同时变化四倍。"),
+    ZH_HANT("可靠段，以及未發現縮放滑移的純影像段：相機速度與場景深度從未同時變化四倍。"),
+    KO("확실한 구간과, 축척 미끄러짐이 발견되지 않은 이미지 전용 구간: 카메라 속도와 장면 깊이가 함께 네 배로 변한 적이 없는 것."),
+    DE("Feste Abschnitte und rein bildbasierte ohne gefundenen Maßstabssprung: Kameratempo und Szenentiefe änderten sich nie gemeinsam um das Vierfache."),
+    FR("Segments fermes, et ceux en images seules sans saut d’échelle détecté : vitesse de la caméra et profondeur de la scène n’ont jamais changé ensemble d’un facteur quatre."),
+    ES("Tramos firmes y los de solo imagen sin salto de escala detectado: la velocidad de la cámara y la profundidad de la escena nunca cambiaron juntas cuatro veces."),
+    PT("Trechos firmes e os só de imagem sem salto de escala detectado: a velocidade da câmera e a profundidade da cena nunca mudaram juntas quatro vezes."),
+    IT("Tratti solidi e quelli di sole immagini senza salti di scala rilevati: velocità della camera e profondità della scena non sono mai cambiate insieme di quattro volte."),
+    NL("Vaste stukken en beeld-only stukken zonder gevonden schaalsprong: camerasnelheid en scènediepte veranderden nooit samen een factor vier."),
+    RU("Надёжные участки и чисто по изображениям, где срыв масштаба не найден: скорость камеры и глубина сцены ни разу не менялись вместе вчетверо."),
+    TR("Sağlam parçalar ve ölçek kayması bulunmayan yalnız-görüntü parçaları: kamera hızı ile sahne derinliği hiçbir zaman birlikte dört kat değişmedi."));
+
+SS_MSG(track_use_all,
+    EN("All"),
+    JA("すべて"),
+    ZH_HANS("全部"),
+    ZH_HANT("全部"),
+    KO("모두"),
+    DE("Alle"),
+    FR("Tous"),
+    ES("Todos"),
+    PT("Todos"),
+    IT("Tutti"),
+    NL("Alle"),
+    RU("Все"),
+    TR("Tümü"));
+
+SS_MSG(track_use_all_help,
+    EN("Every tracked chunk, however its scale was found."),
+    JA("縮尺の決め方にかかわらず、追跡したすべての区間。"),
+    ZH_HANS("所有跟踪段，无论其缩放如何得出。"),
+    ZH_HANT("所有追蹤段，無論其縮放如何得出。"),
+    KO("축척을 어떻게 구했든 추적한 모든 구간."),
+    DE("Jeder verfolgte Abschnitt, wie auch immer sein Maßstab gefunden wurde."),
+    FR("Tous les segments suivis, quelle que soit la manière dont leur échelle a été trouvée."),
+    ES("Todos los tramos seguidos, sea cual sea el modo en que se halló su escala."),
+    PT("Todos os trechos rastreados, seja como for que a escala foi obtida."),
+    IT("Tutti i tratti tracciati, comunque ne sia stata trovata la scala."),
+    NL("Elk gevolgd stuk, hoe de schaal ook is gevonden."),
+    RU("Все отслеженные участки, как бы ни был найден их масштаб."),
+    TR("Ölçeği nasıl bulunmuş olursa olsun izlenen her parça."));
+
 SS_MSG(adaptive_range,
     EN("Spread"),
     JA("振れ幅"),
@@ -2578,7 +3286,216 @@ SS_MSG(pano360_output,
     RU("Развернуть в (видео 360)"),
     TR("Şuna aç (360 video)"));
 
-SS_MSG(pano360_output_faces,
+SS_MSG(pano360_faces_auto,
+    EN("Perspective views (auto detect)"),
+    JA("透視投影のビュー（自動判定）"),
+    ZH_HANS("透视视角（自动检测）"),
+    ZH_HANT("透視視角（自動偵測）"),
+    KO("원근 뷰(자동 감지)"),
+    DE("Perspektivische Ansichten (automatisch erkannt)"),
+    FR("Vues en perspective (détection auto)"),
+    ES("Vistas en perspectiva (detección automática)"),
+    PT("Vistas em perspectiva (detecção automática)"),
+    IT("Viste prospettiche (rilevamento automatico)"),
+    NL("Perspectiefaanzichten (automatisch herkend)"),
+    RU("Перспективные виды (автоопределение)"),
+    TR("Perspektif görünümler (otomatik algılama)"));
+
+SS_MSG(pano360_faces_cube,
+    EN("Perspective views (cube map)"),
+    JA("透視投影のビュー（キューブマップ）"),
+    ZH_HANS("透视视角（立方体贴图）"),
+    ZH_HANT("透視視角（立方體貼圖）"),
+    KO("원근 뷰(큐브맵)"),
+    DE("Perspektivische Ansichten (Cubemap)"),
+    FR("Vues en perspective (cubemap)"),
+    ES("Vistas en perspectiva (cubemap)"),
+    PT("Vistas em perspectiva (cubemap)"),
+    IT("Viste prospettiche (cubemap)"),
+    NL("Perspectiefaanzichten (cubemap)"),
+    RU("Перспективные виды (кубическая карта)"),
+    TR("Perspektif görünümler (küp harita)"));
+
+SS_MSG(pano360_faces_pair,
+    EN("Perspective views (panorama pair)"),
+    JA("透視投影のビュー（パノラマペア）"),
+    ZH_HANS("透视视角（全景对）"),
+    ZH_HANT("透視視角（全景對）"),
+    KO("원근 뷰(파노라마 쌍)"),
+    DE("Perspektivische Ansichten (Panoramapaar)"),
+    FR("Vues en perspective (paire de panoramas)"),
+    ES("Vistas en perspectiva (par de panoramas)"),
+    PT("Vistas em perspectiva (par de panoramas)"),
+    IT("Viste prospettiche (coppia di panorami)"),
+    NL("Perspectiefaanzichten (panoramapaar)"),
+    RU("Перспективные виды (пара панорам)"),
+    TR("Perspektif görünümler (panorama çifti)"));
+
+SS_MSG(pano360_equirect_auto,
+    EN("Equirectangular panorama (auto detect)"),
+    JA("正距円筒パノラマ（自動判定）"),
+    ZH_HANS("等距柱状全景（自动检测）"),
+    ZH_HANT("等距柱狀全景（自動偵測）"),
+    KO("등장방형 파노라마(자동 감지)"),
+    DE("Äquirektanguläres Panorama (automatisch erkannt)"),
+    FR("Panorama équirectangulaire (détection auto)"),
+    ES("Panorama equirectangular (detección automática)"),
+    PT("Panorama equirretangular (detecção automática)"),
+    IT("Panorama equirettangolare (rilevamento automatico)"),
+    NL("Equirectangulair panorama (automatisch herkend)"),
+    RU("Равнопромежуточная панорама (автоопределение)"),
+    TR("Eş dikdörtgen panorama (otomatik algılama)"));
+
+SS_MSG(pano360_equirect_cube,
+    EN("Equirectangular panorama (cube map)"),
+    JA("正距円筒パノラマ（キューブマップ）"),
+    ZH_HANS("等距柱状全景（立方体贴图）"),
+    ZH_HANT("等距柱狀全景（立方體貼圖）"),
+    KO("등장방형 파노라마(큐브맵)"),
+    DE("Äquirektanguläres Panorama (Cubemap)"),
+    FR("Panorama équirectangulaire (cubemap)"),
+    ES("Panorama equirectangular (cubemap)"),
+    PT("Panorama equirretangular (cubemap)"),
+    IT("Panorama equirettangolare (cubemap)"),
+    NL("Equirectangulair panorama (cubemap)"),
+    RU("Равнопромежуточная панорама (кубическая карта)"),
+    TR("Eş dikdörtgen panorama (küp harita)"));
+
+SS_MSG(pano360_equirect_pair,
+    EN("Equirectangular panorama (panorama pair)"),
+    JA("正距円筒パノラマ（パノラマペア）"),
+    ZH_HANS("等距柱状全景（全景对）"),
+    ZH_HANT("等距柱狀全景（全景對）"),
+    KO("등장방형 파노라마(파노라마 쌍)"),
+    DE("Äquirektanguläres Panorama (Panoramapaar)"),
+    FR("Panorama équirectangulaire (paire de panoramas)"),
+    ES("Panorama equirectangular (par de panoramas)"),
+    PT("Panorama equirretangular (par de panoramas)"),
+    IT("Panorama equirettangolare (coppia di panorami)"),
+    NL("Equirectangulair panorama (panoramapaar)"),
+    RU("Равнопромежуточная панорама (пара панорам)"),
+    TR("Eş dikdörtgen panorama (panorama çifti)"));
+
+SS_MSG(pano360_output_help,
+    EN("Choose how 360° video is extracted and how its tracks are read.\n- Perspective: five pinhole views per lens per frame, off the lens seam; six from a panorama pair.\n- Panorama: one image per frame, downsampled like other photos.\n- Switch a lens off in the preview; one that only repeats the other starts off."),
+    JA("360° 動画の抽出方法と、トラックの読み方を選びます。\n- 透視投影: 1 フレームにレンズごとのビュー 5 枚（継ぎ目を避ける）。パノラマペアからは 6 枚。\n- パノラマ: 1 フレーム 1 枚。他の写真と同じく縮小されます。\n- レンズはプレビューで外せます。もう片方の繰り返しのレンズは最初から外れます。"),
+    ZH_HANS("选择如何提取 360° 视频，以及如何读取其轨道。\n- 透视：每帧每镜头五个针孔视角，避开拼缝；全景对则为六个。\n- 全景：每帧一张图，像其他照片一样缩小。\n- 可在预览中关闭某个镜头；只是重复另一镜头的镜头默认关闭。"),
+    ZH_HANT("選擇如何擷取 360° 影片，以及如何讀取其軌道。\n- 透視：每格每鏡頭五個針孔視角，避開拼縫；全景對則為六個。\n- 全景：每格一張圖，像其他照片一樣縮小。\n- 可在預覽中關閉某個鏡頭；只是重複另一鏡頭的鏡頭預設關閉。"),
+    KO("360° 영상을 어떻게 추출하고 트랙을 어떻게 읽을지 고릅니다.\n- 원근: 프레임마다 렌즈당 핀홀 뷰 5개, 이음매를 피합니다. 파노라마 쌍은 6개.\n- 파노라마: 프레임마다 한 장, 다른 사진처럼 축소됩니다.\n- 미리보기에서 렌즈를 끌 수 있으며, 다른 렌즈의 반복인 렌즈는 꺼진 채 시작합니다."),
+    DE("Wählt, wie 360°-Video extrahiert und seine Spuren gelesen werden.\n- Perspektive: fünf Lochkamera-Ansichten je Objektiv und Frame, abseits der Naht; sechs aus einem Panoramapaar.\n- Panorama: ein Bild je Frame, verkleinert wie andere Fotos.\n- Objektive schaltet die Vorschau; eines, das nur wiederholt, ist anfangs aus."),
+    FR("Choisit comment extraire la vidéo 360° et lire ses pistes.\n- Perspective : cinq vues sténopé par objectif et par image, hors couture ; six d'une paire de panoramas.\n- Panorama : une image par prise, réduite comme les autres photos.\n- Coupez un objectif dans l'aperçu ; celui qui répète l'autre part coupé."),
+    ES("Elige cómo extraer el vídeo 360° y cómo leer sus pistas.\n- Perspectiva: cinco vistas estenopeicas por objetivo y fotograma, sin costura; seis de un par de panoramas.\n- Panorama: una imagen por fotograma, reducida como otras fotos.\n- Apaga un objetivo en la vista previa; el que solo repite al otro empieza apagado."),
+    PT("Escolhe como extrair o vídeo 360° e como ler suas faixas.\n- Perspectiva: cinco vistas pinhole por lente e quadro, fora da emenda; seis de um par de panoramas.\n- Panorama: uma imagem por quadro, reduzida como outras fotos.\n- Desligue uma lente na prévia; a que só repete a outra começa desligada."),
+    IT("Sceglie come estrarre il video 360° e leggerne le tracce.\n- Prospettiva: cinque viste stenopeiche per obiettivo e fotogramma, senza cucitura; sei da due panorami.\n- Panorama: un'immagine per fotogramma, ridotta come le altre foto.\n- Spegni un obiettivo nell'anteprima; quello che ripete l'altro parte spento."),
+    NL("Kiest hoe 360°-video wordt uitgehaald en de sporen worden gelezen.\n- Perspectief: vijf gaatjescamera-aanzichten per lens per frame, weg van de naad; zes uit een panoramapaar.\n- Panorama: één beeld per frame, verkleind zoals andere foto's.\n- Zet een lens uit in het voorbeeld; een die de andere herhaalt staat eerst uit."),
+    RU("Выбирает, как извлекать видео 360° и читать его дорожки.\n- Перспектива: пять видов-обскур на объектив и кадр, вне шва; шесть из пары панорам.\n- Панорама: один снимок на кадр, уменьшается, как другие фото.\n- Объектив выключается в предпросмотре; повторяющий другой выключен сразу."),
+    TR("360° videonun nasıl çıkarılacağını ve izlerinin nasıl okunacağını seçer.\n- Perspektif: kare ve lens başına beş iğne deliği görünümü, dikişten uzak; panorama çiftinden altı.\n- Panorama: kare başına bir görüntü, diğer fotoğraflar gibi küçültülür.\n- Lensi önizlemede kapatın; diğerini tekrarlayan lens kapalı başlar."));
+SS_MSG(pano360_same_as_above_help,
+    EN("Unwraps this 360 video the way the one above is. Pick a choice to give it its own; rows below follow that."),
+    JA("この 360 動画を上の動画と同じように展開します。選択肢を選ぶと個別の設定になり、下の行はそれに従います。"),
+    ZH_HANS("按上一个 360 视频的方式展开此视频。选择一项即可单独设置，下方的行随之沿用。"),
+    ZH_HANT("按上一個 360 影片的方式展開此影片。選擇一項即可單獨設定，下方的列隨之沿用。"),
+    KO("이 360 영상을 위 영상과 같은 방식으로 펼칩니다. 항목을 고르면 따로 설정되고, 아래 행이 그것을 따릅니다."),
+    DE("Entfaltet dieses 360-Video wie das darüber. Eine Wahl gibt ihm eine eigene; die Zeilen darunter folgen ihr."),
+    FR("Déplie cette vidéo 360 comme celle du dessus. Un choix lui donne le sien ; les lignes suivantes le reprennent."),
+    ES("Despliega este vídeo 360 como el de arriba. Elegir una opción le da la suya; las filas de abajo la siguen."),
+    PT("Desdobra este vídeo 360 como o de cima. Escolher uma opção dá-lhe a sua; as linhas abaixo seguem-na."),
+    IT("Sviluppa questo video 360 come quello sopra. Una scelta gli dà la sua; le righe sotto la seguono."),
+    NL("Vouwt deze 360-video uit zoals die erboven. Een keuze geeft hem een eigen; de rijen eronder volgen die."),
+    RU("Разворачивает это видео 360 так же, как верхнее. Выбор задаёт ему свой вариант; строки ниже следуют ему."),
+    TR("Bu 360 videoyu üstteki gibi açar. Bir seçim ona kendi ayarını verir; alttaki satırlar onu izler."));
+
+SS_MSG(stitch_output,
+    EN("Stitch into (dual fisheye)"),
+    JA("スティッチ先（デュアル魚眼）"),
+    ZH_HANS("拼接为（双鱼眼）"),
+    ZH_HANT("拼接為（雙魚眼）"),
+    KO("스티칭 형식(듀얼 어안)"),
+    DE("Zusammenfügen zu (Doppel-Fisheye)"),
+    FR("Assembler en (double fisheye)"),
+    ES("Unir en (doble ojo de pez)"),
+    PT("Unir em (olho de peixe duplo)"),
+    IT("Unisci in (doppio fisheye)"),
+    NL("Samenvoegen tot (dubbel fisheye)"),
+    RU("Сшить в (двойной фишай)"),
+    TR("Birleştir (çift balıkgözü)"));
+
+SS_MSG(stitch_output_help,
+    EN("Keep a 360 camera's two fisheye lenses as recorded, or stitch them with the calibration its file carries.\n- Perspective: five pinhole views per lens per frame, as for a 360 video.\n- Panorama: one image per frame; the lenses blend across 4 degrees at the seam, so close objects there may double."),
+    JA("360 カメラの 2 つの魚眼レンズを記録のまま使うか、ファイル内のキャリブレーションでスティッチします。\n- 透視投影: 360 動画と同じく、1 フレームにレンズごとのビュー 5 枚。\n- パノラマ: 1 フレーム 1 枚。継ぎ目の 4 度でレンズを混ぜるため、近い物は二重に見えることがあります。"),
+    ZH_HANS("保留 360 相机两个鱼眼镜头的原始画面，或用文件自带的标定拼接。\n- 透视：与 360 视频相同，每帧每镜头五个针孔视角。\n- 全景：每帧一张图；拼缝处两镜头在 4 度内混合，近处物体可能重影。"),
+    ZH_HANT("保留 360 相機兩個魚眼鏡頭的原始畫面，或用檔案自帶的校準拼接。\n- 透視：與 360 影片相同，每格每鏡頭五個針孔視角。\n- 全景：每格一張圖；拼縫處兩鏡頭在 4 度內混合，近處物體可能重影。"),
+    KO("360 카메라의 두 어안 렌즈를 기록된 대로 두거나, 파일에 담긴 보정으로 스티칭합니다.\n- 원근: 360 영상처럼 프레임마다 렌즈당 핀홀 뷰 5개.\n- 파노라마: 프레임마다 한 장. 이음매에서 4도에 걸쳐 섞어 가까운 물체는 겹쳐 보일 수 있습니다."),
+    DE("Behält die zwei Fisheye-Objektive einer 360-Kamera wie aufgenommen oder fügt sie mit der Kalibrierung der Datei zusammen.\n- Perspektive: fünf Lochkamera-Ansichten je Objektiv und Frame, wie bei 360-Video.\n- Panorama: ein Bild je Frame; an der Naht über 4 Grad gemischt, Nahes kann doppelt sein."),
+    FR("Garde les deux objectifs fisheye d'une caméra 360 tels qu'enregistrés, ou les assemble avec la calibration du fichier.\n- Perspective : cinq vues sténopé par objectif et par image, comme une vidéo 360.\n- Panorama : une image par prise ; mélange sur 4 degrés à la couture, le proche peut s'y dédoubler."),
+    ES("Mantiene los dos objetivos ojo de pez de una cámara 360 como se grabaron, o los une con la calibración del archivo.\n- Perspectiva: cinco vistas estenopeicas por objetivo y fotograma, como un vídeo 360.\n- Panorama: una imagen por fotograma; mezcla 4 grados en la costura, lo cercano puede duplicarse."),
+    PT("Mantém as duas lentes olho de peixe de uma câmera 360 como gravadas, ou as une com a calibração do arquivo.\n- Perspectiva: cinco vistas pinhole por lente e quadro, como um vídeo 360.\n- Panorama: uma imagem por quadro; mistura 4 graus na emenda, o que está perto pode duplicar."),
+    IT("Tiene i due obiettivi fisheye di una camera 360 come registrati, o li unisce con la calibrazione del file.\n- Prospettiva: cinque viste stenopeiche per obiettivo e fotogramma, come un video 360.\n- Panorama: un'immagine per fotogramma; fonde 4 gradi alla cucitura, il vicino può sdoppiarsi."),
+    NL("Houdt de twee fisheye-lenzen van een 360-camera zoals opgenomen, of voegt ze samen met de kalibratie in het bestand.\n- Perspectief: vijf gaatjescamera-aanzichten per lens per frame, zoals bij 360-video.\n- Panorama: één beeld per frame; 4 graden gemengd bij de naad, dichtbij kan dubbel zijn."),
+    RU("Оставляет два фишай-объектива камеры 360 как записаны или сшивает их по калибровке из файла.\n- Перспектива: пять видов-обскур на объектив и кадр, как у видео 360.\n- Панорама: один снимок на кадр; у шва смешивание на 4 градуса, близкое может двоиться."),
+    TR("360 kameranın iki balıkgözü lensini kaydedildiği gibi tutar ya da dosyadaki kalibrasyonla birleştirir.\n- Perspektif: 360 video gibi, kare ve lens başına beş iğne deliği görünümü.\n- Panorama: kare başına bir görüntü; dikişte 4 derece karıştırılır, yakındakiler çift görünebilir."));
+
+SS_MSG(pano360_any_output,
+    EN("Unwrap or stitch into"),
+    JA("展開・スティッチ先"),
+    ZH_HANS("展开或拼接为"),
+    ZH_HANT("展開或拼接為"),
+    KO("펼치기·스티칭 형식"),
+    DE("Entfalten oder zusammenfügen zu"),
+    FR("Déplier ou assembler en"),
+    ES("Desplegar o unir en"),
+    PT("Desdobrar ou unir em"),
+    IT("Sviluppa o unisci in"),
+    NL("Uitvouwen of samenvoegen tot"),
+    RU("Развернуть или сшить в"),
+    TR("Aç ya da birleştir"));
+
+SS_MSG(pano360_any_output_help,
+    EN("What each 360 input becomes: a 360 video is unwrapped, a dual fisheye kept as recorded or stitched. Hover a choice for what it does."),
+    JA("各 360 入力の変換先です。360 動画は展開し、デュアル魚眼は記録のままか、スティッチします。各選択肢にカーソルを合わせると説明が出ます。"),
+    ZH_HANS("每个 360 输入的处理方式：360 视频被展开，双鱼眼保持原样或拼接。将指针停在选项上可查看说明。"),
+    ZH_HANT("每個 360 輸入的處理方式：360 影片被展開，雙魚眼保持原樣或拼接。將指標停在選項上可查看說明。"),
+    KO("각 360 입력을 무엇으로 만들지 정합니다. 360 영상은 펼치고, 듀얼 어안은 그대로 두거나 스티칭합니다. 항목에 마우스를 올리면 설명이 나옵니다."),
+    DE("Was aus jeder 360-Quelle wird: ein 360-Video wird entfaltet, ein Doppel-Fisheye bleibt wie aufgenommen oder wird zusammengefügt. Eine Wahl erklärt sich beim Überfahren."),
+    FR("Ce que devient chaque source 360 : une vidéo 360 est dépliée, un double fisheye gardé tel quel ou assemblé. Survolez un choix pour le détail."),
+    ES("En qué se convierte cada entrada 360: un vídeo 360 se despliega, un doble ojo de pez se deja como se grabó o se une. Pasa el cursor sobre una opción para ver qué hace."),
+    PT("No que cada entrada 360 se torna: um vídeo 360 é desdobrado, um olho de peixe duplo fica como gravado ou é unido. Passe o cursor numa opção para ver o que faz."),
+    IT("Cosa diventa ogni sorgente 360: un video 360 viene sviluppato, un doppio fisheye tenuto com'è o unito. Passa sopra una scelta per sapere cosa fa."),
+    NL("Wat elke 360-invoer wordt: een 360-video wordt uitgevouwen, een dubbel fisheye blijft zoals opgenomen of wordt samengevoegd. Wijs een keuze aan voor uitleg."),
+    RU("Во что превращается каждый вход 360: видео 360 разворачивается, двойной фишай остаётся как записан или сшивается. Наведите на вариант, чтобы узнать подробнее."),
+    TR("Her 360 girdisinin neye dönüşeceği: 360 video açılır, çift balıkgözü kaydedildiği gibi kalır ya da birleştirilir. Ne yaptığını görmek için bir seçeneğin üzerine gelin."));
+
+SS_MSG(stitch_fisheye,
+    EN("Fisheye lenses, as recorded"),
+    JA("魚眼レンズ（記録のまま）"),
+    ZH_HANS("鱼眼镜头（原样）"),
+    ZH_HANT("魚眼鏡頭（原樣）"),
+    KO("어안 렌즈(기록 그대로)"),
+    DE("Fisheye-Objektive, wie aufgenommen"),
+    FR("Objectifs fisheye, tels qu'enregistrés"),
+    ES("Objetivos ojo de pez, tal cual"),
+    PT("Lentes olho de peixe, como gravadas"),
+    IT("Obiettivi fisheye, come registrati"),
+    NL("Fisheye-lenzen, zoals opgenomen"),
+    RU("Фишай-объективы, как записаны"),
+    TR("Balıkgözü lensler, kaydedildiği gibi"));
+
+SS_MSG(stitch_fisheye_help,
+    EN("Each lens's picture as the camera wrote it, in cam0/ and cam1/; the reconstruction solves the two as a rig."),
+    JA("各レンズの画像をカメラが書いたまま cam0/ と cam1/ に。再構成は 2 つをリグとして解きます。"),
+    ZH_HANS("每个镜头的画面按相机写入的样子放入 cam0/ 和 cam1/；重建把两者当作一个机组求解。"),
+    ZH_HANT("每個鏡頭的畫面按相機寫入的樣子放入 cam0/ 和 cam1/；重建把兩者當作一個機組求解。"),
+    KO("각 렌즈의 영상을 카메라가 기록한 그대로 cam0/과 cam1/에 둡니다. 재구성은 둘을 리그로 풉니다."),
+    DE("Jedes Objektivbild, wie die Kamera es schrieb, in cam0/ und cam1/; die Rekonstruktion löst beide als Rig."),
+    FR("L'image de chaque objectif telle que la caméra l'a écrite, dans cam0/ et cam1/ ; la reconstruction les résout en rig."),
+    ES("La imagen de cada objetivo tal como la grabó la cámara, en cam0/ y cam1/; la reconstrucción los resuelve como rig."),
+    PT("A imagem de cada lente como a câmera a gravou, em cam0/ e cam1/; a reconstrução resolve as duas como rig."),
+    IT("L'immagine di ogni obiettivo come la camera l'ha scritta, in cam0/ e cam1/; la ricostruzione li risolve come rig."),
+    NL("Het beeld van elke lens zoals de camera het schreef, in cam0/ en cam1/; de reconstructie lost beide op als rig."),
+    RU("Снимок каждого объектива, как его записала камера, в cam0/ и cam1/; реконструкция решает их как риг."),
+    TR("Her lensin görüntüsü kameranın yazdığı gibi cam0/ ve cam1/ içinde; yeniden yapılandırma ikisini bir donanım olarak çözer."));
+
+SS_MSG(stitch_faces,
     EN("Perspective views"),
     JA("透視投影のビュー"),
     ZH_HANS("透视视角"),
@@ -2593,7 +3510,7 @@ SS_MSG(pano360_output_faces,
     RU("Перспективные виды"),
     TR("Perspektif görünümler"));
 
-SS_MSG(pano360_output_equirect,
+SS_MSG(stitch_equirect,
     EN("Equirectangular panorama"),
     JA("正距円筒パノラマ"),
     ZH_HANS("等距柱状全景"),
@@ -2608,49 +3525,110 @@ SS_MSG(pano360_output_equirect,
     RU("Равнопромежуточная панорама"),
     TR("Eş dikdörtgen panorama"));
 
-SS_MSG(pano360_output_help,
-    EN("Choose how to extract dual-lens 360° video.\n- Perspective: 10 pinhole views per frame, five per lens. Each stays on one side of the parallax seam.\n- Panorama: one image per frame across both lenses. The seam remains, and reconstruction downsamples it like other photos."),
-    JA("透視投影のビューは以降の処理が想定している形です。このファイルはスティッチされておらず、2 つのレンズは視差のある継ぎ目で接します。そこで全天球をレンズごとに 5 枚、計 10 枚へ切り分け、どのビューも継ぎ目をまたぎません。\n- 結果として各ビューが本物のピンホールカメラになります。\n- パノラマは 1 フレーム 1 枚に保てますが、2 つのレンズを継ぎ目ごと 1 台のカメラに押し込み、復元は他の写真と同じ作業解像度まで縮小します。"),
-    ZH_HANS("透视视角是后续流程真正为之设计的形式。该文件未做拼接：两只镜头在一条带视差的拼缝处相接，因此球面被切成十个视角、每镜头五个，没有一个跨过拼缝——每个视角都是真正的针孔相机。\n全景每帧只有一张图，却把两只镜头连同拼缝塞进同一台相机，而且重建会把它缩小到与普通照片相同的工作分辨率。"),
-    ZH_HANT("透視視角是後續流程真正為之設計的形式。該檔案未做拼接：兩顆鏡頭在一條帶視差的拼縫處相接，因此球面被切成十個視角、每鏡頭五個，沒有一個跨過拼縫——每個視角都是真正的針孔相機。\n全景每格只有一張圖，卻把兩顆鏡頭連同拼縫塞進同一台相機，而且重建會把它縮小到與一般照片相同的工作解析度。"),
-    KO("원근 뷰는 이후 단계가 전제로 하는 형식입니다. 이 파일은 스티칭되어 있지 않아 두 렌즈가 시차가 있는 이음매에서 만납니다.\n- 그래서 구를 렌즈당 5장씩 모두 10개의 뷰로 자르며 어느 뷰도 이음매를 가로지르지 않습니다.\n- 그 결과 각 뷰가 진짜 핀홀 카메라가 됩니다. 파노라마는 프레임당 한 장으로 유지되지만 두 렌즈를 이음매째 한 카메라에 담고, 재구성이 다른 사진과 같은 작업 해상도로 줄입니다."),
-    DE("Perspektivische Ansichten sind das, worauf der Rest der Kette ausgelegt ist. Die Datei ist nicht zusammengesetzt:\n- Ihre beiden Objektive treffen sich an einer Naht mit echter Parallaxe, also wird die Kugel in zehn Ansichten geschnitten, fünf je Objektiv, von denen keine sie kreuzt -- jede ist dann eine echte Lochkamera.\n- Ein Panorama hält jede Aufnahme in einem Bild, steckt aber beide Objektive samt Naht in eine Kamera, und die Rekonstruktion verkleinert es auf dieselbe Arbeitsgröße wie jedes andere Foto."),
-    FR("Les vues en perspective sont ce pour quoi la suite du traitement est faite. Le fichier n'est pas assemblé :\n- ses deux objectifs se rejoignent sur une couture traversée par une vraie parallaxe, donc la sphère est découpée en dix vues, cinq par objectif, dont aucune ne la traverse -- chacune est alors un vrai sténopé.\n- Un panorama garde une image par prise, mais il met les deux objectifs dans une seule caméra, couture comprise, et la reconstruction le réduit à la même taille de travail que n'importe quelle photo."),
-    ES("Las vistas en perspectiva son aquello para lo que está hecho el resto del proceso. El archivo no está unido:\n- sus dos objetivos se encuentran en una costura con paralaje real, así que la esfera se corta en diez vistas, cinco por objetivo, y ninguna la cruza;\n- cada una es entonces una cámara estenopeica de verdad.\n- Un panorama guarda una imagen por toma, pero mete los dos objetivos en una sola cámara, costura incluida, y la reconstrucción lo reduce al mismo tamaño de trabajo que cualquier foto."),
-    PT("As vistas em perspectiva são aquilo para que o resto do processo foi feito. O arquivo não é costurado: suas duas lentes se encontram numa emenda com paralaxe real, então a esfera é cortada em dez vistas, cinco por lente, e nenhuma a atravessa -- cada uma é então uma câmera pinhole de verdade.\nUm panorama guarda uma imagem por quadro, mas põe as duas lentes numa só câmera, emenda inclusive, e a reconstrução o reduz ao mesmo tamanho de trabalho de qualquer foto."),
-    IT("Le viste prospettiche sono ciò per cui è fatto il resto della catena. Il file non è cucito: i suoi due obiettivi si incontrano su una cucitura attraversata da una parallasse reale, quindi la sfera viene tagliata in dieci viste, cinque per obiettivo, e nessuna la attraversa: ognuna è allora una vera camera a foro stenopeico.\nUn panorama tiene un'immagine per fotogramma, ma mette entrambi gli obiettivi in una sola fotocamera, cucitura compresa, e la ricostruzione la riduce alla stessa dimensione di lavoro di ogni altra foto."),
-    NL("Perspectiefaanzichten zijn waar de rest van de keten op gebouwd is. Het bestand is niet aaneengezet:\n- de twee lenzen komen samen op een naad met echte parallax, dus wordt de bol in tien aanzichten gesneden, vijf per lens, waarvan er geen enkele die naad kruist -- elk is dan een echte gaatjescamera.\n- Een panorama houdt één beeld per opname, maar stopt beide lenzen mét naad in één camera, en de reconstructie verkleint het tot dezelfde werkmaat als elke andere foto."),
-    RU("Перспективные виды — то, подо что сделана остальная часть обработки. Файл не сшит: два его объектива сходятся на шве с настоящим параллаксом, поэтому сфера режется на десять видов, по пять на объектив, и ни один шов не пересекает — каждый вид тогда настоящая камера-обскура.\nПанорама оставляет один снимок на кадр, но помещает оба объектива вместе со швом в одну камеру, а реконструкция уменьшает её до того же рабочего размера, что и любое фото."),
-    TR("Perspektif görünümler, işlem zincirinin geri kalanının tasarlandığı biçimdir. Dosya birleştirilmemiştir:\n- iki objektifi gerçek paralaksın olduğu bir dikişte buluşur, bu yüzden küre objektif başına beş olmak üzere on görünüme bölünür ve hiçbiri dikişi kesmez -- böylece her biri gerçek bir iğne deliği kamerasıdır.\n- Panorama kare başına tek görüntü tutar, ama iki objektifi dikişiyle birlikte tek kameraya koyar ve geri çatım onu da her fotoğrafla aynı çalışma boyutuna küçültür."));
+SS_MSG(stitch_same_as_above_help,
+    EN("Stitches this video the way the one above is. Pick a choice to give it its own; rows below follow that."),
+    JA("この動画を上の動画と同じようにスティッチします。選択肢を選ぶと個別の設定になり、下の行はそれに従います。"),
+    ZH_HANS("按上一个视频的方式拼接此视频。选择一项即可单独设置，下方的行随之沿用。"),
+    ZH_HANT("按上一個影片的方式拼接此影片。選擇一項即可單獨設定，下方的列隨之沿用。"),
+    KO("이 영상을 위 영상과 같은 방식으로 스티칭합니다. 항목을 고르면 따로 설정되고, 아래 행이 그것을 따릅니다."),
+    DE("Fügt dieses Video zusammen wie das darüber. Eine Wahl gibt ihm eine eigene; die Zeilen darunter folgen ihr."),
+    FR("Assemble cette vidéo comme celle du dessus. Un choix lui donne le sien ; les lignes suivantes le reprennent."),
+    ES("Une este vídeo como el de arriba. Elegir una opción le da la suya; las filas de abajo la siguen."),
+    PT("Une este vídeo como o de cima. Escolher uma opção dá-lhe a sua; as linhas abaixo seguem-na."),
+    IT("Unisce questo video come quello sopra. Una scelta gli dà la sua; le righe sotto la seguono."),
+    NL("Voegt deze video samen zoals die erboven. Een keuze geeft hem een eigen; de rijen eronder volgen die."),
+    RU("Сшивает это видео так же, как верхнее. Выбор задаёт ему свой вариант; строки ниже следуют ему."),
+    TR("Bu videoyu üstteki gibi birleştirir. Bir seçim ona kendi ayarını verir; alttaki satırlar onu izler."));
+
+SS_MSG(pano360_read_auto_help,
+    EN("Track layout: the cube map every MAX and MAX 2 file met so far writes; the first frames say which lenses carry a picture."),
+    JA("トラックの詰め方: これまでの MAX と MAX 2 のファイルがすべて書くキューブマップ。どのレンズが写っているかは最初のフレームから判定します。"),
+    ZH_HANS("轨道封装：目前所见的 MAX 与 MAX 2 文件都写入的立方体贴图；哪些镜头有画面由开头几帧判断。"),
+    ZH_HANT("軌道封裝：目前所見的 MAX 與 MAX 2 檔案都寫入的立方體貼圖；哪些鏡頭有畫面由開頭幾格判斷。"),
+    KO("트랙 배치: 지금까지 본 모든 MAX와 MAX 2 파일이 쓰는 큐브맵. 어느 렌즈에 영상이 있는지는 처음 몇 프레임으로 판단합니다."),
+    DE("Spurpackung: die Cubemap, die jede bisher gesehene MAX- und MAX-2-Datei schreibt; welche Objektive ein Bild tragen, sagen die ersten Frames."),
+    FR("Agencement des pistes : la cubemap qu'écrit chaque fichier MAX et MAX 2 vu jusqu'ici ; les premières images disent quels objectifs portent une image."),
+    ES("Empaquetado de pistas: el cubemap que escribe cada archivo MAX y MAX 2 visto hasta ahora; los primeros fotogramas dicen qué objetivos llevan imagen."),
+    PT("Empacotamento das faixas: o cubemap que todo arquivo MAX e MAX 2 visto até agora grava; os primeiros quadros dizem quais lentes trazem imagem."),
+    IT("Impacchettamento delle tracce: la cubemap che scrive ogni file MAX e MAX 2 visto finora; i primi fotogrammi dicono quali obiettivi portano un'immagine."),
+    NL("Spoorverpakking: de cubemap die elk tot nu toe gezien MAX- en MAX 2-bestand schrijft; de eerste frames zeggen welke lenzen een beeld dragen."),
+    RU("Упаковка дорожек: кубическая карта, которую пишут все встреченные файлы MAX и MAX 2; какие объективы несут изображение, скажут первые кадры."),
+    TR("İz paketlemesi: şimdiye dek görülen her MAX ve MAX 2 dosyasının yazdığı küp harita; hangi lenslerde görüntü olduğunu ilk kareler söyler."));
+
+SS_MSG(pano360_read_cube_help,
+    EN("Track layout: one cube map across both tracks, as every MAX and MAX 2 file met so far writes."),
+    JA("トラックの詰め方: 2 本のトラックで 1 つのキューブマップ。これまでの MAX と MAX 2 のファイルはすべてこの形式です。"),
+    ZH_HANS("轨道封装：两条轨道合成一张立方体贴图，目前所见的 MAX 与 MAX 2 文件都是如此。"),
+    ZH_HANT("軌道封裝：兩條軌道合成一張立方體貼圖，目前所見的 MAX 與 MAX 2 檔案都是如此。"),
+    KO("트랙 배치: 두 트랙에 걸친 큐브맵 하나. 지금까지 본 모든 MAX와 MAX 2 파일의 형식입니다."),
+    DE("Spurpackung: eine Cubemap über beide Spuren, wie jede bisher gesehene MAX- und MAX-2-Datei sie schreibt."),
+    FR("Agencement des pistes : une cubemap sur les deux pistes, comme l'écrit chaque fichier MAX et MAX 2 vu jusqu'ici."),
+    ES("Empaquetado de pistas: un cubemap entre las dos pistas, como lo escribe cada archivo MAX y MAX 2 visto hasta ahora."),
+    PT("Empacotamento das faixas: um cubemap nas duas faixas, como grava todo arquivo MAX e MAX 2 visto até agora."),
+    IT("Impacchettamento delle tracce: una cubemap sulle due tracce, come la scrive ogni file MAX e MAX 2 visto finora."),
+    NL("Spoorverpakking: één cubemap over beide sporen, zoals elk tot nu toe gezien MAX- en MAX 2-bestand die schrijft."),
+    RU("Упаковка дорожек: одна кубическая карта на обе дорожки, как пишут все встреченные файлы MAX и MAX 2."),
+    TR("İz paketlemesi: iki ize yayılmış tek küp harita; şimdiye dek görülen her MAX ve MAX 2 dosyası böyle yazar."));
+
+SS_MSG(pano360_read_pair_help,
+    EN("Track layout: a whole panorama in each track, read from the first. No file met so far is one; those once read so repeat one lens in a cube map."),
+    JA("トラックの詰め方: トラックごとに全天球パノラマ（最初のトラックを読む）。該当するファイルはまだなく、以前そう読んだものはキューブマップで片方のレンズを繰り返していました。"),
+    ZH_HANS("轨道封装：每条轨道一张完整全景，读取第一条。目前没有这样的文件；以前如此读取的其实是重复一个镜头的立方体贴图。"),
+    ZH_HANT("軌道封裝：每條軌道一張完整全景，讀取第一條。目前沒有這樣的檔案；以前如此讀取的其實是重複一個鏡頭的立方體貼圖。"),
+    KO("트랙 배치: 트랙마다 전체 파노라마, 첫 트랙을 읽습니다. 아직 그런 파일은 없으며, 예전에 그렇게 읽은 것은 큐브맵에서 한 렌즈를 반복한 것이었습니다."),
+    DE("Spurpackung: ein ganzes Panorama je Spur, aus der ersten gelesen. Keine bisherige Datei ist so; die einst so gelesenen wiederholen ein Objektiv in einer Cubemap."),
+    FR("Agencement des pistes : un panorama entier par piste, lu dans la première. Aucun fichier vu n'en est un ; ceux lus ainsi répétaient un objectif dans une cubemap."),
+    ES("Empaquetado de pistas: un panorama entero por pista, leído de la primera. Ningún archivo visto lo es; los leídos así repetían un objetivo en un cubemap."),
+    PT("Empacotamento das faixas: um panorama inteiro por faixa, lido da primeira. Nenhum arquivo visto é assim; os lidos assim repetiam uma lente num cubemap."),
+    IT("Impacchettamento delle tracce: un panorama intero per traccia, letto dalla prima. Nessun file visto lo è; quelli letti così ripetevano un obiettivo in una cubemap."),
+    NL("Spoorverpakking: een heel panorama per spoor, uit het eerste gelezen. Geen gezien bestand is zo; die zo gelezen werden herhaalden een lens in een cubemap."),
+    RU("Упаковка дорожек: целая панорама в каждой дорожке, читается первая. Таких файлов пока нет; прочитанные так раньше повторяли объектив в кубической карте."),
+    TR("İz paketlemesi: her izde tam bir panorama, ilkinden okunur. Görülen hiçbir dosya böyle değil; böyle okunanlar küp haritada bir lensi tekrarlıyordu."));
+
+SS_MSG(pano360_no_cube_room,
+    EN("A 360 video here has tracks under three times as wide as tall, too narrow for a cube map, so it keeps its own layout."),
+    JA("ここにある 360 動画のトラックは幅が高さの 3 倍未満で、キューブマップには狭すぎるため、元の配置のまま読みます。"),
+    ZH_HANS("这里有个 360 视频的轨道宽度不到高度的三倍，放不下立方体贴图，因此按其原有布局读取。"),
+    ZH_HANT("這裡有個 360 影片的軌道寬度不到高度的三倍，放不下立方體貼圖，因此按其原有配置讀取。"),
+    KO("여기 있는 360 영상 중 트랙 너비가 높이의 3배 미만이라 큐브맵이 들어가지 않는 영상은 원래 배치대로 읽습니다."),
+    DE("Ein 360-Video hier hat Spuren, die weniger als dreimal so breit wie hoch sind – zu schmal für eine Cubemap. Es behält seine eigene Anordnung."),
+    FR("Une vidéo 360 ici a des pistes moins de trois fois plus larges que hautes, trop étroites pour une cubemap : elle garde sa propre disposition."),
+    ES("Un vídeo 360 de aquí tiene pistas de menos de tres veces su alto de ancho, demasiado estrechas para un cubemap, así que conserva su disposición."),
+    PT("Um vídeo 360 aqui tem faixas com menos de três vezes a altura de largura, estreitas demais para um cubemap, então mantém sua disposição."),
+    IT("Un video 360 qui ha tracce larghe meno di tre volte l'altezza, troppo strette per una cubemap, quindi mantiene la sua disposizione."),
+    NL("Een 360-video hier heeft sporen die minder dan drie keer zo breed als hoog zijn, te smal voor een cubemap, dus houdt hij zijn eigen indeling."),
+    RU("У одного видео 360 здесь дорожки уже трёх своих высот — кубическая карта не помещается, поэтому оно читается в своей раскладке."),
+    TR("Buradaki bir 360 videonun izleri yüksekliğinin üç katından dar; küp harita sığmadığı için kendi yerleşimiyle okunur."));
+
 SS_MSG(pano360_size,
-    EN("View size (px, 360 video)"),
-    JA("ビューの大きさ（px、360 動画）"),
-    ZH_HANS("视角尺寸（像素，360 视频）"),
-    ZH_HANT("視角尺寸（像素，360 影片）"),
-    KO("뷰 크기(px, 360 영상)"),
-    DE("Ansichtsgröße (px, 360-Video)"),
-    FR("Taille des vues (px, vidéo 360)"),
-    ES("Tamaño de vista (px, vídeo 360)"),
-    PT("Tamanho da vista (px, vídeo 360)"),
-    IT("Dimensione della vista (px, video 360)"),
-    NL("Grootte van aanzicht (px, 360-video)"),
-    RU("Размер вида (пикс., видео 360)"),
-    TR("Görünüm boyutu (px, 360 video)"));
+    EN("View width (px)"),
+    JA("ビューの幅（px）"),
+    ZH_HANS("视角宽度（像素）"),
+    ZH_HANT("視角寬度（像素）"),
+    KO("뷰 너비(px)"),
+    DE("Ansichtsbreite (px)"),
+    FR("Largeur des vues (px)"),
+    ES("Ancho de vista (px)"),
+    PT("Largura da vista (px)"),
+    IT("Larghezza della vista (px)"),
+    NL("Breedte van aanzicht (px)"),
+    RU("Ширина вида (пикс.)"),
+    TR("Görünüm genişliği (px)"));
 
 SS_MSG(pano360_size_help,
-    EN("Output size of the extracted views or panorama. Leave at 0 to choose from the input."),
-    JA("抽出するビューやパノラマの出力サイズです。0なら入力に合わせて自動で決まります。"),
-    ZH_HANS("提取视图或全景图的输出尺寸。保留 0 可根据输入自动选择。"),
-    ZH_HANT("擷取視圖或全景圖的輸出尺寸。保留 0 可依輸入自動選擇。"),
-    KO("추출한 뷰 또는 파노라마의 출력 크기입니다. 0이면 입력에 맞춰 자동으로 정합니다."),
-    DE("Ausgabegröße der Ansichten oder des Panoramas. 0 wählt sie passend zur Quelle."),
-    FR("Taille de sortie des vues ou du panorama. Laissez 0 pour l’adapter à la source."),
-    ES("Tamaño de salida de las vistas o del panorama. Deja 0 para elegirlo según el origen."),
-    PT("Tamanho de saída das vistas ou do panorama. Deixe 0 para escolher a partir da origem."),
-    IT("Dimensione di uscita delle viste o del panorama. Lascia 0 per sceglierla dalla sorgente."),
-    NL("Uitvoergrootte van de aanzichten of het panorama. Laat 0 staan om de invoer te volgen."),
-    RU("Размер извлечённых видов или панорамы. При 0 размер выбирается по источнику."),
-    TR("Çıkarılan görünümlerin veya panoramanın boyutu. Girdiye göre seçmek için 0 bırakın."));
+    EN("Width of each image in pixels: perspective views are square, a panorama is half as tall. 0 picks it from the input."),
+    JA("各画像の幅（ピクセル）。透視投影のビューは正方形、パノラマは高さが幅の半分です。0 なら入力から決まります。"),
+    ZH_HANS("每张图的宽度（像素）：透视视角为正方形，全景图高度为宽度的一半。0 表示根据输入选择。"),
+    ZH_HANT("每張圖的寬度（像素）：透視視角為正方形，全景圖高度為寬度的一半。0 表示依輸入選擇。"),
+    KO("각 이미지의 너비(픽셀)입니다. 원근 뷰는 정사각형이고, 파노라마는 높이가 너비의 절반입니다. 0이면 입력에 맞춰 정합니다."),
+    DE("Breite jedes Bildes in Pixeln: Perspektivansichten sind quadratisch, ein Panorama ist halb so hoch. 0 wählt sie nach der Quelle."),
+    FR("Largeur de chaque image en pixels : les vues en perspective sont carrées, un panorama est deux fois moins haut. 0 la choisit selon la source."),
+    ES("Ancho de cada imagen en píxeles: las vistas en perspectiva son cuadradas y un panorama mide la mitad de alto. 0 lo elige según el origen."),
+    PT("Largura de cada imagem em pixels: as vistas em perspectiva são quadradas e um panorama tem metade da altura. 0 escolhe pela origem."),
+    IT("Larghezza di ogni immagine in pixel: le viste prospettiche sono quadrate, un panorama è alto la metà. 0 la sceglie dalla sorgente."),
+    NL("Breedte van elk beeld in pixels: perspectiefaanzichten zijn vierkant, een panorama is half zo hoog. 0 kiest hem op basis van de invoer."),
+    RU("Ширина каждого изображения в пикселях: перспективные виды квадратные, панорама вдвое ниже. 0 — по источнику."),
+    TR("Her görüntünün piksel genişliği: perspektif görünümler karedir, panorama yarı yüksekliktedir. 0 girdiye göre seçer."));
 SS_MSG(pano360_colmap_warning,
     EN("COLMAP has no spherical camera. Choose perspective views, or "
        "reconstruct with the built-in engine."),
@@ -3645,19 +4623,19 @@ SS_MSG(mask_features_only,
     TR("Yalnızca yeniden kurmadan gizle"));
 
 SS_MSG(mask_features_only_help,
-    EN("Excludes areas such as sky from camera features, not training. Writes feature_masks/ beside masks/. Preview shows amber hatching."),
-    JA("空などをカメラ特徴点から除外し、学習には使います。masks/横のfeature_masks/に書きます。プレビューでは琥珀色の斜線です。"),
-    ZH_HANS("从相机特征中排除天空等区域，训练仍使用。写入 masks/ 旁的 feature_masks/。预览显示为琥珀色斜线。"),
-    ZH_HANT("從相機特徵中排除天空等區域，訓練仍使用。寫入 masks/ 旁的 feature_masks/。預覽顯示為琥珀色斜線。"),
-    KO("하늘 등을 카메라 특징에서만 제외하고 학습에는 사용합니다. masks/ 옆 feature_masks/에 기록하며 미리보기는 황색 빗금입니다."),
-    DE("Schließt etwa Himmel von Kameramerkmalen aus, nicht vom Training. Schreibt feature_masks/ neben masks/. Vorschau: bernsteinfarbene Schraffur."),
-    FR("Exclut le ciel des caractéristiques caméra, pas de l’entraînement. Écrit feature_masks/ près de masks/. Aperçu : hachures ambrées."),
-    ES("Excluye el cielo de características de cámara, no del entrenamiento. Escribe feature_masks/ junto a masks/. Vista previa: rayado ámbar."),
-    PT("Exclui o céu das características da câmara, não do treino. Grava feature_masks/ junto a masks/. Prévia: hachuras âmbar."),
-    IT("Esclude il cielo dalle caratteristiche delle camere, non dal training. Scrive feature_masks/ accanto a masks/. Anteprima: tratteggio ambra."),
-    NL("Sluit o.a. lucht uit van camerakenmerken, niet van training. Schrijft feature_masks/ naast masks/. Voorbeeld: amberkleurige arcering."),
-    RU("Исключает небо из признаков камер, но не обучения. Пишет feature_masks/ рядом с masks/. В предпросмотре — янтарная штриховка."),
-    TR("Gökyüzünü kamera özelliklerinden çıkarır, eğitimden değil. masks/ yanına feature_masks/ yazar. Önizleme: kehribar tarama."));
+    EN("Kept out of camera features. Written to masks/ as gray: trained normally, or as empty space in mask mode \"Segment & ignore\". Preview shows amber hatching."),
+    JA("カメラ特徴点から除外します。masks/に灰色で書き、通常どおり学習するか、マスクモード「切り抜き・無視」では空として学習します。プレビューは琥珀色の斜線です。"),
+    ZH_HANS("从相机特征中排除。以灰色写入 masks/：照常训练，或在蒙版模式“裁掉并忽略”下训练为空。预览显示为琥珀色斜线。"),
+    ZH_HANT("從相機特徵中排除。以灰色寫入 masks/：照常訓練，或在遮罩模式「裁掉並忽略」下訓練為空。預覽顯示為琥珀色斜線。"),
+    KO("카메라 특징에서 제외합니다. masks/에 회색으로 기록되어 평소처럼 학습하거나, 마스크 모드 \"잘라내기 및 무시\"에서는 빈 공간으로 학습합니다. 미리보기는 황색 빗금입니다."),
+    DE("Nicht für Kameramerkmale. Grau in masks/: normal trainiert, im Maskenmodus „Freistellen & ignorieren“ als leer. Vorschau: Bernstein-Schraffur."),
+    FR("Exclu des caractéristiques caméra. Écrit en gris dans masks/ : entraîné normalement, ou comme vide en mode de masque « Détourer et ignorer ». Aperçu : hachures ambrées."),
+    ES("Excluido de las características de cámara. Se escribe en gris en masks/: se entrena normal o como vacío en el modo de máscara «Segmentar e ignorar». Vista previa: rayado ámbar."),
+    PT("Excluído das características da câmara. Gravado a cinzento em masks/: treinado normalmente, ou como vazio no modo de máscara «Segmentar e ignorar». Prévia: hachuras âmbar."),
+    IT("Escluso dalle caratteristiche camera. Grigio in masks/: addestrato normalmente o come vuoto con «Segmenta e ignora». Anteprima: tratteggio ambra."),
+    NL("Uitgesloten van camerakenmerken. Grijs in masks/ geschreven: normaal getraind, of als leeg in maskermodus ‘Uitsnijden en negeren’. Voorbeeld: amberkleurige arcering."),
+    RU("Не идёт в признаки камер. Серым в masks/: обучается как обычно или как пустота в режиме «Вырезать и игнорировать». Предпросмотр: янтарная штриховка."),
+    TR("Kamera özelliklerinden çıkarılır. masks/ içine gri yazılır: normal eğitilir ya da \"Ayır ve yok say\" maske modunda boş alan olarak. Önizleme: kehribar tarama."));
 
 SS_MSG(mask_advanced,
     EN("Advanced masking"),
@@ -3795,49 +4773,49 @@ SS_MSG(mask_dilate_help,
     TR("Renk saçaklarını gidermek için dışlanan nesneleri boyutlarının yüzdesi kadar genişletir. %0 özgün sınırı korur."));
 
 SS_MSG(mask_max_size,
-    EN("Maximum image size"),
-    JA("画像の最大サイズ"),
-    ZH_HANS("图像最大尺寸"),
-    ZH_HANT("影像最大尺寸"),
-    KO("이미지 최대 크기"),
-    DE("Maximale Bildgröße"),
-    FR("Taille d'image maximale"),
-    ES("Tamaño máximo de imagen"),
-    PT("Tamanho máximo da imagem"),
-    IT("Dimensione massima dell'immagine"),
-    NL("Maximale beeldgrootte"),
-    RU("Максимальный размер изображения"),
-    TR("En büyük görüntü boyutu"));
+    EN("Mask size limit"),
+    JA("マスクのサイズ上限"),
+    ZH_HANS("蒙版尺寸上限"),
+    ZH_HANT("遮罩尺寸上限"),
+    KO("마스크 크기 제한"),
+    DE("Maximale Maskengröße"),
+    FR("Taille maximale du masque"),
+    ES("Tamaño máximo de la máscara"),
+    PT("Tamanho máximo da máscara"),
+    IT("Dimensione massima della maschera"),
+    NL("Maximale maskergrootte"),
+    RU("Максимальный размер маски"),
+    TR("Maske boyutu sınırı"));
 
 SS_MSG(mask_max_size_help,
-    EN("Longest side used for masking. Smaller is faster but coarsens edges; output masks keep the original resolution. 0 uses source size."),
-    JA("マスク処理時の長辺です。小さい値は速い一方、輪郭が粗くなります。出力は元の解像度です。0は元サイズを使います。"),
-    ZH_HANS("蒙版处理时的最长边。越小越快，但边缘较粗；输出蒙版保持原分辨率。0 使用原始尺寸。"),
-    ZH_HANT("遮罩處理時的最長邊。越小越快，但邊緣較粗；輸出遮罩保持原解析度。0 使用原始尺寸。"),
-    KO("마스크 처리의 긴 변입니다. 작을수록 빠르지만 가장자리가 거칠어집니다. 출력은 원본 해상도이며 0은 원본 크기입니다."),
-    DE("Längste Seite beim Maskieren. Kleiner ist schneller, aber gröber am Rand; Ausgabemasken behalten die Originalauflösung. 0 nutzt die Quellgröße."),
-    FR("Côté long du masquage. Plus petit est plus rapide mais moins précis aux bords ; sortie à la résolution d’origine. 0 utilise la taille source."),
-    ES("Lado largo para máscaras. Menor es más rápido pero empeora los bordes; la salida conserva la resolución original. 0 usa el tamaño fuente."),
-    PT("Lado maior para máscaras. Menor é mais rápido mas piora os contornos; a saída mantém a resolução original. 0 usa o tamanho original."),
-    IT("Lato massimo per le maschere. Minore è più rapido ma rende i bordi grossolani; uscita alla risoluzione originale. 0 usa la dimensione sorgente."),
-    NL("Langste zijde voor maskers. Kleiner is sneller maar geeft grovere randen; uitvoer behoudt de originele resolutie. 0 gebruikt bronformaat."),
-    RU("Длинная сторона для масок. Меньше — быстрее, но края грубее; выход сохраняет исходное разрешение. 0 использует исходный размер."),
-    TR("Maskelemede uzun kenar. Küçük değer hızlı ama kenarları kabadır; çıktı özgün çözünürlüğü korur. 0 kaynak boyutunu kullanır."));
+    EN("Caps the working mask’s longest side. Smaller is faster with coarser edges. Output keeps source resolution. 0 disables the cap."),
+    JA("処理用マスクの長辺を制限します。小さいほど速くなり、輪郭は粗くなります。出力は元の解像度です。0 で無制限。"),
+    ZH_HANS("限制处理时蒙版的最长边。越小越快，边缘也越粗。输出保留原分辨率。0 表示不限。"),
+    ZH_HANT("限制處理時遮罩的最長邊。越小越快，邊緣也越粗。輸出保留原解析度。0 表示不限。"),
+    KO("처리용 마스크의 긴 변을 제한합니다. 작을수록 빠르고 가장자리가 거칩니다. 출력은 원본 해상도입니다. 0이면 제한 없음."),
+    DE("Längste Seite der Arbeitsmaske. Kleiner ist schneller und gröber. Ausgabe in Originalauflösung. 0 = kein Limit."),
+    FR("Côté long du masque de travail. Plus petit est plus rapide et moins précis. Sortie en résolution d’origine. 0 = sans limite."),
+    ES("Lado largo de la máscara de trabajo. Menor es más rápido y da bordes toscos. Salida a resolución original. 0 = sin límite."),
+    PT("Limita o lado maior da máscara de trabalho. Menor é mais rápido e dá bordas mais grosseiras. Saída na resolução original. 0 desativa o limite."),
+    IT("Lato lungo della maschera di lavoro. Più piccolo è più veloce e meno preciso. Uscita a risoluzione originale. 0 = senza limite."),
+    NL("Begrenst de lange zijde van het werkmasker. Kleiner is sneller met grovere randen. Uitvoer op bronresolutie. 0 schakelt de limiet uit."),
+    RU("Предел длинной стороны рабочей маски. Меньше — быстрее, края грубее. Выход в исходном разрешении. 0 снимает ограничение."),
+    TR("İşleme maskesinin uzun kenarını sınırlar. Küçük değer hızlandırır, kenarları kabalaştırır. Çıktı kaynak çözünürlüğündedir. 0 sınırı kaldırır."));
 
 SS_MSG(mask_memory,
-    EN("Track objects across frames"),
-    JA("フレームをまたいで物体を追跡する"),
-    ZH_HANS("跨帧跟踪物体"),
-    ZH_HANT("跨影格追蹤物體"),
-    KO("프레임을 넘어 물체 추적"),
-    DE("Objekte über Bilder hinweg verfolgen"),
-    FR("Suivre les objets d'une image à l'autre"),
-    ES("Seguir los objetos entre fotogramas"),
-    PT("Seguir os objetos entre quadros"),
-    IT("Seguire gli oggetti tra i fotogrammi"),
-    NL("Objecten over beelden heen volgen"),
-    RU("Отслеживать объекты между кадрами"),
-    TR("Nesneleri kareler boyunca izle"));
+    EN("Track objects named in text"),
+    JA("テキストで指定した物体を追跡"),
+    ZH_HANS("跟踪文字指定的物体"),
+    ZH_HANT("追蹤文字指定的物體"),
+    KO("텍스트로 지정한 객체 추적"),
+    DE("Per Text benannte Objekte verfolgen"),
+    FR("Suivre les objets nommés dans le texte"),
+    ES("Seguir objetos indicados por texto"),
+    PT("Seguir objetos indicados por texto"),
+    IT("Seguire gli oggetti indicati nel testo"),
+    NL("Objecten volgen die in tekst zijn genoemd"),
+    RU("Отслеживать объекты из текста"),
+    TR("Metinde belirtilen nesneleri izle"));
 
 SS_MSG(mask_memory_help,
     EN("Tracks objects across frames, including brief disappearances. Adds a pass per object per frame. Clicked objects always use tracking."),
@@ -4302,6 +5280,21 @@ SS_MSG(lens_warn_not_2to1,
     TR("Bir panoramanın eni boyunun iki katı olmalıdır; bu girdi {0} x {1}. "
        "Yeniden oluşturma her pikselden yanlış açıyı okur."));
 
+SS_MSG(lens_warn_pano_unwrapped,
+    EN("Equirectangular only fits a 360 input unwrapped to a panorama; this one is not. Unwrap it to equirectangular or pick another lens."),
+    JA("正距円筒はパノラマに展開した360度入力にのみ合いますが、この入力は違います。正距円筒に展開するか、別のレンズを選んでください。"),
+    ZH_HANS("等距柱状只适合展开为全景的 360 输入，而这个不是。请展开为等距柱状，或改选其他镜头。"),
+    ZH_HANT("等距長方只適合展開為全景的 360 輸入，而這個不是。請展開為等距長方，或改選其他鏡頭。"),
+    KO("등장방형은 파노라마로 펼친 360 입력에만 맞는데 이 입력은 아닙니다. 등장방형으로 펼치거나 다른 렌즈를 고르세요."),
+    DE("Equirektangular passt nur zu einer als Panorama abgewickelten 360-Eingabe, diese ist es nicht. Wickeln Sie sie so ab oder wählen Sie ein anderes Objektiv."),
+    FR("L'équirectangulaire ne convient qu'à une entrée 360 dépliée en panorama, pas à celle-ci. Dépliez-la ainsi ou choisissez un autre objectif."),
+    ES("Equirrectangular solo sirve para una entrada 360 desplegada como panorama, y esta no lo es. Despliéguela así o elija otra lente."),
+    PT("Equirretangular só serve para uma entrada 360 desdobrada em panorama, e esta não é. Desdobre-a assim ou escolha outra lente."),
+    IT("Equirettangolare va solo con un ingresso 360 srotolato in panorama, e questo non lo è. Lo srotoli così o scelga un altro obiettivo."),
+    NL("Equirectangulair past alleen bij 360-invoer die tot panorama is uitgevouwen, en deze niet. Vouw hem zo uit of kies een andere lens."),
+    RU("Равнопромежуточная модель подходит только для входа 360, развёрнутого в панораму, а этот — нет. Разверните его так или выберите другую."),
+    TR("Eşdikdörtgen yalnızca panoramaya açılmış 360 girdisine uyar; bu girdi öyle değil. Onu böyle açın veya başka bir lens seçin."));
+
 SS_MSG(lens_warn_dual_fisheye,
     EN("This capture records two fisheye circles per frame, not a stitched panorama.\nPick a fisheye model -- Fisheye (thin prism) is the one these cameras fit."),
     JA("この素材は1フレームに魚眼の円を2つ記録しており、合成済みのパノラマではありません。\n魚眼のモデルを選んでください。 これらのカメラには「魚眼（薄プリズム）」が合います。"),
@@ -4620,6 +5613,48 @@ SS_MSG(subj_reflection,
     PT("Reflexo"),      IT("Riflesso"),   NL("Weerspiegeling"), RU("Отражение"),
     TR("Yansıma"));
 
+SS_MSG(subj_fountain,
+    EN("Fountain"), JA("噴水"), ZH_HANS("喷泉"), ZH_HANT("噴泉"),
+    KO("분수"), DE("Springbrunnen"), FR("Fontaine"), ES("Fuente"),
+    PT("Fonte"), IT("Fontana"), NL("Fontein"), RU("Фонтан"),
+    TR("Fıskiye"));
+
+SS_MSG(subj_mirror,
+    EN("Mirror"), JA("鏡"), ZH_HANS("镜子"), ZH_HANT("鏡子"),
+    KO("거울"), DE("Spiegel"), FR("Miroir"), ES("Espejo"),
+    PT("Espelho"), IT("Specchio"), NL("Spiegel"), RU("Зеркало"),
+    TR("Ayna"));
+
+SS_MSG(subj_window_glass,
+    EN("Window glass"), JA("窓ガラス"), ZH_HANS("窗玻璃"), ZH_HANT("窗玻璃"),
+    KO("유리창"), DE("Fensterglas"), FR("Vitre"), ES("Cristal de ventana"),
+    PT("Vidro da janela"), IT("Vetro della finestra"), NL("Ruit"), RU("Оконное стекло"),
+    TR("Pencere camı"));
+
+SS_MSG(subj_glass,
+    EN("Glass"), JA("ガラス"), ZH_HANS("玻璃"), ZH_HANT("玻璃"),
+    KO("유리"), DE("Glas"), FR("Verre"), ES("Cristal"),
+    PT("Vidro"), IT("Vetro"), NL("Glas"), RU("Стекло"),
+    TR("Cam"));
+
+SS_MSG(subj_lens_border,
+    EN("Outside the lens"), JA("レンズの外"), ZH_HANS("镜头以外"), ZH_HANT("鏡頭以外"),
+    KO("렌즈 바깥"), DE("Außerhalb der Linse"), FR("Hors de l’objectif"),
+    ES("Fuera de la lente"), PT("Fora da lente"), IT("Fuori dall’obiettivo"),
+    NL("Buiten de lens"), RU("За краем объектива"), TR("Lensin dışı"));
+
+SS_MSG(subj_flag,
+    EN("Flag"), JA("旗"), ZH_HANS("旗帜"), ZH_HANT("旗幟"),
+    KO("깃발"), DE("Fahne"), FR("Drapeau"), ES("Bandera"),
+    PT("Bandeira"), IT("Bandiera"), NL("Vlag"), RU("Флаг"),
+    TR("Bayrak"));
+
+SS_MSG(subj_tree,
+    EN("Tree"), JA("木"), ZH_HANS("树"), ZH_HANT("樹"),
+    KO("나무"), DE("Baum"), FR("Arbre"), ES("Árbol"),
+    PT("Árvore"), IT("Albero"), NL("Boom"), RU("Дерево"),
+    TR("Ağaç"));
+
 SS_MSG(subj_camera,
     EN("Camera"), JA("カメラ"), ZH_HANS("相机"), ZH_HANT("相機"),
     KO("카메라"), DE("Kamera"), FR("Appareil photo"), ES("Cámara"),
@@ -4757,6 +5792,21 @@ SS_MSG(preview_legend,
        "не останется только лишнее."),
     TR("Kırmızı = yeniden oluşturmadan çıkarılır. Yalnızca gitmesini "
        "istedikleriniz kırmızı olana dek istemi ayarlayın."));
+
+SS_MSG(preview_legend_classes,
+    EN("Red = removed from the reconstruction. Tick what you want gone."),
+    JA("赤は再構成から取り除かれる部分です。消したいものにチェックを入れてください。"),
+    ZH_HANS("红色 = 会从重建中剔除。勾选你想去掉的东西。"),
+    ZH_HANT("紅色 = 會從重建中剔除。勾選你想去掉的東西。"),
+    KO("빨강 = 재구성에서 제외됩니다. 없애고 싶은 것을 선택하세요."),
+    DE("Rot = fällt aus der Rekonstruktion heraus. Anhaken, was verschwinden soll."),
+    FR("Rouge = retiré de la reconstruction. Cochez ce que vous voulez supprimer."),
+    ES("Rojo = se elimina de la reconstrucción. Marque lo que quiere quitar."),
+    PT("Vermelho = removido da reconstrução. Marque o que quer tirar."),
+    IT("Rosso = tolto dalla ricostruzione. Spunti ciò che vuole eliminare."),
+    NL("Rood = valt uit de reconstructie. Vink aan wat weg moet."),
+    RU("Красное — то, что уйдёт из реконструкции. Отметьте, что нужно убрать."),
+    TR("Kırmızı = yeniden oluşturmadan çıkarılır. Gitmesini istediklerinizi işaretleyin."));
 
 SS_MSG(preview_polarity_help,
     EN("\"Remove\" is for distractors -- people, cars, the photographer's shadow. \"Keep only\" is for object captures, where everything but the subject should be ignored."),
@@ -5095,19 +6145,19 @@ SS_MSG(stencil_border,
     TR("Balıkgözü kenarını kes"));
 
 SS_MSG(stencil_border_help,
-    EN("Detects the lens circle and keeps its interior. Recomputed per camera when building the dataset, including both lenses of 360° cameras."),
-    JA("レンズ円を検出して内側を残します。データセット作成時にカメラごとに再計算し、360度カメラの両レンズにも個別に適用します。"),
-    ZH_HANS("检测镜头圆形并保留内部。创建数据集时逐相机重新计算，360° 相机的双镜头分别处理。"),
-    ZH_HANT("偵測鏡頭圓形並保留內部。建立資料集時逐相機重新計算，360° 相機的雙鏡頭分別處理。"),
-    KO("렌즈 원을 감지해 안쪽만 남깁니다. 데이터셋을 만들 때 360° 카메라 양쪽 렌즈를 포함해 카메라별로 다시 계산합니다."),
-    DE("Erkennt den Objektivkreis und behält sein Inneres. Beim Datensatzbau je Kamera neu berechnet, auch für beide 360°-Objektive."),
-    FR("Détecte le cercle de l’objectif et garde l’intérieur. Recalculé par caméra à la création du jeu, y compris pour les deux objectifs 360°."),
-    ES("Detecta el círculo de lente y conserva el interior. Se recalcula por cámara al crear el dataset, incluidas ambas lentes 360°."),
-    PT("Deteta o círculo da lente e mantém o interior. Recalculado por câmara ao criar o conjunto, incluindo ambas as lentes 360°."),
-    IT("Rileva il cerchio della lente e tiene l’interno. Ricalcolato per camera alla creazione del dataset, anche per entrambe le lenti 360°."),
-    NL("Detecteert de lenscirkel en behoudt de binnenkant. Bij datasetbouw per camera herberekend, ook voor beide 360°-lenzen."),
-    RU("Находит круг объектива и сохраняет внутренность. При сборке набора вычисляется для каждой камеры, включая обе линзы 360°."),
-    TR("Mercek çemberini algılar ve içini tutar. Veri kümesi oluşturulurken iki 360° merceği de dâhil her kamera için yeniden hesaplar."));
+    EN("Detects the lens circle and keeps its interior. Fitted per camera when building the dataset, or once over all the rows that share it."),
+    JA("レンズ円を検出して内側を残します。データセット作成時にカメラごとに求め、円を共有する行はまとめて1回で求めます。"),
+    ZH_HANS("检测镜头圆形并保留内部。创建数据集时逐相机拟合，共用此圆的行则合在一起拟合一次。"),
+    ZH_HANT("偵測鏡頭圓形並保留內部。建立資料集時逐相機擬合，共用此圓的行則合在一起擬合一次。"),
+    KO("렌즈 원을 감지해 안쪽만 남깁니다. 데이터셋을 만들 때 카메라별로 맞추며, 원을 공유하는 행은 한 번에 함께 맞춥니다."),
+    DE("Erkennt den Objektivkreis und behält sein Inneres. Beim Datensatzbau je Kamera angepasst, für Zeilen mit geteiltem Kreis einmal gemeinsam."),
+    FR("Détecte le cercle de l’objectif et garde l’intérieur. Ajusté par caméra à la création du jeu, ou une fois pour les lignes qui le partagent."),
+    ES("Detecta el círculo de lente y conserva el interior. Se ajusta por cámara al crear el dataset, o una vez para las filas que lo comparten."),
+    PT("Deteta o círculo da lente e mantém o interior. Ajustado por câmara ao criar o conjunto, ou uma vez para as linhas que o partilham."),
+    IT("Rileva il cerchio della lente e tiene l’interno. Adattato per camera alla creazione del dataset, o una volta per le righe che lo condividono."),
+    NL("Detecteert de lenscirkel en behoudt de binnenkant. Bij datasetbouw per camera aangepast, of één keer voor de rijen die hem delen."),
+    RU("Находит круг объектива и сохраняет внутренность. При сборке набора подбирается для каждой камеры, а для строк с общим кругом -- один раз."),
+    TR("Mercek çemberini algılar ve içini tutar. Veri kümesi oluşturulurken her kamera için, çemberi paylaşan satırlar için bir kez oturtulur."));
 
 SS_MSG(stencil_shrink,
     EN("Shrink"),
@@ -5125,19 +6175,19 @@ SS_MSG(stencil_shrink,
     TR("Daralt"));
 
 SS_MSG(stencil_shrink_help,
-    EN("Shrinks the detected radius by this percentage. Ctrl+click to enter a value. For an offset or uneven border, edit the border ellipse."),
-    JA("検出した半径をこの割合だけ縮めます。Ctrl+クリックで数値を入力できます。境界がずれている場合は楕円を編集してください。"),
-    ZH_HANS("按此百分比缩小检测出的半径。Ctrl+单击可输入数值。边界偏心或不均匀时，可编辑边界椭圆。"),
-    ZH_HANT("按此百分比縮小偵測出的半徑。Ctrl+點擊可輸入數值。邊界偏心或不均勻時，可編輯邊界橢圓。"),
-    KO("감지된 반지름을 이 비율만큼 줄입니다. Ctrl+클릭으로 값을 입력합니다. 경계가 치우치거나 고르지 않으면 경계 타원을 편집하세요."),
-    DE("Verkleinert den erkannten Radius um diesen Prozentsatz. Strg+Klick zur Werteingabe. Bei versetztem oder ungleichmäßigem Rand die Randellipse bearbeiten."),
-    FR("Réduit le rayon détecté de ce pourcentage. Ctrl+clic pour saisir une valeur. Si le bord est décentré ou irrégulier, modifiez son ellipse."),
-    ES("Reduce el radio detectado en este porcentaje. Ctrl+clic para introducir un valor. Si el borde está desplazado o es irregular, edita su elipse."),
-    PT("Reduz o raio detectado nesta porcentagem. Ctrl+clique para inserir um valor. Se a borda estiver deslocada ou irregular, edite sua elipse."),
-    IT("Riduce il raggio rilevato di questa percentuale. Ctrl+clic per inserire un valore. Se il bordo è decentrato o irregolare, modifica la sua ellisse."),
-    NL("Verkleint de gedetecteerde straal met dit percentage. Ctrl+klik om een waarde in te voeren. Bewerk de randellips bij een verschoven of onregelmatige rand."),
-    RU("Уменьшает найденный радиус на указанный процент. Ctrl+щелчок для ввода значения. Если граница смещена или неровная, измените её эллипс."),
-    TR("Algılanan yarıçapı bu yüzde kadar küçültür. Değer girmek için Ctrl+tıklayın. Sınır kaymış veya düzensizse sınır elipsini düzenleyin."));
+    EN("Shrinks the detected radius by this percentage. {0}+click to enter a value. For an offset or uneven border, edit the border ellipse."),
+    JA("検出した半径をこの割合だけ縮めます。{0}+クリックで数値を入力できます。境界がずれている場合は楕円を編集してください。"),
+    ZH_HANS("按此百分比缩小检测出的半径。{0}+单击可输入数值。边界偏心或不均匀时，可编辑边界椭圆。"),
+    ZH_HANT("按此百分比縮小偵測出的半徑。{0}+點擊可輸入數值。邊界偏心或不均勻時，可編輯邊界橢圓。"),
+    KO("감지된 반지름을 이 비율만큼 줄입니다. {0}+클릭으로 값을 입력합니다. 경계가 치우치거나 고르지 않으면 경계 타원을 편집하세요."),
+    DE("Verkleinert den erkannten Radius um diesen Prozentsatz. {0}+Klick zur Werteingabe. Bei versetztem oder ungleichmäßigem Rand die Randellipse bearbeiten."),
+    FR("Réduit le rayon détecté de ce pourcentage. {0}+clic pour saisir une valeur. Si le bord est décentré ou irrégulier, modifiez son ellipse."),
+    ES("Reduce el radio detectado en este porcentaje. {0}+clic para introducir un valor. Si el borde está desplazado o es irregular, edita su elipse."),
+    PT("Reduz o raio detectado nesta porcentagem. {0}+clique para inserir um valor. Se a borda estiver deslocada ou irregular, edite sua elipse."),
+    IT("Riduce il raggio rilevato di questa percentuale. {0}+clic per inserire un valore. Se il bordo è decentrato o irregolare, modifica la sua ellisse."),
+    NL("Verkleint de gedetecteerde straal met dit percentage. {0}+klik om een waarde in te voeren. Bewerk de randellips bij een verschoven of onregelmatige rand."),
+    RU("Уменьшает найденный радиус на указанный процент. {0}+щелчок для ввода значения. Если граница смещена или неровная, измените её эллипс."),
+    TR("Algılanan yarıçapı bu yüzde kadar küçültür. Değer girmek için {0}+tıklayın. Sınır kaymış veya düzensizse sınır elipsini düzenleyin."));
 
 SS_MSG(stencil_edit_border,
     EN("Edit border ellipse"), JA("境界の楕円を編集"),
@@ -5149,19 +6199,19 @@ SS_MSG(stencil_edit_border,
     TR("Sınır elipsini düzenle"));
 
 SS_MSG(stencil_edit_border_help,
-    EN("Turns the detected border into a movable, resizable ellipse and disables auto-detection. Enables per-camera areas; other cameras keep their borders."),
-    JA("検出した縁を移動・拡縮可能な楕円にし、自動検出を止めます。カメラ別領域を有効にし、他カメラの縁は保持します。"),
-    ZH_HANS("将检测边框转为可移动缩放的椭圆，并停用自动检测。启用逐相机区域；其他相机保留各自边框。"),
-    ZH_HANT("將偵測邊框轉為可移動縮放的橢圓，並停用自動偵測。啟用逐相機區域；其他相機保留各自邊框。"),
-    KO("검출된 경계를 이동·크기 변경 가능한 타원으로 바꾸고 자동 감지를 끕니다. 카메라별 영역을 켜며 다른 카메라 경계는 유지합니다."),
-    DE("Macht den Rand zur beweglichen, skalierbaren Ellipse und deaktiviert die Automatik. Aktiviert Bereiche je Kamera; andere Kameras behalten ihre Ränder."),
-    FR("Transforme le bord en ellipse déplaçable et redimensionnable, sans détection auto. Active les zones par caméra ; les autres gardent leurs bords."),
-    ES("Convierte el borde en elipse movible y escalable, desactiva detección automática. Activa zonas por cámara; las otras conservan sus bordes."),
-    PT("Torna a borda numa elipse móvel e redimensionável, desliga a deteção automática. Ativa zonas por câmara; as outras mantêm as bordas."),
-    IT("Trasforma il bordo in ellisse mobile e ridimensionabile, senza rilevamento auto. Attiva aree per camera; le altre mantengono i propri bordi."),
-    NL("Maakt de rand een verplaatsbare, schaalbare ellips en zet autodetectie uit. Activeert gebieden per camera; andere camera’s behouden hun rand."),
-    RU("Превращает край в перемещаемый и масштабируемый эллипс без автопоиска. Включает области по камерам; остальные сохраняют края."),
-    TR("Kenarı taşınabilir, ölçeklenebilir elipse çevirip otomatik algılamayı kapatır. Kamera başına alanları açar; diğer kameralar kenarlarını korur."));
+    EN("Turns the detected border into a movable, resizable ellipse without auto-detection, here and on rows sharing its circle. Other cameras keep theirs."),
+    JA("検出した縁を移動・拡縮可能な楕円にし、自動検出を止めます。円を共有する行も同様です。他カメラの縁は保持します。"),
+    ZH_HANS("将检测边框转为可移动缩放的椭圆并停用自动检测，共用此圆的行也一样。其他相机保留各自边框。"),
+    ZH_HANT("將偵測邊框轉為可移動縮放的橢圓並停用自動偵測，共用此圓的行也一樣。其他相機保留各自邊框。"),
+    KO("검출된 경계를 이동·크기 변경 가능한 타원으로 바꾸고 자동 감지를 끕니다. 이 원을 공유하는 행도 같습니다. 다른 카메라 경계는 유지합니다."),
+    DE("Macht den Rand zur beweglichen Ellipse ohne Automatik, hier und in Zeilen mit geteiltem Kreis. Andere Kameras behalten ihre Ränder."),
+    FR("Transforme le bord en ellipse déplaçable, sans détection auto, ici et sur les lignes qui partagent son cercle. Les autres caméras gardent le leur."),
+    ES("Convierte el borde en una elipse movible, sin detección automática, aquí y en las filas que comparten su círculo. Las otras cámaras conservan el suyo."),
+    PT("Torna a borda numa elipse móvel, sem deteção automática, aqui e nas linhas que partilham o círculo. As outras câmaras mantêm as suas."),
+    IT("Trasforma il bordo in un'ellisse mobile, senza rilevamento auto, qui e nelle righe che condividono il cerchio. Le altre camere tengono il loro."),
+    NL("Maakt de rand een verplaatsbare ellips zonder autodetectie, hier en in rijen die de cirkel delen. Andere camera’s houden hun rand."),
+    RU("Превращает край в подвижный эллипс без автопоиска, здесь и в строках с общим кругом. Остальные камеры сохраняют свои края."),
+    TR("Kenarı otomatik algılamasız, taşınabilir bir elipse çevirir; çemberi paylaşan satırlarda da. Diğer kameralar kenarlarını korur."));
 
 SS_MSG(stencil_looking,
     EN("Looking for the border..."),
@@ -5232,19 +6282,19 @@ SS_MSG(stencil_shapes,
     TR("Bir alanı kapat"));
 
 SS_MSG(stencil_shapes_help,
-    EN("Draw exclusions with the tools above. Subtract or Ctrl draws areas to keep, such as a lens circle. Ctrl+Z undoes."),
-    JA("上のツールで除外領域を描きます。「差し引き」かCtrlでレンズ円など残す領域を描きます。Ctrl+Zで戻します。"),
-    ZH_HANS("用上方工具绘制排除区域。减去或 Ctrl 绘制要保留的区域，如镜头圆形。Ctrl+Z 撤销。"),
-    ZH_HANT("用上方工具繪製排除區域。減去或 Ctrl 繪製要保留的區域，如鏡頭圓形。Ctrl+Z 復原。"),
-    KO("위 도구로 제외 영역을 그립니다. 빼기 또는 Ctrl로 렌즈 원 같은 유지 영역을 그립니다. Ctrl+Z는 실행 취소입니다."),
-    DE("Mit den Werkzeugen oben Ausschlüsse zeichnen. Subtrahieren oder Ctrl zeichnet zu behaltende Bereiche, etwa den Objektivkreis. Ctrl+Z macht rückgängig."),
-    FR("Dessinez les exclusions avec les outils ci-dessus. Soustraire ou Ctrl dessine ce qu’il faut garder, comme le cercle de l’objectif. Ctrl+Z annule."),
-    ES("Dibuja exclusiones con las herramientas de arriba. Restar o Ctrl dibuja zonas a conservar, como el círculo de lente. Ctrl+Z deshace."),
-    PT("Desenhe exclusões com as ferramentas acima. Subtrair ou Ctrl desenha áreas a manter, como o círculo da lente. Ctrl+Z anula."),
-    IT("Disegnare esclusioni con gli strumenti sopra. Sottrai o Ctrl disegna aree da tenere, come il cerchio della lente. Ctrl+Z annulla."),
-    NL("Teken uitsluitingen met de gereedschappen bovenaan. Aftrekken of Ctrl tekent te behouden delen, zoals de lenscirkel. Ctrl+Z maakt ongedaan."),
-    RU("Рисуйте исключения инструментами сверху. Вычитание или Ctrl рисует сохраняемые области, например круг объектива. Ctrl+Z отменяет."),
-    TR("Üstteki araçlarla dışlanan alanları çizin. Çıkar veya Ctrl, mercek çemberi gibi tutulacak alanları çizer. Ctrl+Z geri alır."));
+    EN("Draw exclusions with the tools above. Subtract or {0} draws areas to keep, such as a lens circle. {0}+Z undoes."),
+    JA("上のツールで除外領域を描きます。「差し引き」か{0}でレンズ円など残す領域を描きます。{0}+Zで戻します。"),
+    ZH_HANS("用上方工具绘制排除区域。减去或 {0} 绘制要保留的区域，如镜头圆形。{0}+Z 撤销。"),
+    ZH_HANT("用上方工具繪製排除區域。減去或 {0} 繪製要保留的區域，如鏡頭圓形。{0}+Z 復原。"),
+    KO("위 도구로 제외 영역을 그립니다. 빼기 또는 {0}로 렌즈 원 같은 유지 영역을 그립니다. {0}+Z는 실행 취소입니다."),
+    DE("Mit den Werkzeugen oben Ausschlüsse zeichnen. Subtrahieren oder {0} zeichnet zu behaltende Bereiche, etwa den Objektivkreis. {0}+Z macht rückgängig."),
+    FR("Dessinez les exclusions avec les outils ci-dessus. Soustraire ou {0} dessine ce qu’il faut garder, comme le cercle de l’objectif. {0}+Z annule."),
+    ES("Dibuja exclusiones con las herramientas de arriba. Restar o {0} dibuja zonas a conservar, como el círculo de lente. {0}+Z deshace."),
+    PT("Desenhe exclusões com as ferramentas acima. Subtrair ou {0} desenha áreas a manter, como o círculo da lente. {0}+Z anula."),
+    IT("Disegnare esclusioni con gli strumenti sopra. Sottrai o {0} disegna aree da tenere, come il cerchio della lente. {0}+Z annulla."),
+    NL("Teken uitsluitingen met de gereedschappen bovenaan. Aftrekken of {0} tekent te behouden delen, zoals de lenscirkel. {0}+Z maakt ongedaan."),
+    RU("Рисуйте исключения инструментами сверху. Вычитание или {0} рисует сохраняемые области, например круг объектива. {0}+Z отменяет."),
+    TR("Üstteki araçlarla dışlanan alanları çizin. Çıkar veya {0}, mercek çemberi gibi tutulacak alanları çizer. {0}+Z geri alır."));
 
 SS_MSG(stencil_shape_box,
     EN("Box {0}"),       JA("四角 {0}"),      ZH_HANS("方框 {0}"),  ZH_HANT("方框 {0}"),
@@ -5277,32 +6327,19 @@ SS_MSG(stencil_tool_select,
     NL("Selecteren"),    RU("Выбор"),         TR("Seç"));
 
 SS_MSG(stencil_tool_select_help,
-    EN("Clicks on the picture prompt the model, as without a tool. Pick a shape "
-       "in the list to move or resize it."),
-    JA("画像のクリックはツールなしのときと同じくモデルへの指示になります。一覧で図形を"
-       "選ぶと、移動や大きさの変更ができます。"),
-    ZH_HANS("在图片上单击会像不用工具时一样提示模型。在列表中选中一个图形即可移动或"
-            "改变大小。"),
-    ZH_HANT("在圖片上點一下會像不用工具時一樣提示模型。在清單中選取一個圖形即可移動或"
-            "改變大小。"),
-    KO("사진을 클릭하면 도구가 없을 때처럼 모델에 지시합니다. 목록에서 도형을 고르면 "
-       "옮기거나 크기를 바꿀 수 있습니다."),
-    DE("Klicks ins Bild geben dem Modell Hinweise, wie ohne Werkzeug. Eine Form in "
-       "der Liste wählen, um sie zu verschieben oder ihre Größe zu ändern."),
-    FR("Les clics sur l'image guident le modèle, comme sans outil. Choisissez une "
-       "forme dans la liste pour la déplacer ou la redimensionner."),
-    ES("Los clics en la imagen guían al modelo, como sin herramienta. Elija una "
-       "forma en la lista para moverla o cambiar su tamaño."),
-    PT("Os cliques na imagem orientam o modelo, como sem ferramenta. Escolha uma "
-       "forma na lista para movê-la ou redimensioná-la."),
-    IT("I clic sull'immagine guidano il modello, come senza strumento. Scegli una "
-       "forma nell'elenco per spostarla o ridimensionarla."),
-    NL("Klikken op de afbeelding sturen het model, zoals zonder gereedschap. Kies "
-       "een vorm in de lijst om hem te verplaatsen of te vergroten."),
-    RU("Щелчки по картинке подсказывают модели, как и без инструмента. Выберите "
-       "фигуру в списке, чтобы сдвинуть её или изменить размер."),
-    TR("Resme tıklamak, araç yokken olduğu gibi modele ipucu verir. Taşımak veya "
-       "boyutlandırmak için listeden bir biçim seçin."));
+    EN("Click a shape or a point to select it, drag to move it, or drag a shape's white dots to resize.\n- Shift or {0}+click adds or drops one; dragging on empty space box-selects.\n- {0}+A: all. {0}+I: invert. {0}+D or Esc: none. Delete: remove.\n- A lone pen shape shows its anchors and handles to drag."),
+    JA("図形かポイントをクリックで選択、ドラッグで移動、図形の白い点のドラッグで大きさを変えます。\n- Shift か {0}+クリックで追加・解除、空いた所のドラッグで囲んで選択します。\n- {0}+A: すべて。{0}+I: 反転。{0}+D か Esc: 解除。Delete: 削除。\n- ペン図形を一つだけ選ぶと、点とハンドルをドラッグできます。"),
+    ZH_HANS("单击图形或提示点即可选中，拖动可移动，拖动图形的白点可改变大小。\n- Shift 或 {0}+单击可加选或取消；在空白处拖动可框选。\n- {0}+A：全选。{0}+I：反选。{0}+D 或 Esc：取消。Delete：删除。\n- 只选中一个钢笔形状时，可拖动其锚点和手柄。"),
+    ZH_HANT("點一下圖形或提示點即可選取，拖曳可移動，拖曳圖形的白點可改變大小。\n- Shift 或 {0}+點擊可加選或取消；在空白處拖曳可框選。\n- {0}+A：全選。{0}+I：反選。{0}+D 或 Esc：取消。Delete：刪除。\n- 只選取一個鋼筆形狀時，可拖曳其錨點和控制把手。"),
+    KO("도형이나 포인트를 클릭하면 선택되고, 끌면 옮겨지며, 도형의 흰 점을 끌면 크기가 바뀝니다.\n- Shift나 {0}+클릭으로 더하거나 빼고, 빈 곳을 끌면 상자로 선택합니다.\n- {0}+A: 모두. {0}+I: 반전. {0}+D나 Esc: 해제. Delete: 삭제.\n- 펜 도형 하나만 고르면 앵커와 핸들을 끌 수 있습니다."),
+    DE("Klick wählt eine Form oder einen Punkt, Ziehen verschiebt; weiße Punkte einer Form ändern die Größe.\n- Umschalt- oder {0}+Klick nimmt eine hinzu oder heraus; Ziehen auf freier Fläche wählt per Rahmen.\n- {0}+A: alle. {0}+I: umkehren. {0}+D oder Esc: keine. Entf: löschen.\n- Eine einzelne Zeichenstift-Form zeigt ihre Anker und Griffe zum Ziehen."),
+    FR("Un clic choisit une forme ou un point, un glissé le déplace, les points blancs d'une forme la redimensionnent.\n- Maj ou {0}+clic en ajoute ou en retire une ; glisser sur le vide sélectionne par cadre.\n- {0}+A : tout. {0}+I : inverser. {0}+D ou Échap : rien. Suppr : supprimer.\n- Une forme à la plume seule montre ses ancres et poignées à faire glisser."),
+    ES("Un clic elige una forma o un punto; arrastrar lo mueve y los puntos blancos de una forma cambian su tamaño.\n- Mayús o {0}+clic añade o quita una; arrastrar en un hueco selecciona con un recuadro.\n- {0}+A: todo. {0}+I: invertir. {0}+D o Esc: nada. Supr: borrar.\n- Una forma de pluma sola muestra sus anclas y tiradores para arrastrar."),
+    PT("Um clique escolhe uma forma ou um ponto; arrastar o move e os pontos brancos de uma forma mudam o tamanho.\n- Shift ou {0}+clique adiciona ou tira uma; arrastar no vazio seleciona com um retângulo.\n- {0}+A: tudo. {0}+I: inverter. {0}+D ou Esc: nada. Delete: apagar.\n- Uma forma da caneta sozinha mostra suas âncoras e alças para arrastar."),
+    IT("Un clic sceglie una forma o un punto; trascinare lo sposta e i punti bianchi di una forma la ridimensionano.\n- Maiusc o {0}+clic ne aggiunge o toglie una; trascinare nel vuoto seleziona con un riquadro.\n- {0}+A: tutto. {0}+I: inverti. {0}+D o Esc: niente. Canc: elimina.\n- Una forma a penna da sola mostra ancoraggi e maniglie da trascinare."),
+    NL("Een klik kiest een vorm of een punt; slepen verplaatst het en de witte stippen van een vorm schalen hem.\n- Shift of {0}+klik voegt toe of haalt weg; slepen op een lege plek selecteert met een kader.\n- {0}+A: alles. {0}+I: omkeren. {0}+D of Esc: niets. Delete: verwijderen.\n- Eén losse penvorm toont zijn ankers en grepen om te slepen."),
+    RU("Щелчок выбирает фигуру или точку, перетаскивание двигает, белые точки фигуры меняют её размер.\n- Shift или {0}+щелчок добавляет или убирает фигуру; протяжка по пустому месту выделяет рамкой.\n- {0}+A: все. {0}+I: обратить. {0}+D или Esc: снять. Delete: удалить.\n- У одной фигуры пером видны опорные точки и ручки для перетаскивания."),
+    TR("Tıklamak bir şekli ya da noktayı seçer, sürüklemek taşır, bir şeklin beyaz noktaları boyutlandırır.\n- Shift veya {0}+tık bir şekil ekler ya da çıkarır; boş yerde sürüklemek çerçeveyle seçer.\n- {0}+A: tümü. {0}+I: tersine çevir. {0}+D veya Esc: hiçbiri. Delete: sil.\n- Tek başına seçili bir kalem şekli, sürüklenecek çapalarını ve tutamaçlarını gösterir."));
 
 SS_MSG(stencil_brush_size,
     EN("Brush: {0}%"),   JA("ブラシ: {0}%"),  ZH_HANS("笔刷：{0}%"), ZH_HANT("筆刷：{0}%"),
@@ -5358,6 +6395,27 @@ SS_MSG(stencil_load,
     KO("불러오기..."),    DE("Laden..."),      FR("Charger..."),
     ES("Cargar..."),     PT("Carregar..."),   IT("Carica..."),
     NL("Laden..."),      RU("Загрузить..."),  TR("Yükle..."));
+
+SS_MSG(stencil_same_as_camera,
+    EN("Same as {0}"),   JA("{0} と同じ"),    ZH_HANS("与 {0} 相同"), ZH_HANT("與 {0} 相同"),
+    KO("{0}과(와) 같게"), DE("Wie {0}"),      FR("Comme {0}"),
+    ES("Igual que {0}"), PT("Igual a {0}"),   IT("Come {0}"),
+    NL("Zelfde als {0}"), RU("Как на {0}"),   TR("{0} ile aynı"));
+
+SS_MSG(stencil_same_as_camera_help,
+    EN("Copy the areas drawn on {0} to this camera, replacing its own."),
+    JA("{0} に描いた範囲をこのカメラにコピーし、今の範囲と置き換えます。"),
+    ZH_HANS("把 {0} 上画的区域复制到这台相机，替换它现有的区域。"),
+    ZH_HANT("把 {0} 上畫的區域複製到這台相機，取代它現有的區域。"),
+    KO("{0}에 그린 영역을 이 카메라에 복사해 지금 영역을 바꿉니다."),
+    DE("Die auf {0} gezeichneten Bereiche auf diese Kamera kopieren; ihre eigenen werden ersetzt."),
+    FR("Copier les zones dessinées sur {0} vers cette caméra, à la place des siennes."),
+    ES("Copiar las zonas dibujadas en {0} a esta cámara, en lugar de las suyas."),
+    PT("Copiar as áreas desenhadas em {0} para esta câmera, no lugar das dela."),
+    IT("Copiare le aree disegnate su {0} su questa fotocamera, al posto delle sue."),
+    NL("De op {0} getekende gebieden naar deze camera kopiëren, in plaats van de eigen."),
+    RU("Скопировать области, нарисованные на {0}, на эту камеру вместо её собственных."),
+    TR("{0} üzerine çizilen alanları bu kameraya kopyala; kendi alanlarının yerini alır."));
 
 SS_MSG(stencil_save,
     EN("Save..."),       JA("保存..."),       ZH_HANS("保存..."),   ZH_HANT("儲存..."),
@@ -5572,19 +6630,19 @@ SS_MSG(stencil_areas_help,
     TR("Hiç sahne olmayanın üstüne çizilen biçimler: filigran, çeken kişi, çubuk.\n- \"Maskeyi dene…\" içinden kaydedilmiş bir set seçin ya da orada bu girdiye çizmek için \"Çiz...\".\n- İzleyen mercekler setten kendi merceğinin alanlarını, yoksa ilk merceğinkini alır.\n- Her satır aynı seti çiziyorsa, veri kümesi ön ayarı adını toplu işlem için saklar."));
 
 SS_MSG(stencil_rows_help,
-    EN("There is one row per input lens.\n- A matching row follows the one above until you choose different settings. It shows “same as above.”\n- An input’s first lens follows the previous input’s first lens. For one camera, set up the first row."),
-    JA("入力ごと、複数レンズのカメラならレンズごとに 1 行です。追従先の行（すぐ上の行、入力の最初のレンズならすぐ上の入力の最初のレンズ）と最初から同じ行は「（上と同じ）」と表示され、別の選択肢を選ぶまでその行と一緒に変わります。\n1台のカメラで撮った素材なら最初の行だけで設定できます。"),
-    ZH_HANS("每个输入一行，有多个镜头的相机则每个镜头一行。一开始就与它跟随的那一行（上一行，输入的第一个镜头则是正上方那个输入的第一个镜头）相同的行显示“（同上）”，在给它选别的选项之前，那一行变了它也跟着变。\n所以用一台相机拍的素材在第一行设好即可。"),
-    ZH_HANT("每個輸入一行，有多個鏡頭的相機則每個鏡頭一行。一開始就與它跟隨的那一行（上一行，輸入的第一個鏡頭則是正上方那個輸入的第一個鏡頭）相同的行顯示「（同上）」，在給它選別的選項之前，那一行變了它也跟著變。\n所以用一台相機拍的素材在第一行設好即可。"),
-    KO("입력마다 한 행, 렌즈가 여럿인 카메라는 렌즈마다 한 행입니다. 따르는 행(바로 위 행, 입력의 첫 렌즈라면 바로 위 입력의 첫 렌즈)과 처음부터 같은 행은 '(위와 같음)'으로 보이고, 다른 것을 고르기 전까지 그 행이 바뀌면 함께 바뀝니다.\n한 카메라로 찍은 촬영은 첫 행에서 설정하면 됩니다."),
-    DE("Eine Zeile je Eingabe, bei einer Kamera mit mehreren Objektiven je Objektiv. Eine Zeile, die anfangs der Zeile gleicht, der sie folgt -- der darüber, beim ersten Objektiv einer Eingabe dem ersten Objektiv der Eingabe direkt darüber --, zeigt (wie oben) und ändert sich mit ihr, bis für sie etwas anderes gewählt wird.\nEine Aufnahme mit einer Kamera wird also in ihrer ersten Zeile eingerichtet."),
-    FR("Une ligne par entrée, et par objectif pour une caméra qui en a plusieurs. Une ligne qui égale au départ la ligne qu'elle suit -- celle du dessus, ou pour le premier objectif d'une entrée le premier objectif de l'entrée juste au-dessus -- affiche (comme ci-dessus) et change avec elle, jusqu'à ce qu'on lui choisisse autre chose.\nUne prise faite avec une seule caméra se règle donc sur sa première ligne."),
-    ES("Una fila por entrada, y por objetivo en una cámara con varios. Una fila que al principio coincide con la fila a la que sigue -- la de arriba, o para el primer objetivo de una entrada el primer objetivo de la entrada justo encima -- muestra (igual que arriba) y cambia con ella hasta que se le elija otra cosa.\nAsí, una captura hecha con una cámara se ajusta en su primera fila."),
-    PT("Uma linha por entrada, e por lente numa câmera com várias. Uma linha que de início coincide com a linha que segue -- a de cima, ou, para a primeira lente de uma entrada, a primeira lente da entrada logo acima -- mostra (igual ao de cima) e muda com ela até que se escolha outra coisa para ela.\nAssim, uma captura feita com uma câmera se ajusta na primeira linha."),
-    IT("Una riga per input, e per obiettivo in una fotocamera che ne ha più d'uno.\n- Una riga che all'inizio coincide con la riga che segue -- quella sopra, o per il primo obiettivo di un input il primo obiettivo dell'input subito sopra -- mostra (come sopra) e cambia con quella finché non le si sceglie altro.\n- Una ripresa fatta con una sola fotocamera si imposta quindi sulla prima riga."),
-    NL("Eén rij per invoer, en per lens bij een camera met meerdere. Een rij die aanvankelijk gelijk is aan de rij die hij volgt -- de rij erboven, of voor de eerste lens van een invoer de eerste lens van de invoer direct erboven -- toont (zelfde als hierboven) en verandert mee tot je er iets anders voor kiest.\nEen opname met één camera stel je dus in op de eerste rij."),
-    RU("Строка на каждый вход, а у камеры с несколькими объективами -- на каждый объектив. Строка, которая сначала совпадает со строкой, за которой следует, -- верхней, а для первого объектива входа первым объективом входа прямо над ней, -- показывает «(как выше)» и меняется вместе с ней, пока для неё не выбрано что-то другое.\nСъёмку одной камерой достаточно настроить в первой строке."),
-    TR("Her girdi için bir satır, birden çok merceği olan kamerada her mercek için bir satır.\n- İzlediği satırla -- üstteki satır ya da bir girdinin ilk merceği için hemen üstteki girdinin ilk merceği -- başta aynı olan bir satır (yukarıdakiyle aynı) gösterir ve onun için başka bir şey seçilene kadar onunla birlikte değişir.\n- Tek kamerayla çekilmiş bir çekim bu yüzden ilk satırında ayarlanır."));
+    EN("There is one row per input lens.\n- Drawn areas of a matching row follow the row above until you pick others. It shows “same as above.”\n- A dual-fisheye lens shares its border with the same lens above from the same kind of camera."),
+    JA("入力のレンズごとに1行です。\n- 描画範囲が同じ行は、別のものを選ぶまで上の行に従い、「（上と同じ）」と表示されます。\n- デュアル魚眼の各レンズは、上にある同じ種類のカメラの同じレンズと黒枠を共有します。"),
+    ZH_HANS("每个输入镜头一行。\n- 绘制区域相同的行跟随上一行，显示“（同上）”，直到你另选。\n- 双鱼眼的每个镜头与上方同类相机的同一镜头共用黑边。"),
+    ZH_HANT("每個輸入鏡頭一行。\n- 繪製區域相同的行跟隨上一行，顯示「（同上）」，直到你另選。\n- 雙魚眼的每個鏡頭與上方同類相機的同一鏡頭共用黑邊。"),
+    KO("입력 렌즈마다 한 행입니다.\n- 그린 영역이 같은 행은 다른 것을 고를 때까지 위 행을 따르며 '(위와 같음)'으로 보입니다.\n- 듀얼 어안 렌즈는 위에 있는 같은 종류 카메라의 같은 렌즈와 테두리를 공유합니다."),
+    DE("Eine Zeile je Objektiv einer Eingabe.\n- Gezeichnete Bereiche einer gleichen Zeile folgen der darüber, bis etwas anderes gewählt wird. Sie zeigt (wie oben).\n- Ein Dual-Fisheye-Objektiv teilt seinen Rand mit demselben Objektiv einer gleichartigen Kamera darüber."),
+    FR("Une ligne par objectif d'entrée.\n- Les zones dessinées d'une ligne identique suivent celle du dessus jusqu'à un autre choix. Elle affiche (comme ci-dessus).\n- Un objectif double fisheye partage son bord avec le même objectif d'une caméra du même type au-dessus."),
+    ES("Una fila por objetivo de cada entrada.\n- Las áreas dibujadas de una fila igual siguen a la de arriba hasta elegir otras. Muestra (igual que arriba).\n- Una lente de doble ojo de pez comparte su borde con la misma lente de una cámara del mismo tipo de arriba."),
+    PT("Uma linha por lente de cada entrada.\n- As áreas desenhadas de uma linha igual seguem a de cima até se escolher outras. Ela mostra (igual ao de cima).\n- Uma lente olho-de-peixe dupla compartilha a borda com a mesma lente de uma câmera do mesmo tipo acima."),
+    IT("Una riga per obiettivo di ogni input.\n- Le aree disegnate di una riga uguale seguono quella sopra finché non se ne scelgono altre. Mostra (come sopra).\n- Una lente doppio fisheye condivide il bordo con la stessa lente di una fotocamera dello stesso tipo sopra."),
+    NL("Eén rij per lens van een invoer.\n- Getekende gebieden van een gelijke rij volgen de rij erboven tot je iets anders kiest. Die toont (zelfde als hierboven).\n- Een dubbele fisheyelens deelt zijn rand met dezelfde lens van een gelijksoortige camera erboven."),
+    RU("Строка на каждый объектив входа.\n- Нарисованные области совпадающей строки следуют за верхней, пока не выбрано другое. Она показывает «(как выше)».\n- Объектив двойного фишая делит край с тем же объективом камеры того же типа выше."),
+    TR("Her girdi merceği için bir satır.\n- Aynı çizili alanlara sahip satır, başka seçilene kadar üstteki satırı izler ve (yukarıdakiyle aynı) gösterir.\n- Çift balıkgözü mercek, kenarını üstteki aynı tür kameranın aynı merceğiyle paylaşır."));
 
 SS_MSG(stencil_rows_same_help,
     EN("The same as {0}, and changes when it does. Pick a choice of this row's own "
@@ -5623,6 +6681,36 @@ SS_MSG(stencil_rows_border,
     ES("Borde de ojo de pez"), PT("Borda olho-de-peixe"), IT("Bordo fisheye"),
     NL("Fisheye-rand"), RU("Край фишая"), TR("Balıkgözü kenarı"));
 
+SS_MSG(stencil_rows_lens_off,
+    EN("Lens off"),
+    JA("レンズ オフ"),
+    ZH_HANS("镜头关闭"),
+    ZH_HANT("鏡頭關閉"),
+    KO("렌즈 끔"),
+    DE("Objektiv aus"),
+    FR("Objectif coupé"),
+    ES("Objetivo apagado"),
+    PT("Lente desligada"),
+    IT("Obiettivo spento"),
+    NL("Lens uit"),
+    RU("Объектив выкл."),
+    TR("Lens kapalı"));
+
+SS_MSG(stencil_rows_lens_off_help,
+    EN("A lens switched off in the preview leaves its half of this panorama black: it is cut exactly where it falls, nothing fitted."),
+    JA("プレビューで外したレンズが写す半分は、このパノラマでは黒くなります。その位置で正確に切り取り、検出はしません。"),
+    ZH_HANS("在预览中关闭的镜头会让此全景的一半变黑：按其确切位置裁掉，无需拟合。"),
+    ZH_HANT("在預覽中關閉的鏡頭會讓此全景的一半變黑：按其確切位置裁掉，無需擬合。"),
+    KO("미리보기에서 끈 렌즈는 이 파노라마의 절반을 검게 남깁니다. 그 위치에서 정확히 잘라내며 맞추지 않습니다."),
+    DE("Ein in der Vorschau ausgeschaltetes Objektiv lässt seine Hälfte dieses Panoramas schwarz: Sie wird genau dort abgeschnitten, ohne Anpassung."),
+    FR("Un objectif coupé dans l'aperçu laisse sa moitié de ce panorama noire : elle est découpée exactement où elle tombe, sans ajustement."),
+    ES("Un objetivo apagado en la vista previa deja negra su mitad de este panorama: se recorta justo donde cae, sin ajustar nada."),
+    PT("Uma lente desligada na prévia deixa preta a sua metade deste panorama: ela é cortada exatamente onde fica, sem ajuste."),
+    IT("Un obiettivo spento nell'anteprima lascia nera la sua metà di questo panorama: viene tagliata esattamente dov'è, senza adattamenti."),
+    NL("Een lens die in het voorbeeld uit staat laat zijn helft van dit panorama zwart: die wordt precies waar hij valt weggesneden, zonder passen."),
+    RU("Объектив, выключенный в предпросмотре, оставляет свою половину этой панорамы чёрной: она вырезается точно по месту, без подгонки."),
+    TR("Önizlemede kapatılan lens bu panoramadaki yarısını siyah bırakır: tam düştüğü yerden kesilir, uydurma yapılmaz."));
+
 SS_MSG(stencil_rows_cut,
     EN("Cut away"), JA("切り落とす"), ZH_HANS("裁掉"), ZH_HANT("裁掉"),
     KO("잘라내기"), DE("Wegschneiden"), FR("Découper"), ES("Recortar"),
@@ -5649,6 +6737,150 @@ SS_MSG(stencil_rows_off_help,
     NL("Het hele beeld tot de rand houden. Getekende gebieden gelden nog steeds."),
     RU("Оставить кадр целиком до края. Нарисованные области по-прежнему действуют."),
     TR("Kareyi kenarına kadar tut. Çizili alanlar yine uygulanır."));
+
+SS_MSG(stencil_rows_shared,
+    EN("Shared"), JA("共有"), ZH_HANS("共用"), ZH_HANT("共用"), KO("공유"),
+    DE("Geteilt"), FR("Partagé"), ES("Compartido"), PT("Compartilhado"),
+    IT("Condiviso"), NL("Gedeeld"), RU("Общий"), TR("Ortak"));
+
+SS_MSG(stencil_rows_share_with,
+    EN("Shared with"), JA("共有先"), ZH_HANS("共用对象"), ZH_HANT("共用對象"),
+    KO("공유 대상"), DE("Geteilt mit"), FR("Partagé avec"), ES("Compartido con"),
+    PT("Compartilhado com"), IT("Condiviso con"), NL("Gedeeld met"), RU("Общий с"),
+    TR("Şununla ortak"));
+
+SS_MSG(stencil_rows_share_help,
+    EN("Fits one lens circle over the frames of this row and of another that cuts its "
+       "border. For clips from the same lens."),
+    JA("この行と、黒枠を切り落とす別の行のフレームから、レンズ円を1つ求めます。同じ"
+       "レンズで撮ったクリップに使います。"),
+    ZH_HANS("用这一行和另一个裁掉黑边的行的帧共同拟合一个镜头圆。适用于同一镜头拍的片段。"),
+    ZH_HANT("用這一行和另一個裁掉黑邊的行的影格共同擬合一個鏡頭圓。適用於同一鏡頭拍的片段。"),
+    KO("이 행과 테두리를 잘라내는 다른 행의 프레임으로 렌즈 원 하나를 맞춥니다. 같은 "
+       "렌즈로 찍은 클립에 씁니다."),
+    DE("Passt einen Objektivkreis an die Bilder dieser und einer anderen Zeile an, die "
+       "den Rand wegschneidet. Für Clips desselben Objektivs."),
+    FR("Ajuste un seul cercle d'objectif sur les images de cette ligne et d'une autre "
+       "qui découpe le bord. Pour des clips du même objectif."),
+    ES("Ajusta un solo círculo de lente con los fotogramas de esta fila y de otra que "
+       "recorte el borde. Para clips de la misma lente."),
+    PT("Ajusta um único círculo da lente com os quadros desta linha e de outra que "
+       "recorte a borda. Para clipes da mesma lente."),
+    IT("Adatta un solo cerchio della lente ai fotogrammi di questa riga e di un'altra "
+       "che ritaglia il bordo. Per clip della stessa lente."),
+    NL("Past één lenscirkel aan op de beelden van deze rij en van een andere die de "
+       "rand wegsnijdt. Voor clips van dezelfde lens."),
+    RU("Подбирает один круг объектива по кадрам этой строки и другой, где край "
+       "срезается. Для клипов с одного объектива."),
+    TR("Bu satırın ve kenarı kesen başka bir satırın karelerine tek bir mercek çemberi "
+       "oturtur. Aynı mercekle çekilmiş klipler için."));
+
+SS_MSG(stencil_rows_shared_help,
+    EN("One lens circle, fitted over the frames of this row and {0}. Its shrink "
+       "applies to all of them."),
+    JA("この行と {0} のフレームから求めた、1つのレンズ円です。内側への寄せ幅は"
+       "すべてに共通です。"),
+    ZH_HANS("由这一行和 {0} 的帧共同拟合的一个镜头圆。往里收的量对它们全都生效。"),
+    ZH_HANT("由這一行和 {0} 的影格共同擬合的一個鏡頭圓。往裡收的量對它們全都生效。"),
+    KO("이 행과 {0}의 프레임으로 맞춘 렌즈 원 하나입니다. 안쪽으로 줄인 값은 모두에 "
+       "적용됩니다."),
+    DE("Ein Objektivkreis, angepasst an die Bilder dieser Zeile und von {0}. „Enger“ "
+       "gilt für alle."),
+    FR("Un seul cercle d'objectif, ajusté sur les images de cette ligne et de {0}. "
+       "« Resserrer » s'applique à toutes."),
+    ES("Un solo círculo de lente, ajustado con los fotogramas de esta fila y de {0}. "
+       "«Estrechar» se aplica a todas."),
+    PT("Um único círculo da lente, ajustado com os quadros desta linha e de {0}. "
+       "«Estreitar» vale para todas."),
+    IT("Un solo cerchio della lente, adattato ai fotogrammi di questa riga e di {0}. "
+       "«Stringi» vale per tutte."),
+    NL("Eén lenscirkel, aangepast op de beelden van deze rij en {0}. ‘Krimpen’ geldt "
+       "voor allemaal."),
+    RU("Один круг объектива, подобранный по кадрам этой строки и {0}. «Сузить» "
+       "действует на все."),
+    TR("Bu satırın ve {0} karelerine oturtulmuş tek bir mercek çemberi. Daraltma "
+       "hepsine uygulanır."));
+
+SS_MSG(stencil_border_menu_hint,
+    EN("Click for choices that change every row at once."),
+    JA("クリックすると、全行をまとめて変える選択肢が出ます。"),
+    ZH_HANS("点击可一次更改所有行。"),
+    ZH_HANT("點擊可一次更改所有行。"),
+    KO("클릭하면 모든 행을 한 번에 바꿀 수 있습니다."),
+    DE("Klicken, um alle Zeilen auf einmal zu ändern."),
+    FR("Cliquez pour modifier toutes les lignes à la fois."),
+    ES("Haga clic para cambiar todas las filas a la vez."),
+    PT("Clique para mudar todas as linhas de uma vez."),
+    IT("Fai clic per cambiare tutte le righe insieme."),
+    NL("Klik om alle rijen tegelijk te wijzigen."),
+    RU("Нажмите, чтобы изменить все строки сразу."),
+    TR("Tüm satırları birden değiştirmek için tıklayın."));
+
+SS_MSG(stencil_border_all_off,
+    EN("Turn all off"), JA("すべてオフ"), ZH_HANS("全部不裁"), ZH_HANT("全部不裁"),
+    KO("모두 안 함"), DE("Alle aus"), FR("Tout désactiver"), ES("Desactivar todos"),
+    PT("Desligar todos"), IT("Disattiva tutti"), NL("Alles uit"), RU("Отключить все"),
+    TR("Tümünü kapat"));
+
+SS_MSG(stencil_border_unshare,
+    EN("Stop sharing"), JA("共有をやめる"), ZH_HANS("取消共用"), ZH_HANT("取消共用"),
+    KO("공유 해제"), DE("Nicht mehr teilen"), FR("Ne plus partager"),
+    ES("Dejar de compartir"), PT("Deixar de compartilhar"), IT("Non condividere più"),
+    NL("Niet meer delen"), RU("Отменить общий круг"), TR("Paylaşmayı bırak"));
+
+SS_MSG(stencil_border_unshare_help,
+    EN("Each row that cuts its border fits its own circle, from its own frames only."),
+    JA("黒枠を切り落とす各行が、自分のフレームだけからレンズ円を求めます。"),
+    ZH_HANS("每个裁掉黑边的行只用自己的帧拟合自己的镜头圆。"),
+    ZH_HANT("每個裁掉黑邊的行只用自己的影格擬合自己的鏡頭圓。"),
+    KO("테두리를 잘라내는 각 행이 자기 프레임만으로 렌즈 원을 맞춥니다."),
+    DE("Jede Zeile, die den Rand wegschneidet, passt ihren eigenen Kreis nur an ihre "
+       "eigenen Bilder an."),
+    FR("Chaque ligne qui découpe le bord ajuste son propre cercle, sur ses seules "
+       "images."),
+    ES("Cada fila que recorta el borde ajusta su propio círculo, solo con sus "
+       "fotogramas."),
+    PT("Cada linha que recorta a borda ajusta o próprio círculo, só com os seus "
+       "quadros."),
+    IT("Ogni riga che ritaglia il bordo adatta il proprio cerchio, solo ai suoi "
+       "fotogrammi."),
+    NL("Elke rij die de rand wegsnijdt, past een eigen cirkel aan op alleen haar eigen "
+       "beelden."),
+    RU("Каждая строка, где край срезается, подбирает свой круг только по своим кадрам."),
+    TR("Kenarı kesen her satır, yalnızca kendi karelerine kendi çemberini oturtur."));
+
+SS_MSG(stencil_border_defaults,
+    EN("Reset to defaults"), JA("既定に戻す"), ZH_HANS("恢复默认值"),
+    ZH_HANT("還原預設值"), KO("기본값으로 재설정"), DE("Auf Standard zurücksetzen"),
+    FR("Valeurs par défaut"), ES("Restablecer valores"), PT("Restaurar padrões"),
+    IT("Ripristina predefiniti"), NL("Standaard herstellen"), RU("Сбросить по умолчанию"),
+    TR("Varsayılanlara dön"));
+
+SS_MSG(stencil_border_defaults_help,
+    EN("Fisheye files cut their border, clips of one camera share a circle, and the "
+       "shrink returns to 1%."),
+    JA("魚眼ファイルは黒枠を切り落とし、同じカメラのクリップはレンズ円を共有し、内側"
+       "への寄せ幅は1%に戻ります。"),
+    ZH_HANS("鱼眼文件裁掉黑边，同一相机的片段共用一个镜头圆，往里收的量回到1%。"),
+    ZH_HANT("魚眼檔案裁掉黑邊，同一相機的片段共用一個鏡頭圓，往裡收的量回到1%。"),
+    KO("어안 파일은 테두리를 잘라내고, 같은 카메라의 클립은 렌즈 원 하나를 공유하며, "
+       "안쪽으로 줄인 값은 1%로 돌아갑니다."),
+    DE("Fisheye-Dateien schneiden ihren Rand weg, Clips einer Kamera teilen einen "
+       "Kreis, und „Enger“ kehrt auf 1 % zurück."),
+    FR("Les fichiers fisheye découpent leur bord, les clips d'une même caméra "
+       "partagent un cercle, et « Resserrer » revient à 1 %."),
+    ES("Los archivos de ojo de pez recortan su borde, los clips de una misma cámara "
+       "comparten un círculo y «Estrechar» vuelve al 1 %."),
+    PT("Os arquivos olho-de-peixe recortam a borda, os clipes de uma mesma câmera "
+       "compartilham um círculo e «Estreitar» volta a 1%."),
+    IT("I file fisheye ritagliano il bordo, le clip della stessa camera condividono "
+       "un cerchio e «Stringi» torna all'1%."),
+    NL("Fisheyebestanden snijden hun rand weg, clips van één camera delen een cirkel, "
+       "en ‘Krimpen’ gaat terug naar 1%."),
+    RU("Файлы фишая срезают край, клипы одной камеры делят один круг, а «Сузить» "
+       "возвращается к 1%."),
+    TR("Balıkgözü dosyaları kenarını keser, aynı kameranın klipleri tek çemberi "
+       "paylaşır ve daraltma %1'e döner."));
 
 SS_MSG(stencil_rows_none,
     EN("None"), JA("なし"), ZH_HANS("无"), ZH_HANT("無"), KO("없음"),
@@ -5694,19 +6926,19 @@ SS_MSG(stencil_rows_draw_help,
        "olan satırlar çizileni izler."));
 
 SS_MSG(stencil_add_path_help,
-    EN("Click along an edge on the picture to drop anchors; the path snaps to the edge between them.\nClick the first anchor, press Enter or right-click to close it. Ctrl+Z takes the last anchor back; Esc cancels."),
-    JA("画像の輪郭に沿ってクリックすると点が置かれ、点と点の間はその輪郭に沿って結ばれます。\n最初の点をクリックするか、Enter または右クリックで閉じます。 Ctrl+Z で最後の点を取り消し、Esc で中止します。"),
-    ZH_HANS("沿着图上的边缘点击放下锚点，锚点之间的路径会贴合边缘。点击第一个锚点、按 Enter 或右键即可闭合。Ctrl+Z 撤回最后一个锚点，Esc 取消。"),
-    ZH_HANT("沿著圖上的邊緣點擊放下錨點，錨點之間的路徑會貼合邊緣。點擊第一個錨點、按 Enter 或右鍵即可閉合。Ctrl+Z 收回最後一個錨點，Esc 取消。"),
-    KO("가장자리를 클릭하면 앵커 사이 경로가 가장자리에 붙습니다. 첫 앵커 클릭, Enter 또는 오른쪽 클릭으로 닫습니다. Ctrl+Z는 앵커 취소, Esc는 전체 취소입니다."),
-    DE("Entlang einer Kante im Bild klicken, um Ankerpunkte zu setzen; der Pfad legt sich dazwischen an die Kante.\n- Den ersten Anker anklicken, Eingabe drücken oder rechts klicken schließt ihn.\n- Strg+Z nimmt den letzten Anker zurück, Esc bricht ab."),
-    FR("Cliquez le long d'un contour de l'image pour poser des ancres ; le chemin épouse le contour entre elles.\n- Cliquez la première ancre, appuyez sur Entrée ou faites un clic droit pour le fermer.\n- Ctrl+Z retire la dernière ancre, Échap annule."),
-    ES("Haga clic a lo largo de un borde de la imagen para poner anclas; el trazado se ajusta al borde entre ellas.\n- Haga clic en la primera ancla, pulse Intro o haga clic derecho para cerrarlo.\n- Ctrl+Z quita la última ancla; Esc cancela."),
-    PT("Clique ao longo de um contorno da imagem para pôr âncoras; o traçado cola-se ao contorno entre elas.\n- Clique na primeira âncora, prima Enter ou clique com o botão direito para fechar.\n- Ctrl+Z retira a última âncora; Esc cancela."),
-    IT("Clic lungo un bordo: il tracciato segue il bordo tra gli ancoraggi. Primo ancoraggio, Invio o clic destro: chiudi. Ctrl+Z: togli ancoraggio; Esc: annulla."),
-    NL("Klik langs een rand in het beeld om ankers te zetten; het pad volgt de rand ertussen.\n- Klik op het eerste anker, druk op Enter of klik rechts om het te sluiten.\n- Ctrl+Z neemt het laatste anker terug; Esc breekt af."),
-    RU("Щёлкайте вдоль края на снимке, чтобы ставить опорные точки; контур между ними прилипает к краю.\n- Щёлкните первую точку, нажмите Enter или правую кнопку, чтобы замкнуть.\n- Ctrl+Z убирает последнюю точку, Esc отменяет."),
-    TR("Kenar boyunca tıklayın; yol çapalar arasında kenara oturur. İlk çapa, Enter veya sağ tık: kapat. Ctrl+Z: son çapayı geri al. Esc: iptal."));
+    EN("Click along an edge on the picture to drop anchors; the path snaps to the edge between them.\nClick the first anchor, press Enter or right-click to close it. {0}+Z takes the last anchor back; Esc cancels."),
+    JA("画像の輪郭に沿ってクリックすると点が置かれ、点と点の間はその輪郭に沿って結ばれます。\n最初の点をクリックするか、Enter または右クリックで閉じます。 {0}+Z で最後の点を取り消し、Esc で中止します。"),
+    ZH_HANS("沿着图上的边缘点击放下锚点，锚点之间的路径会贴合边缘。点击第一个锚点、按 Enter 或右键即可闭合。{0}+Z 撤回最后一个锚点，Esc 取消。"),
+    ZH_HANT("沿著圖上的邊緣點擊放下錨點，錨點之間的路徑會貼合邊緣。點擊第一個錨點、按 Enter 或右鍵即可閉合。{0}+Z 收回最後一個錨點，Esc 取消。"),
+    KO("가장자리를 클릭하면 앵커 사이 경로가 가장자리에 붙습니다. 첫 앵커 클릭, Enter 또는 오른쪽 클릭으로 닫습니다. {0}+Z는 앵커 취소, Esc는 전체 취소입니다."),
+    DE("Entlang einer Kante im Bild klicken, um Ankerpunkte zu setzen; der Pfad legt sich dazwischen an die Kante.\n- Den ersten Anker anklicken, Eingabe drücken oder rechts klicken schließt ihn.\n- {0}+Z nimmt den letzten Anker zurück, Esc bricht ab."),
+    FR("Cliquez le long d'un contour de l'image pour poser des ancres ; le chemin épouse le contour entre elles.\n- Cliquez la première ancre, appuyez sur Entrée ou faites un clic droit pour le fermer.\n- {0}+Z retire la dernière ancre, Échap annule."),
+    ES("Haga clic a lo largo de un borde de la imagen para poner anclas; el trazado se ajusta al borde entre ellas.\n- Haga clic en la primera ancla, pulse Intro o haga clic derecho para cerrarlo.\n- {0}+Z quita la última ancla; Esc cancela."),
+    PT("Clique ao longo de um contorno da imagem para pôr âncoras; o traçado cola-se ao contorno entre elas.\n- Clique na primeira âncora, prima Enter ou clique com o botão direito para fechar.\n- {0}+Z retira a última âncora; Esc cancela."),
+    IT("Clic lungo un bordo: il tracciato segue il bordo tra gli ancoraggi. Primo ancoraggio, Invio o clic destro: chiudi. {0}+Z: togli ancoraggio; Esc: annulla."),
+    NL("Klik langs een rand in het beeld om ankers te zetten; het pad volgt de rand ertussen.\n- Klik op het eerste anker, druk op Enter of klik rechts om het te sluiten.\n- {0}+Z neemt het laatste anker terug; Esc breekt af."),
+    RU("Щёлкайте вдоль края на снимке, чтобы ставить опорные точки; контур между ними прилипает к краю.\n- Щёлкните первую точку, нажмите Enter или правую кнопку, чтобы замкнуть.\n- {0}+Z убирает последнюю точку, Esc отменяет."),
+    TR("Kenar boyunca tıklayın; yol çapalar arasında kenara oturur. İlk çapa, Enter veya sağ tık: kapat. {0}+Z: son çapayı geri al. Esc: iptal."));
 
 SS_MSG(stencil_path_anchors,
     EN("Path anchors: {0}"),
@@ -5791,6 +7023,37 @@ SS_MSG(stencil_drag_hint,
     TR("Taşımak için resimde sürükleyin, boyutlandırmak için beyaz noktalarını "
        "sürükleyin."));
 
+SS_MSG(stencil_drag_hint_many,
+    EN("Drag one on the picture to move them all. Delete removes them."),
+    JA("一つを画像上でドラッグするとすべて動きます。Delete で削除します。"),
+    ZH_HANS("在图上拖动其中一个即可全部移动。Delete 删除它们。"),
+    ZH_HANT("在圖上拖曳其中一個即可全部移動。Delete 刪除它們。"),
+    KO("사진 위에서 하나를 끌면 모두 옮겨집니다. Delete는 모두 지웁니다."),
+    DE("Eine davon im Bild ziehen verschiebt alle. Entf löscht sie."),
+    FR("Faites-en glisser une sur l'image pour toutes les déplacer. Suppr les retire."),
+    ES("Arrastre una sobre la imagen para moverlas todas. Supr las quita."),
+    PT("Arraste uma na imagem para mover todas. Delete as remove."),
+    IT("Ne trascini una sull'immagine per spostarle tutte. Canc le toglie."),
+    NL("Sleep er één op het beeld om ze allemaal te verplaatsen. Delete verwijdert ze."),
+    RU("Перетащите одну на снимке, чтобы сдвинуть все. Delete удаляет их."),
+    TR("Hepsini taşımak için birini resimde sürükleyin. Delete onları siler."));
+
+// Shapes picked while a drawing tool is armed: it draws, it does not move them.
+SS_MSG(stencil_selected_hint,
+    EN("Delete removes the selection; Select (V) moves or resizes it."),
+    JA("Delete で選んだ図形を削除し、「選択」（V）で移動や大きさの変更ができます。"),
+    ZH_HANS("Delete 删除选中的形状；用“选择”（V）可移动或改变大小。"),
+    ZH_HANT("Delete 刪除選取的形狀；用「選取」（V）可移動或改變大小。"),
+    KO("Delete는 고른 도형을 지우고, 선택(V)으로 옮기거나 크기를 바꿉니다."),
+    DE("Entf löscht die Auswahl; Auswahl (V) verschiebt sie oder ändert ihre Größe."),
+    FR("Suppr retire la sélection ; Sélection (V) la déplace ou la redimensionne."),
+    ES("Supr quita la selección; Seleccionar (V) la mueve o cambia su tamaño."),
+    PT("Delete remove a seleção; Selecionar (V) a move ou redimensiona."),
+    IT("Canc toglie la selezione; Seleziona (V) la sposta o ridimensiona."),
+    NL("Delete verwijdert de selectie; Selecteren (V) verplaatst of schaalt hem."),
+    RU("Delete удаляет выделенное; «Выбор» (V) двигает его или меняет размер."),
+    TR("Delete seçimi siler; Seç (V) onu taşır veya boyutlandırır."));
+
 SS_MSG(stencil_shape_curve,
     EN("Pen shape {0}"),  JA("ペン図形 {0}"),   ZH_HANS("钢笔形状 {0}"), ZH_HANT("鋼筆形狀 {0}"),
     KO("펜 도형 {0}"),     DE("Zeichenstift-Form {0}"), FR("Forme à la plume {0}"),
@@ -5798,40 +7061,40 @@ SS_MSG(stencil_shape_curve,
     NL("Penvorm {0}"),    RU("Фигура пером {0}"), TR("Kalem şekli {0}"));
 
 SS_MSG(stencil_tool_points,
-    EN("Points"),        JA("ポイント"),      ZH_HANS("锚点"),     ZH_HANT("錨點"),
+    EN("Points"),        JA("ポイント"),      ZH_HANS("提示点"),   ZH_HANT("提示點"),
     KO("포인트"),         DE("Punkte"),        FR("Points"),
     ES("Puntos"),        PT("Pontos"),        IT("Punti"),
     NL("Punten"),        RU("Точки"),         TR("Noktalar"));
 
 SS_MSG(stencil_tool_points_help,
-    EN("Direct selection: drag a pen shape's anchors (squares) and handles (circles).\n- A handle of a smooth anchor turns the other with it;\n- Alt+drag moves it alone, Shift keeps 45-degree steps, Delete removes the picked anchor.\n- Click inside a shape to pick it; other shapes move and resize as under Select."),
-    JA("ダイレクト選択: ペン図形の点（四角）とハンドル（丸）をドラッグします。\n- なめらかな点のハンドルは反対側も一緒に回り、Alt+ドラッグで片方だけ、Shift で 45 度刻みになります。\n- Delete で選んだ点を削除します。 図形の内側をクリックすると選べます。\n- ほかの図形は「選択」と同じく移動と大きさの変更ができます。"),
-    ZH_HANS("直接选择：拖动钢笔形状的锚点（方块）和手柄（圆点）。\n- 平滑锚点的一侧手柄会带着另一侧转动； Alt+拖动只移动一侧，Shift 以 45 度为步长，Delete 删除选中的锚点。\n- 在形状内部单击即可选中； 其他形状与“选择”一样可移动和改变大小。"),
-    ZH_HANT("直接選取：拖曳鋼筆形狀的錨點（方塊）和控制把手（圓點）。\n- 平滑錨點的一側把手會帶著另一側轉動； Alt+拖曳只移動一側，Shift 以 45 度為步長，Delete 刪除選取的錨點。\n- 在形狀內部點一下即可選取； 其他形狀與「選取」一樣可移動和改變大小。"),
-    KO("직접 선택: 펜 도형의 앵커(네모)와 핸들(동그라미)을 드래그합니다.\n- 부드러운 앵커의 핸들은 반대쪽도 함께 돌고, Alt+드래그는 한쪽만 옮기며, Shift는 45도 단위로 맞춥니다.\n- Delete는 고른 앵커를 지웁니다.\n- 도형 안쪽을 클릭하면 고를 수 있고, 다른 도형은 선택 도구처럼 옮기거나 크기를 바꿉니다."),
-    DE("Direktauswahl: die Anker (Quadrate) und Griffe (Kreise) einer Zeichenstift-Form ziehen.\n- Der Griff eines glatten Ankers dreht den anderen mit;\n- Alt+Ziehen bewegt ihn allein, Umschalt rastet in 45-Grad-Schritten ein, Entf löscht den gewählten Anker.\n- Ein Klick in eine Form wählt sie; andere Formen werden wie unter Auswählen verschoben und skaliert."),
-    FR("Sélection directe : faites glisser les ancres (carrés) et poignées (cercles) d'une forme à la plume.\n- La poignée d'une ancre lisse fait tourner l'autre ;\n- Alt+glisser la déplace seule, Maj force des pas de 45 degrés, Suppr retire l'ancre choisie.\n- Un clic dans une forme la choisit ; les autres formes se déplacent et se redimensionnent comme avec Sélectionner."),
-    ES("Selección directa: arrastre las anclas (cuadrados) y tiradores (círculos) de una forma de pluma.\n- El tirador de un ancla suave gira el otro con él;\n- Alt+arrastrar lo mueve solo, Mayús fija pasos de 45 grados y Supr quita el ancla elegida.\n- Un clic dentro de una forma la elige; las demás se mueven y redimensionan como con Seleccionar."),
-    PT("Seleção direta: arraste as âncoras (quadrados) e alças (círculos) de uma forma da caneta.\n- A alça de uma âncora suave gira a outra junto;\n- Alt+arrastar a move sozinha, Shift fixa passos de 45 graus e Delete remove a âncora escolhida.\n- Um clique dentro de uma forma a escolhe; as outras se movem e redimensionam como em Selecionar."),
-    IT("Selezione diretta: trascini gli ancoraggi (quadrati) e le maniglie (cerchi) di una forma a penna.\n- La maniglia di un ancoraggio morbido fa ruotare l'altra;\n- Alt+trascina la sposta da sola, Maiusc blocca a passi di 45 gradi, Canc toglie l'ancoraggio scelto.\n- Un clic dentro una forma la sceglie; le altre si spostano e ridimensionano come con Seleziona."),
-    NL("Directe selectie: sleep de ankers (vierkantjes) en grepen (rondjes) van een penvorm.\n- De greep van een glad anker draait de andere mee;\n- Alt+slepen beweegt hem alleen, Shift houdt stappen van 45 graden aan, Delete verwijdert het gekozen anker.\n- Klik in een vorm om hem te kiezen; andere vormen verschuiven en schalen zoals bij Selecteren."),
-    RU("Прямое выделение: перетаскивайте опорные точки (квадраты) и ручки (кружки) фигуры, нарисованной пером.\n- Ручка гладкой точки поворачивает и вторую;\n- Alt+перетаскивание двигает её одну, Shift держит шаг 45 градусов, Delete удаляет выбранную точку.\n- Щелчок внутри фигуры выбирает её; остальные фигуры двигаются и меняют размер, как в «Выделении»."),
-    TR("Doğrudan seçim: bir kalem şeklinin çapalarını (kareler) ve tutamaçlarını (daireler) sürükleyin.\n- Düzgün bir çapanın tutamacı diğerini de döndürür;\n- Alt+sürükleme onu tek başına taşır, Shift 45 derecelik adımlar tutar, Delete seçilen çapayı siler.\n- Bir şeklin içine tıklamak onu seçer; diğer şekiller Seç aracındaki gibi taşınır ve boyutlanır."));
+    EN("Click the picture to show the model an object: left click on it, right click on what is not it.\n- Drag a point to move it; the model reruns on release.\n- Shift or {0}+click selects more points. Delete removes the selected ones.\n- {0}+A: this frame's points. {0}+I: invert. {0}+D or Esc: none."),
+    JA("画像をクリックしてモデルに物体を示します。物体は左クリック、物体でないところは右クリックです。\n- 点をドラッグで移動し、離すとモデルが再実行されます。\n- Shift か {0}+クリックで点を追加選択、Delete で選んだ点を削除します。\n- {0}+A: このフレームの点すべて。{0}+I: 反転。{0}+D か Esc: 解除。"),
+    ZH_HANS("单击图片为模型指出物体：左键点物体，右键点不属于它的地方。\n- 拖动一个点即可移动它，松开后模型重新运行。\n- Shift 或 {0}+单击可多选点，Delete 删除选中的点。\n- {0}+A：本帧所有点。{0}+I：反选。{0}+D 或 Esc：取消。"),
+    ZH_HANT("點擊圖片為模型指出物體：左鍵點物體，右鍵點不屬於它的地方。\n- 拖曳一個點即可移動它，放開後模型重新執行。\n- Shift 或 {0}+點擊可多選點，Delete 刪除選取的點。\n- {0}+A：本影格所有點。{0}+I：反選。{0}+D 或 Esc：取消。"),
+    KO("사진을 클릭해 모델에 물체를 알려 줍니다. 물체는 왼쪽 클릭, 아닌 곳은 오른쪽 클릭입니다.\n- 점을 끌면 옮겨지고, 놓으면 모델이 다시 실행됩니다.\n- Shift나 {0}+클릭으로 점을 더 고르고, Delete로 고른 점을 지웁니다.\n- {0}+A: 이 프레임의 모든 점. {0}+I: 반전. {0}+D나 Esc: 해제."),
+    DE("Klicks ins Bild zeigen dem Modell ein Objekt: Linksklick darauf, Rechtsklick auf das, was nicht dazugehört.\n- Einen Punkt ziehen verschiebt ihn; beim Loslassen rechnet das Modell neu.\n- Umschalt- oder {0}+Klick wählt weitere Punkte. Entf löscht die gewählten.\n- {0}+A: alle Punkte dieses Bildes. {0}+I: umkehren. {0}+D oder Esc: keine."),
+    FR("Cliquez l'image pour désigner un objet au modèle : clic gauche dessus, clic droit sur ce qui n'en est pas.\n- Faites glisser un point pour le déplacer ; le modèle repart au relâchement.\n- Maj ou {0}+clic sélectionne d'autres points. Suppr retire les points choisis.\n- {0}+A : les points de cette image. {0}+I : inverser. {0}+D ou Échap : aucun."),
+    ES("Haga clic en la imagen para señalar un objeto: clic izquierdo sobre él, derecho sobre lo que no lo es.\n- Arrastre un punto para moverlo; el modelo vuelve a calcular al soltar.\n- Mayús o {0}+clic selecciona más puntos. Supr quita los seleccionados.\n- {0}+A: los puntos de este fotograma. {0}+I: invertir. {0}+D o Esc: ninguno."),
+    PT("Clique na imagem para apontar um objeto: clique esquerdo nele, direito no que não é ele.\n- Arraste um ponto para movê-lo; o modelo recalcula ao soltar.\n- Shift ou {0}+clique seleciona mais pontos. Delete remove os selecionados.\n- {0}+A: os pontos deste fotograma. {0}+I: inverter. {0}+D ou Esc: nenhum."),
+    IT("Clicchi sull'immagine per indicare un oggetto: clic sinistro sull'oggetto, destro su ciò che non lo è.\n- Trascini un punto per spostarlo; il modello ricalcola al rilascio.\n- Maiusc o {0}+clic seleziona altri punti. Canc toglie quelli selezionati.\n- {0}+A: i punti di questo fotogramma. {0}+I: inverti. {0}+D o Esc: nessuno."),
+    NL("Klik in het beeld om het model een object te tonen: linksklik erop, rechtsklik op wat er niet bij hoort.\n- Sleep een punt om het te verplaatsen; bij loslaten rekent het model opnieuw.\n- Shift of {0}+klik selecteert meer punten. Delete verwijdert de gekozen.\n- {0}+A: de punten van dit beeld. {0}+I: omkeren. {0}+D of Esc: geen."),
+    RU("Щелчок по изображению указывает модели объект: левой кнопкой — объект, правой — то, что им не является.\n- Перетащите точку, чтобы сдвинуть; при отпускании модель пересчитает.\n- Shift или {0}+щелчок выделяет ещё точки. Delete удаляет выделенные.\n- {0}+A: все точки этого кадра. {0}+I: обратить. {0}+D или Esc: снять."),
+    TR("Modele bir nesneyi göstermek için resme tıklayın: nesneye sol tık, ona ait olmayana sağ tık.\n- Bir noktayı taşımak için sürükleyin; bırakınca model yeniden çalışır.\n- Shift veya {0}+tık daha fazla nokta seçer. Delete seçilenleri siler.\n- {0}+A: bu karenin noktaları. {0}+I: tersine çevir. {0}+D veya Esc: hiçbiri."));
 
 SS_MSG(stencil_tool_pen_help,
-    EN("Click for a corner or drag for a curve.\n- Shift snaps to 45°. Alt moves one handle. Space moves the anchor. Ctrl+drag moves an existing point.\n- Close with the first anchor, Enter or right-click. Backspace or Ctrl+Z undoes an anchor. Esc cancels.\n- On a selected shape, click the outline to add an anchor or click an anchor to delete it.\n- Alt+click makes an anchor a corner. Alt+drag pulls out new handles."),
-    JA("ベクター編集ソフトと同じく、クリックで角、ドラッグで曲線の点を置きます。 Shift で 45 度刻み、ドラッグ中の Alt で片方のハンドルだけ、ドラッグ中の Space で点そのものを動かし、Ctrl+ドラッグで置いた点を動かせます。\n- 最初の点をクリックするか Enter か右クリックで閉じます。 Backspace か Ctrl+Z で点を戻し、Esc で中止します。\n- ペン図形を選んでいるときは、輪郭のクリックで点を追加、点のクリックで削除、点の Alt+クリックで角に、Alt+ドラッグで新しいハンドルを引き出します。"),
-    ZH_HANS("与矢量绘图软件一样：点击放下角点，拖动放下曲线点。 Shift 以 45 度为步长；拖动时按 Alt 只移动一侧手柄；拖动时按 Space 移动锚点本身； Ctrl+拖动移动已放下的点。\n- 点击第一个锚点、按 Enter 或右键闭合； Backspace 或 Ctrl+Z 撤回一个锚点，Esc 取消。\n- 选中钢笔形状时，点击轮廓添加锚点，点击锚点将其删除，Alt+点击锚点将其变为角点，Alt+拖动则拉出新手柄。"),
-    ZH_HANT("與向量繪圖軟體一樣：點擊放下角點，拖曳放下曲線點。 Shift 以 45 度為步長；拖曳時按 Alt 只移動一側控制把手；拖曳時按 Space 移動錨點本身； Ctrl+拖曳移動已放下的點。\n- 點擊第一個錨點、按 Enter 或右鍵閉合； Backspace 或 Ctrl+Z 收回一個錨點，Esc 取消。\n- 選取鋼筆形狀時，點擊輪廓新增錨點，點擊錨點將其刪除，Alt+點擊錨點將其變為角點，Alt+拖曳則拉出新的控制把手。"),
-    KO("벡터 편집기처럼 클릭하면 모서리, 드래그하면 곡선 앵커를 놓습니다. Shift는 45도 단위로 맞추고, 드래그 중 Alt는 핸들 한쪽만, 드래그 중 Space는 앵커 자체를 옮기며, Ctrl+드래그는 이미 놓은 점을 옮깁니다. 첫 앵커 클릭, Enter 또는 오른쪽 클릭으로 닫고, Backspace나 Ctrl+Z는 앵커를 되돌리며 Esc는 취소합니다.\n펜 도형을 고른 상태에서는 윤곽을 클릭해 앵커를 더하고, 앵커를 클릭해 지우고, 앵커를 Alt+클릭해 모서리로 만들거나 Alt+드래그해 새 핸들을 뽑습니다."),
-    DE("Klick setzt eine Ecke, Ziehen eine Kurve, wie in einem Vektorprogramm. Umschalt rastet in 45-Grad-Schritten ein;\n- Alt beim Ziehen bewegt nur einen Griff, Leertaste beim Ziehen den Anker selbst;\n- Strg+Ziehen verschiebt einen schon gesetzten Punkt. Erster Anker, Eingabe oder Rechtsklick schließt den Pfad;\n- Rücktaste oder Strg+Z nimmt einen Anker zurück, Esc bricht ab. Ist eine Zeichenstift-Form gewählt, fügt ein Klick auf ihre Kontur einen Anker hinzu, ein Klick auf einen Anker löscht ihn, Alt+Klick macht ihn zur Ecke und Alt+Ziehen zieht neue Griffe heraus."),
-    FR("Un clic pose un angle, un glissé une courbe, comme dans un logiciel vectoriel. Maj force des pas de 45 degrés ; Alt pendant le glissé déplace une seule poignée, Espace l'ancre elle-même ; Ctrl+glisser déplace un point déjà posé.\n- La première ancre, Entrée ou un clic droit ferme le tracé ; Retour arrière ou Ctrl+Z retire une ancre, Échap annule.\n- Une forme à la plume choisie, un clic sur son contour ajoute une ancre, un clic sur une ancre la supprime, Alt+clic en fait un angle et Alt+glisser en tire de nouvelles poignées."),
-    ES("Un clic pone una esquina y un arrastre una curva, como en un editor vectorial. Mayús fija pasos de 45 grados;\n- Alt al arrastrar mueve un solo tirador y Espacio el ancla; Ctrl+arrastrar mueve un punto ya puesto.\n- La primera ancla, Intro o clic derecho cierra el trazado; Retroceso o Ctrl+Z quita un ancla, Esc cancela.\n- Con una forma de pluma elegida, un clic en su contorno añade un ancla, un clic en un ancla la borra, Alt+clic la vuelve esquina y Alt+arrastrar saca tiradores nuevos."),
-    PT("Um clique põe um canto e um arraste uma curva, como num editor vetorial. Shift fixa passos de 45 graus;\n- Alt ao arrastar move uma só alça e Espaço a própria âncora; Ctrl+arrastar move um ponto já posto.\n- A primeira âncora, Enter ou clique direito fecha o traçado; Backspace ou Ctrl+Z tira uma âncora, Esc cancela.\n- Com uma forma da caneta escolhida, um clique no contorno acrescenta uma âncora, um clique numa âncora a apaga, Alt+clique a torna canto e Alt+arrastar puxa alças novas."),
-    IT("Un clic mette un angolo, un trascinamento una curva, come in un editor vettoriale. Maiusc blocca a passi di 45 gradi;\n- Alt durante il trascinamento muove una sola maniglia, Spazio l'ancoraggio stesso;\n- Ctrl+trascina sposta un punto già messo. Il primo ancoraggio, Invio o il clic destro chiude il tracciato;\n- Backspace o Ctrl+Z toglie un ancoraggio, Esc annulla. Con una forma a penna scelta, un clic sul contorno aggiunge un ancoraggio, un clic su un ancoraggio lo elimina, Alt+clic lo rende un angolo e Alt+trascina estrae nuove maniglie."),
-    NL("Klik zet een hoek, slepen een kromme, zoals in een vectorprogramma. Shift houdt stappen van 45 graden aan;\n- Alt tijdens het slepen beweegt één greep, Spatie het anker zelf; Ctrl+slepen verplaatst een al gezet punt.\n- Het eerste anker, Enter of rechtsklik sluit het pad; Backspace of Ctrl+Z neemt een anker terug, Esc breekt af.\n- Met een penvorm gekozen voegt een klik op de omtrek een anker toe, verwijdert een klik op een anker het, maakt Alt+klik er een hoek van en trekt Alt+slepen nieuwe grepen uit."),
-    RU("Щелчок ставит угол, перетаскивание — кривую, как в векторном редакторе. Shift держит шаг 45 градусов;\n- Alt при перетаскивании двигает одну ручку, пробел — саму точку; Ctrl+перетаскивание двигает уже поставленную точку.\n- Первая точка, Enter или правая кнопка замыкают контур; Backspace или Ctrl+Z убирает точку, Esc отменяет.\n- Когда выбрана фигура пером, щелчок по контуру добавляет точку, щелчок по точке удаляет её, Alt+щелчок делает её угловой, а Alt+перетаскивание вытягивает новые ручки."),
-    TR("Bir vektör düzenleyicideki gibi tıklama bir köşe, sürükleme bir eğri bırakır. Shift 45 derecelik adımlar tutar;\n- sürüklerken Alt tek bir tutamacı, Boşluk çapanın kendisini taşır; Ctrl+sürükleme önceden konmuş bir noktayı taşır.\n- İlk çapa, Enter veya sağ tık yolu kapatır; Backspace veya Ctrl+Z bir çapayı geri alır, Esc iptal eder.\n- Bir kalem şekli seçiliyken dış hattına tıklamak çapa ekler, bir çapaya tıklamak onu siler, Alt+tıklama onu köşe yapar, Alt+sürükleme yeni tutamaçlar çeker."));
+    EN("Click for a corner or drag for a curve.\n- Shift snaps to 45°. Alt moves one handle. Space moves the anchor. {0}+drag moves an existing point.\n- Close with the first anchor, Enter or right-click. Backspace or {0}+Z undoes an anchor. Esc cancels.\n- On a selected shape, click the outline to add an anchor or click an anchor to delete it.\n- Alt+click makes an anchor a corner. Alt+drag pulls out new handles."),
+    JA("ベクター編集ソフトと同じく、クリックで角、ドラッグで曲線の点を置きます。 Shift で 45 度刻み、ドラッグ中の Alt で片方のハンドルだけ、ドラッグ中の Space で点そのものを動かし、{0}+ドラッグで置いた点を動かせます。\n- 最初の点をクリックするか Enter か右クリックで閉じます。 Backspace か {0}+Z で点を戻し、Esc で中止します。\n- ペン図形を選んでいるときは、輪郭のクリックで点を追加、点のクリックで削除、点の Alt+クリックで角に、Alt+ドラッグで新しいハンドルを引き出します。"),
+    ZH_HANS("与矢量绘图软件一样：点击放下角点，拖动放下曲线点。 Shift 以 45 度为步长；拖动时按 Alt 只移动一侧手柄；拖动时按 Space 移动锚点本身； {0}+拖动移动已放下的点。\n- 点击第一个锚点、按 Enter 或右键闭合； Backspace 或 {0}+Z 撤回一个锚点，Esc 取消。\n- 选中钢笔形状时，点击轮廓添加锚点，点击锚点将其删除，Alt+点击锚点将其变为角点，Alt+拖动则拉出新手柄。"),
+    ZH_HANT("與向量繪圖軟體一樣：點擊放下角點，拖曳放下曲線點。 Shift 以 45 度為步長；拖曳時按 Alt 只移動一側控制把手；拖曳時按 Space 移動錨點本身； {0}+拖曳移動已放下的點。\n- 點擊第一個錨點、按 Enter 或右鍵閉合； Backspace 或 {0}+Z 收回一個錨點，Esc 取消。\n- 選取鋼筆形狀時，點擊輪廓新增錨點，點擊錨點將其刪除，Alt+點擊錨點將其變為角點，Alt+拖曳則拉出新的控制把手。"),
+    KO("벡터 편집기처럼 클릭하면 모서리, 드래그하면 곡선 앵커를 놓습니다. Shift는 45도 단위로 맞추고, 드래그 중 Alt는 핸들 한쪽만, 드래그 중 Space는 앵커 자체를 옮기며, {0}+드래그는 이미 놓은 점을 옮깁니다. 첫 앵커 클릭, Enter 또는 오른쪽 클릭으로 닫고, Backspace나 {0}+Z는 앵커를 되돌리며 Esc는 취소합니다.\n펜 도형을 고른 상태에서는 윤곽을 클릭해 앵커를 더하고, 앵커를 클릭해 지우고, 앵커를 Alt+클릭해 모서리로 만들거나 Alt+드래그해 새 핸들을 뽑습니다."),
+    DE("Klick setzt eine Ecke, Ziehen eine Kurve, wie in einem Vektorprogramm. Umschalt rastet in 45-Grad-Schritten ein;\n- Alt beim Ziehen bewegt nur einen Griff, Leertaste beim Ziehen den Anker selbst;\n- {0}+Ziehen verschiebt einen schon gesetzten Punkt. Erster Anker, Eingabe oder Rechtsklick schließt den Pfad;\n- Rücktaste oder {0}+Z nimmt einen Anker zurück, Esc bricht ab. Ist eine Zeichenstift-Form gewählt, fügt ein Klick auf ihre Kontur einen Anker hinzu, ein Klick auf einen Anker löscht ihn, Alt+Klick macht ihn zur Ecke und Alt+Ziehen zieht neue Griffe heraus."),
+    FR("Un clic pose un angle, un glissé une courbe, comme dans un logiciel vectoriel. Maj force des pas de 45 degrés ; Alt pendant le glissé déplace une seule poignée, Espace l'ancre elle-même ; {0}+glisser déplace un point déjà posé.\n- La première ancre, Entrée ou un clic droit ferme le tracé ; Retour arrière ou {0}+Z retire une ancre, Échap annule.\n- Une forme à la plume choisie, un clic sur son contour ajoute une ancre, un clic sur une ancre la supprime, Alt+clic en fait un angle et Alt+glisser en tire de nouvelles poignées."),
+    ES("Un clic pone una esquina y un arrastre una curva, como en un editor vectorial. Mayús fija pasos de 45 grados;\n- Alt al arrastrar mueve un solo tirador y Espacio el ancla; {0}+arrastrar mueve un punto ya puesto.\n- La primera ancla, Intro o clic derecho cierra el trazado; Retroceso o {0}+Z quita un ancla, Esc cancela.\n- Con una forma de pluma elegida, un clic en su contorno añade un ancla, un clic en un ancla la borra, Alt+clic la vuelve esquina y Alt+arrastrar saca tiradores nuevos."),
+    PT("Um clique põe um canto e um arraste uma curva, como num editor vetorial. Shift fixa passos de 45 graus;\n- Alt ao arrastar move uma só alça e Espaço a própria âncora; {0}+arrastar move um ponto já posto.\n- A primeira âncora, Enter ou clique direito fecha o traçado; Backspace ou {0}+Z tira uma âncora, Esc cancela.\n- Com uma forma da caneta escolhida, um clique no contorno acrescenta uma âncora, um clique numa âncora a apaga, Alt+clique a torna canto e Alt+arrastar puxa alças novas."),
+    IT("Un clic mette un angolo, un trascinamento una curva, come in un editor vettoriale. Maiusc blocca a passi di 45 gradi;\n- Alt durante il trascinamento muove una sola maniglia, Spazio l'ancoraggio stesso;\n- {0}+trascina sposta un punto già messo. Il primo ancoraggio, Invio o il clic destro chiude il tracciato;\n- Backspace o {0}+Z toglie un ancoraggio, Esc annulla. Con una forma a penna scelta, un clic sul contorno aggiunge un ancoraggio, un clic su un ancoraggio lo elimina, Alt+clic lo rende un angolo e Alt+trascina estrae nuove maniglie."),
+    NL("Klik zet een hoek, slepen een kromme, zoals in een vectorprogramma. Shift houdt stappen van 45 graden aan;\n- Alt tijdens het slepen beweegt één greep, Spatie het anker zelf; {0}+slepen verplaatst een al gezet punt.\n- Het eerste anker, Enter of rechtsklik sluit het pad; Backspace of {0}+Z neemt een anker terug, Esc breekt af.\n- Met een penvorm gekozen voegt een klik op de omtrek een anker toe, verwijdert een klik op een anker het, maakt Alt+klik er een hoek van en trekt Alt+slepen nieuwe grepen uit."),
+    RU("Щелчок ставит угол, перетаскивание — кривую, как в векторном редакторе. Shift держит шаг 45 градусов;\n- Alt при перетаскивании двигает одну ручку, пробел — саму точку; {0}+перетаскивание двигает уже поставленную точку.\n- Первая точка, Enter или правая кнопка замыкают контур; Backspace или {0}+Z убирает точку, Esc отменяет.\n- Когда выбрана фигура пером, щелчок по контуру добавляет точку, щелчок по точке удаляет её, Alt+щелчок делает её угловой, а Alt+перетаскивание вытягивает новые ручки."),
+    TR("Bir vektör düzenleyicideki gibi tıklama bir köşe, sürükleme bir eğri bırakır. Shift 45 derecelik adımlar tutar;\n- sürüklerken Alt tek bir tutamacı, Boşluk çapanın kendisini taşır; {0}+sürükleme önceden konmuş bir noktayı taşır.\n- İlk çapa, Enter veya sağ tık yolu kapatır; Backspace veya {0}+Z bir çapayı geri alır, Esc iptal eder.\n- Bir kalem şekli seçiliyken dış hattına tıklamak çapa ekler, bir çapaya tıklamak onu siler, Alt+tıklama onu köşe yapar, Alt+sürükleme yeni tutamaçlar çeker."));
 
 SS_MSG(stencil_per_camera,
     EN("Separate areas for each camera"),
@@ -5878,51 +7141,33 @@ SS_MSG(stencil_per_camera_editing,
     RU("Редактируемая камера: {0}"),
     TR("Düzenlenen kamera: {0}"));
 
-SS_MSG(stencil_drag_hint_pen,
-    EN("Drag it on the picture to move it; Points (A) edits its anchors and handles."),
-    JA("画像上でドラッグすると移動します。点とハンドルは「ポイント」（A）で編集します。"),
-    ZH_HANS("在图片上拖动即可移动；锚点和手柄用“锚点”（A）编辑。"),
-    ZH_HANT("在圖片上拖曳即可移動；錨點和控制把手用「錨點」（A）編輯。"),
-    KO("사진 위에서 드래그하면 옮겨집니다. 앵커와 핸들은 포인트(A)로 편집합니다."),
-    DE("Auf dem Bild ziehen, um sie zu verschieben; Punkte (A) bearbeitet Anker und Griffe."),
-    FR("Faites-la glisser sur l'image pour la déplacer ; Points (A) modifie ses ancres et "
-       "poignées."),
-    ES("Arrástrela sobre la imagen para moverla; Puntos (A) edita sus anclas y tiradores."),
-    PT("Arraste-a sobre a imagem para movê-la; Pontos (A) edita suas âncoras e alças."),
-    IT("La trascini sull'immagine per spostarla; Punti (A) ne modifica ancoraggi e maniglie."),
-    NL("Sleep hem op de afbeelding om hem te verplaatsen; Punten (A) bewerkt ankers en grepen."),
-    RU("Перетащите её на изображении, чтобы сдвинуть; «Точки» (A) правят опорные точки и "
-       "ручки."),
-    TR("Taşımak için resim üzerinde sürükleyin; çapaları ve tutamaçları Noktalar (A) "
-       "düzenler."));
-
 SS_MSG(stencil_points_hint,
-    EN("Drag its squares (anchors) and circles (handles); Alt+drag a handle to move it "
-       "alone. Delete removes the picked anchor."),
-    JA("四角（点）と丸（ハンドル）をドラッグします。Alt+ドラッグでハンドルを片方だけ動かし、"
-       "Delete で選んだ点を削除します。"),
-    ZH_HANS("拖动方块（锚点）和圆点（手柄）；Alt+拖动手柄只移动这一侧。Delete 删除选中的"
-            "锚点。"),
-    ZH_HANT("拖曳方塊（錨點）和圓點（控制把手）；Alt+拖曳把手只移動這一側。Delete 刪除選取"
-            "的錨點。"),
-    KO("네모(앵커)와 동그라미(핸들)를 드래그하세요. 핸들을 Alt+드래그하면 그쪽만 옮겨지고, "
-       "Delete는 고른 앵커를 지웁니다."),
+    EN("Drag its squares (anchors) and circles (handles); Alt+drag moves a handle alone. "
+       "Delete removes the anchor last clicked, else the shape."),
+    JA("四角（点）と丸（ハンドル）をドラッグします。Alt+ドラッグでハンドルを片方だけ動かします。"
+       "Delete は最後にクリックした点を、なければ図形を削除します。"),
+    ZH_HANS("拖动方块（锚点）和圆点（手柄）；Alt+拖动只移动一侧手柄。Delete 删除最后点击的"
+            "锚点，没有则删除整个形状。"),
+    ZH_HANT("拖曳方塊（錨點）和圓點（控制把手）；Alt+拖曳只移動一側把手。Delete 刪除最後點擊"
+            "的錨點，沒有則刪除整個形狀。"),
+    KO("네모(앵커)와 동그라미(핸들)를 드래그하세요. 핸들을 Alt+드래그하면 그쪽만 옮겨집니다. "
+       "Delete는 마지막으로 클릭한 앵커를, 없으면 도형을 지웁니다."),
     DE("Quadrate (Anker) und Kreise (Griffe) ziehen; Alt+Ziehen bewegt einen Griff allein. "
-       "Entf löscht den gewählten Anker."),
+       "Entf löscht den zuletzt geklickten Anker, sonst die Form."),
     FR("Faites glisser ses carrés (ancres) et cercles (poignées) ; Alt+glisser déplace une "
-       "poignée seule. Suppr retire l'ancre choisie."),
+       "poignée seule. Suppr retire la dernière ancre cliquée, sinon la forme."),
     ES("Arrastre sus cuadrados (anclas) y círculos (tiradores); Alt+arrastrar mueve un "
-       "tirador solo. Supr quita el ancla elegida."),
+       "tirador solo. Supr quita la última ancla pulsada o, si no, la forma."),
     PT("Arraste seus quadrados (âncoras) e círculos (alças); Alt+arrastar move uma alça "
-       "sozinha. Delete remove a âncora escolhida."),
+       "sozinha. Delete remove a última âncora clicada ou, senão, a forma."),
     IT("Trascini i quadrati (ancoraggi) e i cerchi (maniglie); Alt+trascina sposta una "
-       "maniglia da sola. Canc toglie l'ancoraggio scelto."),
+       "maniglia da sola. Canc toglie l'ultimo ancoraggio cliccato, altrimenti la forma."),
     NL("Sleep de vierkantjes (ankers) en rondjes (grepen); Alt+slepen beweegt één greep "
-       "alleen. Delete verwijdert het gekozen anker."),
+       "alleen. Delete verwijdert het laatst geklikte anker, anders de vorm."),
     RU("Перетаскивайте квадраты (опорные точки) и кружки (ручки); Alt+перетаскивание "
-       "двигает одну ручку. Delete удаляет выбранную точку."),
+       "двигает одну ручку. Delete удаляет последнюю нажатую точку, иначе фигуру."),
     TR("Karelerini (çapalar) ve dairelerini (tutamaçlar) sürükleyin; Alt+sürükleme bir "
-       "tutamacı tek başına taşır. Delete seçilen çapayı siler."));
+       "tutamacı tek başına taşır. Delete son tıklanan çapayı, yoksa şekli siler."));
 
 SS_MSG(mask_border_enable,
     EN("Remove fixed areas of the frame"),
@@ -5999,6 +7244,22 @@ SS_MSG(click_tooltip,
     NL("Linkerklik: dit is object {0}.  Rechterklik: dit niet."),
     RU("Левый щелчок: это объект {0}.  Правый щелчок: это не он."),
     TR("Sol tık: bu, nesne {0}.  Sağ tık: bu değil."));
+
+// Over a click already placed, under Points.
+SS_MSG(click_drag_tooltip,
+    EN("Drag to move. Delete removes the selected points."),
+    JA("ドラッグで移動。Delete で選んだ点を削除します。"),
+    ZH_HANS("拖动以移动。Delete 删除选中的点。"),
+    ZH_HANT("拖曳以移動。Delete 刪除選取的點。"),
+    KO("끌어서 옮깁니다. Delete는 고른 점을 지웁니다."),
+    DE("Ziehen verschiebt. Entf löscht die gewählten Punkte."),
+    FR("Glisser pour déplacer. Suppr retire les points choisis."),
+    ES("Arrastre para mover. Supr quita los puntos seleccionados."),
+    PT("Arraste para mover. Delete remove os pontos selecionados."),
+    IT("Trascini per spostare. Canc toglie i punti selezionati."),
+    NL("Sleep om te verplaatsen. Delete verwijdert de gekozen punten."),
+    RU("Тяните, чтобы сдвинуть. Delete удаляет выделенные точки."),
+    TR("Taşımak için sürükleyin. Delete seçili noktaları siler."));
 
 // Progress inside the preview panel, in the order they appear.
 
@@ -6333,60 +7594,35 @@ SS_MSG(preview_almost_all_masked,
 // Advanced: built-in reconstruction
 // ===========================================================================
 
-SS_MSG(capture_type,
-    EN("Capture type"),  JA("撮影の種類"),    ZH_HANS("拍摄类型"),  ZH_HANT("拍攝類型"),
-    KO("촬영 종류"),      DE("Aufnahmeart"),  FR("Type de prise"), ES("Tipo de captura"),
-    PT("Tipo de captura"), IT("Tipo di ripresa"), NL("Soort opname"),
-    RU("Тип съёмки"),    TR("Çekim türü"));
-
-SS_MSG(capture_photos,
-    EN("Individual photos"),
-    JA("個別の写真"),    ZH_HANS("单张照片"),  ZH_HANT("單張相片"),
-    KO("낱장 사진"),     DE("Einzelfotos"),   FR("Photos individuelles"),
-    ES("Fotos sueltas"), PT("Fotos avulsas"), IT("Fotografie singole"),
-    NL("Losse foto's"),  RU("Отдельные фотографии"), TR("Tek tek fotoğraflar"));
-
-SS_MSG(capture_video,
-    EN("Video frames"),  JA("動画のフレーム"), ZH_HANS("视频帧"),   ZH_HANT("影片影格"),
-    KO("동영상 프레임"), DE("Videobilder"),   FR("Images de vidéo"),
-    ES("Fotogramas de vídeo"), PT("Quadros de vídeo"), IT("Fotogrammi video"),
-    NL("Videobeelden"),  RU("Кадры видео"),  TR("Video kareleri"));
-
-SS_MSG(capture_internet,
-    EN("Unordered internet collection"),
-    JA("順不同のインターネット写真集"),
-    ZH_HANS("无序的网络图片集"),
-    ZH_HANT("無序的網路圖片集"),
-    KO("순서 없는 인터넷 사진 모음"),
-    DE("Ungeordnete Internetsammlung"),
-    FR("Collection internet sans ordre"),
-    ES("Colección de internet sin orden"),
-    PT("Coleção da internet sem ordem"),
-    IT("Raccolta internet senza ordine"),
-    NL("Ongeordende internetverzameling"),
-    RU("Неупорядоченная подборка из интернета"),
-    TR("Sırasız internet derlemesi"));
-
-SS_MSG(capture_type_help,
-    EN("What the input is, which sets the pairing strategy and how forgiving the mapper is. Video frames follows the first input's Sequential switch."),
-    JA("入力が何であるかです。ペアの作り方と、マッパーがどれだけ寛容かがこれで決まります。「動画のフレーム」は先頭の入力の「撮影順」に従います。"),
-    ZH_HANS("输入是什么，它决定了配对策略以及建图器有多宽容。“视频帧”跟随第一个输入的“按顺序”开关。"),
-    ZH_HANT("輸入是什麼，它決定了配對策略以及建圖器有多寬容。「影片影格」跟隨第一個輸入的「按順序」開關。"),
-    KO("입력이 무엇인지입니다. 짝짓기 전략과 매퍼가 얼마나 관대한지가 여기서 정해집니다. '동영상 프레임'은 첫 입력의 '순서대로' 스위치를 따릅니다."),
-    DE("Was die Eingabe ist; davon hängen die Paarungsstrategie und die Nachsicht des Mappers ab. „Videobilder“ folgt dem Schalter „Sequenziell“ der ersten Eingabe."),
-    FR("Ce qu'est l'entrée, ce qui fixe la stratégie d'appariement et la tolérance du mapper. « Images de vidéo » suit l'interrupteur « Séquentiel » de la première entrée."),
-    ES("El tipo de entrada fija la estrategia de emparejamiento y la tolerancia del mapeador. «Fotogramas de vídeo» sigue «Secuencial» de la primera entrada."),
-    PT("O que é a entrada, o que define a estratégia de pareamento e a tolerância do mapeador. “Quadros de vídeo” segue o interruptor “Sequencial” da primeira entrada."),
-    IT("Il tipo di ingresso determina abbinamento e tolleranza del mapper. «Fotogrammi video» segue «Sequenziale» del primo ingresso."),
-    NL("Wat de invoer is; dat bepaalt de koppelstrategie en hoe mild de mapper is. ‘Videobeelden’ volgt de schakelaar ‘Sequentieel’ van de eerste invoer."),
-    RU("Чем является вход; от этого зависят стратегия составления пар и снисходительность маппера. «Кадры видео» следует переключателю «По порядку» первого входа."),
-    TR("Girdinin ne olduğu; eşleştirme stratejisini ve haritalayıcının ne kadar hoşgörülü olduğunu bu belirler. “Video kareleri”, ilk girdinin “Sıralı” anahtarını izler."));
+SS_MSG(feature_extraction_section_caption,
+    EN("Set the detector, image size and number of points to keep."),
+    JA("検出器、画像サイズ、保持する特徴点の数を設定します。"),
+    ZH_HANS("设置检测器、图像尺寸和保留的特征点数量。"),
+    ZH_HANT("設定偵測器、影像尺寸和保留的特徵點數量。"),
+    KO("검출기, 이미지 크기, 유지할 특징점 수를 설정합니다."),
+    DE("Legt Detektor, Bildgröße und Anzahl der beibehaltenen Punkte fest."),
+    FR("Règle le détecteur, la taille des images et le nombre de points à garder."),
+    ES("Ajusta el detector, el tamaño de imagen y cuántos puntos se conservan."),
+    PT("Define o detetor, o tamanho da imagem e quantos pontos manter."),
+    IT("Imposta il rilevatore, la dimensione delle immagini e quanti punti tenere."),
+    NL("Kies de detector, de beeldgrootte en hoeveel punten je bewaart."),
+    RU("Выберите детектор, размер изображений и число сохраняемых точек."),
+    TR("Algılayıcıyı, görüntü boyutunu ve tutulacak nokta sayısını belirler."));
 
 SS_MSG(features,
-    EN("Features"),      JA("特徴"),          ZH_HANS("特征"),     ZH_HANT("特徵"),
-    KO("특징점"),         DE("Merkmale"),     FR("Points caractéristiques"),
-    ES("Características"), PT("Características"), IT("Caratteristiche"),
-    NL("Kenmerken"),     RU("Особые точки"), TR("Öznitelikler"));
+    EN("Feature detector"),
+    JA("特徴点検出"),
+    ZH_HANS("特征点检测"),
+    ZH_HANT("特徵點偵測"),
+    KO("특징점 검출기"),
+    DE("Merkmalsdetektor"),
+    FR("Détecteur de points"),
+    ES("Detector de puntos"),
+    PT("Detector de pontos"),
+    IT("Rilevatore di punti"),
+    NL("Puntdetector"),
+    RU("Детектор точек"),
+    TR("Özellik algılayıcı"));
 
 SS_MSG(features_sift,
     EN("SIFT (classic)"), JA("SIFT（古典的）"), ZH_HANS("SIFT（经典）"),
@@ -6441,40 +7677,80 @@ SS_MSG(features_loma_b128,
     TR("LoMa-B128 (öğrenilmiş, küçük)"));
 
 SS_MSG(features_loma_b,
-    EN("LoMa-B (learned, most accurate)"),
-    JA("LoMa-B（学習型・最も高精度）"),
-    ZH_HANS("LoMa-B（学习型，最准确）"),
-    ZH_HANT("LoMa-B（學習型，最準確）"),
-    KO("LoMa-B(학습형, 가장 정확)"),
-    DE("LoMa-B (gelernt, am genauesten)"),
-    FR("LoMa-B (appris, le plus précis)"),
-    ES("LoMa-B (aprendido, el más preciso)"),
-    PT("LoMa-B (aprendido, o mais preciso)"),
-    IT("LoMa-B (appreso, il più preciso)"),
-    NL("LoMa-B (geleerd, nauwkeurigst)"),
-    RU("LoMa-B (обученный, самый точный)"),
-    TR("LoMa-B (öğrenilmiş, en doğru)"));
+    EN("LoMa-B (larger model)"),
+    JA("LoMa-B（大型モデル）"),
+    ZH_HANS("LoMa-B（较大模型）"),
+    ZH_HANT("LoMa-B（較大模型）"),
+    KO("LoMa-B (대형 모델)"),
+    DE("LoMa-B (größeres Modell)"),
+    FR("LoMa-B (modèle plus grand)"),
+    ES("LoMa-B (modelo más grande)"),
+    PT("LoMa-B (modelo maior)"),
+    IT("LoMa-B (modello più grande)"),
+    NL("LoMa-B (groter model)"),
+    RU("LoMa-B (крупная модель)"),
+    TR("LoMa-B (daha büyük model)"));
 
 SS_MSG(features_help,
-    EN("SIFT needs no download. ALIKED downloads 3–4 MB and matches more pairs on difficult captures. N32 is slower and slightly stronger without large rotations."),
-    JA("SIFTは取得不要です。ALIKEDは3–4 MBを取得し、難しい撮影でより多くのペアを照合します。N32は低速ですが、大きな回転がない場面でやや高精度です。"),
-    ZH_HANS("SIFT 无需下载。ALIKED 下载 3–4 MB，在困难场景匹配更多图像对。N32 较慢，在无大幅旋转时稍强。"),
-    ZH_HANT("SIFT 無需下載。ALIKED 下載 3–4 MB，在困難場景匹配更多影像對。N32 較慢，在無大幅旋轉時稍強。"),
-    KO("SIFT는 다운로드가 없습니다. ALIKED는 3–4 MB를 받아 어려운 촬영에서 더 많은 쌍을 매칭합니다. N32는 느리지만 큰 회전이 없을 때 조금 더 좋습니다."),
-    DE("SIFT braucht keinen Download. ALIKED lädt 3–4 MB und findet bei schwierigen Aufnahmen mehr Paare. N32 ist langsamer, ohne starke Drehung etwas besser."),
-    FR("SIFT ne télécharge rien. ALIKED télécharge 3–4 MB et apparie plus de paires difficiles. N32 est plus lent, un peu meilleur sans fortes rotations."),
-    ES("SIFT no descarga nada. ALIKED descarga 3–4 MB y empareja más vistas difíciles. N32 es más lento y algo mejor sin giros grandes."),
-    PT("SIFT dispensa transferências. ALIKED descarrega 3–4 MB e combina mais pares difíceis. N32 é mais lento e um pouco melhor sem grandes rotações."),
-    IT("SIFT non richiede download. ALIKED scarica 3–4 MB e abbina più coppie difficili. N32 è più lento, leggermente migliore senza grandi rotazioni."),
-    NL("SIFT vereist geen download. ALIKED downloadt 3–4 MB en koppelt meer paren bij lastige opnamen. N32 is trager, iets beter zonder grote rotaties."),
-    RU("SIFT не требует загрузки. ALIKED загружает 3–4 MB и сопоставляет больше сложных пар. N32 медленнее, немного лучше без сильных поворотов."),
-    TR("SIFT indirme gerektirmez. ALIKED, 3–4 MB indirip zor çekimlerde daha çok çifti eşleştirir. N32 daha yavaştır; büyük dönüşler yoksa biraz daha iyidir."));
+    EN("Find details to match across images. SIFT needs no download. ALIKED and LoMa use learned models for "
+       "difficult views."),
+    JA("画像間で対応する細部を探します。SIFTはダウンロード不要です。ALIKEDとLoMaは難しい視点で学習モデルを使います。"),
+    ZH_HANS("查找可在图像间匹配的细节。SIFT 无需下载。ALIKED 和 LoMa 使用学习模型处理困难视角。"),
+    ZH_HANT("尋找可在影像間配對的細節。SIFT 無需下載。ALIKED 和 LoMa 使用學習模型處理困難視角。"),
+    KO("이미지 사이에서 일치시킬 디테일을 찾습니다. SIFT는 다운로드가 필요 없고 ALIKED와 LoMa는 어려운 시점에 학습 모델을 씁니다."),
+    DE("Findet Bilddetails zum Zuordnen. SIFT braucht keinen Download. ALIKED und LoMa nutzen Lernmodelle für "
+       "schwierige Ansichten."),
+    FR("Repère les détails à relier entre images. SIFT ne télécharge rien. ALIKED et LoMa utilisent des modèles "
+       "pour les vues difficiles."),
+    ES("Busca detalles para unir imágenes. SIFT no requiere descarga. ALIKED y LoMa usan modelos para vistas "
+       "difíciles."),
+    PT("Procura detalhes para ligar imagens. SIFT dispensa download. ALIKED e LoMa usam modelos para vistas "
+       "difíceis."),
+    IT("Cerca dettagli da abbinare tra foto. SIFT non richiede download. ALIKED e LoMa usano modelli per viste "
+       "difficili."),
+    NL("Vindt details om beelden te koppelen. SIFT heeft geen download nodig. ALIKED en LoMa gebruiken modellen "
+       "bij lastige beelden."),
+    RU("Ищет детали для связи кадров. SIFT не требует загрузки. ALIKED и LoMa используют модели для сложных "
+       "ракурсов."),
+    TR("Görüntüler arasında ortak ayrıntı arar. SIFT indirme istemez. ALIKED ve LoMa zor açılarda eğitilmiş model "
+       "kullanır."));
+
+SS_MSG(section_feature_matching,
+    EN("Feature matching"),
+    JA("特徴点の照合"), ZH_HANS("特征点匹配"), ZH_HANT("特徵點比對"),
+    KO("특징점 정합"), DE("Merkmalszuordnung"), FR("Appariement des points"),
+    ES("Emparejamiento de puntos"), PT("Pareamento de pontos"), IT("Corrispondenza tra punti"),
+    NL("Kenmerken koppelen"), RU("Сопоставление признаков"), TR("Öznitelik eşleştirme"));
+
+SS_MSG(feature_matching_section_caption,
+    EN("Choose which images to compare and how to link their points."),
+    JA("比較する画像の組み合わせと、特徴点の対応付けの方法を選びます。"),
+    ZH_HANS("选择要比较的图像，以及如何匹配其中的特征点。"),
+    ZH_HANT("選擇要比較的影像，以及如何比對其中的特徵點。"),
+    KO("비교할 이미지와 특징점을 연결하는 방법을 선택합니다."),
+    DE("Wählt die zu vergleichenden Bilder und die Methode zur Punktzuordnung."),
+    FR("Choisissez quelles images comparer et comment apparier leurs points."),
+    ES("Elige qué imágenes comparar y cómo emparejar sus puntos."),
+    PT("Escolha quais imagens comparar e como parear os seus pontos."),
+    IT("Scegli quali immagini confrontare e come associare i loro punti."),
+    NL("Kies welke beelden je vergelijkt en hoe je hun punten koppelt."),
+    RU("Выберите, какие снимки сравнивать и как сопоставлять их точки."),
+    TR("Karşılaştırılacak görüntüleri ve noktaların nasıl eşleştirileceğini seçin."));
 
 SS_MSG(matcher,
-    EN("Matcher"),       JA("マッチャー"),    ZH_HANS("匹配器"),   ZH_HANT("配對器"),
-    KO("매처"),           DE("Zuordner"),     FR("Appariement"),  ES("Emparejador"),
-    PT("Correspondedor"), IT("Abbinatore"),  NL("Matcher"),      RU("Сопоставитель"),
-    TR("Eşleştirici"));
+    EN("Feature matcher"),
+    JA("特徴点の照合方法"),
+    ZH_HANS("特征点匹配"),
+    ZH_HANT("特徵點配對"),
+    KO("특징점 매칭 방식"),
+    DE("Merkmalszuordnung"),
+    FR("Appariement des points"),
+    ES("Emparejado de puntos"),
+    PT("Pareamento de pontos"),
+    IT("Abbinamento dei punti"),
+    NL("Punten koppelen"),
+    RU("Сопоставление точек"),
+    TR("Özellik eşleştirici"));
 
 SS_MSG(matcher_brute_force,
     EN("Brute force"),   JA("総当たり"),      ZH_HANS("暴力匹配"),  ZH_HANT("暴力比對"),
@@ -6511,19 +7787,28 @@ SS_MSG(matcher_flexglue,
     RU("FlexGlue (обученный, любые признаки)"), TR("FlexGlue (öğrenilmiş, her öznitelik)"));
 
 SS_MSG(matcher_flexglue_help,
-    EN("Matches any detector using image features and rejects non-overlapping pairs. Slow: use a shortlist of pairs. Downloads 570 MB on first use."),
-    JA("画像特徴を使って任意の検出器の点を照合し、重なりのないペアを除外します。低速なので候補ペアを絞ってください。初回は570 MBを取得します。"),
-    ZH_HANS("利用图像特征匹配任意检测器的关键点，排除无重叠图像对。速度较慢，适合少量候选对。首次使用下载 570 MB。"),
-    ZH_HANT("利用影像特徵匹配任意偵測器的關鍵點，排除無重疊影像對。速度較慢，適合少量候選對。首次使用下載 570 MB。"),
-    KO("이미지 특징으로 모든 검출기의 키포인트를 매칭하며 겹치지 않는 쌍을 제외합니다. 느리므로 후보 쌍을 줄이세요. 첫 사용 시 570 MB를 받습니다."),
-    DE("Gleicht jeden Detektor über Bildmerkmale ab und verwirft Paare ohne Überlappung. Langsam: nur wenige Kandidaten nutzen. Erstmaliger Download: 570 MB."),
-    FR("Apparie tout détecteur via les caractéristiques des images et rejette les paires sans recouvrement. Lent : limiter les paires. Premier téléchargement : 570 MB."),
-    ES("Empareja cualquier detector por rasgos de imagen y descarta pares sin solape. Lento: limita los pares candidatos. Primera descarga: 570 MB."),
-    PT("Combina qualquer detetor por características da imagem e rejeita pares sem sobreposição. Lento: limite os pares candidatos. Primeira transferência: 570 MB."),
-    IT("Abbina qualsiasi rilevatore tramite le immagini e scarta coppie senza sovrapposizione. Lento: limitare le coppie candidate. Primo download: 570 MB."),
-    NL("Koppelt elke detector via beeldkenmerken en verwerpt paren zonder overlap. Traag: beperk de kandidaatparen. Eerste download: 570 MB."),
-    RU("Сопоставляет точки любого детектора по признакам изображений, отклоняя пары без перекрытия. Медленно: сократите список пар. Первая загрузка: 570 MB."),
-    TR("Her dedektörü görüntü özellikleriyle eşleştirir, örtüşmeyen çiftleri eler. Yavaştır: aday çiftleri azaltın. İlk kullanımda 570 MB indirir."));
+    EN("Checks image context for overlap and works with any detector. Slow on many pairs. Downloads about 570 MB "
+       "on first use."),
+    JA("画像の周辺情報で重なりを調べます。どの検出器でも使用可能です。多数のペアでは遅く、初回は約570 MB取得します。"),
+    ZH_HANS("利用图像内容判断重叠，适用于所有检测器。图像对多时较慢。首次使用约下载 570 MB。"),
+    ZH_HANT("利用影像內容判斷重疊，適用於所有偵測器。影像對多時較慢。首次使用約下載 570 MB。"),
+    KO("이미지 내용으로 겹침을 확인하며 모든 검출기에서 쓸 수 있습니다. 쌍이 많으면 느립니다. 처음에 약 570 MB를 받습니다."),
+    DE("Prüft Überlappung anhand des Bildinhalts. Für jeden Detektor. Bei vielen Paaren langsam, beim ersten Mal "
+       "etwa 570 MB Download."),
+    FR("Vérifie le recouvrement avec le contexte de l’image. Tout détecteur. Lent sur de nombreuses paires. "
+       "Télécharge environ 570 Mo."),
+    ES("Comprueba el solape usando el contenido de imagen. Admite cualquier detector. Lento con muchos pares. "
+       "Descarga unos 570 MB."),
+    PT("Usa o conteúdo das imagens para conferir sobreposição. Para qualquer detector. Lento com muitos pares. "
+       "Baixa cerca de 570 MB."),
+    IT("Verifica la sovrapposizione dal contesto delle immagini. Per ogni rilevatore. Lento con tante coppie. "
+       "Scarica circa 570 MB."),
+    NL("Toetst overlap via beeldinhoud. Werkt met elke detector. Traag bij veel paren. Downloadt circa 570 MB bij "
+       "eerste gebruik."),
+    RU("Учитывает содержимое кадра для проверки перекрытия. С любым детектором. Много пар — медленно. Загрузка "
+       "около 570 МБ."),
+    TR("Örtüşmeyi görüntü içeriğiyle denetler. Her algılayıcıyla çalışır. Çok çiftte yavaştır. İlk kullanımda "
+       "yaklaşık 570 MB indirir."));
 
 SS_MSG(matcher_flexglue_wide_lens,
     EN("FlexGlue is meant for ordinary lenses. This capture has fisheye or panorama "
@@ -6551,100 +7836,29 @@ SS_MSG(matcher_flexglue_wide_lens,
     TR("FlexGlue sıradan objektifler için tasarlanmıştır. Bu çekimde balıkgözü ya da "
        "panorama görüntüleri var; bunları kötü eşleştirebilir."));
 
-SS_MSG(license_flexglue_title,
-    EN("DINOv3 License (Meta) and FlexGlue License (MIT)"),
-    JA("DINOv3 ライセンス（Meta）と FlexGlue ライセンス（MIT）"),
-    ZH_HANS("DINOv3 许可协议（Meta）与 FlexGlue 许可协议（MIT）"),
-    ZH_HANT("DINOv3 授權條款（Meta）與 FlexGlue 授權條款（MIT）"),
-    KO("DINOv3 라이선스(Meta) 및 FlexGlue 라이선스(MIT)"),
-    DE("DINOv3-Lizenz (Meta) und FlexGlue-Lizenz (MIT)"),
-    FR("Licence DINOv3 (Meta) et licence FlexGlue (MIT)"),
-    ES("Licencia de DINOv3 (Meta) y licencia de FlexGlue (MIT)"),
-    PT("Licença do DINOv3 (Meta) e licença do FlexGlue (MIT)"),
-    IT("Licenza DINOv3 (Meta) e licenza FlexGlue (MIT)"),
-    NL("DINOv3-licentie (Meta) en FlexGlue-licentie (MIT)"),
-    RU("Лицензия DINOv3 (Meta) и лицензия FlexGlue (MIT)"),
-    TR("DINOv3 Lisansı (Meta) ve FlexGlue Lisansı (MIT)"));
-
-// LEGAL -- human review in every language. Mirrors dense::terms (RoMa v2), which
-// carries the same DINOv3 weights.
-SS_MSG(license_flexglue_terms,
-    EN("FlexGlue uses DINOv3 weights under Meta's custom terms. Review those terms and FlexGlue's MIT license before downloading. Weights are downloaded at runtime and are not bundled. A local checkpoint path is also supported."),
-    JA("FlexGlue は Meta の独自条件に従う DINOv3 重みを使用します。ダウンロード前にその条件と FlexGlue の MIT ライセンスをご確認ください。重みは実行時に取得し、同梱しません。ローカルのチェックポイントも使用できます。"),
-    ZH_HANS("FlexGlue 使用遵循 Meta 自定义条款的 DINOv3 权重。下载前请阅读这些条款及 FlexGlue 的 MIT 许可。权重在运行时下载，不随程序打包。也支持本地检查点路径。"),
-    ZH_HANT("FlexGlue 使用遵循 Meta 自訂條款的 DINOv3 權重。下載前請閱讀這些條款及 FlexGlue 的 MIT 授權。權重在執行時下載，不隨程式打包。也支援本機檢查點路徑。"),
-    KO("FlexGlue는 Meta의 사용자 지정 약관에 따른 DINOv3 가중치를 사용합니다. 다운로드 전에 해당 약관과 FlexGlue MIT 라이선스를 확인하세요. 가중치는 실행 시 다운로드되며 포함되지 않습니다. 로컬 체크포인트 경로도 지원합니다."),
-    DE("FlexGlue verwendet DINOv3-Gewichte unter Metas eigenen Bedingungen. Lesen Sie diese und FlexGlues MIT-Lizenz vor dem Download. Gewichte werden zur Laufzeit geladen und nicht mitgeliefert. Ein lokaler Checkpoint ist ebenfalls möglich."),
-    FR("FlexGlue utilise les poids DINOv3 soumis aux conditions de Meta. Consultez ces conditions et la licence MIT de FlexGlue avant le téléchargement. Les poids sont téléchargés à l'exécution et ne sont pas inclus. Un checkpoint local est aussi accepté."),
-    ES("FlexGlue usa pesos DINOv3 bajo las condiciones propias de Meta. Revise esas condiciones y la licencia MIT de FlexGlue antes de descargar. Los pesos se descargan al ejecutar y no se incluyen. También se acepta un checkpoint local."),
-    PT("FlexGlue usa pesos DINOv3 sob os termos próprios da Meta. Leia esses termos e a licença MIT do FlexGlue antes de baixar. Os pesos são baixados em execução e não são incluídos. Um checkpoint local também é aceito."),
-    IT("FlexGlue usa pesi DINOv3 soggetti alle condizioni di Meta. Leggere queste condizioni e la licenza MIT di FlexGlue prima del download. I pesi si scaricano durante l'esecuzione e non sono inclusi. È supportato anche un checkpoint locale."),
-    NL("FlexGlue gebruikt DINOv3-gewichten onder Meta's eigen voorwaarden. Lees die voorwaarden en FlexGlues MIT-licentie voor het downloaden. Gewichten worden tijdens gebruik gedownload en niet meegeleverd. Een lokaal checkpoint wordt ook ondersteund."),
-    RU("FlexGlue использует веса DINOv3 по особым условиям Meta. Изучите эти условия и лицензию MIT FlexGlue до загрузки. Веса загружаются при работе и не входят в программу. Также поддерживается локальный файл весов."),
-    TR("FlexGlue, Meta'nın özel koşulları altındaki DINOv3 ağırlıklarını kullanır. İndirmeden önce bu koşulları ve FlexGlue MIT lisansını inceleyin. Ağırlıklar çalışma sırasında indirilir ve paketlenmez. Yerel kontrol noktası yolu da desteklenir."));
-
 SS_MSG(matcher_help,
-    EN("How descriptors are matched. LightGlue is a learned matcher: it "
-       "generally gives a better success rate on hard pairs, at the cost of "
-       "much slower matching."),
-    JA("記述子をどう照合するかです。LightGlue は学習型のマッチャーで、難しい"
-       "ペアでも成功率がおおむね高くなりますが、照合はずっと遅くなります。"),
-    ZH_HANS("描述子如何匹配。LightGlue 是学习型匹配器：在困难配对上成功率通常"
-            "更高，代价是匹配慢得多。"),
-    ZH_HANT("描述子如何比對。LightGlue 是學習型配對器：在困難配對上成功率通常"
-            "更高，代價是比對慢得多。"),
-    KO("기술자를 어떻게 맞출지입니다. LightGlue는 학습형 매처로, 어려운 쌍에서 "
-       "대체로 성공률이 더 높지만 매칭이 훨씬 느립니다."),
-    DE("Wie Deskriptoren zugeordnet werden. LightGlue ist ein gelernter "
-       "Zuordner: er hat bei schwierigen Paaren meist eine bessere "
-       "Trefferquote, ordnet dafür aber viel langsamer zu."),
-    FR("Comment les descripteurs sont appariés. LightGlue est un apparieur "
-       "appris : il réussit généralement mieux sur les paires difficiles, au "
-       "prix d'un appariement bien plus lent."),
-    ES("Cómo se emparejan los descriptores. LightGlue es un emparejador "
-       "aprendido: suele acertar más en pares difíciles, a costa de un "
-       "emparejamiento mucho más lento."),
-    PT("Como os descritores são casados. O LightGlue é um correspondedor "
-       "aprendido: costuma ter mais sucesso em pares difíceis, ao custo de um "
-       "casamento bem mais lento."),
-    IT("Come vengono abbinati i descrittori. LightGlue è un abbinatore "
-       "appreso: in genere riesce meglio sulle coppie difficili, al prezzo di "
-       "un abbinamento molto più lento."),
-    NL("Hoe descriptors worden gematcht. LightGlue is een geleerde matcher: "
-       "die slaagt bij lastige paren doorgaans beter, maar matcht wel veel "
-       "trager."),
-    RU("Как сопоставляются дескрипторы. LightGlue — обученный сопоставитель: "
-       "на трудных парах он обычно успешнее, но сопоставляет намного "
+    EN("Decide how to link the same point across two images. Learned matchers can help with difficult views but "
+       "take longer."),
+    JA("2枚の画像で同じ点を結ぶ方法です。学習型は難しい視点に役立ちますが、時間がかかります。"),
+    ZH_HANS("决定如何关联两张图像中的同一点。学习型匹配适合困难视角，但耗时更长。"),
+    ZH_HANT("決定如何連結兩張影像中的同一點。學習型配對適合困難視角，但耗時較長。"),
+    KO("두 이미지에서 같은 점을 연결하는 방법입니다. 학습형은 어려운 시점에 도움이 되지만 느립니다."),
+    DE("Bestimmt, wie derselbe Punkt in zwei Bildern zugeordnet wird. Gelernte Verfahren helfen bei schwierigen "
+       "Ansichten und dauern länger."),
+    FR("Choisit comment relier le même point dans deux images. Les modèles aident sur les vues difficiles mais "
+       "prennent plus de temps."),
+    ES("Elige cómo enlazar un punto entre dos imágenes. Los modelos aprendidos ayudan con vistas difíciles, pero "
+       "tardan más."),
+    PT("Escolhe como ligar o mesmo ponto em duas imagens. Modelos aprendidos ajudam em vistas difíceis, mas "
+       "demoram mais."),
+    IT("Scegli come unire lo stesso punto in due foto. I modelli addestrati aiutano con viste difficili ma sono "
+       "più lenti."),
+    NL("Kiest hoe hetzelfde punt in twee beelden wordt verbonden. Geleerde methoden helpen bij lastige beelden en "
+       "kosten tijd."),
+    RU("Задаёт способ связать одну точку на двух кадрах. Обучаемые методы помогают на сложных ракурсах, но "
        "медленнее."),
-    TR("Betimleyicilerin nasıl eşleştirileceği. LightGlue öğrenilmiş bir "
-       "eşleştiricidir: zor çiftlerde genellikle daha başarılıdır, "
-       "karşılığında eşleştirme çok daha yavaştır."));
-
-SS_MSG(matcher_needs_learned,
-    EN("LightGlue needs the learned descriptors -- pick an ALIKED frontend "
-       "above to enable it."),
-    JA("LightGlue には学習型の記述子が必要です。上で ALIKED のフロントエンドを"
-       "選ぶと使えるようになります。"),
-    ZH_HANS("LightGlue 需要学习型描述子——请在上面选一个 ALIKED 前端来启用它。"),
-    ZH_HANT("LightGlue 需要學習型描述子——請在上面選一個 ALIKED 前端來啟用它。"),
-    KO("LightGlue에는 학습형 기술자가 필요합니다. 위에서 ALIKED 프런트엔드를 "
-       "고르면 켜집니다."),
-    DE("LightGlue braucht die gelernten Deskriptoren -- oben ein "
-       "ALIKED-Frontend wählen, um es freizuschalten."),
-    FR("LightGlue exige les descripteurs appris -- choisissez un frontal "
-       "ALIKED ci-dessus pour l'activer."),
-    ES("LightGlue necesita los descriptores aprendidos: elija arriba un "
-       "frontal ALIKED para activarlo."),
-    PT("O LightGlue precisa dos descritores aprendidos -- escolha acima um "
-       "front-end ALIKED para habilitá-lo."),
-    IT("LightGlue richiede i descrittori appresi: scelga sopra un frontend "
-       "ALIKED per abilitarlo."),
-    NL("LightGlue heeft de geleerde descriptors nodig -- kies hierboven een "
-       "ALIKED-frontend om het aan te zetten."),
-    RU("LightGlue нужны обученные дескрипторы — выберите выше фронтенд ALIKED, "
-       "чтобы он стал доступен."),
-    TR("LightGlue öğrenilmiş betimleyicilere ihtiyaç duyar -- etkinleştirmek "
-       "için yukarıdan bir ALIKED ön ucu seçin."));
+    TR("Aynı noktayı iki görüntüde eşleştirme yolunu seçer. Eğitilmiş yöntemler zor açılarda işe yarar, ama daha "
+       "uzun sürer."));
 
 SS_MSG(feat_get_model,
     EN("Get the feature model"),
@@ -6683,42 +7897,65 @@ SS_MSG(feat_model_first,
     RU("модель особых точек ещё не загружена"),
     TR("öznitelik modeli henüz indirilmedi"));
 
+SS_MSG(mapping_section_caption,
+    EN("Estimate camera poses and build a sparse 3D model from matches."),
+    JA("特徴点の対応からカメラの位置と向きを推定し、疎な3Dモデルを作ります。"),
+    ZH_HANS("根据匹配结果估计相机位姿并构建稀疏 3D 模型。"),
+    ZH_HANT("根據比對結果估計相機的位置和方向，並建立稀疏 3D 模型。"),
+    KO("정합 결과로 카메라 위치와 방향을 추정하고 희소 3D 모델을 만듭니다."),
+    DE("Schätzt Kameraposen und erstellt ein dünn besetztes 3D-Modell aus Punktpaaren."),
+    FR("Estime les poses des caméras et crée un modèle 3D clairsemé à partir des points appariés."),
+    ES("Estima las poses de cámara y crea un modelo 3D disperso a partir de las coincidencias."),
+    PT("Estima as poses das câmaras e cria um modelo 3D esparso a partir dos pareamentos."),
+    IT("Stima le pose delle fotocamere e crea un modello 3D sparso dalle corrispondenze."),
+    NL("Schat cameraposes en bouw een ijl 3D-model uit gekoppelde punten."),
+    RU("По совпадениям оценивает позы камер и строит разреженную 3D-модель."),
+    TR("Eşleşmelerden kamera pozlarını kestirir ve seyrek bir 3B model oluşturur."));
+
 SS_MSG(mapper_schedule,
-    EN("Mapper schedule"), JA("マッパーの進め方"), ZH_HANS("建图策略"), ZH_HANT("建圖策略"),
-    KO("매퍼 진행 방식"), DE("Mapper-Ablauf"), FR("Ordonnancement du mapper"),
-    ES("Estrategia del mapeador"), PT("Estratégia do mapeador"),
-    IT("Strategia del mapper"), NL("Mapper-schema"),
-    RU("Схема работы маппера"), TR("Haritalayıcı planı"));
+    EN("Reconstruction method"),
+    JA("再構成方法"),
+    ZH_HANS("重建方式"),
+    ZH_HANT("重建方式"),
+    KO("재구성 방식"),
+    DE("Rekonstruktionsmethode"),
+    FR("Méthode de reconstruction"),
+    ES("Método de reconstrucción"),
+    PT("Método de reconstrução"),
+    IT("Metodo di ricostruzione"),
+    NL("Reconstructiemethode"),
+    RU("Метод реконструкции"),
+    TR("Yeniden oluşturma yöntemi"));
 
 SS_MSG(mapper_flat,
-    EN("Flat (one reconstruction)"),
-    JA("フラット（1つの再構成）"),
-    ZH_HANS("扁平（单个重建）"),
-    ZH_HANT("扁平（單個重建）"),
-    KO("평면(재구성 하나)"),
-    DE("Flach (eine Rekonstruktion)"),
-    FR("Plat (une seule reconstruction)"),
-    ES("Plano (una sola reconstrucción)"),
-    PT("Plano (uma única reconstrução)"),
-    IT("Piatto (una sola ricostruzione)"),
-    NL("Vlak (één reconstructie)"),
-    RU("Плоская (одна реконструкция)"),
-    TR("Düz (tek yeniden oluşturma)"));
+    EN("Flat (incremental)"),
+    JA("フラット（逐次）"),
+    ZH_HANS("平铺（逐步添加）"),
+    ZH_HANT("平鋪（逐步新增）"),
+    KO("플랫 (순차 추가)"),
+    DE("Flach (schrittweise)"),
+    FR("À plat (progressif)"),
+    ES("Plano (incremental)"),
+    PT("Plano (incremental)"),
+    IT("Piatto (incrementale)"),
+    NL("Vlak (stapsgewijs)"),
+    RU("Плоский (пошаговый)"),
+    TR("Düz (artımlı)"));
 
 SS_MSG(mapper_bottom_up,
-    EN("Bottom-up (atoms, merged upwards)"),
-    JA("ボトムアップ（小さな塊を作って統合）"),
-    ZH_HANS("自下而上（先建小块再向上合并）"),
-    ZH_HANT("由下而上（先建小塊再向上合併）"),
-    KO("상향식(작은 덩어리를 만들어 위로 병합)"),
-    DE("Von unten (Atome, nach oben zusammengeführt)"),
-    FR("Ascendant (atomes, fusionnés vers le haut)"),
-    ES("Ascendente (átomos, fusionados hacia arriba)"),
-    PT("Ascendente (átomos, mesclados para cima)"),
-    IT("Dal basso (atomi, uniti verso l'alto)"),
-    NL("Bottom-up (atomen, naar boven samengevoegd)"),
-    RU("Снизу вверх (атомы, объединяемые вверх)"),
-    TR("Aşağıdan yukarı (atomlar, yukarı doğru birleştirilir)"));
+    EN("Bottom-up (merge groups)"),
+    JA("ボトムアップ（グループを統合）"),
+    ZH_HANS("自底向上（合并小组）"),
+    ZH_HANT("由下而上（合併群組）"),
+    KO("상향식 (그룹 병합)"),
+    DE("Bottom-up (Gruppen vereinen)"),
+    FR("Ascendant (fusion de groupes)"),
+    ES("Ascendente (une grupos)"),
+    PT("Ascendente (funde grupos)"),
+    IT("Dal basso (unisce gruppi)"),
+    NL("Van onderop (groepen samenvoegen)"),
+    RU("Снизу вверх (слияние групп)"),
+    TR("Aşağıdan yukarı (grupları birleştir)"));
 
 SS_MSG(mapper_global,
     EN("Global (experimental)"), JA("グローバル（実験的）"),
@@ -6730,49 +7967,19 @@ SS_MSG(mapper_global,
     TR("Küresel (deneysel)"));
 
 SS_MSG(mapper_schedule_help,
-    EN("- Flat: default, adds cameras one by one.\n- Bottom-up: reconstructs small groups and merges them.\n- Global: solves camera rotations and positions together; experimental."),
-    JA("- 平面：既定。カメラを1台ずつ追加します。\n- ボトムアップ：小グループを再構成して結合します。\n- グローバル：カメラの回転と位置をまとめて解きます。実験的です。"),
-    ZH_HANS("- 平面：默认，逐个添加相机。\n- 自底向上：重建小组并合并。\n- 全局：联合求解相机旋转和位置，实验性。"),
-    ZH_HANT("- 平面：預設，逐個新增相機。\n- 自底向上：重建小組並合併。\n- 全域：聯合求解相機旋轉和位置，實驗性。"),
-    KO("- 평면: 기본값, 카메라를 하나씩 추가합니다.\n- 상향식: 작은 그룹을 재구성해 병합합니다.\n- 전역: 회전·위치를 함께 풉니다. 실험적입니다."),
-    DE("- Flach: Standard, fügt Kameras einzeln hinzu.\n- Bottom-up: rekonstruiert kleine Gruppen und vereint sie.\n- Global: löst Kameradrehungen und Positionen gemeinsam; experimentell."),
-    FR("- Plat : défaut, ajoute les caméras une à une.\n- Ascendant : reconstruit de petits groupes et les fusionne.\n- Global : résout rotations et positions ensemble ; expérimental."),
-    ES("- Plano: por defecto, añade cámaras una a una.\n- Ascendente: reconstruye grupos pequeños y los fusiona.\n- Global: resuelve giros y posiciones juntos; experimental."),
-    PT("- Plano: padrão, adiciona câmaras uma a uma.\n- Ascendente: reconstrói pequenos grupos e funde-os.\n- Global: resolve rotações e posições em conjunto; experimental."),
-    IT("- Piatto: predefinito, aggiunge camere una per volta.\n- Dal basso: ricostruisce piccoli gruppi e li unisce.\n- Globale: risolve rotazioni e posizioni insieme; sperimentale."),
-    NL("- Vlak: standaard, voegt camera’s één voor één toe.\n- Bottom-up: reconstrueert kleine groepen en voegt ze samen.\n- Globaal: lost camerarotaties en posities samen op; experimenteel."),
-    RU("- Плоский: по умолчанию, добавляет камеры по одной.\n- Снизу вверх: реконструирует малые группы и объединяет их.\n- Глобальный: решает повороты и положения вместе; экспериментальный."),
-    TR("- Düz: varsayılan, kameraları tek tek ekler.\n- Aşağıdan yukarı: küçük grupları oluşturup birleştirir.\n- Küresel: kamera dönüş ve konumlarını birlikte çözer; deneysel."));
-
-SS_MSG(prefilter_sequential,
-    EN("Also match neighbouring frames"),
-    JA("隣り合うフレームもマッチングする"),
-    ZH_HANS("同时匹配相邻帧"),
-    ZH_HANT("同時比對相鄰影格"),
-    KO("이웃 프레임도 매칭"),
-    DE("Auch benachbarte Bilder zuordnen"),
-    FR("Apparier aussi les images voisines"),
-    ES("Emparejar también los fotogramas vecinos"),
-    PT("Comparar também os quadros vizinhos"),
-    IT("Abbinare anche i fotogrammi vicini"),
-    NL("Ook naburige beelden matchen"),
-    RU("Сопоставлять и соседние кадры"),
-    TR("Komşu kareleri de eşleştir"));
-
-SS_MSG(prefilter_sequential_help,
-    EN("Adds file-order neighbor matches to content pre-selection, preventing weak gaps in walks at extra matching cost. Automatic enables it from 100 images."),
-    JA("内容による事前選択にファイル順の隣接照合を加え、歩行撮影の弱い隙間を防ぎます。追加の照合が必要です。自動では100枚以上で有効です。"),
-    ZH_HANS("在内容预选外增加文件顺序邻近匹配，防止行走拍摄断连，但增加匹配开销。自动模式从 100 张起启用。"),
-    ZH_HANT("在內容預選外增加檔案順序鄰近匹配，防止行走拍攝斷連，但增加匹配開銷。自動模式從 100 張起啟用。"),
-    KO("내용 사전 선택에 파일 순서 이웃 매칭을 더해 보행 촬영의 끊김을 막습니다. 매칭 비용이 추가됩니다. 자동은 100장부터 켭니다."),
-    DE("Ergänzt Inhaltsvorauswahl um Dateinachbarn gegen Lücken in Rundgängen; mehr Zuordnungsarbeit. Automatisch ab 100 Bildern."),
-    FR("Ajoute les voisins par ordre de fichiers à la présélection pour éviter les ruptures d’un parcours ; coût accru. Automatique dès 100 images."),
-    ES("Añade vecinos en orden de archivo a la preselección para evitar cortes en recorridos; más coste de emparejamiento. Automático desde 100 imágenes."),
-    PT("Adiciona vizinhos por ordem de ficheiro à pré-seleção para evitar falhas num percurso; mais custo. Automático a partir de 100 imagens."),
-    IT("Aggiunge vicini in ordine di file alla preselezione per evitare interruzioni nei percorsi; costo extra. Automatico da 100 immagini."),
-    NL("Voegt bestandsburen toe aan inhoudsvoorselectie tegen gaten in wandelingen; extra koppelwerk. Automatisch vanaf 100 beelden."),
-    RU("Добавляет соседей по порядку файлов к отбору по содержимому, закрывая слабые связи прохода ценой лишних сравнений. Авто от 100 снимков."),
-    TR("İçerik ön seçimine dosya sırası komşularını ekleyerek yürüyüşte kopmayı önler; ek eşleştirme maliyeti vardır. Otomatik 100 resimden itibaren açar."));
+    EN("Choose how matched images become a 3D model."),
+    JA("対応画像から3Dモデルを作る方法です。"),
+    ZH_HANS("选择如何将匹配的图像构建成 3D 模型。"),
+    ZH_HANT("選擇如何將配對的影像建成 3D 模型。"),
+    KO("매칭한 이미지로 3D 모델을 만드는 방식입니다."),
+    DE("Wählt, wie aus Bildtreffern ein 3D-Modell entsteht."),
+    FR("Choisit comment transformer les images appariées en modèle 3D."),
+    ES("Elige cómo formar el modelo 3D con las imágenes enlazadas."),
+    PT("Escolhe como gerar o modelo 3D das imagens pareadas."),
+    IT("Scegli come ricavare un modello 3D dalle foto abbinate."),
+    NL("Kiest hoe gekoppelde beelden een 3D-model worden."),
+    RU("Задаёт сборку 3D-модели из связанных кадров."),
+    TR("Eşleşen görüntülerden 3B model kurma yolunu seçer."));
 
 SS_MSG(sequential_overlap,
     EN("Sequential overlap"),
@@ -6790,94 +7997,476 @@ SS_MSG(sequential_overlap,
     TR("Sıralı örtüşme"));
 
 SS_MSG(sequential_overlap_help,
-    EN("How many neighbouring frames each frame is matched against."),
-    JA("各フレームを、隣り合う何フレームと照合するかです。"),
-    ZH_HANS("每一帧要和多少相邻帧做匹配。"),
-    ZH_HANT("每一影格要和多少相鄰影格做比對。"),
-    KO("각 프레임을 이웃한 몇 개의 프레임과 매칭할지입니다."),
-    DE("Mit wie vielen benachbarten Bildern jedes Bild verglichen wird."),
-    FR("Nombre d'images voisines auxquelles chaque image est appariée."),
-    ES("Con cuántos fotogramas vecinos se empareja cada fotograma."),
-    PT("Com quantos quadros vizinhos cada quadro é comparado."),
-    IT("Con quanti fotogrammi vicini viene confrontato ogni fotogramma."),
-    NL("Met hoeveel naburige beelden elk beeld wordt gematcht."),
-    RU("Со сколькими соседними кадрами сопоставляется каждый кадр."),
-    TR("Her karenin kaç komşu kareyle eşleştirileceği."));
+    EN("Raise to compare more nearby frames. This can connect gaps from motion or skipped frames and takes longer."),
+    JA("近くのフレームを多く比較するには上げます。動きや抜けたフレームで生じる隙間をつなぎやすくなりますが、時間は延びます。"),
+    ZH_HANS("调高可比较更多邻近帧，有助于连接移动或跳帧造成的断点，但耗时更长。"),
+    ZH_HANT("調高可比較更多鄰近影格，有助於連接移動或跳格造成的斷點，但耗時較長。"),
+    KO("높이면 이웃 프레임을 더 비교합니다. 이동이나 누락 구간을 이을 수 있지만 시간이 더 듭니다."),
+    DE("Höher vergleicht mehr Nachbarbilder. Kann Lücken durch Bewegung oder ausgelassene Bilder schließen und "
+       "dauert länger."),
+    FR("Augmentez pour comparer plus de vues voisines. Cela peut combler des sauts de mouvement ou d’image, au "
+       "prix du temps."),
+    ES("Sube para comparar más cuadros cercanos. Puede salvar huecos por movimiento o saltos de cuadros y tarda "
+       "más."),
+    PT("Aumente para comparar mais quadros vizinhos. Pode ligar lacunas de movimento ou quadros pulados e leva "
+       "mais tempo."),
+    IT("Aumenta per confrontare più fotogrammi vicini. Può colmare vuoti da movimento o fotogrammi saltati e costa "
+       "tempo."),
+    NL("Hoger vergelijkt meer nabije frames. Kan gaten door beweging of overgeslagen frames dichten en kost tijd."),
+    RU("Повысьте для сравнения с большим числом соседних кадров. Помогает закрыть разрывы от движения или "
+       "пропусков, но дольше."),
+    TR("Daha çok yakın kare karşılaştırmak için artırın. Hareket veya atlanan kare boşluklarını bağlayabilir, süre "
+       "uzar."));
 
-SS_MSG(initial_focal_px,
-    EN("Initial focal length (px, 0 = auto)"),
-    JA("初期焦点距離（px、0 で自動）"),
-    ZH_HANS("初始焦距（像素，0 = 自动）"),
-    ZH_HANT("初始焦距（像素，0 = 自動）"),
-    KO("초기 초점거리(px, 0 = 자동)"),
-    DE("Anfangsbrennweite (px, 0 = automatisch)"),
-    FR("Focale initiale (px, 0 = auto)"),
-    ES("Focal inicial (px, 0 = automático)"),
-    PT("Distância focal inicial (px, 0 = automático)"),
-    IT("Focale iniziale (px, 0 = automatico)"),
-    NL("Beginbrandpuntsafstand (px, 0 = automatisch)"),
-    RU("Начальное фокусное расстояние (пикс., 0 — авто)"),
-    TR("Başlangıç odak uzaklığı (px, 0 = otomatik)"));
+SS_MSG(lens_table,
+    EN("Starting intrinsics"),
+    JA("内部パラメータの初期値"),
+    ZH_HANS("内参初值"),
+    ZH_HANT("內參初值"),
+    KO("내부 파라미터 시작값"),
+    DE("Start-Intrinsik"),
+    FR("Intrinsèques de départ"),
+    ES("Intrínsecos iniciales"),
+    PT("Intrínsecos iniciais"),
+    IT("Intrinseci iniziali"),
+    NL("Begin-intrinsieken"),
+    RU("Начальные внутренние параметры"),
+    TR("Başlangıç iç parametreleri"));
 
-SS_MSG(initial_focal_px_help,
-    EN("Starting guess for the focal length, in pixels of the source image.\n- 0 reads EXIF and falls back to a guess from the image size.\n- Worth setting for a fisheye, where a bad initial guess can stop the reconstruction from starting at all."),
-    JA("焦点距離の初期推定値を、元画像のピクセル単位で指定します。 0 なら EXIF を読み、なければ画像サイズから推定します。\n魚眼では初期値が悪いと再構成がそもそも始まらないことがあるので、指定する価値があります。"),
-    ZH_HANS("焦距的初始猜测值，以源图像的像素为单位。填 0 会读 EXIF，读不到就按图像尺寸估计。鱼眼值得设一下：初值不好可能让重建根本起不来。"),
-    ZH_HANT("焦距的初始猜測值，以來源影像的像素為單位。填 0 會讀 EXIF，讀不到就按影像尺寸估計。魚眼值得設一下：初值不好可能讓重建根本起不來。"),
-    KO("원본 이미지 픽셀 단위의 초기 초점 거리입니다. 0은 EXIF, 없으면 이미지 크기로 추정합니다. 어안의 잘못된 초기값은 재구성 시작을 막을 수 있습니다."),
-    DE("Anfangsschätzung der Brennweite, in Pixeln des Ausgangsbildes.\n- 0 liest EXIF und fällt auf eine Schätzung aus der Bildgröße zurück.\n- Bei einem Fischauge lohnt es sich, denn eine schlechte Anfangsschätzung kann die Rekonstruktion ganz verhindern."),
-    FR("Estimation de départ de la focale, en pixels de l'image source.\n- 0 lit l'EXIF et retombe sur une estimation d'après la taille d'image.\n- Utile pour un fisheye, où une mauvaise valeur de départ peut empêcher la reconstruction de démarrer."),
-    ES("Estimación inicial de la focal, en píxeles de la imagen de origen.\n- 0 lee el EXIF y recurre a una estimación por el tamaño de imagen.\n- Vale la pena fijarla en un ojo de pez, donde un mal valor inicial puede impedir que la reconstrucción arranque."),
-    PT("Palpite inicial da distância focal, em pixels da imagem de origem.\n- 0 lê o EXIF e recorre a uma estimativa pelo tamanho da imagem.\n- Vale definir num olho de peixe, onde um palpite inicial ruim pode impedir a reconstrução de começar."),
-    IT("Focale iniziale in pixel sorgente. 0 usa EXIF o una stima dalla dimensione. Per il fisheye conviene impostarla: una stima errata può impedire la ricostruzione."),
-    NL("Beginschatting van de brandpuntsafstand, in pixels van het bronbeeld.\n- 0 leest EXIF en valt terug op een schatting uit de beeldgrootte.\n- De moeite waard bij een fisheye, waar een slechte beginschatting de reconstructie helemaal kan blokkeren."),
-    RU("Начальная оценка фокусного расстояния в пикселях исходного изображения.\n- 0 читает EXIF, а при его отсутствии оценивает по размеру изображения.\n- Для фишая задать стоит: плохая начальная оценка может вовсе не дать реконструкции начаться."),
-    TR("Odak uzaklığı için başlangıç tahmini, kaynak görüntünün pikselleri cinsinden.\n- 0, EXIF'i okur ve bulamazsa görüntü boyutundan tahmin eder.\n- Balıkgözünde ayarlamaya değer: kötü bir başlangıç tahmini yeniden oluşturmanın hiç başlamamasına yol açabilir."));
+SS_MSG(lens_table_help,
+    EN("Where each camera's focal length, distortion and principal point start: a row per lens, or per group the run splits a photo folder into.\n- A box left empty refills: factory calibration, else the EXIF focal, else ^ under a lens of the same model, else 0.\n- ^ copies the row above."),
+    JA("各カメラの焦点距離・歪み・主点の初期値です。レンズごと、または写真フォルダーを分けたグループごとに 1 行。\n- 空欄は自動で埋まります: 工場キャリブレーション、EXIF の焦点距離、同じモデルの下の ^、0 の順。\n- ^ は上の行の値を使います。"),
+    ZH_HANS("每台相机的焦距、畸变和主点从何开始：每个镜头一行，或照片文件夹被拆分出的每组一行。\n- 留空的框会自动填充：出厂标定，否则 EXIF 焦距，否则在同一模型下为 ^，再否则为 0。\n- ^ 沿用上一行。"),
+    ZH_HANT("每台相機的焦距、畸變和主點從何開始：每個鏡頭一列，或相片資料夾被拆分出的每組一列。\n- 留空的框會自動填入：出廠校正，否則 EXIF 焦距，否則在同一模型下為 ^，再否則為 0。\n- ^ 沿用上一列。"),
+    KO("카메라마다 초점 거리·왜곡·주점이 어디서 시작하는지입니다. 렌즈당, 또는 사진 폴더를 나눈 그룹당 한 행.\n- 비운 칸은 다시 채워집니다: 공장 보정값, 없으면 EXIF 초점 거리, 없으면 같은 모델 아래에서 ^, 그것도 없으면 0.\n- ^는 위 행을 따릅니다."),
+    DE("Wo Brennweite, Verzeichnung und Hauptpunkt jeder Kamera beginnen: eine Zeile je Objektiv oder je Gruppe eines Fotoordners.\n- Ein leeres Feld füllt sich: Werkskalibrierung, sonst EXIF-Brennweite, sonst ^ unter gleichem Modell, sonst 0.\n- ^ übernimmt die Zeile darüber."),
+    FR("D'où partent la focale, la distorsion et le point principal de chaque caméra : une ligne par objectif, ou par groupe d'un dossier de photos.\n- Une case vidée se remplit : étalonnage d'usine, sinon focale EXIF, sinon ^ sous un même modèle, sinon 0.\n- ^ reprend la ligne du dessus."),
+    ES("Dónde empiezan la focal, la distorsión y el punto principal de cada cámara: una fila por objetivo, o por grupo de una carpeta de fotos.\n- Una casilla vacía se rellena: calibración de fábrica, si no la focal EXIF, si no ^ bajo el mismo modelo, si no 0.\n- ^ copia la fila de arriba."),
+    PT("Onde começam a focal, a distorção e o ponto principal de cada câmera: uma linha por lente, ou por grupo de uma pasta de fotos.\n- Uma caixa vazia volta a encher-se: calibração de fábrica, senão a focal EXIF, senão ^ sob o mesmo modelo, senão 0.\n- ^ copia a linha de cima."),
+    IT("Da dove partono focale, distorsione e punto principale di ogni fotocamera: una riga per obiettivo, o per gruppo di una cartella di foto.\n- Una casella vuota si riempie: calibrazione di fabbrica, poi focale EXIF, poi ^ sotto lo stesso modello, poi 0.\n- ^ copia la riga sopra."),
+    NL("Waar brandpuntsafstand, vertekening en hoofdpunt van elke camera beginnen: een rij per lens, of per groep van een fotomap.\n- Een leeg vak vult zich: fabriekskalibratie, anders EXIF-brandpunt, anders ^ onder hetzelfde model, anders 0.\n- ^ neemt de rij erboven over."),
+    RU("С чего начинаются фокусное расстояние, дисторсия и главная точка каждой камеры: строка на объектив или на группу папки снимков.\n- Пустое поле заполняется само: заводская калибровка, иначе фокус из EXIF, иначе ^ под той же моделью, иначе 0.\n- ^ берёт строку выше."),
+    TR("Her kameranın odak uzaklığı, bozulması ve asal noktasının nereden başladığı: mercek başına ya da fotoğraf klasörünün grubu başına bir satır.\n- Boş kutu kendiliğinden dolar: fabrika kalibrasyonu, yoksa EXIF odağı, yoksa aynı model altında ^, yoksa 0.\n- ^ üstteki satırı alır."));
 
-SS_MSG(initial_distortion,
-    EN("Initial distortion (k1,k2,...)"),
-    JA("歪みの初期値（k1,k2,...）"),
-    ZH_HANS("畸变初值（k1,k2,...）"),
-    ZH_HANT("畸變初值（k1,k2,...）"),
-    KO("왜곡 초기값(k1,k2,...)"),
-    DE("Anfangsverzeichnung (k1,k2,...)"),
-    FR("Distorsion initiale (k1,k2,...)"),
-    ES("Distorsión inicial (k1,k2,...)"),
-    PT("Distorção inicial (k1,k2,...)"),
-    IT("Distorsione iniziale (k1,k2,...)"),
-    NL("Beginvertekening (k1,k2,...)"),
-    RU("Начальная дисторсия (k1,k2,...)"),
-    TR("Başlangıç bozulması (k1,k2,...)"));
+SS_MSG(lens_col_lens,
+    EN("Lens"),
+    JA("レンズ"),
+    ZH_HANS("镜头"),
+    ZH_HANT("鏡頭"),
+    KO("렌즈"),
+    DE("Objektiv"),
+    FR("Objectif"),
+    ES("Objetivo"),
+    PT("Lente"),
+    IT("Obiettivo"),
+    NL("Lens"),
+    RU("Объектив"),
+    TR("Mercek"));
 
-SS_MSG(initial_distortion_hint,
-    EN("empty = start at zero"),
-    JA("空欄なら 0 から"),
-    ZH_HANS("留空则从 0 开始"),
-    ZH_HANT("留空則從 0 開始"),
-    KO("비우면 0 에서 시작"),
-    DE("leer = bei null beginnen"),
-    FR("vide = partir de zéro"),
-    ES("vacío = empezar en cero"),
-    PT("vazio = começar do zero"),
-    IT("vuoto = partire da zero"),
-    NL("leeg = bij nul beginnen"),
-    RU("пусто — начать с нуля"),
-    TR("boş = sıfırdan başla"));
+SS_MSG(lens_col_focal,
+    EN("Focal (px)"),
+    JA("焦点距離 (px)"),
+    ZH_HANS("焦距 (px)"),
+    ZH_HANT("焦距 (px)"),
+    KO("초점 거리 (px)"),
+    DE("Brennweite (px)"),
+    FR("Focale (px)"),
+    ES("Focal (px)"),
+    PT("Focal (px)"),
+    IT("Focale (px)"),
+    NL("Brandpunt (px)"),
+    RU("Фокус (px)"),
+    TR("Odak (px)"));
 
-SS_MSG(initial_distortion_help,
-    EN("Where the distortion coefficients start, in the order the chosen lens model lists them (OpenCV: k1,k2,p1,p2).\n- Empty starts at zero, which is right unless the lens is already calibrated.\n- Combine with \"Distortion refinement: never\" to hold a known calibration exactly."),
-    JA("歪み係数の開始値を、選んだレンズモデルの並び順で指定します（OpenCV なら k1,k2,p1,p2）。\n- 空欄なら 0 から始まり、レンズが校正済みでない限りそれが適切です。\n- 「歪みの最適化: しない」と組み合わせると、既知の校正値をそのまま固定できます。"),
-    ZH_HANS("畸变系数的起始值，按所选镜头模型列出的顺序填写（OpenCV 为 k1,k2,p1,p2）。\n留空则从 0 开始； 除非镜头已经标定，否则留空就是对的。 与「畸变优化: 不优化」搭配，可原样固定一组已知标定值。"),
-    ZH_HANT("畸變係數的起始值，按所選鏡頭模型列出的順序填寫（OpenCV 為 k1,k2,p1,p2）。\n留空則從 0 開始； 除非鏡頭已經標定，否則留空就是對的。 與「畸變最佳化: 不最佳化」搭配，可原樣固定一組已知標定值。"),
-    KO("왜곡 계수의 시작값을 선택한 렌즈 모델이 나열하는 순서로 적습니다(OpenCV 는 k1,k2,p1,p2).\n- 비우면 0 에서 시작하며, 렌즈가 이미 보정되어 있지 않다면 그것이 맞습니다.\n- ‘왜곡 보정 최적화: 하지 않음’과 함께 쓰면 알려진 보정값을 그대로 고정할 수 있습니다."),
-    DE("Wo die Verzeichnungskoeffizienten beginnen, in der Reihenfolge des gewählten Objektivmodells (OpenCV: k1,k2,p1,p2).\n- Leer beginnt bei null, was richtig ist, solange das Objektiv nicht bereits kalibriert ist.\n- Zusammen mit „Verzeichnung mitoptimieren: nie“ hält es eine bekannte Kalibrierung exakt fest."),
-    FR("Où démarrent les coefficients de distorsion, dans l'ordre où le modèle d'objectif choisi les énumère (OpenCV : k1,k2,p1,p2).\n- Vide, ils partent de zéro, ce qui convient sauf si l'objectif est déjà calibré.\n- À combiner avec « Affinage de la distorsion : jamais » pour figer exactement un étalonnage connu."),
-    ES("Dónde empiezan los coeficientes de distorsión, en el orden en que los enumera el modelo de óptica elegido (OpenCV: k1,k2,p1,p2).\n- Vacío empieza en cero, que es lo correcto salvo que la óptica ya esté calibrada.\n- Combínalo con «Refinado de la distorsión: nunca» para fijar exactamente una calibración conocida."),
-    PT("Onde os coeficientes de distorção começam, na ordem em que o modelo de lente escolhido os lista (OpenCV: k1,k2,p1,p2).\n- Vazio começa do zero, o que é o certo a menos que a lente já esteja calibrada.\n- Combine com «Refino da distorção: nunca» para fixar exatamente uma calibração conhecida."),
-    IT("Da dove partono i coefficienti di distorsione, nell'ordine in cui il modello di obiettivo scelto li elenca (OpenCV: k1,k2,p1,p2).\n- Vuoto parte da zero, che è giusto a meno che l'obiettivo non sia già calibrato.\n- Insieme a «Affinamento della distorsione: mai» blocca esattamente una calibrazione nota."),
-    NL("Waar de vertekeningscoëfficiënten beginnen, in de volgorde die het gekozen lensmodel aanhoudt (OpenCV: k1,k2,p1,p2).\n- Leeg begint bij nul, wat klopt tenzij de lens al gekalibreerd is.\n- Samen met \"Vertekening bijstellen: nooit\" houdt het een bekende kalibratie precies vast."),
-    RU("С чего начинаются коэффициенты дисторсии, в том порядке, в каком их перечисляет выбранная модель объектива (OpenCV: k1,k2,p1,p2).\n- Пустое поле начинает с нуля, и это верно, если объектив ещё не откалиброван.\n- Вместе с «Уточнение дисторсии: никогда» это точно закрепляет известную калибровку."),
-    TR("Bozulma katsayılarının nereden başlayacağı, seçilen objektif modelinin sıraladığı düzende (OpenCV: k1,k2,p1,p2).\n- Boş bırakılırsa sıfırdan başlar; objektif zaten kalibre edilmiş değilse doğrusu budur.\n- \"Bozulmanın iyileştirilmesi: asla\" ile birlikte bilinen bir kalibrasyonu tam olarak sabitler."));
+SS_MSG(lens_col_focal_help,
+    EN("Focal length in pixels of the frames as written. 0 lets the reconstruction estimate it; ^ copies the row above."),
+    JA("書き出したフレームのピクセル単位の焦点距離です。0 なら復元が推定し、^ は上の行の値を使います。"),
+    ZH_HANS("以写出的帧的像素计的焦距。0 由重建估计；^ 沿用上一行。"),
+    ZH_HANT("以寫出的影格像素計的焦距。0 由重建估計；^ 沿用上一列。"),
+    KO("기록된 프레임 픽셀 단위의 초점 거리입니다. 0이면 재구성이 추정하고, ^는 위 행을 따릅니다."),
+    DE("Brennweite in Pixeln der geschriebenen Bilder. 0 lässt die Rekonstruktion sie schätzen; ^ übernimmt die Zeile darüber."),
+    FR("Focale en pixels des images écrites. 0 laisse la reconstruction l'estimer ; ^ reprend la ligne du dessus."),
+    ES("Focal en píxeles de los fotogramas escritos. 0 deja que la reconstrucción la estime; ^ copia la fila de arriba."),
+    PT("Focal em pixels dos quadros gravados. 0 deixa a reconstrução estimá-la; ^ copia a linha de cima."),
+    IT("Focale in pixel dei fotogrammi scritti. 0 la lascia stimare alla ricostruzione; ^ copia la riga sopra."),
+    NL("Brandpuntsafstand in pixels van de geschreven beelden. 0 laat de reconstructie hem schatten; ^ neemt de rij erboven over."),
+    RU("Фокусное расстояние в пикселях записанных кадров. 0 — оценит реконструкция; ^ берёт строку выше."),
+    TR("Yazılan karelerin pikseli cinsinden odak uzaklığı. 0 kestirimi geri çatıma bırakır; ^ üstteki satırı alır."));
+
+SS_MSG(lens_col_distortion,
+    EN("Distortion"),
+    JA("歪み"),
+    ZH_HANS("畸变"),
+    ZH_HANT("畸變"),
+    KO("왜곡"),
+    DE("Verzeichnung"),
+    FR("Distorsion"),
+    ES("Distorsión"),
+    PT("Distorção"),
+    IT("Distorsione"),
+    NL("Vertekening"),
+    RU("Дисторсия"),
+    TR("Bozulma"));
+
+SS_MSG(lens_col_distortion_help,
+    EN("The lens model's coefficients, comma-separated in its own order; hover a box for its list. 0 for none; ^ copies the row above.\nCombine with \"Distortion refinement: never\" to hold a known calibration."),
+    JA("レンズモデルの係数を、そのモデルの順にカンマ区切りで書きます。並びは各欄にカーソルを置くと表示されます。0 は歪みなし、^ は上の行の値です。\n既知のキャリブレーションを固定するには「歪みの最適化: しない」と組み合わせます。"),
+    ZH_HANS("镜头模型的系数，按其自身顺序以逗号分隔；悬停在框上可看列表。0 表示无畸变；^ 沿用上一行。\n配合「畸变优化: 不优化」可固定已知标定。"),
+    ZH_HANT("鏡頭模型的係數，按其自身順序以逗號分隔；懸停在框上可看列表。0 表示無畸變；^ 沿用上一列。\n配合「畸變最佳化: 不最佳化」可固定已知校正。"),
+    KO("렌즈 모델의 계수를 그 모델 순서대로 쉼표로 구분합니다. 칸에 마우스를 올리면 목록이 보입니다. 0은 왜곡 없음, ^는 위 행입니다.\n알려진 보정을 고정하려면 ‘왜곡 보정 최적화: 하지 않음’과 함께 쓰세요."),
+    DE("Die Koeffizienten des Objektivmodells, kommagetrennt in dessen Reihenfolge; die Liste zeigt das Feld beim Überfahren. 0 für keine; ^ übernimmt die Zeile darüber.\nMit „Verzeichnung mitoptimieren: nie“ bleibt eine bekannte Kalibrierung fest."),
+    FR("Les coefficients du modèle d'objectif, séparés par des virgules dans son ordre ; survolez une case pour la liste. 0 pour aucun ; ^ reprend la ligne du dessus.\nAvec « Affinage de la distorsion : jamais », un étalonnage connu reste fixe."),
+    ES("Los coeficientes del modelo de objetivo, separados por comas en su orden; pase el ratón por una casilla para ver la lista. 0 para ninguno; ^ copia la fila de arriba.\nCon «Refinado de la distorsión: nunca» se mantiene una calibración conocida."),
+    PT("Os coeficientes do modelo de lente, separados por vírgulas na sua ordem; passe o mouse numa caixa para ver a lista. 0 para nenhum; ^ copia a linha de cima.\nCom «Refino da distorção: nunca» mantém-se uma calibração conhecida."),
+    IT("I coefficienti del modello di obiettivo, separati da virgole nel suo ordine; passa sopra una casella per l'elenco. 0 per nessuno; ^ copia la riga sopra.\nCon «Affinamento della distorsione: mai» si tiene ferma una calibrazione nota."),
+    NL("De coëfficiënten van het lensmodel, kommagescheiden in zijn eigen volgorde; beweeg over een vak voor de lijst. 0 voor geen; ^ neemt de rij erboven over.\nMet \"Vertekening bijstellen: nooit\" blijft een bekende kalibratie vast."),
+    RU("Коэффициенты модели объектива через запятую в её порядке; список — при наведении на поле. 0 — без дисторсии; ^ берёт строку выше.\nВместе с «Уточнение дисторсии: никогда» известная калибровка не меняется."),
+    TR("Mercek modelinin katsayıları, kendi sırasında virgülle ayrılmış; liste için kutunun üzerine gelin. Yok için 0; ^ üstteki satırı alır.\nBilinen bir kalibrasyonu sabit tutmak için \"Bozulmanın iyileştirilmesi: asla\" ile birlikte kullanın."));
+
+SS_MSG(lens_coeff_list,
+    EN("Coefficients for {0}: {1}"),
+    JA("{0} の係数: {1}"),
+    ZH_HANS("{0} 的系数：{1}"),
+    ZH_HANT("{0} 的係數：{1}"),
+    KO("{0}의 계수: {1}"),
+    DE("Koeffizienten für {0}: {1}"),
+    FR("Coefficients pour {0} : {1}"),
+    ES("Coeficientes para {0}: {1}"),
+    PT("Coeficientes para {0}: {1}"),
+    IT("Coefficienti per {0}: {1}"),
+    NL("Coëfficiënten voor {0}: {1}"),
+    RU("Коэффициенты для {0}: {1}"),
+    TR("{0} için katsayılar: {1}"));
+
+SS_MSG(lens_col_centre,
+    EN("Centre offset (px)"),
+    JA("中心のずれ (px)"),
+    ZH_HANS("中心偏移 (px)"),
+    ZH_HANT("中心偏移 (px)"),
+    KO("중심 오프셋 (px)"),
+    DE("Mittenversatz (px)"),
+    FR("Décalage du centre (px)"),
+    ES("Desplazamiento del centro (px)"),
+    PT("Deslocamento do centro (px)"),
+    IT("Scostamento dal centro (px)"),
+    NL("Middenverschuiving (px)"),
+    RU("Сдвиг центра (px)"),
+    TR("Merkez kayması (px)"));
+
+SS_MSG(lens_col_centre_help,
+    EN("Principal point minus the frame's centre, \"dx,dy\" in pixels. 0 is the centre; ^ copies the row above. The last solve refines it unless Exact is ticked."),
+    JA("主点からフレーム中心を引いた値を、ピクセル単位で \"dx,dy\" と書きます。0 は中心、^ は上の行です。「厳密」にしない限り最後の最適化で調整されます。"),
+    ZH_HANS("主点减去帧中心，以像素写成 \"dx,dy\"。0 为中心；^ 沿用上一行。除非勾选“精确”，最后一次求解会优化它。"),
+    ZH_HANT("主點減去影格中心，以像素寫成 \"dx,dy\"。0 為中心；^ 沿用上一列。除非勾選「精確」，最後一次求解會最佳化它。"),
+    KO("주점에서 프레임 중심을 뺀 값을 픽셀 단위 \"dx,dy\"로 씁니다. 0은 중심, ^는 위 행입니다. \"정확\"을 체크하지 않으면 마지막 최적화에서 보정됩니다."),
+    DE("Hauptpunkt minus Bildmitte, \"dx,dy\" in Pixeln. 0 ist die Mitte; ^ übernimmt die Zeile darüber. Der letzte Durchgang verfeinert ihn, außer „Exakt“ ist an."),
+    FR("Point principal moins le centre de l'image, « dx,dy » en pixels. 0 est le centre ; ^ reprend la ligne du dessus. La dernière passe l'affine, sauf si Exact est coché."),
+    ES("Punto principal menos el centro del fotograma, \"dx,dy\" en píxeles. 0 es el centro; ^ copia la fila de arriba. El último ajuste lo refina salvo que Exacto esté marcado."),
+    PT("Ponto principal menos o centro do quadro, \"dx,dy\" em pixels. 0 é o centro; ^ copia a linha de cima. O último ajuste refina-o, salvo se Exato estiver marcado."),
+    IT("Punto principale meno il centro del fotogramma, \"dx,dy\" in pixel. 0 è il centro; ^ copia la riga sopra. L'ultima ottimizzazione lo affina, salvo Esatto spuntato."),
+    NL("Hoofdpunt min het beeldmidden, \"dx,dy\" in pixels. 0 is het midden; ^ neemt de rij erboven over. De laatste ronde verfijnt het, tenzij Exact aan staat."),
+    RU("Главная точка минус центр кадра, \"dx,dy\" в пикселях. 0 — центр; ^ берёт строку выше. Последний проход уточняет её, если не отмечено «Точно»."),
+    TR("Asal nokta eksi karenin merkezi, piksel olarak \"dx,dy\". 0 merkezdir; ^ üstteki satırı alır. Tam işaretli değilse son çözüm onu iyileştirir."));
+
+SS_MSG(lens_col_factory,
+    EN("Factory"),
+    JA("工場値"),
+    ZH_HANS("出厂"),
+    ZH_HANT("出廠"),
+    KO("공장값"),
+    DE("Werk"),
+    FR("Usine"),
+    ES("Fábrica"),
+    PT("Fábrica"),
+    IT("Fabbrica"),
+    NL("Fabriek"),
+    RU("Заводская"),
+    TR("Fabrika"));
+
+SS_MSG(lens_col_factory_help,
+    EN("Start from the lens calibration stored in the file, as with some 360 cameras and ROS bags. Off: camera tracking and reconstruction find the lens themselves."),
+    JA("ファイルに記録されたレンズのキャリブレーション（一部の 360 度カメラや ROS バッグにあります）から始めます。オフにすると、カメラ追跡と再構成がレンズを自分で求めます。"),
+    ZH_HANS("从文件记录的镜头标定（部分 360 相机和 ROS 包带有）开始。关闭后，相机跟踪和重建会自行求出镜头。"),
+    ZH_HANT("從檔案記錄的鏡頭校正（部分 360 相機和 ROS 包帶有）開始。關閉後，相機追蹤和重建會自行求出鏡頭。"),
+    KO("파일에 기록된 렌즈 보정(일부 360 카메라와 ROS 백에 있음)에서 시작합니다. 끄면 카메라 추적과 재구성이 렌즈를 직접 찾습니다."),
+    DE("Mit der Objektivkalibrierung aus der Datei beginnen (manche 360-Grad-Kameras und ROS-Bags). Aus: Tracking und Rekonstruktion bestimmen das Objektiv selbst."),
+    FR("Partir de l'étalonnage d'objectif du fichier (certaines caméras 360 et bags ROS). Désactivé : le suivi et la reconstruction trouvent l'objectif eux-mêmes."),
+    ES("Partir de la calibración del objetivo que indica el archivo, como en algunas cámaras 360 y bags ROS. Desactivado: seguimiento y reconstrucción hallan el objetivo solos."),
+    PT("Partir da calibração de lente indicada pelo arquivo, como em algumas câmeras 360 e bags ROS. Desligado: o rastreamento de câmera e a reconstrução encontram a lente sozinhos."),
+    IT("Partire dalla calibrazione dell'obiettivo indicata dal file, come in alcune fotocamere 360 e bag ROS. Disattivato: tracciamento e ricostruzione trovano l'obiettivo da soli."),
+    NL("Beginnen bij de lenskalibratie die het bestand opgeeft, zoals bij sommige 360-gradencamera's en ROS-bags. Uit: cameravolgen en reconstructie bepalen de lens zelf."),
+    RU("Начинать с калибровки объектива, указанной в файле, как у некоторых 360-камер и ROS-бэгов. Выкл.: трекинг камеры и реконструкция находят объектив сами."),
+    TR("Dosyanın belirttiği mercek kalibrasyonundan başlar, bazı 360 kameralarda ve ROS bag'lerinde olduğu gibi. Kapalı: kamera takibi ve yeniden yapılandırma merceği kendisi bulur."));
+
+SS_MSG(lens_auto_factory_off,
+    EN("The file's factory calibration is switched off for this lens."),
+    JA("このレンズではファイルの工場キャリブレーションがオフです。"),
+    ZH_HANS("此镜头已关闭文件的出厂标定。"),
+    ZH_HANT("此鏡頭已關閉檔案的出廠校正。"),
+    KO("이 렌즈는 파일의 공장 보정이 꺼져 있습니다."),
+    DE("Die Werkskalibrierung der Datei ist für dieses Objektiv aus."),
+    FR("L'étalonnage d'usine du fichier est désactivé pour cet objectif."),
+    ES("La calibración de fábrica del archivo está desactivada para este objetivo."),
+    PT("A calibração de fábrica do arquivo está desligada para esta lente."),
+    IT("La calibrazione di fabbrica del file è disattivata per questo obiettivo."),
+    NL("De fabriekskalibratie van het bestand staat uit voor deze lens."),
+    RU("Заводская калибровка файла для этого объектива отключена."),
+    TR("Dosyanın fabrika kalibrasyonu bu mercek için kapalı."));
+
+SS_MSG(focal_exact_needs_focal,
+    EN("Type a focal length first: at 0 the reconstruction estimates it, and Exact has nothing to hold."),
+    JA("先に焦点距離を入力してください。0 のままでは復元が推定するので、「厳密」で固定する値がありません。"),
+    ZH_HANS("请先填写焦距：为 0 时由重建估计，“精确”没有可固定的值。"),
+    ZH_HANT("請先填寫焦距：為 0 時由重建估計，「精確」沒有可固定的值。"),
+    KO("먼저 초점 거리를 입력하세요. 0이면 복원이 추정하므로 \"정확\"으로 고정할 값이 없습니다."),
+    DE("Zuerst eine Brennweite eingeben: Bei 0 schätzt die Rekonstruktion sie, und „Exakt“ hat nichts festzuhalten."),
+    FR("Saisissez d'abord une focale : à 0, la reconstruction l'estime et Exact n'a rien à figer."),
+    ES("Escriba antes una focal: con 0 la reconstrucción la estima y Exacto no tiene nada que fijar."),
+    PT("Digite antes uma focal: com 0 a reconstrução a estima e Exato não tem o que fixar."),
+    IT("Inserisci prima una focale: con 0 la ricostruzione la stima ed Esatto non ha nulla da bloccare."),
+    NL("Geef eerst een brandpuntsafstand: bij 0 schat de reconstructie die, en Exact heeft niets vast te houden."),
+    RU("Сначала введите фокусное расстояние: при 0 его оценивает реконструкция, и «Точно» нечего фиксировать."),
+    TR("Önce bir odak uzaklığı girin: 0 iken yeniden oluşturma onu tahmin eder ve Tam'ın sabitleyeceği bir şey yoktur."));
+
+SS_MSG(lens_auto_factory,
+    EN("From the file's factory calibration, fitted to this lens model (worst {0} px). Type to replace it; clear the box to bring it back."),
+    JA("ファイルの工場キャリブレーションを、このレンズモデルに当てはめた値です（最大 {0} px）。入力すると置き換わり、空にすると戻ります。"),
+    ZH_HANS("来自文件的出厂标定，已拟合为此镜头模型（最大 {0} px）。输入即可替换；清空框可恢复。"),
+    ZH_HANT("來自檔案的出廠校正，已擬合為此鏡頭模型（最大 {0} px）。輸入即可取代；清空框可復原。"),
+    KO("파일의 공장 보정값을 이 렌즈 모델에 맞춘 값입니다(최대 {0} px). 입력하면 바뀌고, 칸을 비우면 되돌아옵니다."),
+    DE("Aus der Werkskalibrierung der Datei, an dieses Objektivmodell angepasst (höchstens {0} px). Tippen ersetzt sie; ein geleertes Feld holt sie zurück."),
+    FR("Issu de l'étalonnage d'usine du fichier, ajusté à ce modèle (au pire {0} px). Tapez pour le remplacer ; videz la case pour le retrouver."),
+    ES("De la calibración de fábrica del archivo, ajustada a este modelo (como mucho {0} px). Escriba para sustituirla; vacíe la casilla para recuperarla."),
+    PT("Da calibração de fábrica do arquivo, ajustada a este modelo (no máximo {0} px). Digite para substituí-la; esvazie a caixa para recuperá-la."),
+    IT("Dalla calibrazione di fabbrica del file, adattata a questo modello (al massimo {0} px). Scrivi per sostituirla; svuota la casella per riaverla."),
+    NL("Uit de fabriekskalibratie van het bestand, gepast op dit lensmodel (hoogstens {0} px). Typ om te vervangen; maak het vak leeg om hem terug te halen."),
+    RU("Из заводской калибровки файла, подогнанной под эту модель (до {0} px). Введите значение, чтобы заменить; очистите поле, чтобы вернуть."),
+    TR("Dosyanın fabrika kalibrasyonundan, bu mercek modeline uyduruldu (en çok {0} px). Değiştirmek için yazın; geri getirmek için kutuyu boşaltın."));
+
+SS_MSG(lens_auto_above,
+    EN("Copied from the row above (^): same lens model, and no calibration that differs. Type a value to give this lens its own."),
+    JA("上の行から引き継いでいます（^）: 同じレンズモデルで、異なるキャリブレーションもありません。値を入力すると個別になります。"),
+    ZH_HANS("沿用上一行（^）：镜头模型相同，且没有不同的标定。输入数值即可单独设定。"),
+    ZH_HANT("沿用上一列（^）：鏡頭模型相同，且沒有不同的校正。輸入數值即可單獨設定。"),
+    KO("위 행을 따릅니다(^): 같은 렌즈 모델이고 다른 보정값도 없습니다. 값을 입력하면 따로 설정됩니다."),
+    DE("Aus der Zeile darüber übernommen (^): gleiches Modell, keine abweichende Kalibrierung. Ein Wert gibt dem Objektiv einen eigenen."),
+    FR("Repris de la ligne du dessus (^) : même modèle, aucun étalonnage différent. Tapez une valeur pour lui en donner une."),
+    ES("Copiado de la fila de arriba (^): mismo modelo y ninguna calibración distinta. Escriba un valor para darle uno propio."),
+    PT("Copiado da linha de cima (^): mesmo modelo e nenhuma calibração diferente. Digite um valor para lhe dar um próprio."),
+    IT("Copiato dalla riga sopra (^): stesso modello e nessuna calibrazione diversa. Scrivi un valore per dargliene uno."),
+    NL("Overgenomen van de rij erboven (^): zelfde model, geen afwijkende kalibratie. Typ een waarde om hem een eigen te geven."),
+    RU("Взято из строки выше (^): та же модель и нет отличающейся калибровки. Введите значение, чтобы задать своё."),
+    TR("Üstteki satırdan alındı (^): aynı model ve farklı bir kalibrasyon yok. Kendine ait bir değer için yazın."));
+
+SS_MSG(lens_auto_misfit,
+    EN("The file's factory calibration does not fit this lens model (worst {0} px), so it is not used. A fisheye model can hold it."),
+    JA("ファイルの工場キャリブレーションはこのレンズモデルに合わないため（最大 {0} px）使いません。魚眼モデルなら扱えます。"),
+    ZH_HANS("文件的出厂标定与此镜头模型不符（最大 {0} px），因此不使用。鱼眼模型可以容纳它。"),
+    ZH_HANT("檔案的出廠校正與此鏡頭模型不符（最大 {0} px），因此不使用。魚眼模型可以容納它。"),
+    KO("파일의 공장 보정값이 이 렌즈 모델에 맞지 않아(최대 {0} px) 쓰지 않습니다. 어안 모델이면 담을 수 있습니다."),
+    DE("Die Werkskalibrierung der Datei passt nicht zu diesem Objektivmodell (höchstens {0} px) und wird nicht verwendet. Ein Fischaugenmodell kann sie aufnehmen."),
+    FR("L'étalonnage d'usine du fichier ne convient pas à ce modèle (au pire {0} px) : il n'est pas utilisé. Un modèle fisheye peut le porter."),
+    ES("La calibración de fábrica del archivo no encaja con este modelo (como mucho {0} px), así que no se usa. Un modelo ojo de pez puede contenerla."),
+    PT("A calibração de fábrica do arquivo não se ajusta a este modelo (no máximo {0} px), por isso não é usada. Um modelo olho de peixe consegue contê-la."),
+    IT("La calibrazione di fabbrica del file non si adatta a questo modello (al massimo {0} px), quindi non viene usata. Un modello fisheye può contenerla."),
+    NL("De fabriekskalibratie van het bestand past niet bij dit lensmodel (hoogstens {0} px) en wordt niet gebruikt. Een fisheyemodel kan haar dragen."),
+    RU("Заводская калибровка файла не подходит этой модели (до {0} px), поэтому не используется. Модель «рыбий глаз» её вместит."),
+    TR("Dosyanın fabrika kalibrasyonu bu mercek modeline uymuyor (en çok {0} px), bu yüzden kullanılmaz. Bir balıkgözü modeli onu taşıyabilir."));
+
+SS_MSG(lens_auto_none,
+    EN("Nothing known: it starts at 0 and the reconstruction works it out."),
+    JA("既知の値がないため 0 から始め、復元が求めます。"),
+    ZH_HANS("无已知值：从 0 开始，由重建求出。"),
+    ZH_HANT("無已知值：從 0 開始，由重建求出。"),
+    KO("알려진 값이 없어 0에서 시작하고 재구성이 구합니다."),
+    DE("Nichts bekannt: Start bei 0, die Rekonstruktion ermittelt ihn."),
+    FR("Rien de connu : départ à 0, la reconstruction le détermine."),
+    ES("Nada conocido: empieza en 0 y la reconstrucción lo determina."),
+    PT("Nada conhecido: começa em 0 e a reconstrução o determina."),
+    IT("Nulla di noto: parte da 0 e la ricostruzione lo ricava."),
+    NL("Niets bekend: begint bij 0 en de reconstructie bepaalt het."),
+    RU("Ничего не известно: начинается с 0, реконструкция найдёт значение."),
+    TR("Bilinen bir şey yok: 0'dan başlar, geri çatım bulur."));
+
+SS_MSG(lens_auto_exif,
+    EN("From the photos' EXIF focal length, which the run reads itself. Type to replace it; clear the box to bring it back."),
+    JA("写真の EXIF の焦点距離です。復元はこれを自分で読みます。入力すると置き換わり、空にすると戻ります。"),
+    ZH_HANS("来自照片 EXIF 的焦距，重建会自行读取。输入即可替换；清空则恢复。"),
+    ZH_HANT("來自相片 EXIF 的焦距，重建會自行讀取。輸入即可取代；清空則恢復。"),
+    KO("사진 EXIF의 초점 거리이며, 재구성이 직접 읽습니다. 입력하면 바뀌고, 비우면 돌아옵니다."),
+    DE("Aus der EXIF-Brennweite der Fotos, die der Lauf selbst liest. Eintippen ersetzt sie; leeren holt sie zurück."),
+    FR("Focale EXIF des photos, que le calcul lit lui-même. Tapez pour la remplacer ; videz la case pour la retrouver."),
+    ES("La focal EXIF de las fotos, que el cálculo lee por sí mismo. Escribe para sustituirla; vacía la casilla para recuperarla."),
+    PT("A focal EXIF das fotos, que o processamento lê sozinho. Digite para substituí-la; esvazie a caixa para trazê-la de volta."),
+    IT("La focale EXIF delle foto, che il calcolo legge da sé. Scrivi per sostituirla; svuota la casella per riaverla."),
+    NL("De EXIF-brandpuntsafstand van de foto's, die de berekening zelf leest. Typ om te vervangen; maak leeg om terug te halen."),
+    RU("Фокусное расстояние из EXIF снимков; расчёт читает его сам. Введите, чтобы заменить; очистите поле, чтобы вернуть."),
+    TR("Fotoğrafların EXIF odak uzaklığı; hesaplama bunu kendisi okur. Yazarak değiştirin; kutuyu boşaltınca geri gelir."));
+
+SS_MSG(lens_factory_loose,
+    EN("This lens model misses the calibration by up to {0} px; another model may hold it exactly."),
+    JA("このレンズモデルはキャリブレーションと最大 {0} px ずれます。別のモデルなら正確に表せるかもしれません。"),
+    ZH_HANS("此镜头模型与标定最多相差 {0} px；换一个模型可能可以准确表示。"),
+    ZH_HANT("此鏡頭模型與校正最多相差 {0} px；換一個模型可能可以準確表示。"),
+    KO("이 렌즈 모델은 보정값과 최대 {0} px 어긋납니다. 다른 모델은 정확히 담을 수 있습니다."),
+    DE("Dieses Objektivmodell verfehlt die Kalibrierung um bis zu {0} px; ein anderes Modell hält sie vielleicht genau."),
+    FR("Ce modèle d'objectif s'écarte de l'étalonnage de {0} px au plus ; un autre modèle le tiendrait peut-être exactement."),
+    ES("Este modelo de objetivo se aleja de la calibración hasta {0} px; otro modelo podría reproducirla exactamente."),
+    PT("Este modelo de lente desvia-se da calibração até {0} px; outro modelo talvez a reproduza exatamente."),
+    IT("Questo modello di obiettivo si discosta dalla calibrazione fino a {0} px; un altro modello potrebbe tenerla esattamente."),
+    NL("Dit lensmodel wijkt tot {0} px af van de kalibratie; een ander model houdt haar misschien precies vast."),
+    RU("Эта модель объектива отклоняется от калибровки до {0} px; другая модель может передать её точно."),
+    TR("Bu mercek modeli kalibrasyondan en çok {0} px sapıyor; başka bir model onu tam tutabilir."));
+
+SS_MSG(lens_group_no_exif,
+    EN("no EXIF"),
+    JA("EXIF なし"),
+    ZH_HANS("无 EXIF"),
+    ZH_HANT("無 EXIF"),
+    KO("EXIF 없음"),
+    DE("ohne EXIF"),
+    FR("sans EXIF"),
+    ES("sin EXIF"),
+    PT("sem EXIF"),
+    IT("senza EXIF"),
+    NL("geen EXIF"),
+    RU("без EXIF"),
+    TR("EXIF yok"));
+
+SS_MSG(lens_groups_many,
+    EN("{0} cameras"),
+    JA("{0} 台のカメラ"),
+    ZH_HANS("{0} 台相机"),
+    ZH_HANT("{0} 台相機"),
+    KO("카메라 {0}대"),
+    DE("{0} Kameras"),
+    FR("{0} caméras"),
+    ES("{0} cámaras"),
+    PT("{0} câmeras"),
+    IT("{0} fotocamere"),
+    NL("{0} camera's"),
+    RU("камер: {0}"),
+    TR("{0} kamera"));
+
+SS_MSG(lens_groups_many_help,
+    EN("The run gives this folder a camera per frame size, EXIF camera and focal length. Open it to set any of them."),
+    JA("復元はこのフォルダーを、画像サイズ・EXIF のカメラ・焦点距離ごとに別のカメラにします。開くと個別に設定できます。"),
+    ZH_HANS("重建会按图像尺寸、EXIF 相机和焦距给此文件夹分配相机。展开即可逐个设置。"),
+    ZH_HANT("重建會按影像尺寸、EXIF 相機和焦距給此資料夾分配相機。展開即可逐個設定。"),
+    KO("재구성은 이 폴더를 이미지 크기, EXIF 카메라, 초점 거리마다 다른 카메라로 나눕니다. 펼쳐서 각각 설정하세요."),
+    DE("Der Lauf gibt diesem Ordner eine Kamera je Bildgröße, EXIF-Kamera und Brennweite. Aufklappen, um sie einzeln einzustellen."),
+    FR("Le calcul donne à ce dossier une caméra par taille d'image, caméra EXIF et focale. Ouvrez-le pour les régler."),
+    ES("El cálculo da a esta carpeta una cámara por tamaño de imagen, cámara EXIF y focal. Ábrela para ajustarlas."),
+    PT("O processamento dá a esta pasta uma câmera por tamanho de imagem, câmera EXIF e focal. Abra-a para ajustá-las."),
+    IT("Il calcolo dà a questa cartella una fotocamera per dimensione, fotocamera EXIF e focale. Aprila per impostarle."),
+    NL("De berekening geeft deze map een camera per beeldgrootte, EXIF-camera en brandpunt. Open hem om ze in te stellen."),
+    RU("Расчёт даёт этой папке по камере на каждый размер кадра, камеру из EXIF и фокусное расстояние. Раскройте, чтобы настроить."),
+    TR("Hesaplama bu klasöre görüntü boyutu, EXIF kamerası ve odak uzaklığı başına bir kamera verir. Ayarlamak için açın."));
+
+SS_MSG(lens_group_detail,
+    EN("{0} photos, {1} × {2} px\nCamera: {3}\nEXIF focal length: {4}"),
+    JA("写真 {0} 枚、{1} × {2} px\nカメラ: {3}\nEXIF の焦点距離: {4}"),
+    ZH_HANS("{0} 张照片，{1} × {2} px\n相机：{3}\nEXIF 焦距：{4}"),
+    ZH_HANT("{0} 張相片，{1} × {2} px\n相機：{3}\nEXIF 焦距：{4}"),
+    KO("사진 {0}장, {1} × {2} px\n카메라: {3}\nEXIF 초점 거리: {4}"),
+    DE("{0} Fotos, {1} × {2} px\nKamera: {3}\nEXIF-Brennweite: {4}"),
+    FR("{0} photos, {1} × {2} px\nCaméra : {3}\nFocale EXIF : {4}"),
+    ES("{0} fotos, {1} × {2} px\nCámara: {3}\nFocal EXIF: {4}"),
+    PT("{0} fotos, {1} × {2} px\nCâmera: {3}\nFocal EXIF: {4}"),
+    IT("{0} foto, {1} × {2} px\nFotocamera: {3}\nFocale EXIF: {4}"),
+    NL("{0} foto's, {1} × {2} px\nCamera: {3}\nEXIF-brandpunt: {4}"),
+    RU("Снимков: {0}, {1} × {2} px\nКамера: {3}\nФокус из EXIF: {4}"),
+    TR("{0} fotoğraf, {1} × {2} px\nKamera: {3}\nEXIF odak uzaklığı: {4}"));
+
+SS_MSG(lens_table_none,
+    EN("The 360 unwrap sets every lens here exactly, so there is nothing to start."),
+    JA("ここのレンズはすべて 360 展開で厳密に決まるため、設定する初期値はありません。"),
+    ZH_HANS("这里的每个镜头都由 360 展开精确决定，无需设初值。"),
+    ZH_HANT("這裡的每個鏡頭都由 360 展開精確決定，無需設初值。"),
+    KO("여기의 모든 렌즈는 360 펼치기로 정확히 정해지므로 시작값이 필요 없습니다."),
+    DE("Die 360-Entfaltung legt jedes Objektiv hier exakt fest; es gibt nichts zu starten."),
+    FR("Le dépliage 360 fixe exactement chaque objectif ici : rien à initialiser."),
+    ES("El despliegue 360 fija exactamente cada objetivo aquí: no hay nada que iniciar."),
+    PT("O desdobramento 360 fixa exatamente cada lente aqui: nada a iniciar."),
+    IT("Lo sviluppo 360 fissa esattamente ogni obiettivo qui: nulla da iniziare."),
+    NL("De 360-uitvouwing legt elke lens hier exact vast; er valt niets te beginnen."),
+    RU("Развёртка 360 задаёт здесь каждый объектив точно, начинать нечего."),
+    TR("360 açma buradaki her merceği tam belirler; başlatacak bir şey yok."));
+
+SS_MSG(lens_caret_first,
+    EN("The first row has no row above to copy (^)."),
+    JA("最初の行には引き継ぐ上の行がありません（^）。"),
+    ZH_HANS("第一行上方没有可沿用的行（^）。"),
+    ZH_HANT("第一列上方沒有可沿用的列（^）。"),
+    KO("첫 행에는 따를 위 행이 없습니다(^)."),
+    DE("Die erste Zeile hat keine Zeile darüber (^)."),
+    FR("La première ligne n'a pas de ligne au-dessus à reprendre (^)."),
+    ES("La primera fila no tiene fila de arriba que copiar (^)."),
+    PT("A primeira linha não tem linha acima para copiar (^)."),
+    IT("La prima riga non ha una riga sopra da copiare (^)."),
+    NL("De eerste rij heeft geen rij erboven om over te nemen (^)."),
+    RU("У первой строки нет строки выше (^)."),
+    TR("İlk satırın üstünde alınacak satır yok (^)."));
+
+SS_MSG(lens_focal_bad,
+    EN("Focal length: a number of pixels, 0 to estimate it, or ^."),
+    JA("焦点距離: ピクセル数、推定させるなら 0、または ^ を入力してください。"),
+    ZH_HANS("焦距：输入像素数，0 表示估计，或 ^。"),
+    ZH_HANT("焦距：輸入像素數，0 表示估計，或 ^。"),
+    KO("초점 거리: 픽셀 수, 추정하려면 0, 또는 ^를 입력하세요."),
+    DE("Brennweite: eine Pixelzahl, 0 zum Schätzen oder ^."),
+    FR("Focale : un nombre de pixels, 0 pour l'estimer, ou ^."),
+    ES("Focal: un número de píxeles, 0 para estimarla, o ^."),
+    PT("Focal: um número de pixels, 0 para estimá-la, ou ^."),
+    IT("Focale: un numero di pixel, 0 per stimarla, oppure ^."),
+    NL("Brandpuntsafstand: een aantal pixels, 0 om te schatten, of ^."),
+    RU("Фокус: число пикселей, 0 для оценки или ^."),
+    TR("Odak: piksel sayısı, kestirim için 0 ya da ^."));
+
+SS_MSG(lens_centre_bad,
+    EN("Centre offset: dx,dy in pixels, 0 for the centre, or ^."),
+    JA("中心のずれ: ピクセル単位の dx,dy、中心なら 0、または ^ を入力してください。"),
+    ZH_HANS("中心偏移：以像素输入 dx,dy，0 为中心，或 ^。"),
+    ZH_HANT("中心偏移：以像素輸入 dx,dy，0 為中心，或 ^。"),
+    KO("중심 오프셋: 픽셀 단위 dx,dy, 중심은 0, 또는 ^를 입력하세요."),
+    DE("Mittenversatz: dx,dy in Pixeln, 0 für die Mitte oder ^."),
+    FR("Décalage du centre : dx,dy en pixels, 0 pour le centre, ou ^."),
+    ES("Desplazamiento del centro: dx,dy en píxeles, 0 para el centro, o ^."),
+    PT("Deslocamento do centro: dx,dy em pixels, 0 para o centro, ou ^."),
+    IT("Scostamento dal centro: dx,dy in pixel, 0 per il centro, oppure ^."),
+    NL("Middenverschuiving: dx,dy in pixels, 0 voor het midden, of ^."),
+    RU("Сдвиг центра: dx,dy в пикселях, 0 — центр, или ^."),
+    TR("Merkez kayması: piksel olarak dx,dy, merkez için 0 ya da ^."));
+
+SS_MSG(lens_coeff_count,
+    EN("{0} takes these distortion coefficients, in order: {2} (count: {1}). Or 0 for none."),
+    JA("{0} の歪み係数は次の順です: {2}（個数: {1}）。歪みなしなら 0。"),
+    ZH_HANS("{0} 的畸变系数依次为：{2}（个数：{1}）。无畸变填 0。"),
+    ZH_HANT("{0} 的畸變係數依序為：{2}（個數：{1}）。無畸變填 0。"),
+    KO("{0}의 왜곡 계수는 이 순서입니다: {2}(개수: {1}). 왜곡이 없으면 0."),
+    DE("{0} nimmt diese Verzeichnungskoeffizienten in dieser Reihenfolge: {2} (Anzahl: {1}). Oder 0 für keine."),
+    FR("{0} prend ces coefficients de distorsion, dans l'ordre : {2} (nombre : {1}). Ou 0 pour aucun."),
+    ES("{0} toma estos coeficientes de distorsión, en orden: {2} (cantidad: {1}). O 0 para ninguno."),
+    PT("{0} recebe estes coeficientes de distorção, por ordem: {2} (quantidade: {1}). Ou 0 para nenhum."),
+    IT("{0} prende questi coefficienti di distorsione, in ordine: {2} (numero: {1}). Oppure 0 per nessuno."),
+    NL("{0} neemt deze vertekeningscoëfficiënten, in volgorde: {2} (aantal: {1}). Of 0 voor geen."),
+    RU("{0} принимает такие коэффициенты дисторсии по порядку: {2} (количество: {1}). Или 0 — без дисторсии."),
+    TR("{0} şu bozulma katsayılarını bu sırayla alır: {2} (sayı: {1}). Yok için 0."));
+
+SS_MSG(lens_coeff_none,
+    EN("{0} takes no distortion coefficients: enter 0."),
+    JA("{0} には歪み係数がありません。0 を入力してください。"),
+    ZH_HANS("{0} 没有畸变系数：请填 0。"),
+    ZH_HANT("{0} 沒有畸變係數：請填 0。"),
+    KO("{0}에는 왜곡 계수가 없습니다. 0을 입력하세요."),
+    DE("{0} hat keine Verzeichnungskoeffizienten: 0 eingeben."),
+    FR("{0} n'a pas de coefficient de distorsion : entrez 0."),
+    ES("{0} no tiene coeficientes de distorsión: escriba 0."),
+    PT("{0} não tem coeficientes de distorção: digite 0."),
+    IT("{0} non ha coefficienti di distorsione: inserisci 0."),
+    NL("{0} heeft geen vertekeningscoëfficiënten: vul 0 in."),
+    RU("У {0} нет коэффициентов дисторсии: введите 0."),
+    TR("{0} bozulma katsayısı almaz: 0 girin."));
 
 SS_MSG(sfm_distortion_refinement,
     EN("Distortion refinement"),
@@ -6940,19 +8529,28 @@ SS_MSG(sfm_distortion_never,
     TR("Asla"));
 
 SS_MSG(sfm_distortion_refinement_help,
-    EN("Final pass only: holds initial distortion during mapping, then fits it once; steadier for low distortion. The “Never” option locks a trusted calibration."),
-    JA("最終段階のみ：構築中は初期歪みを保ち、最後に一度調整します。歪みの小さいレンズで安定します。「しない」は既知の補正を固定します。"),
-    ZH_HANS("仅最终阶段：建图时固定初始畸变，最后优化一次，对低畸变更稳定。“从不”锁定可信的标定。"),
-    ZH_HANT("僅最終階段：建圖時固定初始畸變，最後最佳化一次，對低畸變更穩定。「永不」鎖定可信的校正。"),
-    KO("최종 단계만: 매핑 중 초기 왜곡을 유지하고 마지막에 한 번 풉니다. 작은 왜곡에서 안정적입니다. “안 함”은 알려진 보정을 고정합니다."),
-    DE("Nur letzter Durchlauf: hält die Anfangsverzeichnung beim Aufbau, passt sie am Ende an; stabiler bei wenig Verzeichnung. „Nie“ fixiert bekannte Kalibrierung."),
-    FR("Passe finale seule : garde la distorsion initiale puis l’ajuste une fois ; plus stable si faible. « Jamais » verrouille une calibration fiable."),
-    ES("Solo pase final: mantiene la distorsión inicial y la ajusta al final; más estable con poca distorsión. «Nunca» fija una calibración fiable."),
-    PT("Só passagem final: mantém a distorção inicial e ajusta-a no fim; mais estável com pouca distorção. «Nunca» fixa uma calibração fiável."),
-    IT("Solo passo finale: mantiene la distorsione iniziale e la adatta alla fine; più stabile se bassa. «Mai» blocca una calibrazione nota."),
-    NL("Alleen eindronde: houdt beginvervorming vast en past die achteraf aan; stabieler bij weinig vervorming. ‘Nooit’ zet bekende kalibratie vast."),
-    RU("Только финал: держит исходную дисторсию при построении, уточняя в конце; устойчивее при малой дисторсии. «Никогда» фиксирует известную калибровку."),
-    TR("Yalnız son geçiş: başlangıç bozulmasını tutar, sonunda ayarlar; az bozulmada daha kararlı. “Asla” güvenilen kalibrasyonu sabitler."));
+    EN("Choose when to fit lens distortion. A wide lens can benefit from fitting early. A trusted calibration can "
+       "stay fixed."),
+    JA("レンズの歪みを合わせる時期を選びます。広角なら早めの調整が役立ちます。信頼できる校正値は固定できます。"),
+    ZH_HANS("选择何时拟合镜头畸变。广角镜头可受益于尽早拟合。可信的标定参数可以固定。"),
+    ZH_HANT("選擇何時擬合鏡頭畸變。廣角鏡頭可受益於儘早擬合。可信的校正參數可以固定。"),
+    KO("렌즈 왜곡을 맞출 시점을 고릅니다. 광각 렌즈는 일찍 맞추면 도움이 됩니다. 신뢰할 수 있는 보정은 고정할 수 있습니다."),
+    DE("Wählt den Zeitpunkt für die Verzeichnungskorrektur. Weitwinkel profitiert von früher Anpassung. Gute "
+       "Kalibrierung kann fest bleiben."),
+    FR("Choisit quand ajuster la distorsion. Un grand angle peut gagner à être ajusté tôt. Un étalonnage fiable "
+       "peut rester fixe."),
+    ES("Elige cuándo ajustar la distorsión. Un gran angular puede beneficiarse de un ajuste temprano. Puedes fijar "
+       "una calibración fiable."),
+    PT("Escolhe quando corrigir a distorção. Uma grande angular pode ganhar com ajuste cedo. Uma calibração "
+       "confiável pode ficar fixa."),
+    IT("Scegli quando adattare la distorsione. Il grandangolo può beneficiare di un fit precoce. Una calibrazione "
+       "affidabile può restare fissa."),
+    NL("Kiest wanneer lensvervorming wordt aangepast. Bij groothoek kan vroeg helpen. Een goede kalibratie kan "
+       "vast blijven."),
+    RU("Выбирает момент коррекции дисторсии. Широкий угол может выиграть от ранней подгонки. Надёжную калибровку "
+       "можно закрепить."),
+    TR("Lens bozulmasının ayar zamanını seçer. Geniş açıda erken ayar yararlı olabilir. Güvenilir kalibrasyon "
+       "sabit kalabilir."));
 
 SS_MSG(sfm_metric_gps,
     EN("GPS"),
@@ -7331,32 +8929,20 @@ SS_MSG(sensors_unused_colmap,
        "kullanır."));
 
 SS_MSG(sensors_section_caption,
-    EN("How the sensors left on in the input rows are used. Off here turns that "
-       "sensor off for every input."),
-    JA("入力の各行でオンのままのセンサーをどう使うかです。ここでオフにすると、"
-       "そのセンサーはすべての入力でオフになります。"),
-    ZH_HANS("在各输入行中保持开启的传感器如何使用。在这里关闭，则该传感器对所有"
-            "输入都关闭。"),
-    ZH_HANT("在各輸入列中保持開啟的感測器如何使用。在這裡關閉，則該感測器對所有"
-            "輸入都關閉。"),
-    KO("입력 행에서 켜 둔 센서를 어떻게 쓸지입니다. 여기서 끄면 그 센서는 모든 "
-       "입력에서 꺼집니다."),
-    DE("Wie die in den Eingabezeilen eingeschalteten Sensoren genutzt werden. "
-       "Aus schaltet den Sensor hier für alle Eingaben ab."),
+    EN("How the sensors left on in the input rows are used."),
+    JA("入力の各行でオンのままのセンサーをどう使うかです。"),
+    ZH_HANS("在各输入行中保持开启的传感器如何使用。"),
+    ZH_HANT("在各輸入列中保持開啟的感測器如何使用。"),
+    KO("입력 행에서 켜 둔 센서를 어떻게 쓸지입니다."),
+    DE("Wie die in den Eingabezeilen eingeschalteten Sensoren genutzt werden."),
     FR("Comment sont utilisés les capteurs laissés actifs dans les lignes "
-       "d'entrée. Désactiver ici coupe ce capteur pour toutes les entrées."),
-    ES("Cómo se usan los sensores que quedan activados en las filas de entrada. "
-       "Desactivarlo aquí lo apaga para todas las entradas."),
-    PT("Como são usados os sensores deixados ligados nas linhas de entrada. "
-       "Desligar aqui desliga esse sensor para todas as entradas."),
-    IT("Come si usano i sensori lasciati attivi nelle righe degli ingressi. "
-       "Disattivarlo qui lo spegne per tutti gli ingressi."),
-    NL("Hoe de sensoren die in de invoerrijen aan staan worden gebruikt. Hier "
-       "uitzetten schakelt die sensor voor alle invoer uit."),
-    RU("Как используются датчики, оставленные включёнными в строках входов. "
-       "Выключение здесь отключает датчик для всех входов."),
-    TR("Girdi satırlarında açık bırakılan sensörlerin nasıl kullanılacağı. "
-       "Burada kapatmak o sensörü tüm girdiler için kapatır."));
+       "d'entrée."),
+    ES("Cómo se usan los sensores que quedan activados en las filas de entrada."),
+    PT("Como são usados os sensores deixados ligados nas linhas de entrada."),
+    IT("Come si usano i sensori lasciati attivi nelle righe degli ingressi."),
+    NL("Hoe de sensoren die in de invoerrijen aan staan worden gebruikt."),
+    RU("Как используются датчики, оставленные включёнными в строках входов."),
+    TR("Girdi satırlarında açık bırakılan sensörlerin nasıl kullanılacağı."));
 
 SS_MSG(sfm_metric_gps_help,
     EN("Fit a metric model to video GPS or photo EXIF. The capture should span tens of metres.\n- Latitude/longitude sets scale and heading. IMU or cameras still determine up.\n- Altitude also levels the model. Phone altitude errors can tilt it.\n- Auto uses altitude for DJI drone GPS or EXIF with altitude, horizontal for other fixes, and off without GPS.\n- Skips images without fixes. Failed alignment is reported and saves an unscaled model."),
@@ -7530,64 +9116,167 @@ SS_MSG(sfm_per_image_intrinsics_help,
     TR("Ortak kameralı modelden sonra resim başına odak ve bozulma ayarlar. Yakınlaştırma/odak kaymasını izler, ancak son çözümü çok büyütür."));
 
 SS_MSG(max_features_auto,
-    EN("Max features per image (0 = auto)"),
-    JA("画像あたりの特徴数の上限（0 で自動）"),
-    ZH_HANS("每张图像的最大特征数（0 = 自动）"),
-    ZH_HANT("每張影像的最大特徵數（0 = 自動）"),
-    KO("이미지당 최대 특징점 수(0 = 자동)"),
-    DE("Höchstzahl Merkmale je Bild (0 = automatisch)"),
-    FR("Points max par image (0 = auto)"),
-    ES("Características máximas por imagen (0 = automático)"),
-    PT("Máximo de características por imagem (0 = automático)"),
-    IT("Caratteristiche massime per immagine (0 = automatico)"),
-    NL("Max. kenmerken per beeld (0 = automatisch)"),
-    RU("Предел особых точек на снимок (0 — авто)"),
-    TR("Görüntü başına en çok öznitelik (0 = otomatik)"));
+    EN("Max features per image"),
+    JA("画像あたりの特徴数の上限"),
+    ZH_HANS("每张图像的最大特征数"),
+    ZH_HANT("每張影像的最大特徵數"),
+    KO("이미지당 최대 특징점 수"),
+    DE("Höchstzahl Merkmale je Bild"),
+    FR("Points max par image"),
+    ES("Características máximas por imagen"),
+    PT("Máximo de características por imagem"),
+    IT("Caratteristiche massime per immagine"),
+    NL("Max. kenmerken per beeld"),
+    RU("Предел особых точек на снимок"),
+    TR("Görüntü başına en çok öznitelik"));
 
 SS_MSG(max_features_auto_help,
-    EN("Keypoints per image; nonzero overrides quality. SIFT keeps largest scales, learned detectors highest scores. SIFT needs more points than ALIKED."),
-    JA("画像ごとの特徴点数です。0以外は品質設定を上書きします。SIFTは大きいスケール、学習検出器は高スコアを優先し、SIFTはALIKEDより多く必要です。"),
-    ZH_HANS("每图关键点数，非零时覆盖质量预设。SIFT 优先大尺度，学习检测器优先高分；SIFT 比 ALIKED 需要更多点。"),
-    ZH_HANT("每圖關鍵點數，非零時覆蓋品質預設。SIFT 優先大尺度，學習偵測器優先高分；SIFT 比 ALIKED 需要更多點。"),
-    KO("이미지당 키포인트 수입니다. 0 외 값은 품질을 덮어씁니다. SIFT는 큰 스케일, 학습 검출기는 높은 점수를 우선하며 SIFT가 ALIKED보다 많이 필요합니다."),
-    DE("Punkte je Bild; ungleich 0 ersetzt die Qualität. SIFT priorisiert große Skalen, gelernte Detektoren hohe Scores. SIFT braucht mehr Punkte als ALIKED."),
-    FR("Points par image ; non nul remplace la qualité. SIFT privilégie les grandes échelles, les détecteurs appris les scores. SIFT exige plus de points qu’ALIKED."),
-    ES("Puntos por imagen; distinto de 0 anula la calidad. SIFT prioriza escalas grandes, detectores aprendidos puntuación alta. SIFT requiere más puntos que ALIKED."),
-    PT("Pontos por imagem; não zero substitui a qualidade. SIFT prioriza escalas grandes, detetores aprendidos pontuações altas. SIFT exige mais pontos que ALIKED."),
-    IT("Punti per immagine; diverso da 0 sostituisce la qualità. SIFT privilegia scale grandi, i rilevatori appresi punteggi alti. SIFT richiede più punti di ALIKED."),
-    NL("Punten per beeld; niet nul vervangt kwaliteit. SIFT kiest grote schalen, geleerde detectoren hoge scores. SIFT vereist meer punten dan ALIKED."),
-    RU("Точки на снимок; не 0 заменяет качество. SIFT берёт крупные масштабы, обученные детекторы — высокие оценки. SIFT нужно больше точек, чем ALIKED."),
-    TR("Resim başına nokta; 0 dışı kaliteyi geçersiz kılar. SIFT büyük ölçekleri, öğrenilmiş dedektörler yüksek puanları tutar. SIFT, ALIKED’den çok nokta ister."));
+    EN("Raise to keep more points per image and help place difficult views. More points take longer to match and "
+       "use more memory."),
+    JA("画像ごとの点を増やし、難しい視点を取り込むには上げます。照合時間とメモリ使用量が増えます。"),
+    ZH_HANS("调高可保留每张图像的更多点，帮助定位困难视图。点越多，匹配越慢，内存用量越大。"),
+    ZH_HANT("調高可保留每張影像的更多點，幫助定位困難視圖。點越多，配對較慢，記憶體用量較大。"),
+    KO("높이면 이미지마다 점을 더 남겨 어려운 시점을 배치하기 쉬워집니다. 매칭 시간과 메모리 사용이 늘어납니다."),
+    DE("Höher behält mehr Punkte je Bild und hilft bei schwierigen Ansichten. Matching braucht mehr Zeit und "
+       "Speicher."),
+    FR("Augmentez pour garder plus de points par image et placer les vues difficiles. L’appariement est plus lourd "
+       "et plus lent."),
+    ES("Sube para conservar más puntos y ubicar vistas difíciles. Emparejar tarda más y usa más memoria."),
+    PT("Aumente para manter mais pontos por imagem e posicionar vistas difíceis. Parear demora mais e usa mais "
+       "memória."),
+    IT("Aumenta per tenere più punti per foto e posizionare viste difficili. Gli abbinamenti costano più tempo e "
+       "memoria."),
+    NL("Hoger bewaart meer punten per beeld en helpt lastige beelden plaatsen. Matchen kost meer tijd en geheugen."),
+    RU("Повысьте для большего числа точек на кадр и привязки сложных ракурсов. Сопоставление требует больше "
+       "времени и памяти."),
+    TR("Görüntü başına daha çok nokta tutup zor açılara yardım etmek için artırın. Eşleştirme daha uzun sürer ve "
+       "bellek kullanır."));
 
 SS_MSG(max_image_size_auto,
-    EN("Max image size (0 = auto)"),
-    JA("画像サイズの上限（0 で自動）"),
-    ZH_HANS("最大图像尺寸（0 = 自动）"),
-    ZH_HANT("最大影像尺寸（0 = 自動）"),
-    KO("최대 이미지 크기(0 = 자동)"),
-    DE("Maximale Bildgröße (0 = automatisch)"),
-    FR("Taille d'image max (0 = auto)"),
-    ES("Tamaño máximo de imagen (0 = automático)"),
-    PT("Tamanho máximo da imagem (0 = automático)"),
-    IT("Dimensione massima immagine (0 = automatico)"),
-    NL("Max. beeldgrootte (0 = automatisch)"),
-    RU("Предел размера изображения (0 — авто)"),
-    TR("En büyük görüntü boyutu (0 = otomatik)"));
+    EN("Max image size"),
+    JA("画像サイズの上限"),
+    ZH_HANS("最大图像尺寸"),
+    ZH_HANT("最大影像尺寸"),
+    KO("최대 이미지 크기"),
+    DE("Maximale Bildgröße"),
+    FR("Taille d'image max"),
+    ES("Tamaño máximo de imagen"),
+    PT("Tamanho máximo da imagem"),
+    IT("Dimensione massima immagine"),
+    NL("Max. beeldgrootte"),
+    RU("Предел размера изображения"),
+    TR("En büyük görüntü boyutu"));
 
 SS_MSG(max_image_size_auto_help,
-    EN("Longest edge the feature extractor runs on; bigger images are downscaled first. Keypoints are still reported in the source image's pixels."),
-    JA("特徴抽出を行う長辺の長さです。これより大きい画像は先に縮小されます。キーポイントの座標は元画像のピクセルで報告されます。"),
-    ZH_HANS("特征提取所用的最长边长度；更大的图像会先缩小。关键点坐标仍以源图像的像素给出。"),
-    ZH_HANT("特徵擷取所用的最長邊長度；更大的影像會先縮小。關鍵點座標仍以來源影像的像素給出。"),
-    KO("특징 추출을 수행하는 긴 변의 길이입니다. 그보다 큰 이미지는 먼저 축소됩니다. 키포인트 좌표는 여전히 원본 이미지의 픽셀로 보고됩니다."),
-    DE("Längste Kante, auf der die Merkmalsextraktion läuft; größere Bilder werden zuvor verkleinert. Schlüsselpunkte werden weiterhin in Pixeln des Ausgangsbildes angegeben."),
-    FR("Plus grand côté sur lequel l'extraction de points s'exécute ; les images plus grandes sont d'abord réduites. Les points clés restent exprimés en pixels de l'image source."),
-    ES("Lado más largo sobre el que se ejecuta la extracción de características; las imágenes mayores se reducen antes.\nLos puntos clave se siguen dando en píxeles de la imagen de origen."),
-    PT("Maior lado sobre o qual a extração de características roda; imagens maiores são reduzidas antes. Os pontos-chave continuam em pixels da imagem de origem."),
-    IT("Lato massimo per estrarre caratteristiche; riduce prima le immagini più grandi. Le coordinate dei punti restano in pixel dell’immagine sorgente."),
-    NL("Langste zijde waarop de kenmerkextractie draait; grotere beelden worden eerst verkleind. Sleutelpunten worden nog steeds in pixels van het bronbeeld gegeven."),
-    RU("Наибольшая сторона, на которой работает выделение особых точек; изображения крупнее сначала уменьшаются. Координаты точек всё равно даются в пикселях исходного изображения."),
-    TR("Öznitelik çıkarımının çalıştığı en uzun kenar; daha büyük görüntüler önce küçültülür. Anahtar noktalar yine kaynak görüntünün pikselleri cinsinden bildirilir."));
+    EN("Limit the longest edge used to find points. Raise to keep fine detail or lower to save memory. Measured in "
+       "pixels."),
+    JA("点を探す画像の長辺をピクセル単位で制限します。細部を残すには上げ、メモリを節約するには下げます。"),
+    ZH_HANS("限制用于查找特征点的最长边，单位是像素。调高保留细节，调低节省内存。"),
+    ZH_HANT("限制用於尋找特徵點的最長邊，單位是像素。調高保留細節，調低節省記憶體。"),
+    KO("점 탐지에 쓸 이미지의 긴 변을 픽셀로 제한합니다. 디테일을 살리려면 높이고 메모리를 아끼려면 낮추세요."),
+    DE("Begrenzt die längste Bildkante für die Punktsuche in Pixeln. Höher für Details, niedriger für weniger "
+       "Speicher."),
+    FR("Limite le côté le plus long en pixels pour la détection. Montez pour garder les détails, baissez pour "
+       "économiser la mémoire."),
+    ES("Limita el lado mayor en píxeles para detectar puntos. Sube para conservar detalle o baja para ahorrar "
+       "memoria."),
+    PT("Limita a maior borda em pixels para achar pontos. Aumente para manter detalhes ou reduza para poupar "
+       "memória."),
+    IT("Limita in pixel il lato lungo per trovare punti. Aumenta per tenere dettagli o riduci per risparmiare "
+       "memoria."),
+    NL("Beperkt de langste zijde voor puntdetectie in pixels. Hoger behoudt details, lager spaart geheugen."),
+    RU("Ограничивает длинную сторону для поиска точек в пикселях. Больше сохраняет детали, меньше экономит память."),
+    TR("Nokta aramada en uzun kenarı piksel olarak sınırlar. Ayrıntı için artırın, bellek tasarrufu için azaltın."));
+
+SS_MSG(prefilter_neighbors,
+    EN("Pairs kept per image"),
+    JA("画像あたりに残すペア数"),
+    ZH_HANS("每张图像保留的配对数"),
+    ZH_HANT("每張影像保留的配對數"),
+    KO("이미지당 남기는 쌍 수"),
+    DE("Behaltene Paare je Bild"),
+    FR("Paires gardées par image"),
+    ES("Pares conservados por imagen"),
+    PT("Pares mantidos por imagem"),
+    IT("Coppie tenute per immagine"),
+    NL("Behouden paren per beeld"),
+    RU("Пар на снимок"),
+    TR("Görüntü başına tutulan çift"));
+
+SS_MSG(prefilter_neighbors_help,
+    EN("Best-scoring partners GPU pre-selection keeps for each image. Follows Quality until edited. More finds weak links and takes longer to match."),
+    JA("GPU事前選択が各画像に残す高スコアの相手の数です。編集するまでは品質に従います。増やすと弱いつながりも拾えますが、マッチングに時間がかかります。"),
+    ZH_HANS("GPU 预筛选为每张图像保留的高分伙伴数。修改之前跟随质量。调大能找到较弱的连接，但匹配更久。"),
+    ZH_HANT("GPU 預篩選為每張影像保留的高分夥伴數。修改之前跟隨品質。調大能找到較弱的連結，但匹配更久。"),
+    KO("GPU 사전 선별이 이미지마다 남기는 점수 높은 상대의 수입니다. 직접 바꾸기 전에는 품질을 따릅니다. 늘리면 약한 연결도 찾지만 매칭이 오래 걸립니다."),
+    DE("Bestbewertete Partner, die die GPU-Vorauswahl je Bild behält. Folgt der Qualität, bis der Wert geändert wird. Mehr findet schwache Verbindungen und dauert länger."),
+    FR("Partenaires que la présélection GPU garde par image. Suit la qualité jusqu'à modification. Plus trouve les liens faibles et allonge l'appariement."),
+    ES("Mejores compañeras que la preselección en GPU conserva para cada imagen. Sigue la calidad hasta que se edita. Más encuentra enlaces débiles y tarda más en emparejar."),
+    PT("Melhores parceiras que a pré-seleção na GPU mantém para cada imagem. Segue a qualidade até ser editado. Mais encontra ligações fracas e demora mais a emparelhar."),
+    IT("Partner migliori che la preselezione su GPU tiene per ogni immagine. Segue la qualità finché non viene modificato. Di più trova i legami deboli e allunga l'abbinamento."),
+    NL("Best scorende partners die de GPU-voorselectie per beeld houdt. Volgt de kwaliteit tot de waarde wordt aangepast. Meer vindt zwakke verbindingen en matcht langer."),
+    RU("Сколько партнёров отбор на GPU оставляет каждому снимку. Следует качеству, пока значение не изменено. Больше — находятся слабые связи, но дольше."),
+    TR("GPU ön seçiminin her görüntü için tuttuğu en yüksek puanlı eş sayısı. Düzenlenene kadar kaliteyi izler. Artırmak zayıf bağları bulur ve eşleştirmeyi uzatır."));
+
+SS_MSG(sfm_detector_options,
+    EN("Detector options"),
+    JA("検出器のオプション"),
+    ZH_HANS("检测器选项"),
+    ZH_HANT("偵測器選項"),
+    KO("검출기 옵션"),
+    DE("Detektoroptionen"),
+    FR("Options du détecteur"),
+    ES("Opciones del detector"),
+    PT("Opções do detetor"),
+    IT("Opzioni del rilevatore"),
+    NL("Detectoropties"),
+    RU("Параметры детектора"),
+    TR("Dedektör seçenekleri"));
+
+SS_MSG(sfm_matcher_options,
+    EN("Matcher options"),
+    JA("マッチャーのオプション"),
+    ZH_HANS("匹配器选项"),
+    ZH_HANT("配對器選項"),
+    KO("매처 옵션"),
+    DE("Zuordner-Optionen"),
+    FR("Options d'appariement"),
+    ES("Opciones del emparejador"),
+    PT("Opções do correspondedor"),
+    IT("Opzioni dell'abbinatore"),
+    NL("Matcheropties"),
+    RU("Параметры сопоставителя"),
+    TR("Eşleştirici seçenekleri"));
+
+SS_MSG(sfm_mapper_options,
+    EN("Mapper options"),
+    JA("マッパーのオプション"),
+    ZH_HANS("建图器选项"),
+    ZH_HANT("建圖器選項"),
+    KO("매퍼 옵션"),
+    DE("Mapper-Optionen"),
+    FR("Options du mapper"),
+    ES("Opciones del mapeador"),
+    PT("Opções do mapeador"),
+    IT("Opzioni del mapper"),
+    NL("Mapper-opties"),
+    RU("Параметры маппера"),
+    TR("Haritalayıcı seçenekleri"));
+
+SS_MSG(option_default,
+    EN("Default"),
+    JA("既定値"),
+    ZH_HANS("默认"),
+    ZH_HANT("預設"),
+    KO("기본값"),
+    DE("Standard"),
+    FR("Par défaut"),
+    ES("Predeterminado"),
+    PT("Predefinição"),
+    IT("Predefinito"),
+    NL("Standaard"),
+    RU("По умолчанию"),
+    TR("Varsayılan"));
 
 SS_MSG(flip_found_masks,
     EN("They mark what to remove"),
@@ -7755,19 +9444,19 @@ SS_MSG(photo_import_inplace,
     TR("Oldukları yerde bırak"));
 
 SS_MSG(photo_import_inplace_help,
-    EN("Uses the photo folder without copying. Reopening requires setting image_dir manually. Only works with one photo folder; multiple inputs are copied."),
-    JA("写真フォルダをコピーせず使います。再度開くにはimage_dirを手動設定してください。写真フォルダ1つのみ対応し、複数の入力はコピーされます。"),
-    ZH_HANS("直接使用照片文件夹，不复制。重新打开时需手动设置 image_dir。仅支持单个照片文件夹；多个输入仍会复制。"),
-    ZH_HANT("直接使用照片資料夾，不複製。重新開啟時需手動設定 image_dir。僅支援單個照片資料夾；多個輸入仍會複製。"),
-    KO("사진 폴더를 복사 없이 사용합니다. 다시 열 때 image_dir를 수동 설정해야 합니다. 사진 폴더 하나만 지원하며 여러 입력은 복사됩니다."),
-    DE("Nutzt den Fotoordner ohne Kopie. Zum Wiederöffnen image_dir manuell setzen. Nur für einen Fotoordner; mehrere Eingaben werden kopiert."),
-    FR("Utilise le dossier photo sans copie. Pour rouvrir, définir image_dir manuellement. Un seul dossier photo ; plusieurs entrées sont copiées."),
-    ES("Usa la carpeta de fotos sin copiar. Para reabrir, configura image_dir a mano. Solo admite una carpeta; con varias entradas se copian los archivos."),
-    PT("Usa a pasta de fotos sem copiar. Para reabrir, defina image_dir manualmente. Só admite uma pasta; várias entradas são copiadas."),
-    IT("Usa la cartella foto senza copiarla. Per riaprire, impostare image_dir a mano. Solo una cartella foto; più input vengono copiati."),
-    NL("Gebruikt de fotomap zonder kopie. Stel image_dir handmatig in om te heropenen. Alleen voor één fotomap; meerdere invoeren worden gekopieerd."),
-    RU("Использует папку фото без копирования. Для открытия снова задайте image_dir вручную. Только одна папка; несколько входов копируются."),
-    TR("Fotoğraf klasörünü kopyalamadan kullanır. Yeniden açmak için image_dir elle ayarlanır. Tek klasör desteklenir; birden fazla girdi kopyalanır."));
+    EN("Uses the photo folder without copying. Only works with one photo folder; multiple inputs are copied."),
+    JA("写真フォルダをコピーせず使います。写真フォルダ1つのみ対応し、複数の入力はコピーされます。"),
+    ZH_HANS("直接使用照片文件夹，不复制。仅支持单个照片文件夹；多个输入仍会复制。"),
+    ZH_HANT("直接使用照片資料夾，不複製。僅支援單個照片資料夾；多個輸入仍會複製。"),
+    KO("사진 폴더를 복사 없이 사용합니다. 사진 폴더 하나만 지원하며 여러 입력은 복사됩니다."),
+    DE("Nutzt den Fotoordner ohne Kopie. Nur für einen Fotoordner; mehrere Eingaben werden kopiert."),
+    FR("Utilise le dossier photo sans copie. Un seul dossier photo ; plusieurs entrées sont copiées."),
+    ES("Usa la carpeta de fotos sin copiar. Solo admite una carpeta; con varias entradas se copian los archivos."),
+    PT("Usa a pasta de fotos sem copiar. Só admite uma pasta; várias entradas são copiadas."),
+    IT("Usa la cartella foto senza copiarla. Solo una cartella foto; più input vengono copiati."),
+    NL("Gebruikt de fotomap zonder kopie. Alleen voor één fotomap; meerdere invoeren worden gekopieerd."),
+    RU("Использует папку фото без копирования. Только одна папка; несколько входов копируются."),
+    TR("Fotoğraf klasörünü kopyalamadan kullanır. Tek klasör desteklenir; birden fazla girdi kopyalanır."));
 
 SS_MSG(drop_intermediate_title,
     EN("Delete the intermediate files after each run?"),
@@ -7808,6 +9497,13 @@ SS_MSG(drop_intermediate_button,
     NL("Verwijderen"),     RU("Удалять"),
     TR("Sil"));
 
+SS_MSG(section_additional,
+    EN("Additional Options"), JA("追加オプション"),
+    ZH_HANS("附加选项"), ZH_HANT("附加選項"), KO("추가 옵션"),
+    DE("Weitere Optionen"), FR("Options supplémentaires"),
+    ES("Opciones adicionales"), PT("Opções adicionais"), IT("Opzioni aggiuntive"),
+    NL("Extra opties"), RU("Дополнительные параметры"), TR("Ek Seçenekler"));
+
 SS_MSG(keep_intermediate,
     EN("Keep intermediate files"),
     JA("中間ファイルを残す"),
@@ -7838,20 +9534,91 @@ SS_MSG(keep_intermediate_help,
     RU("Хранит features/, matches.bin и .resume/ после успеха. Эти большие файлы позволяют продолжить прерванную или неудачную реконструкцию."),
     TR("Başarı sonrası features/, matches.bin ve .resume/ tutar. Bu büyük dosyalar kesilen veya başarısız yeniden oluşturmaya devam etmeyi sağlar."));
 
+SS_MSG(finish_command,
+    EN("Command to run at the end"), JA("終了時に実行するコマンド"),
+    ZH_HANS("结束时运行的命令"), ZH_HANT("結束時執行的命令"),
+    KO("끝날 때 실행할 명령"), DE("Befehl am Ende"),
+    FR("Commande à lancer à la fin"), ES("Comando al terminar"),
+    PT("Comando a executar no fim"), IT("Comando da eseguire alla fine"),
+    NL("Opdracht aan het eind"), RU("Команда по завершении"),
+    TR("Bitince çalışacak komut"));
+
+SS_MSG(finish_command_help,
+    EN("Runs on success or failure. {message} passes the result as one argument."),
+    JA("成功時や失敗時に実行します。{message} は結果を1つの引数として渡します。"),
+    ZH_HANS("成功或失败时运行。{message} 将结果作为一个参数传递。"),
+    ZH_HANT("成功或失敗時執行。{message} 將結果作為一個參數傳遞。"),
+    KO("성공하거나 실패하면 실행합니다. {message}는 결과를 인수 하나로 전달합니다."),
+    DE("Läuft bei Erfolg oder Fehler. {message} übergibt das Ergebnis als ein Argument."),
+    FR("S’exécute après un succès ou un échec. {message} transmet le résultat en un argument."),
+    ES("Se ejecuta al completar o fallar. {message} pasa el resultado como un argumento."),
+    PT("Executa em caso de sucesso ou falha. {message} passa o resultado como um argumento."),
+    IT("Si esegue in caso di successo o errore. {message} passa l’esito come un argomento."),
+    NL("Draait bij succes of mislukking. {message} geeft het resultaat door als één argument."),
+    RU("Запускается при успехе или сбое. {message} передаёт итог одним аргументом."),
+    TR("Başarı veya hatada çalışır. {message} sonucu tek argüman olarak iletir."));
+
+SS_MSG(finish_cmd_ready,
+    EN("Spirula Studio: dataset ready. Output: {0}"),
+    JA("スピルラ・スタジオ: データセットの準備ができました。出力: {0}"),
+    ZH_HANS("旋影工坊：数据集已就绪。输出：{0}"),
+    ZH_HANT("旋影工坊：資料集已就緒。輸出：{0}"),
+    KO("스피룰라 스튜디오: 데이터셋이 준비되었습니다. 출력: {0}"),
+    DE("Spirula Studio: Datensatz bereit. Ausgabe: {0}"),
+    FR("Spirula Studio : jeu de données prêt. Sortie : {0}"),
+    ES("Spirula Studio: conjunto de datos listo. Salida: {0}"),
+    PT("Spirula Studio: conjunto de dados pronto. Saída: {0}"),
+    IT("Spirula Studio: set di dati pronto. Output: {0}"),
+    NL("Spirula Studio: dataset klaar. Uitvoer: {0}"),
+    RU("Спирула Студио: набор данных готов. Результат: {0}"),
+    TR("Spirula Studio: veri kümesi hazır. Çıktı: {0}"));
+
+SS_MSG(finish_cmd_failed,
+    EN("Spirula Studio: dataset creation failed. {0}"),
+    JA("スピルラ・スタジオ: データセットの作成に失敗しました。{0}"),
+    ZH_HANS("旋影工坊：数据集创建失败。{0}"),
+    ZH_HANT("旋影工坊：資料集建立失敗。{0}"),
+    KO("스피룰라 스튜디오: 데이터셋을 만들지 못했습니다. {0}"),
+    DE("Spirula Studio: Datensatz konnte nicht erstellt werden. {0}"),
+    FR("Spirula Studio : échec de la création du jeu de données. {0}"),
+    ES("Spirula Studio: no se pudo crear el conjunto de datos. {0}"),
+    PT("Spirula Studio: falha ao criar o conjunto de dados. {0}"),
+    IT("Spirula Studio: creazione del set di dati non riuscita. {0}"),
+    NL("Spirula Studio: dataset maken mislukt. {0}"),
+    RU("Спирула Студио: не удалось создать набор данных. {0}"),
+    TR("Spirula Studio: veri kümesi oluşturulamadı. {0}"));
+
+SS_MSG(finish_command_in_extra_flags,
+    EN("Use the Command to run at the end field for --finish-command."),
+    JA("--finish-command は「終了時に実行するコマンド」欄で指定してください。"),
+    ZH_HANS("请在“结束时运行的命令”中设置 --finish-command。"),
+    ZH_HANT("請在「結束時執行的命令」中設定 --finish-command。"),
+    KO("--finish-command는 ‘끝날 때 실행할 명령’ 입력란에 지정하세요."),
+    DE("Geben Sie --finish-command im Feld „Befehl am Ende“ an."),
+    FR("Indiquez --finish-command dans « Commande à lancer à la fin »."),
+    ES("Indica --finish-command en el campo «Comando al terminar»."),
+    PT("Defina --finish-command no campo «Comando a executar no fim»."),
+    IT("Imposta --finish-command nel campo «Comando da eseguire alla fine»."),
+    NL("Gebruik ‘Opdracht aan het eind’ voor --finish-command."),
+    RU("Задайте --finish-command в поле «Команда по завершении»."),
+    TR("--finish-command için ‘Bitince çalışacak komut’ alanını kullanın."));
+
+SS_MSG(extra_sfm_flags,
+    EN("Extra `spirula sfm` flags"), JA("`spirula sfm` への追加オプション"),
+    ZH_HANS("额外的 `spirula sfm` 参数"), ZH_HANT("額外的 `spirula sfm` 參數"),
+    KO("추가 `spirula sfm` 옵션"), DE("Zusätzliche `spirula sfm`-Optionen"),
+    FR("Options `spirula sfm` supplémentaires"), ES("Opciones adicionales de `spirula sfm`"),
+    PT("Opções adicionais do `spirula sfm`"), IT("Opzioni aggiuntive per `spirula sfm`"),
+    NL("Extra `spirula sfm`-opties"), RU("Дополнительные ключи `spirula sfm`"),
+    TR("Ek `spirula sfm` seçenekleri"));
+
 SS_MSG(extra_sfm_flags_hint,
-    EN("extra `spirula sfm` flags, e.g. --max-error 2"),
-    JA("`spirula sfm` への追加オプション（例: --max-error 2）"),
-    ZH_HANS("额外的 `spirula sfm` 参数，例如 --max-error 2"),
-    ZH_HANT("額外的 `spirula sfm` 參數，例如 --max-error 2"),
-    KO("추가 `spirula sfm` 옵션, 예: --max-error 2"),
-    DE("zusätzliche `spirula sfm`-Optionen, z. B. --max-error 2"),
-    FR("options `spirula sfm` supplémentaires, p. ex. --max-error 2"),
-    ES("opciones adicionales de `spirula sfm`, p. ej. --max-error 2"),
-    PT("opções adicionais do `spirula sfm`, por exemplo --max-error 2"),
-    IT("opzioni aggiuntive per `spirula sfm`, ad es. --max-error 2"),
-    NL("extra `spirula sfm`-opties, bijv. --max-error 2"),
-    RU("дополнительные ключи `spirula sfm`, например --max-error 2"),
-    TR("ek `spirula sfm` seçenekleri, örn. --max-error 2"));
+    EN("e.g. --max-error 2"), JA("例: --max-error 2"),
+    ZH_HANS("例如 --max-error 2"), ZH_HANT("例如 --max-error 2"),
+    KO("예: --max-error 2"), DE("z. B. --max-error 2"),
+    FR("p. ex. --max-error 2"), ES("p. ej. --max-error 2"),
+    PT("por exemplo --max-error 2"), IT("ad es. --max-error 2"),
+    NL("bijv. --max-error 2"), RU("например --max-error 2"), TR("örn. --max-error 2"));
 
 SS_MSG(extra_sfm_flags_help,
     EN("Passed to `spirula sfm auto` verbatim. Everything this panel does not "
@@ -7894,6 +9661,21 @@ SS_MSG(section_fallbacks,
     KO("대체 수단"),      DE("Ausweichwege"), FR("Solutions de repli"),
     ES("Alternativas"),  PT("Alternativas"), IT("Ripieghi"),
     NL("Terugvalopties"), RU("Запасные пути"), TR("Yedek yollar"));
+
+SS_MSG(fallbacks_section_caption,
+    EN("Try these options if decoding or reconstruction fails."),
+    JA("デコードや再構成に失敗した場合に試してください。"),
+    ZH_HANS("解码或重建失败时可尝试这些选项。"),
+    ZH_HANT("解碼或重建失敗時可試用這些選項。"),
+    KO("디코딩이나 재구성에 실패하면 이 옵션을 사용해 보세요."),
+    DE("Diese Optionen helfen, wenn Dekodierung oder Rekonstruktion fehlschlagen."),
+    FR("Essayez ces options si le décodage ou la reconstruction échoue."),
+    ES("Prueba estas opciones si falla la decodificación o la reconstrucción."),
+    PT("Experimente estas opções se a descodificação ou reconstrução falhar."),
+    IT("Prova queste opzioni se la decodifica o la ricostruzione non riesce."),
+    NL("Probeer deze opties als decoderen of reconstrueren mislukt."),
+    RU("Попробуйте эти параметры при сбое декодирования или реконструкции."),
+    TR("Kod çözme veya yeniden oluşturma başarısız olursa bu seçenekleri deneyin."));
 
 SS_MSG(sfm_subprocess,
     EN("Reconstruct in a separate process"),
@@ -8961,29 +10743,29 @@ SS_MSG(model_sam3_f16_label,
 
 SS_MSG(model_sam3_f16_blurb,
     EN("The same model without file quantization. Slightly better masks, much "
-       "bigger download, same speed."),
+       "bigger file, same speed."),
     JA("同じモデルのファイル量子化なし版です。マスクはわずかに良くなり、"
-       "ダウンロードはずっと大きく、速度は同じです。"),
-    ZH_HANS("同一个模型，不做文件量化。蒙版略好，下载大得多，速度相同。"),
-    ZH_HANT("同一個模型，不做檔案量化。遮罩略好，下載大得多，速度相同。"),
+       "ファイルはずっと大きく、速度は同じです。"),
+    ZH_HANS("同一个模型，不做文件量化。蒙版略好，文件大得多，速度相同。"),
+    ZH_HANT("同一個模型，不做檔案量化。遮罩略好，檔案大得多，速度相同。"),
     KO("같은 모델의 파일 양자화를 하지 않은 판입니다. 마스크가 조금 낫고, "
-       "내려받기는 훨씬 크며, 속도는 같습니다."),
+       "파일은 훨씬 크며, 속도는 같습니다."),
     DE("Dasselbe Modell ohne Dateiquantisierung. Etwas bessere Masken, viel "
-       "größerer Download, gleiche Geschwindigkeit."),
+       "größere Datei, gleiche Geschwindigkeit."),
     FR("Le même modèle sans quantification du fichier. Masques légèrement "
-       "meilleurs, téléchargement bien plus lourd, même vitesse."),
+       "meilleurs, fichier bien plus lourd, même vitesse."),
     ES("El mismo modelo sin cuantización del archivo. Máscaras algo mejores, "
-       "descarga mucho mayor, misma velocidad."),
+       "archivo mucho mayor, misma velocidad."),
     PT("O mesmo modelo sem quantização do arquivo. Máscaras um pouco "
-       "melhores, download bem maior, mesma velocidade."),
+       "melhores, arquivo bem maior, mesma velocidade."),
     IT("Lo stesso modello senza quantizzazione del file. Maschere un po' "
-       "migliori, scaricamento molto più grande, stessa velocità."),
+       "migliori, file molto più grande, stessa velocità."),
     NL("Hetzelfde model zonder bestandskwantisatie. Iets betere maskers, veel "
-       "grotere download, dezelfde snelheid."),
-    RU("Та же модель без квантования файла. Маски чуть лучше, загрузка "
+       "groter bestand, dezelfde snelheid."),
+    RU("Та же модель без квантования файла. Маски чуть лучше, файл "
        "гораздо больше, скорость та же."),
     TR("Aynı modelin dosya nicemlemesi olmayan hâli. Maskeler biraz daha iyi, "
-       "indirme çok daha büyük, hız aynı."));
+       "dosya çok daha büyük, hız aynı."));
 
 SS_MSG(model_sam21_large_label,
     EN("SAM 2.1 Large"),  JA("SAM 2.1 Large"), ZH_HANS("SAM 2.1 Large"),
@@ -9129,270 +10911,6 @@ SS_MSG(model_sam21_tiny_blurb,
        "берите её ради размера загрузки, а не скорости. Apache-2.0."),
     TR("76 MB. Small'dan yalnızca %4 hızlı ve ince yapıyı ilk kaybeden o -- "
        "indirme boyutu için alın, hız için değil. Apache-2.0."));
-
-// LEGAL -- human review in every language, see the block below.
-SS_MSG(license_sam3_title,
-    EN("SAM 3 License (Meta)"),
-    JA("SAM 3 ライセンス（Meta）"),
-    ZH_HANS("SAM 3 许可协议（Meta）"),
-    ZH_HANT("SAM 3 授權條款（Meta）"),
-    KO("SAM 3 라이선스(Meta)"),
-    DE("SAM-3-Lizenz (Meta)"),
-    FR("Licence SAM 3 (Meta)"),
-    ES("Licencia de SAM 3 (Meta)"),
-    PT("Licença do SAM 3 (Meta)"),
-    IT("Licenza SAM 3 (Meta)"),
-    NL("SAM 3-licentie (Meta)"),
-    RU("Лицензия SAM 3 (Meta)"),
-    TR("SAM 3 Lisansı (Meta)"));
-
-SS_MSG(license_sam3_summary,
-    EN("SAM 3 is Meta's model, not part of Spirula Studio, and it comes with "
-       "its own licence -- which is not a standard one. It is free to use, "
-       "including commercially, but only on Meta's terms, so we cannot ship "
-       "it with the app or accept them for you.\n\n "
-       "Please read it before continuing -- it is the actual "
-       "agreement, not this summary of it."),
-    JA("SAM 3 は Meta のモデルで、Spirula Studio の一部ではなく、独自の"
-       "ライセンスが付いています。それは標準的なライセンスではありません。"
-       "商用を含めて無償で使えますが、あくまで Meta の条件のもとでです。"
-       "そのため、当アプリに同梱することも、条件への同意を代行することも"
-       "できません。\n\n"
-       "続ける前にお読みください。実際の契約はこの要約ではなくそちらです。"),
-    ZH_HANS("SAM 3 是 Meta 的模型，不属于 Spirula Studio，并且带有它自己的"
-            "许可协议——那不是一份标准协议。它可以免费使用，包括商业用途，"
-            "但只在 Meta 的条件之下。因此我们既不能随应用一起分发它，"
-            "也不能代你接受这些条件。\n\n"
-            "请在继续之前阅读它——真正的协议是它，不是这段摘要。"),
-    ZH_HANT("SAM 3 是 Meta 的模型，不屬於 Spirula Studio，並且帶有它自己的"
-            "授權條款——那不是一份標準條款。它可以免費使用，包括商業用途，"
-            "但只在 Meta 的條件之下。因此我們既不能隨應用一起散布它，"
-            "也不能代你接受這些條件。\n\n"
-            "請在繼續之前閱讀它——真正的協議是它，不是這段摘要。"),
-    KO("SAM 3는 Meta의 모델로 Spirula Studio의 일부가 아니며, 자체 라이선스가 "
-       "딸려 있습니다. 그것은 표준 라이선스가 아닙니다. 상업적 사용을 포함해 "
-       "무료로 쓸 수 있지만 어디까지나 Meta의 조건 아래에서입니다. 그래서 저희는 "
-       "이 모델을 앱과 함께 배포할 수도, 조건을 대신 수락할 수도 없습니다.\n\n"
-       "계속하기 전에 읽어 주세요. 실제 계약은 이 요약이 아니라 그 문서입니다."),
-    DE("SAM 3 ist Metas Modell, nicht Teil von Spirula Studio, und bringt "
-       "eine eigene Lizenz mit -- keine übliche. Es ist kostenlos nutzbar, "
-       "auch kommerziell, aber nur zu Metas Bedingungen; wir dürfen es daher "
-       "weder mit der Anwendung ausliefern noch die Bedingungen für Sie "
-       "annehmen.\n\n "
-       "Bitte lesen Sie sie, bevor Sie fortfahren -- sie ist die eigentliche "
-       "Vereinbarung, nicht diese Zusammenfassung."),
-    FR("SAM 3 est le modèle de Meta, il ne fait pas partie de Spirula Studio "
-       "et il vient avec sa propre licence -- qui n'est pas une licence "
-       "standard. Il est gratuit à utiliser, y compris commercialement, mais "
-       "uniquement aux conditions de Meta ; nous ne pouvons donc ni le livrer "
-       "avec l'application ni les accepter à votre place.\n\n "
-       "Merci de la lire avant de continuer : c'est elle l'accord véritable, "
-       "pas ce résumé."),
-    ES("SAM 3 es el modelo de Meta, no forma parte de Spirula Studio y viene "
-       "con su propia licencia, que no es una licencia estándar. Su uso es "
-       "gratuito, también comercial, pero solo en los términos de Meta, así "
-       "que no podemos distribuirlo con la aplicación ni aceptarlos por "
-       "usted.\n\n "
-       "Léala antes de continuar: es ella el acuerdo real, no este resumen."),
-    PT("O SAM 3 é o modelo da Meta, não faz parte do Spirula Studio e vem com "
-       "a própria licença -- que não é uma licença padrão. É gratuito, "
-       "inclusive para uso comercial, mas só nos termos da Meta, então não "
-       "podemos distribuí-lo com o aplicativo nem aceitá-los por "
-       "você.\n\nLeia-a antes de continuar: é ela o acordo de verdade, não "
-       "este resumo."),
-    IT("SAM 3 è il modello di Meta, non fa parte di Spirula Studio e ha una "
-       "licenza propria, che non è una licenza standard. È gratuito, anche "
-       "per uso commerciale, ma solo alle condizioni di Meta: non possiamo "
-       "quindi distribuirlo con l'applicazione né accettarle al posto suo.\n\n "
-       "La legga prima di proseguire: è lei l'accordo vero, non questo "
-       "riassunto."),
-    NL("SAM 3 is het model van Meta, hoort niet bij Spirula Studio en komt met "
-       "een eigen licentie -- geen standaardlicentie. Het is gratis te "
-       "gebruiken, ook commercieel, maar alleen op Meta's voorwaarden; we "
-       "mogen het dus niet met de toepassing meeleveren en ze ook niet voor u "
-       "aanvaarden.\n\nLees ze voordat u doorgaat: zij vormen de werkelijke "
-       "overeenkomst, niet deze samenvatting."),
-    RU("SAM 3 — модель Meta, она не входит в Spirula Studio и поставляется со "
-       "своей лицензией, а она не стандартная. Пользоваться моделью можно "
-       "бесплатно, в том числе коммерчески, но только на условиях Meta, "
-       "поэтому мы не вправе ни поставлять её вместе с программой, ни "
-       "принимать эти условия за вас.\n\n "
-       "Прочитайте её, прежде чем продолжить: настоящее соглашение — это она, "
-       "а не данная выжимка."),
-    TR("SAM 3 Meta'nın modelidir, Spirula Studio'nun parçası değildir ve kendi "
-       "lisansıyla gelir -- bu standart bir lisans değildir. Ticari kullanım "
-       "dâhil ücretsizdir, ama yalnızca Meta'nın koşullarıyla; bu yüzden onu "
-       "uygulamayla birlikte dağıtamayız ve koşulları sizin adınıza kabul "
-       "edemeyiz.\n\nDevam etmeden önce lütfen okuyun -- gerçek sözleşme bu "
-       "özet değil, o metindir."));
-
-SS_MSG(license_sam2_title,
-    EN("SAM 2.1 License (Meta, Apache-2.0)"),
-    JA("SAM 2.1 ライセンス（Meta、Apache-2.0）"),
-    ZH_HANS("SAM 2.1 许可协议（Meta，Apache-2.0）"),
-    ZH_HANT("SAM 2.1 授權條款（Meta，Apache-2.0）"),
-    KO("SAM 2.1 라이선스(Meta, Apache-2.0)"),
-    DE("SAM-2.1-Lizenz (Meta, Apache-2.0)"),
-    FR("Licence SAM 2.1 (Meta, Apache-2.0)"),
-    ES("Licencia de SAM 2.1 (Meta, Apache-2.0)"),
-    PT("Licença do SAM 2.1 (Meta, Apache-2.0)"),
-    IT("Licenza SAM 2.1 (Meta, Apache-2.0)"),
-    NL("SAM 2.1-licentie (Meta, Apache-2.0)"),
-    RU("Лицензия SAM 2.1 (Meta, Apache-2.0)"),
-    TR("SAM 2.1 Lisansı (Meta, Apache-2.0)"));
-
-SS_MSG(license_sam2_summary,
-    EN("SAM 2.1 is Meta's model, released under the Apache 2.0 licence. Downloaded separately to keep the app small."),
-    JA("SAM 2.1 は Meta のモデルで、Apache 2.0 ライセンスで公開されています。 アプリを小さく保つため別途取得します。"),
-    ZH_HANS("SAM 2.1 是 Meta 的模型，以 Apache 2.0 许可协议发布。 单独下载以减小应用体积。"),
-    ZH_HANT("SAM 2.1 是 Meta 的模型，以 Apache 2.0 授權條款發布。 單獨下載以減小應用體積。"),
-    KO("SAM 2.1은 Meta의 모델이며 Apache 2.0 라이선스로 공개되어 있습니다. 앱 크기를 줄이기 위해 별도로 받습니다."),
-    DE("SAM 2.1 ist Metas Modell, veröffentlicht unter der Apache-2.0-Lizenz. Separater Download hält die App klein."),
-    FR("SAM 2.1 est le modèle de Meta, publié sous licence Apache 2.0. Téléchargé séparément pour alléger l’application."),
-    ES("SAM 2.1 es el modelo de Meta, publicado bajo la licencia Apache 2.0. Se descarga aparte para reducir la aplicación."),
-    PT("O SAM 2.1 é o modelo da Meta, publicado sob a licença Apache 2.0. Descarregado à parte para reduzir a aplicação."),
-    IT("SAM 2.1 è il modello di Meta, pubblicato con licenza Apache 2.0. Scaricato a parte per ridurre l’app."),
-    NL("SAM 2.1 is het model van Meta, uitgebracht onder de Apache 2.0-licentie. Apart gedownload om de app klein te houden."),
-    RU("SAM 2.1 — модель Meta, выпущенная под лицензией Apache 2.0. Загружается отдельно для уменьшения приложения."),
-    TR("SAM 2.1 Meta'nın modelidir ve Apache 2.0 lisansıyla yayımlanmıştır. Uygulamayı küçük tutmak için ayrı indirilir."));
-
-// ===========================================================================
-// Model licence consent
-//
-// IRREVERSIBLE / LEGAL -- every message in this block gets human review in
-// every language before shipping. A user is being asked to accept somebody
-// else's terms; a translation that softens or overstates them is worse than
-// no translation at all.
-// ===========================================================================
-
-SS_MSG(license_modal_title,
-    EN("Model licence"), JA("モデルのライセンス"), ZH_HANS("模型许可协议"),
-    ZH_HANT("模型授權條款"), KO("모델 라이선스"), DE("Modelllizenz"),
-    FR("Licence du modèle"), ES("Licencia del modelo"),
-    PT("Licença do modelo"), IT("Licenza del modello"), NL("Modellicentie"),
-    RU("Лицензия модели"), TR("Model lisansı"));
-
-SS_MSG(license_read,
-    EN("Read the licence"),
-    JA("ライセンスを読む"), ZH_HANS("阅读许可协议"), ZH_HANT("閱讀授權條款"),
-    KO("라이선스 읽기"),   DE("Lizenz lesen"), FR("Lire la licence"),
-    ES("Leer la licencia"), PT("Ler a licença"), IT("Leggi la licenza"),
-    NL("Licentie lezen"),  RU("Прочитать лицензию"), TR("Lisansı oku"));
-
-SS_MSG(license_copy_link,
-    EN("Copy link"),     JA("リンクをコピー"), ZH_HANS("复制链接"),  ZH_HANT("複製連結"),
-    KO("링크 복사"),      DE("Link kopieren"), FR("Copier le lien"),
-    ES("Copiar el enlace"), PT("Copiar o link"), IT("Copia il link"),
-    NL("Link kopiëren"), RU("Скопировать ссылку"), TR("Bağlantıyı kopyala"));
-
-// {0} is a size like "707 MB".
-SS_MSG(license_download_size,
-    EN("Download: about {0}, kept for next time."),
-    JA("ダウンロード: 約 {0}。次回以降は再利用されます。"),
-    ZH_HANS("下载：约 {0}，之后会保留下来。"),
-    ZH_HANT("下載：約 {0}，之後會保留下來。"),
-    KO("내려받기: 약 {0}. 다음부터는 그대로 씁니다."),
-    DE("Download: etwa {0}, bleibt für das nächste Mal erhalten."),
-    FR("Téléchargement : environ {0}, conservé pour la prochaine fois."),
-    ES("Descarga: unos {0}, se conserva para la próxima vez."),
-    PT("Download: cerca de {0}, guardado para a próxima vez."),
-    IT("Scaricamento: circa {0}, resta per la prossima volta."),
-    NL("Download: ongeveer {0}, blijft bewaard voor de volgende keer."),
-    RU("Загрузка: около {0}, сохраняется на будущее."),
-    TR("İndirme: yaklaşık {0}, bir dahaki sefere saklanır."));
-
-// {0} is the licence's name, e.g. "SAM 3 License (Meta)". The tick every family
-// needs before Accept is enabled.
-SS_MSG(license_accept_tick,
-    EN("I have read and accept the terms of {0}"),
-    JA("{0} の条件を読み、同意します"),
-    ZH_HANS("我已阅读并接受 {0} 的条款"),
-    ZH_HANT("我已閱讀並接受 {0} 的條款"),
-    KO("{0}의 조건을 읽었고 이에 동의합니다"),
-    DE("Ich habe die Bedingungen von {0} gelesen und nehme sie an"),
-    FR("J'ai lu et j'accepte les conditions de {0}"),
-    ES("He leído y acepto los términos de {0}"),
-    PT("Li e aceito os termos de {0}"),
-    IT("Ho letto e accetto i termini di {0}"),
-    NL("Ik heb de voorwaarden van {0} gelezen en aanvaard ze"),
-    RU("Я прочитал условия {0} и принимаю их"),
-    TR("{0} koşullarını okudum ve kabul ediyorum"));
-
-// What the user is told after cancelling a licence dialog that a download was
-// waiting on.
-SS_MSG(license_declined_download,
-    EN("The licence was not accepted, so nothing was downloaded."),
-    JA("ライセンスに同意していないため、何もダウンロードしていません。"),
-    ZH_HANS("未接受许可协议，因此没有下载任何内容。"),
-    ZH_HANT("未接受授權條款，因此沒有下載任何內容。"),
-    KO("라이선스에 동의하지 않았으므로 아무것도 내려받지 않았습니다."),
-    DE("Die Lizenz wurde nicht angenommen, deshalb wurde nichts heruntergeladen."),
-    FR("La licence n'a pas été acceptée ; rien n'a donc été téléchargé."),
-    ES("No se aceptó la licencia, así que no se descargó nada."),
-    PT("A licença não foi aceita, então nada foi baixado."),
-    IT("La licenza non è stata accettata, quindi non è stato scaricato nulla."),
-    NL("De licentie is niet aanvaard, dus er is niets gedownload."),
-    RU("Лицензия не принята, поэтому ничего не было загружено."),
-    TR("Lisans kabul edilmedi, bu yüzden hiçbir şey indirilmedi."));
-
-// The same, for a batch: it asks for every licence it needs before it starts.
-SS_MSG(batch_licence_declined,
-    EN("The batch was not started: a licence it needs was not accepted, so nothing "
-       "was downloaded."),
-    JA("バッチは開始されませんでした。必要なライセンスに同意していないため、"
-       "何もダウンロードしていません。"),
-    ZH_HANS("批处理未启动：未接受其所需的许可协议，因此没有下载任何内容。"),
-    ZH_HANT("批次未啟動：未接受其所需的授權條款，因此沒有下載任何內容。"),
-    KO("일괄 작업을 시작하지 않았습니다. 필요한 라이선스에 동의하지 않았으므로 "
-       "아무것도 내려받지 않았습니다."),
-    DE("Der Stapel wurde nicht gestartet: Eine benötigte Lizenz wurde nicht "
-       "angenommen, deshalb wurde nichts heruntergeladen."),
-    FR("Le lot n'a pas démarré : une licence requise n'a pas été acceptée ; "
-       "rien n'a donc été téléchargé."),
-    ES("No se inició el lote: no se aceptó una licencia que necesita, así que "
-       "no se descargó nada."),
-    PT("O lote não foi iniciado: uma licença necessária não foi aceita, então "
-       "nada foi baixado."),
-    IT("Il batch non è stato avviato: una licenza necessaria non è stata "
-       "accettata, quindi non è stato scaricato nulla."),
-    NL("De batch is niet gestart: een benodigde licentie is niet aanvaard, dus "
-       "er is niets gedownload."),
-    RU("Пакет не запущен: нужная лицензия не принята, поэтому ничего не было "
-       "загружено."),
-    TR("Toplu iş başlatılmadı: gereken bir lisans kabul edilmedi, bu yüzden "
-       "hiçbir şey indirilmedi."));
-
-SS_MSG(license_download,
-    EN("Download"),      JA("ダウンロード"),  ZH_HANS("下载"),     ZH_HANT("下載"),
-    KO("내려받기"),       DE("Herunterladen"), FR("Télécharger"), ES("Descargar"),
-    PT("Baixar"),        IT("Scarica"),      NL("Downloaden"),   RU("Загрузить"),
-    TR("İndir"));
-
-// {0} is the licence URL.
-SS_MSG(license_no_browser,
-    EN("Could not open a browser. The licence is at {0} (copied to the "
-       "clipboard)."),
-    JA("ブラウザを開けませんでした。ライセンスは {0} にあります"
-       "（クリップボードにコピーしました）。"),
-    ZH_HANS("无法打开浏览器。许可协议在 {0}（已复制到剪贴板）。"),
-    ZH_HANT("無法開啟瀏覽器。授權條款在 {0}（已複製到剪貼簿）。"),
-    KO("브라우저를 열지 못했습니다. 라이선스는 {0}에 있습니다(클립보드에 "
-       "복사했습니다)."),
-    DE("Es ließ sich kein Browser öffnen. Die Lizenz steht unter {0} (in die "
-       "Zwischenablage kopiert)."),
-    FR("Impossible d'ouvrir un navigateur. La licence est à l'adresse {0} "
-       "(copiée dans le presse-papiers)."),
-    ES("No se pudo abrir un navegador. La licencia está en {0} (copiada al "
-       "portapapeles)."),
-    PT("Não foi possível abrir um navegador. A licença está em {0} (copiada "
-       "para a área de transferência)."),
-    IT("Non è stato possibile aprire un browser. La licenza si trova in {0} "
-       "(copiata negli appunti)."),
-    NL("Er kon geen browser worden geopend. De licentie staat op {0} "
-       "(gekopieerd naar het klembord)."),
-    RU("Не удалось открыть браузер. Лицензия находится по адресу {0} "
-       "(скопирован в буфер обмена)."),
-    TR("Bir tarayıcı açılamadı. Lisans şu adreste: {0} (panoya kopyalandı)."));
 
 // ===========================================================================
 // Log lines this screen writes
@@ -9615,6 +11133,36 @@ SS_MSG(recon_reuse_locked,
     NL("De reconstructie gebruikt andere instellingen en blijft gelijk. Zet ‘Opnieuw reconstrueren’ naast de uitvoermap aan om opnieuw te bouwen."),
     RU("Реконструкция использует другие настройки и не изменится. Включите «Реконструировать заново» возле выходной папки для пересоздания."),
     TR("Mevcut model farklı ayarlar kullanır ve değişmez. Yeniden yapmak için çıktı klasörü yanındaki “Yeniden oluştur” seçeneğini açın."));
+
+SS_MSG(extract_again,
+    EN("Extract frames again"),
+    JA("フレームを抽出し直す"),
+    ZH_HANS("重新抽取帧"),
+    ZH_HANT("重新擷取影格"),
+    KO("프레임 다시 추출"),
+    DE("Bilder neu extrahieren"),
+    FR("Extraire à nouveau les images"),
+    ES("Extraer de nuevo los fotogramas"),
+    PT("Extrair os quadros de novo"),
+    IT("Estrai di nuovo i fotogrammi"),
+    NL("Beelden opnieuw uitpakken"),
+    RU("Извлечь кадры заново"),
+    TR("Kareleri yeniden çıkar"));
+
+SS_MSG(extract_again_help,
+    EN("Extracts the frames again and runs the camera track (SLAM) again; the masks and the reconstruction follow. Off: frames made with the same settings are kept."),
+    JA("フレームを抽出し直し、カメラ追跡（SLAM）もやり直します。マスクと再構成も続けて作り直します。オフでは、同じ設定で作ったフレームを残します。"),
+    ZH_HANS("重新抽取帧并重新运行相机跟踪（SLAM），遮罩和重建随之重做。关闭时，保留以相同设置生成的帧。"),
+    ZH_HANT("重新擷取影格並重新執行相機追蹤（SLAM），遮罩與重建隨之重做。關閉時，保留以相同設定產生的影格。"),
+    KO("프레임을 다시 추출하고 카메라 추적(SLAM)도 다시 실행합니다. 마스크와 재구성도 이어서 다시 만듭니다. 끄면 같은 설정으로 만든 프레임을 유지합니다."),
+    DE("Extrahiert die Bilder neu und verfolgt die Kamera (SLAM) erneut; Masken und Rekonstruktion folgen. Aus: Bilder mit denselben Einstellungen bleiben."),
+    FR("Extrait de nouveau les images et refait le suivi de caméra (SLAM) ; masques et reconstruction suivent. Désactivé : les images aux mêmes réglages sont gardées."),
+    ES("Vuelve a extraer los fotogramas y a seguir la cámara (SLAM); máscaras y reconstrucción se rehacen. Desactivado: se conservan los de iguales ajustes."),
+    PT("Extrai de novo os quadros e refaz o rastreamento da câmera (SLAM); máscaras e reconstrução são refeitas. Desligado: os de iguais definições ficam."),
+    IT("Estrae di nuovo i fotogrammi e rifà il tracciamento della fotocamera (SLAM); maschere e ricostruzione seguono. Spento: restano quelli con le stesse impostazioni."),
+    NL("Pakt de beelden opnieuw uit en volgt de camera opnieuw (SLAM); maskers en reconstructie volgen. Uit: beelden met dezelfde instellingen blijven."),
+    RU("Заново извлекает кадры и повторяет трекинг камеры (SLAM); маски и реконструкция пересоздаются следом. Выкл.: кадры с теми же настройками сохраняются."),
+    TR("Kareleri yeniden çıkarır ve kamera takibini (SLAM) yeniden çalıştırır; maskeler ve yeniden yapılandırma ardından gelir. Kapalı: aynı ayarlı kareler korunur."));
 
 SS_MSG(reconstruct_again,
     EN("Reconstruct again"),
@@ -9839,6 +11387,36 @@ SS_MSG(plan_redo_stale,
     NL("Opnieuw doen: gemaakt uit oudere resultaten"),
     RU("Переделать: сделано по более старым результатам"),
     TR("Yeniden yap: daha eski sonuçlardan yapılmış"));
+
+SS_MSG(plan_redo_interrupted,
+    EN("Redo: the last run was interrupted"),
+    JA("やり直す：前回の実行が中断された"),
+    ZH_HANS("重做：上次运行被中断"),
+    ZH_HANT("重做：上次執行被中斷"),
+    KO("다시 하기: 지난 실행이 중단됨"),
+    DE("Neu machen: der letzte Lauf wurde unterbrochen"),
+    FR("Refaire : la dernière exécution a été interrompue"),
+    ES("Rehacer: la última ejecución se interrumpió"),
+    PT("Refazer: a última execução foi interrompida"),
+    IT("Rifare: l'ultima esecuzione è stata interrotta"),
+    NL("Opnieuw doen: de vorige run is onderbroken"),
+    RU("Переделать: прошлый запуск был прерван"),
+    TR("Yeniden yap: son çalıştırma yarıda kesildi"));
+
+SS_MSG(plan_redo_unrecorded,
+    EN("Redo: no record of how it was made"),
+    JA("やり直す：作成時の記録がない"),
+    ZH_HANS("重做：没有制作记录"),
+    ZH_HANT("重做：沒有製作紀錄"),
+    KO("다시 하기: 만든 기록이 없음"),
+    DE("Neu machen: keine Aufzeichnung der Entstehung"),
+    FR("Refaire : aucune trace de sa fabrication"),
+    ES("Rehacer: no hay registro de cómo se hizo"),
+    PT("Refazer: sem registo de como foi feito"),
+    IT("Rifare: nessuna traccia di come è stato fatto"),
+    NL("Opnieuw doen: niet vastgelegd hoe het gemaakt is"),
+    RU("Переделать: нет записи о том, как это сделано"),
+    TR("Yeniden yap: nasıl yapıldığının kaydı yok"));
 
 SS_MSG(plan_redo_features,
     EN("Redo: the feature points change"),
@@ -10202,6 +11780,21 @@ SS_MSG(rebuild_confirm,
     TR("{0} içinde zaten olanların bir kısmı ekrandakilerden farklı ayarlarla "
        "yapıldı, bu yüzden bu çalıştırma onları yeniden yapacak:"));
 
+SS_MSG(rebuild_whole_run,
+    EN("The whole run:"),
+    JA("実行全体："),
+    ZH_HANS("整个运行："),
+    ZH_HANT("整個執行："),
+    KO("전체 실행:"),
+    DE("Der ganze Lauf:"),
+    FR("L'exécution complète :"),
+    ES("La ejecución completa:"),
+    PT("A execução completa:"),
+    IT("L'intera esecuzione:"),
+    NL("De hele run:"),
+    RU("Весь запуск:"),
+    TR("Tüm çalıştırma:"));
+
 SS_MSG(rebuild_go,
     EN("Redo them"),
     JA("やり直す"),       ZH_HANS("重做"),      ZH_HANT("重做"),
@@ -10389,6 +11982,44 @@ SS_MSG(geom_model_moge_s_blurb,
     TR("141 MB, görüntü başına yaklaşık 0,3 s. Üçünün en hızlısı; normalleri "
        "gözle görülür biçimde daha kabadır."));
 
+SS_MSG(geom_model_spirula_b,
+    EN("Spirula base"),
+    JA("Spirula ベース"), ZH_HANS("Spirula 中"), ZH_HANT("Spirula 中"),
+    KO("Spirula 베이스"), DE("Spirula mittel"),
+    FR("Spirula moyen"),  ES("Spirula medio"),
+    PT("Spirula médio"),  IT("Spirula medio"),
+    NL("Spirula middel"), RU("Spirula средняя"),
+    TR("Spirula orta"));
+
+SS_MSG(geom_model_spirula_b_blurb,
+    EN("156 MB, about 0.2 s an image. The default: reads fisheye and distorted "
+       "frames as they are; metric depth, and the sky as no ground truth."),
+    JA("156 MB、1 枚あたり約 0.2 秒。既定値です。魚眼や歪んだフレームをそのまま"
+       "読みます。深度は実寸で、空は「正解なし」になります。"),
+    ZH_HANS("156 MB，每张约 0.2 秒。默认项：直接读取鱼眼和畸变画面；深度为真实尺度，"
+            "天空写成“无真值”。"),
+    ZH_HANT("156 MB，每張約 0.2 秒。預設項：直接讀取魚眼和畸變畫面；深度為真實尺度，"
+            "天空寫成「無真值」。"),
+    KO("156 MB, 장당 약 0.2 초. 기본값입니다. 어안과 왜곡된 프레임을 그대로 "
+       "읽습니다. 깊이는 실측 단위이고 하늘은 정답 없음입니다."),
+    DE("156 MB, etwa 0,2 s je Bild. Die Vorgabe: liest Fischaugen- und verzeichnete "
+       "Bilder direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
+    FR("156 Mo, environ 0,2 s par image. Le choix par défaut : lit les images "
+       "fisheye et déformées telles quelles ; profondeur métrique, ciel sans vérité."),
+    ES("156 MB, unos 0,2 s por imagen. La opción por defecto: lee cuadros de ojo de "
+       "pez y distorsionados tal cual; profundidad métrica y el cielo sin verdad."),
+    PT("156 MB, cerca de 0,2 s por imagem. A predefinição: lê quadros "
+       "olho-de-peixe e distorcidos como estão; profundidade métrica e o céu sem "
+       "verdade."),
+    IT("156 MB, circa 0,2 s per immagine. Il valore predefinito: legge fotogrammi "
+       "fisheye e distorti così come sono; profondità metrica, il cielo senza verità."),
+    NL("156 MB, ongeveer 0,2 s per beeld. De standaard: leest fisheye- en "
+       "vervormde beelden zoals ze zijn; metrische diepte, de lucht zonder referentie."),
+    RU("156 МБ, около 0,2 с на кадр. Значение по умолчанию: берёт «рыбий глаз» и "
+       "искажённые кадры как есть; метрическая глубина, небо без эталона."),
+    TR("156 MB, görüntü başına yaklaşık 0,2 sn. Varsayılan: balık gözü ve bozuk "
+       "kareleri olduğu gibi okur; metrik derinlik, gökyüzü referanssız."));
+
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
     JA("MoGe-2 ベース"), ZH_HANS("MoGe-2 中"), ZH_HANT("MoGe-2 中"),
@@ -10399,32 +12030,30 @@ SS_MSG(geom_model_moge_b,
     TR("MoGe-2 orta"));
 
 SS_MSG(geom_model_moge_b_blurb,
-    EN("419 MB, about 0.4 s an image. The default: metric depth, and the sky "
-       "written as no ground truth rather than as a wall."),
-    JA("419 MB、1 枚あたり約 0.4 秒。既定値です。深度は実寸で、空は壁ではなく"
-       "「正解なし」として書き出されます。"),
-    ZH_HANS("419 MB，每张约 0.4 秒。默认项：深度为真实尺度，天空写成“无真值”"
-            "而不是一堵墙。"),
-    ZH_HANT("419 MB，每張約 0.4 秒。預設項：深度為真實尺度，天空寫成「無真值」"
-            "而不是一堵牆。"),
-    KO("419 MB, 장당 약 0.4 초. 기본값입니다. 깊이는 실측 단위이고 하늘은 벽이 "
-       "아니라 정답 없음으로 기록됩니다."),
-    DE("419 MB, etwa 0,4 s je Bild. Die Vorgabe: metrische Tiefe, und der "
-       "Himmel wird als fehlende Referenz statt als Wand geschrieben."),
-    FR("419 Mo, environ 0,4 s par image. Le choix par défaut : profondeur "
-       "métrique, et le ciel écrit comme absence de vérité plutôt qu'en mur."),
-    ES("419 MB, unos 0,4 s por imagen. La opción por defecto: profundidad "
-       "métrica, y el cielo escrito como sin referencia en vez de como muro."),
-    PT("419 MB, cerca de 0,4 s por imagem. A predefinição: profundidade "
-       "métrica, e o céu escrito como sem referência em vez de como parede."),
-    IT("419 MB, circa 0,4 s per immagine. Il valore predefinito: profondità "
-       "metrica, e il cielo scritto come assenza di riferimento anziché muro."),
-    NL("419 MB, ongeveer 0,4 s per beeld. De standaard: metrische diepte, en "
-       "de lucht geschreven als ontbrekende referentie in plaats van als muur."),
-    RU("419 МБ, около 0,4 с на изображение. Значение по умолчанию: глубина в "
-       "метрах, а небо пишется как отсутствие эталона, а не как стена."),
-    TR("419 MB, görüntü başına yaklaşık 0,4 s. Varsayılan: metrik derinlik ve "
-       "gökyüzü duvar yerine referans yok olarak yazılır."));
+    EN("419 MB, about 0.4 s an image. Metric depth, and the sky written as no "
+       "ground truth rather than as a wall."),
+    JA("419 MB、1 枚あたり約 0.4 秒。深度は実寸で、空は壁ではなく「正解なし」"
+       "として書き出されます。"),
+    ZH_HANS("419 MB，每张约 0.4 秒。深度为真实尺度，天空写成“无真值”而不是一堵墙。"),
+    ZH_HANT("419 MB，每張約 0.4 秒。深度為真實尺度，天空寫成「無真值」而不是一堵牆。"),
+    KO("419 MB, 장당 약 0.4 초. 깊이는 실측 단위이고 하늘은 벽이 아니라 정답 "
+       "없음으로 기록됩니다."),
+    DE("419 MB, etwa 0,4 s je Bild. Metrische Tiefe, und der Himmel wird als "
+       "fehlende Referenz statt als Wand geschrieben."),
+    FR("419 Mo, environ 0,4 s par image. Profondeur métrique, et le ciel écrit "
+       "comme absence de vérité plutôt qu'en mur."),
+    ES("419 MB, unos 0,4 s por imagen. Profundidad métrica, y el cielo escrito "
+       "como sin referencia en vez de como muro."),
+    PT("419 MB, cerca de 0,4 s por imagem. Profundidade métrica, e o céu escrito "
+       "como sem referência em vez de como parede."),
+    IT("419 MB, circa 0,4 s per immagine. Profondità metrica, e il cielo scritto "
+       "come assenza di riferimento anziché muro."),
+    NL("419 MB, ongeveer 0,4 s per beeld. Metrische diepte, en de lucht "
+       "geschreven als ontbrekende referentie in plaats van als muur."),
+    RU("419 МБ, около 0,4 с на изображение. Глубина в метрах, а небо пишется как "
+       "отсутствие эталона, а не как стена."),
+    TR("419 MB, görüntü başına yaklaşık 0,4 s. Metrik derinlik ve gökyüzü duvar "
+       "yerine referans yok olarak yazılır."));
 
 SS_MSG(geom_model_moge_l,
     EN("MoGe-2 large"),
@@ -10436,29 +12065,29 @@ SS_MSG(geom_model_moge_l,
     TR("MoGe-2 büyük"));
 
 SS_MSG(geom_model_moge_l_blurb,
-    EN("1.3 GB of download and 630 MB on the card, about 0.7 s an image, for "
+    EN("A 1.3 GB file and 630 MB on the card, about 0.7 s an image, for "
        "the sharpest MoGe-2 maps."),
-    JA("ダウンロード 1.3 GB、カード上は 630 MB、1 枚あたり約 0.7 秒。MoGe-2 で"
+    JA("ファイル 1.3 GB、カード上は 630 MB、1 枚あたり約 0.7 秒。MoGe-2 で"
        "最も鮮明なマップになります。"),
-    ZH_HANS("下载 1.3 GB，显存占 630 MB，每张约 0.7 秒，贴图是 MoGe-2 中最清晰的。"),
-    ZH_HANT("下載 1.3 GB，顯存佔 630 MB，每張約 0.7 秒，貼圖是 MoGe-2 中最清晰的。"),
-    KO("내려받기 1.3 GB, 카드에서 630 MB, 장당 약 0.7 초로 MoGe-2 중 가장 "
+    ZH_HANS("文件 1.3 GB，显存占 630 MB，每张约 0.7 秒，贴图是 MoGe-2 中最清晰的。"),
+    ZH_HANT("檔案 1.3 GB，顯存佔 630 MB，每張約 0.7 秒，貼圖是 MoGe-2 中最清晰的。"),
+    KO("파일 1.3 GB, 카드에서 630 MB, 장당 약 0.7 초로 MoGe-2 중 가장 "
        "선명한 맵을 냅니다."),
-    DE("1,3 GB Download und 630 MB auf der Karte, etwa 0,7 s je Bild, für die "
+    DE("Eine 1,3-GB-Datei und 630 MB auf der Karte, etwa 0,7 s je Bild, für die "
        "schärfsten Karten von MoGe-2."),
-    FR("1,3 Go à télécharger et 630 Mo sur la carte, environ 0,7 s par image, "
+    FR("Un fichier de 1,3 Go et 630 Mo sur la carte, environ 0,7 s par image, "
        "pour les cartes MoGe-2 les plus nettes."),
-    ES("1,3 GB de descarga y 630 MB en la tarjeta, unos 0,7 s por imagen, para "
+    ES("Un archivo de 1,3 GB y 630 MB en la tarjeta, unos 0,7 s por imagen, para "
        "los mapas más nítidos de MoGe-2."),
-    PT("1,3 GB de transferência e 630 MB na placa, cerca de 0,7 s por imagem, "
+    PT("Um arquivo de 1,3 GB e 630 MB na placa, cerca de 0,7 s por imagem, "
        "para os mapas mais nítidos do MoGe-2."),
-    IT("1,3 GB da scaricare e 630 MB sulla scheda, circa 0,7 s per immagine, "
+    IT("Un file da 1,3 GB e 630 MB sulla scheda, circa 0,7 s per immagine, "
        "per le mappe più nitide di MoGe-2."),
-    NL("1,3 GB download en 630 MB op de kaart, ongeveer 0,7 s per beeld, voor "
+    NL("Een bestand van 1,3 GB en 630 MB op de kaart, ongeveer 0,7 s per beeld, voor "
        "de scherpste kaarten van MoGe-2."),
-    RU("1,3 ГБ загрузки и 630 МБ на карте, около 0,7 с на изображение, ради "
+    RU("Файл 1,3 ГБ и 630 МБ на карте, около 0,7 с на изображение, ради "
        "самых резких карт MoGe-2."),
-    TR("1,3 GB indirme ve kartta 630 MB, görüntü başına yaklaşık 0,7 s; "
+    TR("1,3 GB dosya ve kartta 630 MB, görüntü başına yaklaşık 0,7 s; "
        "MoGe-2'nin en keskin haritaları."));
 
 SS_MSG(geom_model_moge3_l,
@@ -10471,19 +12100,19 @@ SS_MSG(geom_model_moge3_l,
     TR("MoGe-3 büyük"));
 
 SS_MSG(geom_model_moge3_l_blurb,
-    EN("Download: 1.5 GB; VRAM: 760 MB. Normals cost like MoGe-2 large. Depth refinement sharpens 3D edges at ~2× time and 1.2 GB extra VRAM."),
-    JA("取得1.5 GB、VRAM 760 MB。法線はMoGe-2 largeと同程度です。深度の3D補正は輪郭を鮮明にし、時間約2倍、VRAM追加1.2 GBです。"),
-    ZH_HANS("下载 1.5 GB，显存 760 MB。仅法线成本接近 MoGe-2 large。深度的 3D 优化使边缘更清晰，约需 2 倍时间和额外 1.2 GB 显存。"),
-    ZH_HANT("下載 1.5 GB，顯存 760 MB。僅法線成本接近 MoGe-2 large。深度的 3D 最佳化使邊緣更清晰，約需 2 倍時間和額外 1.2 GB 顯存。"),
-    KO("다운로드 1.5 GB, VRAM 760 MB. 법선 비용은 MoGe-2 large 수준입니다. 깊이 3D 보정은 경계를 선명하게 하며 약 2배 시간과 VRAM 1.2 GB가 추가됩니다."),
-    DE("Download: 1.5 GB; VRAM: 760 MB. Normalen kosten wie MoGe-2 large. 3D-Tiefenverfeinerung schärft Kanten bei ~2× Zeit und 1.2 GB mehr VRAM."),
-    FR("Téléchargement : 1.5 Go ; VRAM : 760 Mo. Normales comme MoGe-2 large. Affinage 3D : bords nets, ~2× temps et 1.2 Go VRAM de plus."),
-    ES("Descarga: 1.5 GB; VRAM: 760 MB. Normales como MoGe-2 large. Refinado 3D: bordes nítidos, ~2× tiempo y 1.2 GB VRAM extra."),
-    PT("Transferência: 1.5 GB; VRAM: 760 MB. Normais como MoGe-2 large. Refino 3D: bordas nítidas, ~2× tempo e 1.2 GB VRAM extra."),
-    IT("Download: 1.5 GB; VRAM: 760 MB. Normali come MoGe-2 large. Affinamento 3D: bordi nitidi, ~2× tempo e 1.2 GB VRAM in più."),
-    NL("Download: 1.5 GB; VRAM: 760 MB. Normalen kosten als MoGe-2 large. 3D-diepteverfijning: scherpere randen, ~2× tijd en 1.2 GB extra VRAM."),
-    RU("Загрузка: 1.5 ГБ; VRAM: 760 МБ. Нормали как MoGe-2 large. Уточнение глубины в 3D: резче края, ~2× времени и ещё 1.2 ГБ VRAM."),
-    TR("İndirme: 1.5 GB; VRAM: 760 MB. Normaller MoGe-2 large kadar. 3D derinlik iyileştirme: keskin kenarlar, ~2× süre ve ek 1.2 GB VRAM."));
+    EN("File: 1.5 GB; VRAM: 760 MB. Normals cost like MoGe-2 large. Depth refinement sharpens 3D edges at ~2× time and 1.2 GB extra VRAM."),
+    JA("ファイル1.5 GB、VRAM 760 MB。法線はMoGe-2 largeと同程度です。深度の3D補正は輪郭を鮮明にし、時間約2倍、VRAM追加1.2 GBです。"),
+    ZH_HANS("文件 1.5 GB，显存 760 MB。仅法线成本接近 MoGe-2 large。深度的 3D 优化使边缘更清晰，约需 2 倍时间和额外 1.2 GB 显存。"),
+    ZH_HANT("檔案 1.5 GB，顯存 760 MB。僅法線成本接近 MoGe-2 large。深度的 3D 最佳化使邊緣更清晰，約需 2 倍時間和額外 1.2 GB 顯存。"),
+    KO("파일 1.5 GB, VRAM 760 MB. 법선 비용은 MoGe-2 large 수준입니다. 깊이 3D 보정은 경계를 선명하게 하며 약 2배 시간과 VRAM 1.2 GB가 추가됩니다."),
+    DE("Datei: 1.5 GB; VRAM: 760 MB. Normalen kosten wie MoGe-2 large. 3D-Tiefenverfeinerung schärft Kanten bei ~2× Zeit und 1.2 GB mehr VRAM."),
+    FR("Fichier : 1.5 Go ; VRAM : 760 Mo. Normales comme MoGe-2 large. Affinage 3D : bords nets, ~2× temps et 1.2 Go VRAM de plus."),
+    ES("Archivo: 1.5 GB; VRAM: 760 MB. Normales como MoGe-2 large. Refinado 3D: bordes nítidos, ~2× tiempo y 1.2 GB VRAM extra."),
+    PT("Arquivo: 1.5 GB; VRAM: 760 MB. Normais como MoGe-2 large. Refino 3D: bordas nítidas, ~2× tempo e 1.2 GB VRAM extra."),
+    IT("File: 1.5 GB; VRAM: 760 MB. Normali come MoGe-2 large. Affinamento 3D: bordi nitidi, ~2× tempo e 1.2 GB VRAM in più."),
+    NL("Bestand: 1.5 GB; VRAM: 760 MB. Normalen kosten als MoGe-2 large. 3D-diepteverfijning: scherpere randen, ~2× tijd en 1.2 GB extra VRAM."),
+    RU("Файл: 1.5 ГБ; VRAM: 760 МБ. Нормали как MoGe-2 large. Уточнение глубины в 3D: резче края, ~2× времени и ещё 1.2 ГБ VRAM."),
+    TR("Dosya: 1.5 GB; VRAM: 760 MB. Normaller MoGe-2 large kadar. 3D derinlik iyileştirme: keskin kenarlar, ~2× süre ve ek 1.2 GB VRAM."));
 
 SS_MSG(geom_model_small,
     EN("Metric3D v2 small"),
@@ -10564,29 +12193,29 @@ SS_MSG(geom_model_giant,
     RU("Metric3D v2 гигантская"), TR("Metric3D v2 devasa"));
 
 SS_MSG(geom_model_giant_blurb,
-    EN("2.6 GB of download and 2.6 GB on the card, about 2 s an image, for a "
+    EN("A 2.6 GB file and 2.6 GB on the card, about 2 s an image, for a "
        "modest gain over large."),
-    JA("ダウンロード 2.6 GB、カード上も 2.6 GB、1 枚あたり約 2 秒。ラージからの"
+    JA("ファイル 2.6 GB、カード上も 2.6 GB、1 枚あたり約 2 秒。ラージからの"
        "伸びはわずかです。"),
-    ZH_HANS("下载 2.6 GB，显存也占 2.6 GB，每张约 2 秒，相比“大”只有小幅提升。"),
-    ZH_HANT("下載 2.6 GB，顯存也佔 2.6 GB，每張約 2 秒，相比「大」只有小幅提升。"),
-    KO("내려받기 2.6 GB, 카드에서도 2.6 GB, 장당 약 2 초이며 라지 대비 향상은 "
+    ZH_HANS("文件 2.6 GB，显存也占 2.6 GB，每张约 2 秒，相比“大”只有小幅提升。"),
+    ZH_HANT("檔案 2.6 GB，顯存也佔 2.6 GB，每張約 2 秒，相比「大」只有小幅提升。"),
+    KO("파일 2.6 GB, 카드에서도 2.6 GB, 장당 약 2 초이며 라지 대비 향상은 "
        "크지 않습니다."),
-    DE("2,6 GB Download und 2,6 GB auf der Karte, etwa 2 s je Bild, für einen "
+    DE("Eine 2,6-GB-Datei und 2,6 GB auf der Karte, etwa 2 s je Bild, für einen "
        "bescheidenen Gewinn gegenüber groß."),
-    FR("2,6 Go à télécharger et 2,6 Go sur la carte, environ 2 s par image, pour "
+    FR("Un fichier de 2,6 Go et 2,6 Go sur la carte, environ 2 s par image, pour "
        "un gain modeste sur le grand."),
-    ES("2,6 GB de descarga y 2,6 GB en la tarjeta, unos 2 s por imagen, para una "
+    ES("Un archivo de 2,6 GB y 2,6 GB en la tarjeta, unos 2 s por imagen, para una "
        "ganancia modesta sobre el grande."),
-    PT("2,6 GB de transferência e 2,6 GB na placa, cerca de 2 s por imagem, para "
+    PT("Um arquivo de 2,6 GB e 2,6 GB na placa, cerca de 2 s por imagem, para "
        "um ganho modesto sobre o grande."),
-    IT("2,6 GB da scaricare e 2,6 GB sulla scheda, circa 2 s per immagine, per "
+    IT("Un file da 2,6 GB e 2,6 GB sulla scheda, circa 2 s per immagine, per "
        "un guadagno modesto sul grande."),
-    NL("2,6 GB download en 2,6 GB op de kaart, ongeveer 2 s per beeld, voor een "
+    NL("Een bestand van 2,6 GB en 2,6 GB op de kaart, ongeveer 2 s per beeld, voor een "
        "bescheiden winst boven groot."),
-    RU("2,6 ГБ загрузки и 2,6 ГБ на карте, около 2 с на изображение, ради "
+    RU("Файл 2,6 ГБ и 2,6 ГБ на карте, около 2 с на изображение, ради "
        "скромного выигрыша над большой."),
-    TR("2,6 GB indirme ve kartta 2,6 GB, görüntü başına yaklaşık 2 s; büyüğe "
+    TR("2,6 GB dosya ve kartta 2,6 GB, görüntü başına yaklaşık 2 s; büyüğe "
        "göre kazanç ölçülüdür."));
 
 SS_MSG(geom_model_marigold,
@@ -10920,19 +12549,49 @@ SS_MSG(geom_preview_from_dataset,
     TR("Çıktı klasöründeki yeniden kurmanın kameraları kullanılıyor. Görüntü: {0}"));
 
 SS_MSG(geom_preview_assumed_lens,
-    EN("Nothing is reconstructed yet, so this assumes the lens named on the screen ({0}) with no distortion. The run itself uses the reconstruction's own cameras."),
-    JA("まだ再構成が無いので、画面で指定したレンズ（{0}）を歪み無しと仮定しています。実行時は再構成結果のカメラを使います。"),
-    ZH_HANS("目前还没有重建结果，所以这里假定画面上选的镜头（{0}）且无畸变。正式运行时会使用重建结果自己的相机。"),
-    ZH_HANT("目前還沒有重建結果，所以這裡假定畫面上選的鏡頭（{0}）且無畸變。正式執行時會使用重建結果自己的相機。"),
-    KO("아직 재구성이 없어서 화면에서 고른 렌즈({0})를 왜곡 없이 가정합니다. 실제 실행은 재구성 결과의 카메라를 씁니다."),
-    DE("Ohne Rekonstruktion wird das gewählte Objektiv ({0}) ohne Verzeichnung angenommen. Der Lauf nutzt die rekonstruierten Kameras."),
-    FR("Rien n'est encore reconstruit : on suppose l'objectif indiqué à l'écran ({0}) sans distorsion. L'exécution, elle, utilise les caméras de la reconstruction."),
-    ES("Todavía no hay nada reconstruido, así que se supone el objetivo indicado en pantalla ({0}) sin distorsión. La ejecución usa las cámaras de la reconstrucción."),
-    PT("Ainda não há nada reconstruído, por isso assume-se a objetiva indicada no ecrã ({0}) sem distorção. A execução usa as câmaras da reconstrução."),
-    IT("Non c'è ancora nulla di ricostruito, quindi si assume l'obiettivo indicato a schermo ({0}) senza distorsione. L'esecuzione usa le fotocamere della ricostruzione."),
-    NL("Er is nog niets gereconstrueerd, dus dit veronderstelt de op het scherm genoemde lens ({0}) zonder vervorming. De run zelf gebruikt de camera's van de reconstructie."),
-    RU("Реконструкции ещё нет, поэтому берётся объектив, названный на экране ({0}), без дисторсии. Сам запуск использует камеры реконструкции."),
-    TR("Yeniden oluşturma henüz yoksa seçilen mercek ({0}) bozulmasız varsayılır. Asıl işlem yeniden oluşturulan kameraları kullanır."));
+    EN("Nothing is reconstructed yet, so this reads the frame as the lens on the screen describes it ({0}). The run itself uses the reconstruction's own cameras."),
+    JA("まだ再構成が無いので、画面で指定したレンズ（{0}）のとおりにフレームを読んでいます。実行時は再構成結果のカメラを使います。"),
+    ZH_HANS("目前还没有重建结果，所以这里按画面上设定的镜头（{0}）读取画面。正式运行时会使用重建结果自己的相机。"),
+    ZH_HANT("目前還沒有重建結果，所以這裡按畫面上設定的鏡頭（{0}）讀取畫面。正式執行時會使用重建結果自己的相機。"),
+    KO("아직 재구성이 없어서 화면에서 정한 렌즈({0})대로 프레임을 읽습니다. 실제 실행은 재구성 결과의 카메라를 씁니다."),
+    DE("Ohne Rekonstruktion wird das Bild so gelesen, wie das gewählte Objektiv ({0}) es beschreibt. Der Lauf nutzt die rekonstruierten Kameras."),
+    FR("Rien n'est encore reconstruit : l'image est lue comme l'objectif indiqué à l'écran ({0}) la décrit. L'exécution, elle, utilise les caméras de la reconstruction."),
+    ES("Todavía no hay nada reconstruido, así que la imagen se lee como la describe el objetivo indicado en pantalla ({0}). La ejecución usa las cámaras de la reconstrucción."),
+    PT("Ainda não há nada reconstruído, por isso a imagem é lida como a objetiva indicada no ecrã ({0}) a descreve. A execução usa as câmaras da reconstrução."),
+    IT("Non c'è ancora nulla di ricostruito, quindi l'immagine è letta come la descrive l'obiettivo indicato a schermo ({0}). L'esecuzione usa le fotocamere della ricostruzione."),
+    NL("Er is nog niets gereconstrueerd, dus het beeld wordt gelezen zoals de op het scherm genoemde lens ({0}) het beschrijft. De run zelf gebruikt de camera's van de reconstructie."),
+    RU("Реконструкции ещё нет, поэтому кадр читается так, как его описывает объектив, заданный на экране ({0}). Сам запуск использует камеры реконструкции."),
+    TR("Henüz yeniden oluşturma yok; kare, ekranda seçilen merceğin ({0}) tarif ettiği gibi okunuyor. Asıl işlem yeniden oluşturulan kameraları kullanır."));
+
+SS_MSG(geom_preview_guessed_lens,
+    EN("No reconstruction yet, so the focal length of the lens on the screen ({0}) is guessed; \"Starting intrinsics\" sets it. The run uses the reconstructed cameras."),
+    JA("まだ再構成が無いので、画面で指定したレンズ（{0}）の焦点距離を推測しています。「内部パラメータの初期値」で指定できます。実行時は再構成結果のカメラを使います。"),
+    ZH_HANS("目前还没有重建结果，所以这里推测画面上所选镜头（{0}）的焦距，可在“内参初值”中设定。正式运行时使用重建结果的相机。"),
+    ZH_HANT("目前還沒有重建結果，所以這裡推測畫面上所選鏡頭（{0}）的焦距，可在「內參初值」中設定。正式執行時使用重建結果的相機。"),
+    KO("아직 재구성이 없어서 화면에서 고른 렌즈({0})의 초점 거리를 추정합니다. ‘내부 파라미터 시작값’에서 정할 수 있습니다. 실제 실행은 재구성 결과의 카메라를 씁니다."),
+    DE("Ohne Rekonstruktion wird die Brennweite des gewählten Objektivs ({0}) geschätzt; „Start-Intrinsik“ legt sie fest. Der Lauf nutzt die rekonstruierten Kameras."),
+    FR("Rien n'est encore reconstruit : la focale de l'objectif indiqué ({0}) est estimée ; « Intrinsèques de départ » la fixe. L'exécution utilise les caméras reconstruites."),
+    ES("Aún no hay reconstrucción: se estima la focal del objetivo en pantalla ({0}); «Intrínsecos iniciales» la fija. La ejecución usa las cámaras reconstruidas."),
+    PT("Ainda sem reconstrução: estima-se a focal da objetiva no ecrã ({0}); “Intrínsecos iniciais” define-a. A execução usa as câmaras reconstruídas."),
+    IT("Ancora nessuna ricostruzione: si stima la focale dell'obiettivo a schermo ({0}); «Intrinseci iniziali» la fissa. L'esecuzione usa le fotocamere ricostruite."),
+    NL("Nog geen reconstructie: de brandpuntsafstand van de lens op het scherm ({0}) is geschat; ‘Begin-intrinsieken’ legt die vast. De run gebruikt de gereconstrueerde camera's."),
+    RU("Реконструкции ещё нет: фокусное расстояние объектива с экрана ({0}) оценено; его задают «Начальные внутренние параметры». Запуск использует камеры реконструкции."),
+    TR("Henüz yeniden oluşturma yok: ekrandaki merceğin ({0}) odak uzaklığı tahmin ediliyor; “Başlangıç iç parametreleri” bunu belirler. İşlem yeniden oluşturulan kameraları kullanır."));
+
+SS_MSG(geom_preview_native,
+    EN("This model reads the frame as the lens took it, so no lens has to be assumed."),
+    JA("このモデルはレンズが撮ったままのフレームを読むので、レンズを仮定する必要がありません。"),
+    ZH_HANS("这个模型直接读取镜头拍下的原始画面，因此无需假定镜头。"),
+    ZH_HANT("這個模型直接讀取鏡頭拍下的原始畫面，因此無需假定鏡頭。"),
+    KO("이 모델은 렌즈가 찍은 그대로의 프레임을 읽으므로 렌즈를 가정할 필요가 없습니다."),
+    DE("Dieses Modell liest das Bild so, wie das Objektiv es aufnahm; ein Objektiv muss nicht angenommen werden."),
+    FR("Ce modèle lit l'image telle que l'objectif l'a prise : aucun objectif n'est à supposer."),
+    ES("Este modelo lee la imagen tal como la tomó el objetivo, así que no hay que suponer ningún objetivo."),
+    PT("Este modelo lê a imagem tal como a objetiva a captou, por isso não é preciso assumir nenhuma objetiva."),
+    IT("Questo modello legge l'immagine come l'ha ripresa l'obiettivo, quindi non serve assumere alcun obiettivo."),
+    NL("Dit model leest het beeld zoals de lens het opnam, dus er hoeft geen lens te worden verondersteld."),
+    RU("Эта модель читает кадр таким, каким его снял объектив, поэтому объектив предполагать не нужно."),
+    TR("Bu model kareyi merceğin çektiği gibi okur, bu yüzden bir mercek varsaymak gerekmez."));
 
 SS_MSG(geom_preview_nothing,
     EN("no picture to work on"),
@@ -11275,116 +12934,48 @@ SS_MSG(model_birefnet_lite_blurb,
     TR("Küçük BiRefNet: iki kat hızlı, kenarları biraz daha az kesin. 178 MB, "
        "MIT."));
 
-SS_MSG(license_gdino_title,
-    EN("Grounding DINO licence (Apache-2.0)"),
-    JA("Grounding DINO のライセンス（Apache-2.0）"),
-    ZH_HANS("Grounding DINO 许可协议（Apache-2.0）"),
-    ZH_HANT("Grounding DINO 授權條款（Apache-2.0）"),
-    KO("Grounding DINO 라이선스(Apache-2.0)"),
-    DE("Lizenz von Grounding DINO (Apache-2.0)"),
-    FR("Licence de Grounding DINO (Apache-2.0)"),
-    ES("Licencia de Grounding DINO (Apache-2.0)"),
-    PT("Licença do Grounding DINO (Apache-2.0)"),
-    IT("Licenza di Grounding DINO (Apache-2.0)"),
-    NL("Licentie van Grounding DINO (Apache-2.0)"),
-    RU("Лицензия Grounding DINO (Apache-2.0)"),
-    TR("Grounding DINO lisansı (Apache-2.0)"));
+SS_MSG(model_spirula_masks_label,
+    EN("Spirula masks (fixed classes)"),
+    JA("Spirula マスク（固定クラス）"),
+    ZH_HANS("Spirula 蒙版（固定类别）"),
+    ZH_HANT("Spirula 遮罩（固定類別）"),
+    KO("Spirula 마스크(고정 클래스)"),
+    DE("Spirula-Masken (feste Klassen)"),
+    FR("Masques Spirula (classes fixes)"),
+    ES("Máscaras Spirula (clases fijas)"),
+    PT("Máscaras Spirula (classes fixas)"),
+    IT("Maschere Spirula (classi fisse)"),
+    NL("Spirula-maskers (vaste klassen)"),
+    RU("Маски Spirula (фиксированные классы)"),
+    TR("Spirula maskeleri (sabit sınıflar)"));
 
-SS_MSG(license_gdino_summary,
-    EN("Grounding DINO (IDEA Research) is released under the Apache 2.0 licence. Downloaded separately to keep the app small."),
-    JA("Grounding DINO（IDEA Research）は Apache 2.0 ライセンスで公開されています。 アプリを小さく保つため別途取得します。"),
-    ZH_HANS("Grounding DINO（IDEA Research）以 Apache 2.0 许可协议发布。 单独下载以减小应用体积。"),
-    ZH_HANT("Grounding DINO（IDEA Research）以 Apache 2.0 授權條款發布。 單獨下載以減小應用體積。"),
-    KO("Grounding DINO(IDEA Research)는 Apache 2.0 라이선스로 공개되어 있습니다. 앱 크기를 줄이기 위해 별도로 받습니다."),
-    DE("Grounding DINO (IDEA Research) steht unter der Apache-2.0-Lizenz. Separater Download hält die App klein."),
-    FR("Grounding DINO (IDEA Research) est publié sous licence Apache 2.0. Téléchargé séparément pour alléger l’application."),
-    ES("Grounding DINO (IDEA Research) se publica con licencia Apache 2.0. Se descarga aparte para reducir la aplicación."),
-    PT("O Grounding DINO (IDEA Research) é publicado sob a licença Apache 2.0. Descarregado à parte para reduzir a aplicação."),
-    IT("Grounding DINO (IDEA Research) è pubblicato con licenza Apache 2.0. Scaricato a parte per ridurre l’app."),
-    NL("Grounding DINO (IDEA Research) is uitgebracht onder de Apache 2.0-licentie. Apart gedownload om de app klein te houden."),
-    RU("Grounding DINO (IDEA Research) выпущен под лицензией Apache 2.0. Загружается отдельно для уменьшения приложения."),
-    TR("Grounding DINO (IDEA Research) Apache 2.0 lisansıyla yayımlanır. Uygulamayı küçük tutmak için ayrı indirilir."));
-
-SS_MSG(license_birefnet_title,
-    EN("BiRefNet License (MIT)"),
-    JA("BiRefNet ライセンス（MIT）"),
-    ZH_HANS("BiRefNet 许可协议（MIT）"),
-    ZH_HANT("BiRefNet 授權條款（MIT）"),
-    KO("BiRefNet 라이선스(MIT)"),
-    DE("BiRefNet-Lizenz (MIT)"),
-    FR("Licence BiRefNet (MIT)"),
-    ES("Licencia de BiRefNet (MIT)"),
-    PT("Licença do BiRefNet (MIT)"),
-    IT("Licenza BiRefNet (MIT)"),
-    NL("BiRefNet-licentie (MIT)"),
-    RU("Лицензия BiRefNet (MIT)"),
-    TR("BiRefNet Lisansı (MIT)"));
-
-SS_MSG(license_birefnet_summary,
-    EN("BiRefNet (Peng Zheng et al.) is released under the MIT licence. Downloaded separately to keep the app small."),
-    JA("BiRefNet（Peng Zheng ほか）は MIT ライセンスで公開されています。 アプリを小さく保つため別途取得します。"),
-    ZH_HANS("BiRefNet（Peng Zheng 等）以 MIT 许可协议发布。 单独下载以减小应用体积。"),
-    ZH_HANT("BiRefNet（Peng Zheng 等）以 MIT 授權條款發布。 單獨下載以減小應用體積。"),
-    KO("BiRefNet(Peng Zheng 외)은 MIT 라이선스로 공개되어 있습니다. 앱 크기를 줄이기 위해 별도로 받습니다."),
-    DE("BiRefNet (Peng Zheng u. a.) steht unter der MIT-Lizenz. Separater Download hält die App klein."),
-    FR("BiRefNet (Peng Zheng et al.) est publié sous licence MIT. Téléchargé séparément pour alléger l’application."),
-    ES("BiRefNet (Peng Zheng et al.) se publica con licencia MIT. Se descarga aparte para reducir la aplicación."),
-    PT("O BiRefNet (Peng Zheng et al.) é publicado sob a licença MIT. Descarregado à parte para reduzir a aplicação."),
-    IT("BiRefNet (Peng Zheng et al.) è pubblicato con licenza MIT. Scaricato a parte per ridurre l’app."),
-    NL("BiRefNet (Peng Zheng e.a.) is uitgebracht onder de MIT-licentie. Apart gedownload om de app klein te houden."),
-    RU("BiRefNet (Peng Zheng и др.) выпущен под лицензией MIT. Загружается отдельно для уменьшения приложения."),
-    TR("BiRefNet (Peng Zheng ve ark.) MIT lisansıyla yayımlanır. Uygulamayı küçük tutmak için ayrı indirilir."));
-
-// {0} is the settings file.
-SS_MSG(license_not_saved,
-    EN("Could not save your acceptance to {0}, so the licence is not accepted."),
-    JA("同意を {0} に保存できなかったため、ライセンスには同意していない扱いです。"),
-    ZH_HANS("无法把你的接受记录保存到 {0}，因此该许可协议尚未被接受。"),
-    ZH_HANT("無法把你的接受記錄儲存到 {0}，因此該授權條款尚未被接受。"),
-    KO("동의를 {0}에 저장하지 못해 라이선스에 동의하지 않은 것으로 처리됩니다."),
-    DE("Die Zustimmung ließ sich nicht in {0} speichern, die Lizenz gilt daher "
-       "nicht als angenommen."),
-    FR("Impossible d'enregistrer votre acceptation dans {0} ; la licence n'est "
-       "donc pas acceptée."),
-    ES("No se pudo guardar tu aceptación en {0}, así que la licencia no está "
-       "aceptada."),
-    PT("Não foi possível salvar sua aceitação em {0}, então a licença não está "
-       "aceita."),
-    IT("Impossibile salvare la tua accettazione in {0}, quindi la licenza non "
-       "risulta accettata."),
-    NL("Je aanvaarding kon niet worden opgeslagen in {0}, dus de licentie is niet "
-       "aanvaard."),
-    RU("Не удалось сохранить ваше согласие в {0}, поэтому лицензия не считается "
-       "принятой."),
-    TR("Kabulünüz {0} dosyasına kaydedilemedi, bu yüzden lisans kabul edilmiş "
-       "sayılmaz."));
-
-// {0} is the licence family, e.g. "sam3".
-SS_MSG(license_not_accepted_download,
-    EN("The {0} licence has not been accepted, so nothing was downloaded."),
-    JA("{0} のライセンスに同意していないため、何もダウンロードしていません。"),
-    ZH_HANS("尚未接受 {0} 许可协议，因此没有下载任何内容。"),
-    ZH_HANT("尚未接受 {0} 授權條款，因此沒有下載任何內容。"),
-    KO("{0} 라이선스에 동의하지 않았으므로 아무것도 내려받지 않았습니다."),
-    DE("Die Lizenz {0} wurde nicht angenommen, deshalb wurde nichts heruntergeladen."),
-    FR("La licence {0} n'a pas été acceptée ; rien n'a donc été téléchargé."),
-    ES("No se ha aceptado la licencia {0}, así que no se descargó nada."),
-    PT("A licença {0} não foi aceita, então nada foi baixado."),
-    IT("La licenza {0} non è stata accettata, quindi non è stato scaricato nulla."),
-    NL("De licentie {0} is niet aanvaard, dus er is niets gedownload."),
-    RU("Лицензия {0} не принята, поэтому ничего не было загружено."),
-    TR("{0} lisansı kabul edilmedi, bu yüzden hiçbir şey indirilmedi."));
-
-SS_MSG(license_accept,
-    EN("Accept"), JA("同意する"), ZH_HANS("接受"), ZH_HANT("接受"), KO("동의"),
-    DE("Annehmen"), FR("Accepter"), ES("Aceptar"), PT("Aceitar"), IT("Accetta"),
-    NL("Aanvaarden"), RU("Принять"), TR("Kabul et"));
-
-SS_MSG(license_full_text,
-    EN("Full text"), JA("全文"), ZH_HANS("全文"), ZH_HANT("全文"), KO("전문"),
-    DE("Vollständiger Text"), FR("Texte intégral"), ES("Texto completo"),
-    PT("Texto completo"), IT("Testo completo"), NL("Volledige tekst"),
-    RU("Полный текст"), TR("Tam metin"));
+SS_MSG(model_spirula_masks_blurb,
+    EN("46 MB. Masks people, vehicles, animals, sky, water, glass, mirrors, screens "
+       "and what is outside the lens, each frame on its own; no clicks."),
+    JA("46 MB。人、乗り物、動物、空、水、ガラス、鏡、画面、レンズの外を"
+       "フレームごとに単独でマスクします。クリックは使いません。"),
+    ZH_HANS("46 MB。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和镜头以外，"
+            "逐帧独立处理；不用点击。"),
+    ZH_HANT("46 MB。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和鏡頭以外，"
+            "逐幀獨立處理；不用點擊。"),
+    KO("46 MB. 사람, 차량, 동물, 하늘, 물, 유리, 거울, 화면, 렌즈 바깥을 "
+       "프레임마다 따로 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("46 MB. Maskiert Menschen, Fahrzeuge, Tiere, Himmel, Wasser, Glas, Spiegel, "
+       "Bildschirme und das außerhalb der Linse, jedes Bild für sich; ohne Klicks."),
+    FR("46 Mo. Masque personnes, véhicules, animaux, ciel, eau, verre, miroirs, "
+       "écrans et le hors-objectif, image par image ; sans clics."),
+    ES("46 MB. Enmascara personas, vehículos, animales, cielo, agua, cristal, espejos, "
+       "pantallas y lo que queda fuera de la lente, cuadro a cuadro; sin clics."),
+    PT("46 MB. Mascara pessoas, veículos, animais, céu, água, vidro, espelhos, ecrãs "
+       "e o que fica fora da lente, quadro a quadro; sem cliques."),
+    IT("46 MB. Maschera persone, veicoli, animali, cielo, acqua, vetro, specchi, schermi "
+       "e ciò che è fuori dall’obiettivo, fotogramma per fotogramma; senza clic."),
+    NL("46 MB. Maskeert mensen, voertuigen, dieren, lucht, water, glas, spiegels, "
+       "schermen en wat buiten de lens valt, elk beeld apart; zonder klikken."),
+    RU("46 МБ. Маскирует людей, транспорт, животных, небо, воду, стекло, зеркала, "
+       "экраны и то, что за краем объектива, каждый кадр отдельно; без кликов."),
+    TR("46 MB. İnsanları, araçları, hayvanları, gökyüzünü, suyu, camı, aynaları, "
+       "ekranları ve lensin dışını, her kareyi ayrı maskeler; tıklama yok."));
 
 SS_MSG(mask_subject_note,
     EN("This model finds the main subject of each frame by itself: no prompt and no "
@@ -11467,6 +13058,36 @@ SS_MSG(mask_subject_polarity_help,
        "Уберите его, когда мешает он сам."),
     TR("Nesne çekiminde özneyi koruyun: çevresindeki her şey yok sayılır. Engel olan "
        "özneyse onu kaldırın."));
+
+SS_MSG(matrix_zoom_in,
+    EN("Zoom in"),
+    JA("ズームイン"),
+    ZH_HANS("放大"),
+    ZH_HANT("放大"),
+    KO("확대"),
+    DE("Vergrößern"),
+    FR("Zoom avant"),
+    ES("Acercar"),
+    PT("Aumentar o zoom"),
+    IT("Ingrandisci"),
+    NL("Inzoomen"),
+    RU("Увеличить"),
+    TR("Yakınlaştır"));
+
+SS_MSG(matrix_zoom_out,
+    EN("Zoom out"),
+    JA("ズームアウト"),
+    ZH_HANS("缩小"),
+    ZH_HANT("縮小"),
+    KO("축소"),
+    DE("Verkleinern"),
+    FR("Zoom arrière"),
+    ES("Alejar"),
+    PT("Diminuir o zoom"),
+    IT("Riduci"),
+    NL("Uitzoomen"),
+    RU("Уменьшить"),
+    TR("Uzaklaştır"));
 
 }  // namespace dataset
 }  // namespace msg

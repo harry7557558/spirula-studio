@@ -73,29 +73,29 @@ SS_MSG(pane_run,
     TR("Çalıştırma"));
 
 SS_MSG(pane_run_help,
-    EN("What the run is producing: frames, masks, features, matches and the "
-       "model."),
-    JA("実行中の処理が生成しているものです。フレーム、マスク、特徴点、マッチ、モ"
+    EN("What runs have made in the output folder: frames, masks, features, "
+       "matches and the model."),
+    JA("出力フォルダーに実行が作ったものです。フレーム、マスク、特徴点、マッチ、モ"
        "デル。"),
-    ZH_HANS("正在运行的任务产出的内容：帧、蒙版、特征点、匹配和模型。"),
-    ZH_HANT("正在執行的工作產出的內容：影格、遮罩、特徵點、匹配與模型。"),
-    KO("실행이 만들어 내는 것입니다. 프레임, 마스크, 특징점, 매칭, 모델."),
-    DE("Was der Lauf erzeugt: Bilder, Masken, Merkmale, Zuordnungen und das "
-       "Modell."),
-    FR("Ce que l'exécution produit : images, masques, points, correspondances "
-       "et le modèle."),
-    ES("Lo que está produciendo la ejecución: fotogramas, máscaras, puntos, "
-       "emparejamientos y el modelo."),
-    PT("O que a execução está produzindo: quadros, máscaras, pontos, "
-       "correspondências e o modelo."),
-    IT("Ciò che l'esecuzione sta producendo: fotogrammi, maschere, punti, "
-       "corrispondenze e il modello."),
-    NL("Wat de uitvoering maakt: beelden, maskers, kenmerken, koppelingen en "
-       "het model."),
-    RU("То, что создаёт запуск: кадры, маски, особые точки, сопоставления и "
-       "модель."),
-    TR("Çalıştırmanın ürettikleri: kareler, maskeler, öznitelikler, eşleşmeler "
-       "ve model."));
+    ZH_HANS("运行在输出文件夹中产出的内容：帧、蒙版、特征点、匹配和模型。"),
+    ZH_HANT("執行在輸出資料夾中產出的內容：影格、遮罩、特徵點、匹配與模型。"),
+    KO("실행이 출력 폴더에 만든 것입니다. 프레임, 마스크, 특징점, 매칭, 모델."),
+    DE("Was Läufe im Ausgabeordner erzeugt haben: Bilder, Masken, Merkmale, "
+       "Zuordnungen und das Modell."),
+    FR("Ce que les exécutions ont produit dans le dossier de sortie : images, "
+       "masques, points, correspondances et le modèle."),
+    ES("Lo que las ejecuciones han creado en la carpeta de salida: fotogramas, "
+       "máscaras, puntos, emparejamientos y el modelo."),
+    PT("O que as execuções criaram na pasta de saída: quadros, máscaras, "
+       "pontos, correspondências e o modelo."),
+    IT("Ciò che le esecuzioni hanno creato nella cartella di output: "
+       "fotogrammi, maschere, punti, corrispondenze e il modello."),
+    NL("Wat uitvoeringen in de uitvoermap hebben gemaakt: beelden, maskers, "
+       "kenmerken, koppelingen en het model."),
+    RU("То, что запуски создали в папке вывода: кадры, маски, особые точки, "
+       "сопоставления и модель."),
+    TR("Çalıştırmaların çıktı klasöründe ürettikleri: kareler, maskeler, "
+       "öznitelikler, eşleşmeler ve model."));
 
 SS_MSG(tab_frames,
     EN("Video"),
@@ -383,22 +383,91 @@ SS_MSG(decode_on_gpu_help,
        "çalıştırma başladığındaki gibi, bu seçim uygulama yeniden başlayana dek "
        "sabit kalır."));
 
-SS_MSG(view_stitched,
-    EN("Stitched 360°"),
-    JA("360° つなぎ合わせ"),
-    ZH_HANS("360° 拼接"),
-    ZH_HANT("360° 拼接"),
-    KO("360° 스티칭"),
-    DE("360° zusammengesetzt"),
-    FR("360° assemblé"),
-    ES("360° unido"),
-    PT("360° costurado"),
-    IT("360° unito"),
-    NL("360° samengevoegd"),
-    RU("Сшитое 360°"),
-    TR("Birleştirilmiş 360°"));
+SS_MSG(video_gpu_lost,
+    EN("The GPU stopped while decoding this video. Decode it with ffmpeg "
+       "instead, or update the graphics driver."),
+    JA("この動画のデコード中に GPU が停止しました。代わりに ffmpeg でデコードす"
+       "るか、グラフィックスドライバを更新してください。"),
+    ZH_HANS("解码此视频时 GPU 停止了响应。请改用 ffmpeg 解码，或更新显卡驱动。"),
+    ZH_HANT("解碼此影片時 GPU 停止了回應。請改用 ffmpeg 解碼，或更新顯示卡驅動程式。"),
+    KO("이 동영상을 디코딩하는 중에 GPU가 멈췄습니다. 대신 ffmpeg으로 디코딩하"
+       "거나 그래픽 드라이버를 업데이트하세요."),
+    DE("Die GPU ist beim Decodieren dieses Videos stehen geblieben. Stattdessen "
+       "mit ffmpeg decodieren oder den Grafiktreiber aktualisieren."),
+    FR("Le GPU s'est arrêté pendant le décodage de cette vidéo. Décodez-la "
+       "plutôt avec ffmpeg, ou mettez à jour le pilote graphique."),
+    ES("La GPU se detuvo al decodificar este vídeo. Decodifíquelo con ffmpeg en "
+       "su lugar, o actualice el controlador gráfico."),
+    PT("A GPU parou ao decodificar este vídeo. Decodifique-o com o ffmpeg em "
+       "vez disso, ou atualize o driver gráfico."),
+    IT("La GPU si è fermata durante la decodifica di questo video. Decodificalo "
+       "invece con ffmpeg, oppure aggiorna il driver grafico."),
+    NL("De GPU is gestopt tijdens het decoderen van deze video. Decodeer hem in "
+       "plaats daarvan met ffmpeg, of werk het grafische stuurprogramma bij."),
+    RU("GPU остановился при декодировании этого видео. Декодируйте его через "
+       "ffmpeg или обновите графический драйвер."),
+    TR("Bu video çözülürken GPU durdu. Bunun yerine ffmpeg ile çözün veya "
+       "grafik sürücüsünü güncelleyin."));
 
-SS_MSG(view_stitched_help,
+SS_MSG(use_ffmpeg_instead,
+    EN("Use ffmpeg instead"),
+    JA("代わりに ffmpeg を使う"),
+    ZH_HANS("改用 ffmpeg"),
+    ZH_HANT("改用 ffmpeg"),
+    KO("대신 ffmpeg 사용"),
+    DE("Stattdessen ffmpeg verwenden"),
+    FR("Utiliser ffmpeg à la place"),
+    ES("Usar ffmpeg en su lugar"),
+    PT("Usar o ffmpeg em vez disso"),
+    IT("Usare ffmpeg al suo posto"),
+    NL("In plaats daarvan ffmpeg gebruiken"),
+    RU("Использовать ffmpeg"),
+    TR("Bunun yerine ffmpeg kullan"));
+
+SS_MSG(use_ffmpeg_instead_help,
+    EN("Turns on \"Extract frames with ffmpeg\" under Advanced, for this preview "
+       "and the run. ffmpeg must be installed."),
+    JA("「詳細設定」の「フレームの切り出しに ffmpeg を使う」をオンにします。この"
+       "プレビューと実行の両方に効きます。ffmpeg のインストールが必要です。"),
+    ZH_HANS("打开“高级”中的“用 ffmpeg 抽取帧”，对此预览和运行都生效。需要已安装 "
+            "ffmpeg。"),
+    ZH_HANT("開啟「進階」中的「用 ffmpeg 抽取影格」，對此預覽和執行都生效。需要已"
+            "安裝 ffmpeg。"),
+    KO("‘고급’의 ‘ffmpeg으로 프레임 추출’을 켭니다. 이 미리보기와 실행 모두에 "
+       "적용됩니다. ffmpeg이 설치되어 있어야 합니다."),
+    DE("Schaltet „Bilder mit ffmpeg extrahieren“ unter „Erweitert“ ein, für "
+       "diese Vorschau und den Lauf. ffmpeg muss installiert sein."),
+    FR("Active « Extraire les images avec ffmpeg » dans « Avancé », pour cet "
+       "aperçu et l'exécution. ffmpeg doit être installé."),
+    ES("Activa «Extraer los fotogramas con ffmpeg» en «Avanzado», para esta "
+       "vista previa y la ejecución. ffmpeg debe estar instalado."),
+    PT("Ativa “Extrair os quadros com ffmpeg” em “Avançado”, para esta prévia e "
+       "a execução. O ffmpeg precisa estar instalado."),
+    IT("Attiva «Estrarre i fotogrammi con ffmpeg» in «Avanzate», per questa "
+       "anteprima e l'esecuzione. ffmpeg deve essere installato."),
+    NL("Zet ‘Beelden met ffmpeg uithalen’ onder ‘Geavanceerd’ aan, voor dit "
+       "voorbeeld en de uitvoering. ffmpeg moet geïnstalleerd zijn."),
+    RU("Включает «Извлекать кадры через ffmpeg» в разделе «Дополнительно» — для "
+       "этого предпросмотра и запуска. Нужен установленный ffmpeg."),
+    TR("“Gelişmiş” altındaki “Kareleri ffmpeg ile çıkar” seçeneğini açar; bu "
+       "önizleme ve çalıştırma için geçerlidir. ffmpeg kurulu olmalıdır."));
+
+SS_MSG(view_equirect,
+    EN("Equirectangular panorama"),
+    JA("正距円筒パノラマ"),
+    ZH_HANS("等距柱状全景"),
+    ZH_HANT("等距柱狀全景"),
+    KO("등장방형 파노라마"),
+    DE("Äquirektanguläres Panorama"),
+    FR("Panorama équirectangulaire"),
+    ES("Panorama equirectangular"),
+    PT("Panorama equirretangular"),
+    IT("Panorama equirettangolare"),
+    NL("Equirectangulair panorama"),
+    RU("Равнопромежуточная панорама"),
+    TR("Eş dikdörtgen panorama"));
+
+SS_MSG(view_equirect_help,
     EN("The two lenses joined into one equirectangular panorama, turned the way "
        "the run turns it."),
     JA("2 つのレンズをつないだ 1 枚の正距円筒パノラマです。実行時と同じ向きに回"
@@ -423,6 +492,36 @@ SS_MSG(view_stitched_help,
        "так, как их поворачивает запуск."),
     TR("İki lens tek bir eşdikdörtgen panoramada birleştirilir, çalıştırmanın "
        "döndürdüğü gibi döndürülür."));
+
+SS_MSG(view_faces,
+    EN("Perspective views"),
+    JA("透視投影のビュー"),
+    ZH_HANS("透视视角"),
+    ZH_HANT("透視視角"),
+    KO("원근 뷰"),
+    DE("Perspektivische Ansichten"),
+    FR("Vues en perspective"),
+    ES("Vistas en perspectiva"),
+    PT("Vistas em perspectiva"),
+    IT("Viste prospettiche"),
+    NL("Perspectiefaanzichten"),
+    RU("Перспективные виды"),
+    TR("Perspektif görünümler"));
+
+SS_MSG(view_faces_help,
+    EN("The views each frame is cut into, turned the way the run turns them."),
+    JA("各フレームを切り分けたビューです。実行時と同じ向きに回転しています。"),
+    ZH_HANS("每帧切出的各个视角，朝向与运行时的处理一致。"),
+    ZH_HANT("每格切出的各個視角，朝向與執行時的處理一致。"),
+    KO("각 프레임을 잘라 낸 뷰입니다. 실행이 돌리는 방향 그대로입니다."),
+    DE("Die Ansichten, in die jeder Frame zerlegt wird, gedreht wie im Lauf."),
+    FR("Les vues en lesquelles chaque image est découpée, orientées comme l'exécution les oriente."),
+    ES("Las vistas en que se corta cada fotograma, giradas como las gira la ejecución."),
+    PT("As vistas em que cada quadro é cortado, giradas como a execução as gira."),
+    IT("Le viste in cui viene tagliato ogni fotogramma, ruotate come le ruota l'esecuzione."),
+    NL("De aanzichten waarin elk frame wordt gesneden, gedraaid zoals de uitvoering ze draait."),
+    RU("Виды, на которые режется каждый кадр, повёрнутые так, как их поворачивает запуск."),
+    TR("Her karenin bölündüğü görünümler, çalıştırmanın döndürdüğü gibi döndürülür."));
 
 SS_MSG(view_recorded,
     EN("As recorded"),
@@ -486,6 +585,51 @@ SS_MSG(camera_toggle_help,
     NL("Beelden van deze camera in de dataset opnemen of uitsluiten met behoud van telemetrie."),
     RU("Включить или исключить кадры этой камеры из датасета, сохраняя телеметрию."),
     TR("Telemetriyi koruyarak bu kameranın karelerini veri kümesine dahil edin veya hariç tutun."));
+
+SS_MSG(lens_front,
+    EN("Front lens"),
+    JA("前レンズ"),
+    ZH_HANS("前镜头"),
+    ZH_HANT("前鏡頭"),
+    KO("앞 렌즈"),
+    DE("Vorderes Objektiv"),
+    FR("Objectif avant"),
+    ES("Objetivo delantero"),
+    PT("Lente frontal"),
+    IT("Obiettivo anteriore"),
+    NL("Voorlens"),
+    RU("Передний объектив"),
+    TR("Ön lens"));
+
+SS_MSG(lens_back,
+    EN("Back lens"),
+    JA("後レンズ"),
+    ZH_HANS("后镜头"),
+    ZH_HANT("後鏡頭"),
+    KO("뒤 렌즈"),
+    DE("Hinteres Objektiv"),
+    FR("Objectif arrière"),
+    ES("Objetivo trasero"),
+    PT("Lente traseira"),
+    IT("Obiettivo posteriore"),
+    NL("Achterlens"),
+    RU("Задний объектив"),
+    TR("Arka lens"));
+
+SS_MSG(lens_sphere_toggle_help,
+    EN("Keep or drop this lens's half of the sphere. A lens whose picture only repeats the other's starts off; a panorama masks the half dropped."),
+    JA("このレンズが写す半球を残すか外します。もう片方の繰り返しでしかないレンズは最初から外れ、パノラマでは外した半分がマスクされます。"),
+    ZH_HANS("保留或去掉此镜头的半个球面。画面只是重复另一镜头的镜头默认关闭；全景中去掉的一半会被遮罩。"),
+    ZH_HANT("保留或去掉此鏡頭的半個球面。畫面只是重複另一鏡頭的鏡頭預設關閉；全景中去掉的一半會被遮罩。"),
+    KO("이 렌즈가 담는 반구를 남기거나 뺍니다. 다른 렌즈의 반복일 뿐인 렌즈는 꺼진 채 시작하고, 파노라마에서는 뺀 절반이 마스크됩니다."),
+    DE("Behält oder verwirft die Kugelhälfte dieses Objektivs. Eines, dessen Bild das andere nur wiederholt, ist anfangs aus; ein Panorama maskiert die verworfene Hälfte."),
+    FR("Garde ou écarte la moitié de sphère de cet objectif. Un objectif qui ne fait que répéter l'autre part écarté ; un panorama masque la moitié écartée."),
+    ES("Conserva o descarta la mitad de esfera de este objetivo. Uno que solo repite al otro empieza descartado; un panorama enmascara la mitad descartada."),
+    PT("Mantém ou descarta a metade da esfera desta lente. Uma que só repete a outra começa desligada; um panorama mascara a metade descartada."),
+    IT("Tiene o scarta la metà di sfera di questo obiettivo. Uno che ripete soltanto l'altro parte spento; un panorama maschera la metà scartata."),
+    NL("Houdt of laat de bolhelft van deze lens vallen. Een lens die de andere alleen herhaalt staat eerst uit; een panorama maskeert de weggelaten helft."),
+    RU("Оставляет или убирает половину сферы этого объектива. Объектив, лишь повторяющий другой, сначала выключен; в панораме убранная половина маскируется."),
+    TR("Bu lensin küre yarısını tutar ya da bırakır. Diğerini yalnızca tekrarlayan lens kapalı başlar; panoramada bırakılan yarı maskelenir."));
 
 SS_MSG(camera_disabled,
     EN("Excluded"),
@@ -3024,6 +3168,81 @@ SS_MSG(d_pano,
     RU("Раскладка 360°"),
     TR("360° yerleşimi"));
 
+SS_MSG(pano_cube_value,
+    EN("Cube map, {0} × {1}"),
+    JA("キューブマップ、{0} × {1}"),
+    ZH_HANS("立方体贴图，{0} × {1}"),
+    ZH_HANT("立方體貼圖，{0} × {1}"),
+    KO("큐브맵, {0} × {1}"),
+    DE("Cubemap, {0} × {1}"),
+    FR("Cubemap, {0} × {1}"),
+    ES("Cubemap, {0} × {1}"),
+    PT("Cubemap, {0} × {1}"),
+    IT("Cubemap, {0} × {1}"),
+    NL("Cubemap, {0} × {1}"),
+    RU("Кубическая карта, {0} × {1}"),
+    TR("Küp harita, {0} × {1}"));
+
+SS_MSG(pano_pair_value,
+    EN("Panorama pair, {0} × {1}"),
+    JA("パノラマペア、{0} × {1}"),
+    ZH_HANS("全景对，{0} × {1}"),
+    ZH_HANT("全景對，{0} × {1}"),
+    KO("파노라마 쌍, {0} × {1}"),
+    DE("Panoramapaar, {0} × {1}"),
+    FR("Paire de panoramas, {0} × {1}"),
+    ES("Par de panoramas, {0} × {1}"),
+    PT("Par de panoramas, {0} × {1}"),
+    IT("Coppia di panorami, {0} × {1}"),
+    NL("Panoramapaar, {0} × {1}"),
+    RU("Пара панорам, {0} × {1}"),
+    TR("Panorama çifti, {0} × {1}"));
+
+SS_MSG(pano_stitch_value,
+    EN("Two fisheye lenses stitched by the file's calibration, {0} × {1}"),
+    JA("ファイルのキャリブレーションでスティッチした魚眼レンズ 2 つ、{0} × {1}"),
+    ZH_HANS("按文件标定拼接的两个鱼眼镜头，{0} × {1}"),
+    ZH_HANT("按檔案校準拼接的兩個魚眼鏡頭，{0} × {1}"),
+    KO("파일의 보정으로 스티칭한 어안 렌즈 2개, {0} × {1}"),
+    DE("Zwei Fisheye-Objektive, mit der Kalibrierung der Datei zusammengefügt, {0} × {1}"),
+    FR("Deux objectifs fisheye assemblés par la calibration du fichier, {0} × {1}"),
+    ES("Dos objetivos ojo de pez unidos con la calibración del archivo, {0} × {1}"),
+    PT("Duas lentes olho de peixe unidas pela calibração do arquivo, {0} × {1}"),
+    IT("Due obiettivi fisheye uniti dalla calibrazione del file, {0} × {1}"),
+    NL("Twee fisheye-lenzen samengevoegd met de kalibratie van het bestand, {0} × {1}"),
+    RU("Два фишай-объектива, сшитые по калибровке из файла, {0} × {1}"),
+    TR("Dosyanın kalibrasyonuyla birleştirilmiş iki balıkgözü lens, {0} × {1}"));
+
+SS_MSG(pano_front_value,
+    EN("Cube map, front lens only, {0} × {1}"),
+    JA("キューブマップ、前レンズのみ、{0} × {1}"),
+    ZH_HANS("立方体贴图，仅前镜头，{0} × {1}"),
+    ZH_HANT("立方體貼圖，僅前鏡頭，{0} × {1}"),
+    KO("큐브맵, 앞 렌즈만, {0} × {1}"),
+    DE("Cubemap, nur vorderes Objektiv, {0} × {1}"),
+    FR("Cubemap, objectif avant seul, {0} × {1}"),
+    ES("Cubemap, solo objetivo delantero, {0} × {1}"),
+    PT("Cubemap, só a lente frontal, {0} × {1}"),
+    IT("Cubemap, solo obiettivo anteriore, {0} × {1}"),
+    NL("Cubemap, alleen voorlens, {0} × {1}"),
+    RU("Кубическая карта, только передний объектив, {0} × {1}"),
+    TR("Küp harita, yalnız ön lens, {0} × {1}"));
+
+SS_MSG(pano_back_value,
+    EN("Cube map, back lens only, {0} × {1}"),
+    JA("キューブマップ、後レンズのみ、{0} × {1}"),
+    ZH_HANS("立方体贴图，仅后镜头，{0} × {1}"),
+    ZH_HANT("立方體貼圖，僅後鏡頭，{0} × {1}"),
+    KO("큐브맵, 뒤 렌즈만, {0} × {1}"),
+    DE("Cubemap, nur hinteres Objektiv, {0} × {1}"),
+    FR("Cubemap, objectif arrière seul, {0} × {1}"),
+    ES("Cubemap, solo objetivo trasero, {0} × {1}"),
+    PT("Cubemap, só a lente traseira, {0} × {1}"),
+    IT("Cubemap, solo obiettivo posteriore, {0} × {1}"),
+    NL("Cubemap, alleen achterlens, {0} × {1}"),
+    RU("Кубическая карта, только задний объектив, {0} × {1}"),
+    TR("Küp harita, yalnız arka lens, {0} × {1}"));
+
 SS_MSG(d_lut,
     EN("Colour LUT"),
     JA("カラー LUT"),
@@ -3128,6 +3347,111 @@ SS_MSG(d_gps_spread,
     NL("Gps-spreiding"),
     RU("Разброс GPS"),
     TR("GPS yayılımı"));
+
+SS_MSG(d_lens_cal,
+    EN("Lens calibration"),
+    JA("レンズ校正"),
+    ZH_HANS("镜头标定"),
+    ZH_HANT("鏡頭校正"),
+    KO("렌즈 보정"),
+    DE("Linsenkalibrierung"),
+    FR("Étalonnage d’objectif"),
+    ES("Calibración de lente"),
+    PT("Calibração de lente"),
+    IT("Calibrazione obiettivo"),
+    NL("Lenskalibratie"),
+    RU("Калибровка объектива"),
+    TR("Mercek kalibrasyonu"));
+
+SS_MSG(lens_in_file,
+    EN("In the file"),
+    JA("ファイル内"),
+    ZH_HANS("在文件中"),
+    ZH_HANT("在檔案中"),
+    KO("파일에 있음"),
+    DE("In der Datei"),
+    FR("Dans le fichier"),
+    ES("En el archivo"),
+    PT("No arquivo"),
+    IT("Nel file"),
+    NL("In het bestand"),
+    RU("В файле"),
+    TR("Dosyada"));
+
+SS_MSG(lens_packing,
+    EN("Exact: the 360 packing is a projection"),
+    JA("正確: 360 の格納形式そのものが投影"),
+    ZH_HANS("精确：360 封装本身就是投影"),
+    ZH_HANT("精確：360 封裝本身就是投影"),
+    KO("정확함: 360 저장 형식이 곧 투영"),
+    DE("Exakt: die 360-Packung ist eine Projektion"),
+    FR("Exact : le format 360 est une projection"),
+    ES("Exacta: el formato 360 es una proyección"),
+    PT("Exata: o formato 360 é uma projeção"),
+    IT("Esatta: il formato 360 è una proiezione"),
+    NL("Exact: de 360-indeling is een projectie"),
+    RU("Точная: упаковка 360 — это проекция"),
+    TR("Tam: 360 paketlemesi bir izdüşüm"));
+
+SS_MSG(lens_not_in_file,
+    EN("Not in the file"),
+    JA("ファイルにはない"),
+    ZH_HANS("文件中没有"),
+    ZH_HANT("檔案中沒有"),
+    KO("파일에 없음"),
+    DE("Nicht in der Datei"),
+    FR("Absent du fichier"),
+    ES("No está en el archivo"),
+    PT("Não está no arquivo"),
+    IT("Non nel file"),
+    NL("Niet in het bestand"),
+    RU("В файле нет"),
+    TR("Dosyada yok"));
+
+SS_MSG(d_track_use,
+    EN("Camera track"),
+    JA("カメラ軌跡"),
+    ZH_HANS("相机轨迹"),
+    ZH_HANT("相機軌跡"),
+    KO("카메라 궤적"),
+    DE("Kamerabahn"),
+    FR("Trajectoire"),
+    ES("Trayectoria"),
+    PT("Trajetória"),
+    IT("Traiettoria"),
+    NL("Camerabaan"),
+    RU("Траектория камеры"),
+    TR("Kamera izi"));
+
+SS_MSG(track_use_poses,
+    EN("Spaces the frames, and starts the reconstruction from its poses once the accelerometer or GPS gives a scale"),
+    JA("フレームの間隔を決め、加速度計か GPS でスケールが決まれば、その姿勢から再構成を始めます"),
+    ZH_HANS("间隔帧；一旦加速度计或 GPS 给出尺度，重建便从其位姿开始"),
+    ZH_HANT("間隔影格；一旦加速度計或 GPS 給出尺度，重建便從其位姿開始"),
+    KO("프레임 간격을 정하고, 가속도계나 GPS로 스케일이 정해지면 그 자세에서 재구성을 시작합니다"),
+    DE("Verteilt die Bilder und startet die Rekonstruktion aus ihren Posen, sobald Beschleunigungssensor oder GPS den Maßstab geben"),
+    FR("Espace les images, et lance la reconstruction depuis ses poses dès que l’accéléromètre ou le GPS donne l’échelle"),
+    ES("Espacia los fotogramas e inicia la reconstrucción desde sus poses cuando el acelerómetro o el GPS dan la escala"),
+    PT("Espaça os quadros e inicia a reconstrução pelas poses quando o acelerômetro ou o GPS dão a escala"),
+    IT("Distanzia i fotogrammi e avvia la ricostruzione dalle sue pose appena accelerometro o GPS danno la scala"),
+    NL("Verdeelt de beelden en start de reconstructie vanuit de poses zodra versnellingsmeter of GPS de schaal geeft"),
+    RU("Расставляет кадры и начинает реконструкцию с поз, когда акселерометр или GPS дают масштаб"),
+    TR("Kareleri aralar; ivmeölçer ya da GPS ölçeği verince yeniden yapılandırmayı bu konumlardan başlatır"));
+
+SS_MSG(track_use_spacing,
+    EN("Spaces the frames, and starts the reconstruction from its poses where the matches agree"),
+    JA("フレームの間隔を決め、対応点と合う範囲でその姿勢から再構成を始めます"),
+    ZH_HANS("间隔帧；在与匹配一致的地方，重建从其位姿开始"),
+    ZH_HANT("間隔影格；在與比對一致的地方，重建從其位姿開始"),
+    KO("프레임 간격을 정하고, 매칭과 맞는 곳에서 그 자세로 재구성을 시작합니다"),
+    DE("Verteilt die Bilder und startet die Rekonstruktion aus ihren Posen, wo die Zuordnungen dazu passen"),
+    FR("Espace les images, et lance la reconstruction depuis ses poses là où les appariements concordent"),
+    ES("Espacia los fotogramas e inicia la reconstrucción desde sus poses donde las correspondencias concuerdan"),
+    PT("Espaça os quadros e inicia a reconstrução pelas poses onde as correspondências concordam"),
+    IT("Distanzia i fotogrammi e avvia la ricostruzione dalle sue pose dove le corrispondenze concordano"),
+    NL("Verdeelt de beelden en start de reconstructie vanuit de poses waar de matches ermee kloppen"),
+    RU("Расставляет кадры и начинает реконструкцию с поз там, где сопоставления с ними согласны"),
+    TR("Kareleri aralar; eşleşmelerin uyduğu yerde yeniden yapılandırmayı bu konumlardan başlatır"));
 
 SS_MSG(d_imu_rate,
     EN("IMU rate"),
@@ -3544,6 +3868,21 @@ SS_MSG(log_clicks_dropped_clip,
        "которых они сделаны, могут больше не извлекаться."),
     TR("{0} üzerindeki maske tıklamaları atıldı: kesiti değişti, bu yüzden "
        "üzerlerinde tıklandıkları kareler artık çıkarılmayabilir."));
+
+SS_MSG(log_gpu_lost,
+    EN("The GPU stopped while decoding the preview: {0}"),
+    JA("プレビューのデコード中に GPU が停止しました: {0}"),
+    ZH_HANS("解码预览时 GPU 停止了响应：{0}"),
+    ZH_HANT("解碼預覽時 GPU 停止了回應：{0}"),
+    KO("미리보기를 디코딩하는 중에 GPU가 멈췄습니다: {0}"),
+    DE("Die GPU ist beim Decodieren der Vorschau stehen geblieben: {0}"),
+    FR("Le GPU s'est arrêté pendant le décodage de l'aperçu : {0}"),
+    ES("La GPU se detuvo al decodificar la vista previa: {0}"),
+    PT("A GPU parou ao decodificar a prévia: {0}"),
+    IT("La GPU si è fermata durante la decodifica dell'anteprima: {0}"),
+    NL("De GPU is gestopt tijdens het decoderen van het voorbeeld: {0}"),
+    RU("GPU остановился при декодировании предпросмотра: {0}"),
+    TR("Önizleme çözülürken GPU durdu: {0}"));
 
 SS_MSG(plan_active_lens,
     EN("Lens extracted"),

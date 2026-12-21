@@ -42,19 +42,19 @@ static_assert(sizeof(PackedFwdParams) == 20 * 8 + 8 * 4,
 using vkk::resolve_sh_quant;
 
 std::tuple<DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-           DeviceVector<float>, std::vector<DeviceTensorFloatND>>
+           DeviceVector<float>, std::vector<DeviceTensorFloat2D>>
 launch_projection_packed_vk(
-    const bool eval3d, const bool antialiased,
+    const uint32_t eval_mode, const bool antialiased,
     const int64_t N,
-    const std::vector<DeviceTensorFloatND>& in_splats,
+    const std::vector<DeviceTensorFloat2D>& in_splats,
     const ColorBasis color,
-    TorchTensorView viewmats, TorchTensorView intrins,
+    const DeviceTensor2D<float4>& viewmats, const DeviceVector<float4>& intrins,
     const uint32_t image_width, const uint32_t image_height,
     const std::string& camera_model, const std::string& distortion,
-    const TorchTensorView& dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float>& radii,
-    const std::optional<TorchTensorView>& sh_value_packed,
-    const std::optional<TorchTensorView>& sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride) {
@@ -68,9 +68,9 @@ launch_projection_packed_vk(
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion, true);
 
     Vanilla3DGS<0>::WorldBuffer wb(in_splats);
-    const vkk::ColorSpec cs =
-        vkk::color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
-    const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
+    const ColorSpec cs =
+        color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
+    const uint32_t C = (uint32_t)viewmats.size<0>();
 
     packed_check_pair_count(C, (uint32_t)N);
     const uint64_t total_threads = (uint64_t)C * (uint64_t)N;
@@ -92,9 +92,9 @@ launch_projection_packed_vk(
     mp.quats = (uint64_t)wb.raw_data(1);
     mp.scales = (uint64_t)wb.raw_data(2);
     mp.opacities = (uint64_t)wb.raw_data(3);
-    mp.viewmats = std::get<0>(viewmats);
-    mp.intrins = std::get<0>(intrins);
-    mp.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
+    mp.viewmats = (uint64_t)viewmats.data_ptr();
+    mp.intrins = (uint64_t)intrins.data_ptr();
+    mp.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
     mp.out_bits = (uint64_t)mask_bits.data_ptr();
     mp.out_counts = (uint64_t)block_counts.data_ptr();
     mp.C = C;
@@ -105,10 +105,10 @@ launch_projection_packed_vk(
 
     // Spec IDs: 0 = camera model, 1 = SH degree (unused by the mask),
     // 2 = antialiased, 3 = SH value bits (unused by the mask), 4 = SB lobes
-    // (unused by the mask), 5 = eval3d, 6 = distortion tier.
+    // (unused by the mask), 5 = eval mode (kEval3d), 6 = distortion tier.
     backend::vk::SpecList spec{cd.cam,      cs.sh_degree,
                                antialiased ? 1u : 0u, spec_bits,
-                               cs.sb_lobes, eval3d ? 1u : 0u,
+                               cs.sb_lobes, eval_mode,
                                cd.dist};
     vkk::dispatch("projection_fwd.projection_packed_mask", spec, per_row,
                   rows, 1, &mp, sizeof(mp));
@@ -130,8 +130,8 @@ launch_projection_packed_vk(
     aabb.resize(PoolSlot::ProjAabb, nnz);
     DeviceVector<float> sorting_depths;
     sorting_depths.resize(PoolSlot::ProjDepths, nnz);
-    std::vector<DeviceTensorFloatND> splats_screen =
-        eval3d ? Vanilla3DGUT<0>::ScreenBuffer::empty_pool(
+    std::vector<DeviceTensorFloat2D> splats_screen =
+        eval_mode != 0 ? Vanilla3DGUT<0>::ScreenBuffer::empty_pool(
                      nnz, PoolSlot::ProjScreen)
                : Vanilla3DGS<0>::ScreenBuffer::empty_pool(
                      nnz, PoolSlot::ProjScreen);
@@ -155,7 +155,7 @@ launch_projection_packed_vk(
         p.out_aabb = (uint64_t)aabb.data_ptr();
         p.out_depths = (uint64_t)sorting_depths.data_ptr();
         p.out_radii = (uint64_t)radii.data_ptr();
-        if (eval3d) {
+        if (eval_mode != 0) {
             Vanilla3DGUT<0>::ScreenBuffer sb(splats_screen);
             p.s_screen = (uint64_t)sb.raw_data();
         } else {
@@ -185,37 +185,38 @@ launch_projection_packed_vk(
 
 /* API definitions matching kernels/projection/ProjectionPackedFwd.cuh */
 
-#define _SS_DEF_PACKED(name, eval3d, antialiased)                        \
+#define _SS_DEF_PACKED(name, eval_mode, antialiased)                     \
 std::tuple<                                                                  \
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,      \
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>                    \
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>                    \
 > name(                                                                      \
     const int64_t num_splats,                                                \
     const ColorBasis color,                                                  \
-    const std::vector<DeviceTensorFloatND> &in_splats,                       \
-    TorchTensorView viewmats,                                                \
-    TorchTensorView intrins,                                                 \
+    const std::vector<DeviceTensorFloat2D> &in_splats,                       \
+    const DeviceTensor2D<float4>& viewmats,                                                \
+    const DeviceVector<float4>& intrins,                                                 \
     const uint32_t image_width,                                              \
     const uint32_t image_height,                                             \
     const std::string camera_model,                                          \
     const std::string distortion,                                            \
-    const TorchTensorView dist_coeffs,                                       \
+    const DeviceTensor2D<float>& dist_coeffs,                                       \
     DeviceVector<float> radii,                                               \
-    const std::optional<TorchTensorView> sh_value_packed,                    \
-    const std::optional<TorchTensorView> sh_value_bounds,                    \
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,                    \
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,                    \
     const uint32_t num_sh_buffer,                                            \
     const int sh_value_bits,                                                 \
     const int64_t sh_bounds_stride                                           \
 ) {                                                                          \
     return launch_projection_packed_vk(                                      \
-        eval3d, antialiased, num_splats, in_splats, color,                   \
+        eval_mode, antialiased, num_splats, in_splats, color,                \
         viewmats, intrins, image_width, image_height, camera_model,          \
         distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,    \
         num_sh_buffer, sh_value_bits, sh_bounds_stride);                     \
 }
 
-_SS_DEF_PACKED(projection_3dgs_packed_forward, false, false)
-_SS_DEF_PACKED(projection_mip_packed_forward, false, true)
-_SS_DEF_PACKED(projection_3dgut_packed_forward, true, false)
+_SS_DEF_PACKED(projection_3dgs_packed_forward, 0u, false)
+_SS_DEF_PACKED(projection_mip_packed_forward, 0u, true)
+_SS_DEF_PACKED(projection_3dgut_packed_forward, 1u, false)
+_SS_DEF_PACKED(projection_2dgs_packed_forward, 2u, false)
 
 #undef _SS_DEF_PACKED

@@ -10,6 +10,9 @@
 
 [SpecializationConstant]
 const int kValueQuant = 0;
+// Bit 0: 16-bit values; bit 1: per-grid 64-bit bases (bg_widen).
+#define kVq ((kValueQuant & 1) != 0)
+#define kWide ((kValueQuant & 2) != 0)
 [SpecializationConstant]
 const int kPatched = 0;
 // The image formats (core/PixelFormat.h), fixed per pipeline: read per load
@@ -78,13 +81,14 @@ void bilagrid_loglinear_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 9;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 9);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 9, x, y, z);
 
     float d[3] = {0.0f, 0.0f, 0.0f};
     float coeff[3] = {sr, sg, sb};
     [ForceUnroll]
     for (int ci = 0; ci < 9; ci++) {
-        float val = bg_trilerp(kValueQuant != 0, r, c, ci);
+        float val = bg_trilerp(kVq, r, c, ci);
         int si = ci % 3, di = ci / 3;
         if (si == di) val = exp(val);
         d[di] += val * coeff[si];
@@ -157,6 +161,7 @@ void bilagrid_loglinear_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupTh
     int base_yi = (int(bid.y) * kBgV1BlockY) / p.mult_y - 1;
     int base_zi = zi - 1;
     BgReader r = {p.fp32, p.q16, p.vbounds};
+    bg_widen(kVq, kWide, r, corner_base, g_id, p.L * p.H * p.W * kBlFullChans);
 
     for (int local = int(ltid); local < kBlCells; local += 64) {
         int lx = local % kBlFootX;
@@ -169,7 +174,7 @@ void bilagrid_loglinear_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupTh
         // Diagonal full-channel indices: ci_full = 4 * diag (= 3*d + d).
         for (int diag = 0; diag < kBlDiags; diag++)
             _bl_shmem[_bl_sh_idx(lz, ly, lx, diag)] =
-                bg_read(kValueQuant != 0, r, g_off + 4 * diag);
+                bg_read(kVq, r, g_off + 4 * diag);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -360,6 +365,7 @@ void bilagrid_loglinear_bwd_v1_rgb(uint3 wg: SV_GroupID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 9;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 9);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 9, x, y, z);
     float w8[8];
     bg_corner_weights(c, w8);
@@ -375,7 +381,7 @@ void bilagrid_loglinear_bwd_v1_rgb(uint3 wg: SV_GroupID,
             float val = 0.0f;
             [ForceUnroll]
             for (int corner = 0; corner < 8; corner++)
-                val += bg_read(kValueQuant != 0, r, c.o[corner] + ci) *
+                val += bg_read(kVq, r, c.o[corner] + ci) *
                        w8[corner];
             if (si == di) {
                 val = exp(val);
@@ -393,7 +399,7 @@ void bilagrid_loglinear_bwd_v1_rgb(uint3 wg: SV_GroupID,
         float trilerp = 0.0f;
         [ForceUnroll]
         for (int ci = 0; ci < 9; ci++) {
-            float gv = bg_read(kValueQuant != 0, r, c.o[corner] + ci);
+            float gv = bg_read(kVq, r, c.o[corner] + ci);
             int si = ci % 3, di = ci / 3;
             if (si == di) gv *= post_exp[si];
             trilerp += gv * coeff[si] * dcol[di];
@@ -460,6 +466,7 @@ void bilagrid_loglinear_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 9;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 9);
     int out_base = ni * p.L * p.H * p.W * 9;
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 9, x, y, z);
     float w8[8];
@@ -474,7 +481,7 @@ void bilagrid_loglinear_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         float val = 0.0f;
         [ForceUnroll]
         for (int corner = 0; corner < 8; corner++)
-            val += bg_read(kValueQuant != 0, r, c.o[corner] + ci) * w8[corner];
+            val += bg_read(kVq, r, c.o[corner] + ci) * w8[corner];
         // On the diagonal the stored value is a log; exp() it once and reuse
         // the same `val` for both the image gradient and the weight gradient.
         if (si == di) val = exp(val);
@@ -493,7 +500,7 @@ void bilagrid_loglinear_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         [ForceUnroll]
         for (int ci = 0; ci < 9; ci++) {
             float gw = grad_weight[ci];
-            trilerp += bg_read(kValueQuant != 0, r, c.o[corner] + ci) * gw;
+            trilerp += bg_read(kVq, r, c.o[corner] + ci) * gw;
             float aa = w8[corner] * gw;
             if (aa != 0.0f && bg_finite(aa))
                 atomic_add_f32(&p.v_bilagrid[wbase + ci], aa);

@@ -459,12 +459,44 @@ inline void angleAxisMatrix(const double axis[3], double R[9]) {
     R[8] = ct + w * a2 * a2;
 }
 
-// d(R(aa) p)/d aa as a 3x3 (row-major), by a dual pass over the axis alone.
-inline void angleAxisJacobian(const double axis[3], const double p[3], double J[9], double out[3]) {
-    Jet<3> aa[3], pj[3], oj[3];
-    for (int i = 0; i < 3; i++) aa[i] = Jet<3>::var(axis[i], i);
+// angleAxisRotate<Jet<3>>'s head and angleAxisMatrix: the parts that depend on the axis
+// alone, kept per pose for a pass. Same operations in the same order as those two.
+struct AxisTable {
+    Jet<3> aa[3], a[3], st, ct, omc;  // aa: the small-angle branch; a, st, ct, 1 - ct: the other
+    double R[9];
+    bool nearZero;  // theta^2 <= kSmallAngle2
+};
+
+inline void axisTable(const double axis[3], AxisTable& t) {
+    for (int i = 0; i < 3; i++) t.aa[i] = Jet<3>::var(axis[i], i);
+    const Jet<3> t2 = t.aa[0] * t.aa[0] + t.aa[1] * t.aa[1] + t.aa[2] * t.aa[2];
+    t.nearZero = scalarOf(t2) <= kSmallAngle2;
+    if (!t.nearZero) {
+        const Jet<3> theta = sqrt(t2);
+        const Jet<3> inv = Jet<3>(1.0) / (theta + Jet<3>(1e-15));
+        for (int i = 0; i < 3; i++) t.a[i] = t.aa[i] * inv;
+        t.st = sin(theta);
+        t.ct = cos(theta);
+        t.omc = Jet<3>(1.0) - t.ct;
+    }
+    angleAxisMatrix(axis, t.R);
+}
+
+// out = R(aa) p and J = d out / d aa (row-major), angleAxisRotate<Jet<3>>'s tail.
+inline void angleAxisJacobian(const AxisTable& t, const double p[3], double J[9], double out[3]) {
+    Jet<3> pj[3], oj[3];
     for (int i = 0; i < 3; i++) pj[i] = Jet<3>(p[i]);
-    angleAxisRotate<Jet<3>>(aa, pj, oj);
+    if (t.nearZero) {
+        oj[0] = pj[0] + (t.aa[1] * pj[2] - t.aa[2] * pj[1]);
+        oj[1] = pj[1] + (t.aa[2] * pj[0] - t.aa[0] * pj[2]);
+        oj[2] = pj[2] + (t.aa[0] * pj[1] - t.aa[1] * pj[0]);
+    } else {
+        const Jet<3> dp = t.a[0] * pj[0] + t.a[1] * pj[1] + t.a[2] * pj[2];
+        const Jet<3> cr[3] = {t.a[1] * pj[2] - t.a[2] * pj[1], t.a[2] * pj[0] - t.a[0] * pj[2],
+                              t.a[0] * pj[1] - t.a[1] * pj[0]};
+        const Jet<3> w = dp * t.omc;
+        for (int i = 0; i < 3; i++) oj[i] = pj[i] * t.ct + cr[i] * t.st + t.a[i] * w;
+    }
     for (int k = 0; k < 3; k++) {
         out[k] = oj[k].a;
         for (int j = 0; j < 3; j++) J[3 * k + j] = oj[k].d[j];
@@ -495,16 +527,16 @@ inline void projectJacobian(const double* intr, const double p[3], const double 
     }
 }
 
-// Jc is [row][6 pose | kNumIntr intrinsics], Jp is [row][3].
+// Jc is [row][6 pose | kNumIntr intrinsics], Jp is [row][3]; `t` is the pose's translation.
 template <class M>
-inline void jacobian(const double pose[6], const double* intr, const double X[3],
+inline void jacobian(const AxisTable& rot, const double t[3], const double* intr, const double X[3],
                      const double obs[2], double r[2], double* Jc, double* Jp) {
     constexpr int NI = M::kNumIntr;
     constexpr int DOF = 6 + NI;
-    double Ja[9], R[9], p[3];
-    angleAxisJacobian(pose, X, Ja, p);
-    angleAxisMatrix(pose, R);
-    for (int i = 0; i < 3; i++) p[i] += pose[3 + i];
+    double Ja[9], p[3];
+    const double* R = rot.R;
+    angleAxisJacobian(rot, X, Ja, p);
+    for (int i = 0; i < 3; i++) p[i] += t[i];
     double dp[2][3], di[2 * NI];
     projectJacobian<M>(intr, p, obs, r, dp, di);
     for (int row = 0; row < 2; row++) {
@@ -524,22 +556,30 @@ inline void jacobian(const double pose[6], const double* intr, const double X[3]
     }
 }
 
+template <class M>
+inline void jacobian(const double pose[6], const double* intr, const double X[3],
+                     const double obs[2], double r[2], double* Jc, double* Jp) {
+    AxisTable rot;
+    axisTable(pose, rot);
+    jacobian<M>(rot, pose + 3, intr, X, obs, r, Jc, Jp);
+}
+
 // Jc is [row][6 frame | 6 extrinsic | kNumIntr intrinsics]: the frame block is
 // chained through the extrinsic rotation, the point block through both.
 template <class M>
-inline void jacobianRig(const double pose[6], const double ext[6], const double* intr,
-                        const double X[3], const double obs[2], double r[2], double* Jc,
-                        double* Jp) {
+inline void jacobianRig(const AxisTable& frot, const double ft[3], const AxisTable& erot,
+                        const double et[3], const double* intr, const double X[3], const double obs[2],
+                        double r[2], double* Jc, double* Jp) {
     constexpr int NI = M::kNumIntr;
     constexpr int DOF = 12 + NI;
-    double Jf[9], Rf[9], q[3];
-    angleAxisJacobian(pose, X, Jf, q);
-    angleAxisMatrix(pose, Rf);
-    for (int i = 0; i < 3; i++) q[i] += pose[3 + i];
-    double Je[9], Re[9], p[3];
-    angleAxisJacobian(ext, q, Je, p);
-    angleAxisMatrix(ext, Re);
-    for (int i = 0; i < 3; i++) p[i] += ext[3 + i];
+    double Jf[9], q[3];
+    const double* Rf = frot.R;
+    angleAxisJacobian(frot, X, Jf, q);
+    for (int i = 0; i < 3; i++) q[i] += ft[i];
+    double Je[9], p[3];
+    const double* Re = erot.R;
+    angleAxisJacobian(erot, q, Je, p);
+    for (int i = 0; i < 3; i++) p[i] += et[i];
     double dp[2][3], di[2 * NI];
     projectJacobian<M>(intr, p, obs, r, dp, di);
     // dp_cam / d q = Re; dq / d frame_aa = Jf, dq / d frame_t = I, dq / dX = Rf
@@ -573,6 +613,16 @@ inline void jacobianRig(const double pose[6], const double ext[6], const double*
         }
         for (int i = 0; i < NI; i++) jc[12 + i] = di[row * NI + i];
     }
+}
+
+template <class M>
+inline void jacobianRig(const double pose[6], const double ext[6], const double* intr,
+                        const double X[3], const double obs[2], double r[2], double* Jc,
+                        double* Jp) {
+    AxisTable frot, erot;
+    axisTable(pose, frot);
+    axisTable(ext, erot);
+    jacobianRig<M>(frot, pose + 3, erot, ext + 3, intr, X, obs, r, Jc, Jp);
 }
 
 }  // namespace bacpu

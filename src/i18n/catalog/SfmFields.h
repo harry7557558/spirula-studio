@@ -113,45 +113,20 @@ SS_MSG(quality_help,
     RU("Рабочее разрешение, бюджет признаков и широта отбора пар"),
     TR("Çalışma çözünürlüğü, öznitelik bütçesi ve çift seçiminin genişliği"));
 
-SS_MSG(data_type_help,
-    EN("What the capture is: individual photos, video frames, or an unordered "
-       "internet collection"),
-    JA("撮影の種類: 個別の写真、動画のフレーム、または順序のないインターネット"
-       "収集"),
-    ZH_HANS("拍摄的性质：独立照片、视频帧，或来自互联网的无序集合"),
-    ZH_HANT("拍攝的性質：獨立照片、影片影格，或來自網際網路的無序集合"),
-    KO("촬영의 성격: 개별 사진, 동영상 프레임, 또는 순서 없는 인터넷 모음"),
-    DE("Was die Aufnahme ist: einzelne Fotos, Videobilder oder eine ungeordnete "
-       "Internetsammlung"),
-    FR("Ce qu'est la prise de vue : photos individuelles, images de vidéo, ou "
-       "collection internet sans ordre"),
-    ES("Qué es la captura: fotos sueltas, fotogramas de vídeo, o una colección "
-       "de internet sin orden"),
-    PT("O que é a captura: fotos avulsas, quadros de vídeo, ou uma coleção da "
-       "internet sem ordem"),
-    IT("Che cos'è la ripresa: foto singole, fotogrammi di un video, o una "
-       "raccolta internet senza ordine"),
-    NL("Wat de opname is: losse foto's, videobeelden, of een ongeordende "
-       "internetverzameling"),
-    RU("Что представляет собой съёмка: отдельные фотографии, кадры видео или "
-       "неупорядоченная интернет-подборка"),
-    TR("Çekimin ne olduğu: tek tek fotoğraflar, video kareleri ya da sırasız "
-       "bir internet derlemesi"));
-
 SS_MSG(pairs_help,
-    EN("Which image pairs are matched; auto is GPU pair selection at 100 images or more, sequential (plus loop closure) for video below that, and exhaustive otherwise"),
-    JA("どの画像ペアをマッチングするか。auto は画像 100 枚以上なら GPU によるペア選択、それ未満の動画なら sequential（ループ閉じ込みつき）、それ以外は exhaustive"),
-    ZH_HANS("匹配哪些图像对；auto 表示图像达到 100 张以上时用 GPU 筛选像对，低于此数的视频用 sequential（并做回环闭合），其余情况用 exhaustive"),
-    ZH_HANT("匹配哪些影像對；auto 表示影像達到 100 張以上時用 GPU 篩選影像對，低於此數的影片用 sequential（並做迴環閉合），其餘情況用 exhaustive"),
-    KO("어떤 이미지 쌍을 매칭할지. auto 는 이미지가 100장 이상이면 GPU 쌍 선택, 그보다 적은 동영상이면 sequential(루프 클로저 포함), 그 밖에는 exhaustive"),
-    DE("Welche Bildpaare zugeordnet werden; auto heißt GPU-Paarauswahl ab 100 Bildern, sequential (mit Schleifenschluss) für Video darunter, sonst exhaustive"),
-    FR("auto : sélection GPU à partir de 100 images ; en dessous, sequential avec fermeture de boucle pour la vidéo, exhaustive sinon."),
-    ES("auto: selección GPU desde 100 imágenes; por debajo, sequential con cierre de bucle para vídeo, exhaustive en otro caso."),
-    PT("auto: seleção GPU a partir de 100 imagens; abaixo, sequential com fecho de laço para vídeo, exhaustive nos outros casos."),
-    IT("auto: selezione GPU da 100 immagini; sotto, sequential con chiusura d’anello per video, altrimenti exhaustive."),
-    NL("Welke beeldparen gematcht worden; auto is paarselectie op de GPU vanaf 100 beelden, sequential (met lussluiting) voor video daaronder, en anders exhaustive"),
-    RU("Какие пары изображений сопоставляются; auto -- это отбор пар на GPU от 100 изображений, sequential (с замыканием петли) для видео ниже этого числа и exhaustive в остальных случаях"),
-    TR("auto: 100 görüntüden itibaren GPU seçimi; altında videoda döngü kapatmalı sequential, diğerlerinde exhaustive."));
+    EN("Which image pairs are matched: prefilter (each image's best partners by a GPU score), sequential (file-order neighbours plus loop closure) or exhaustive"),
+    JA("どの画像ペアをマッチングするか。prefilter は各画像の高スコアの相手（GPU によるペア選択）、sequential はファイル順の隣接とループ閉じ込み、exhaustive はすべてのペア"),
+    ZH_HANS("匹配哪些图像对：prefilter 为每张图像保留得分最高的伙伴（GPU 筛选像对），sequential 取文件顺序上的相邻图像并做回环闭合，exhaustive 取所有像对"),
+    ZH_HANT("匹配哪些影像對：prefilter 為每張影像保留得分最高的夥伴（GPU 篩選影像對），sequential 取檔案順序上的相鄰影像並做迴環閉合，exhaustive 取所有影像對"),
+    KO("어떤 이미지 쌍을 매칭할지. prefilter 는 각 이미지의 점수가 높은 상대(GPU 쌍 선택), sequential 은 파일 순서의 이웃과 루프 클로저, exhaustive 는 모든 쌍"),
+    DE("Zugeordnete Bildpaare: prefilter (beste Partner je Bild per GPU-Bewertung), sequential (Nachbarn in Dateireihenfolge mit Schleifenschluss) oder exhaustive"),
+    FR("Paires appariées : prefilter (meilleurs partenaires de chaque image, score GPU), sequential (voisines par ordre de fichier, avec fermeture de boucle) ou exhaustive"),
+    ES("Pares emparejados: prefilter (mejores compañeras de cada imagen, puntuación GPU), sequential (vecinas en orden de archivo, con cierre de bucle) o exhaustive"),
+    PT("Pares emparelhados: prefilter (melhores parceiras de cada imagem, pontuação GPU), sequential (vizinhas por ordem de ficheiro, com fecho de laço) ou exhaustive"),
+    IT("Coppie abbinate: prefilter (partner migliori di ogni immagine, punteggio GPU), sequential (vicine in ordine di file, con chiusura d'anello) o exhaustive"),
+    NL("Gematchte beeldparen: prefilter (beste partners per beeld volgens GPU-score), sequential (buren in bestandsvolgorde met lussluiting) of exhaustive"),
+    RU("Сопоставляемые пары: prefilter (лучшие партнёры каждого изображения по оценке GPU), sequential (соседи по порядку файлов с замыканием петли) или exhaustive"),
+    TR("Eşleştirilen çiftler: prefilter (her görüntünün GPU puanına göre en iyi eşleri), sequential (dosya sırasındaki komşular, döngü kapatmayla) veya exhaustive"));
 
 SS_MSG(overlap_help,
     EN("Neighbours each image is paired with under --pairs sequential and along a --sequence, and how far apart two images of a sequence still count as neighbours in mapping"),
@@ -214,21 +189,6 @@ SS_MSG(quadratic_overlap_help,
        "как в COLMAP"),
     TR("Sıralı pencere her görüntüyü dosya sırasında 16, 32, 64 ... uzaktaki "
        "görüntülerle de eşleştirir; COLMAP gibi 2^(overlap-1)'e kadar"));
-
-SS_MSG(prefilter_sequential_help,
-    EN("Also matches file-order neighbors within each folder during GPU pair selection, using --overlap and --quadratic-overlap. Preserves weak sequence links."),
-    JA("GPUペア選択時に、各フォルダのファイル順でも近傍を照合します。--overlap と --quadratic-overlap を使い、弱い連続リンクを補います。"),
-    ZH_HANS("GPU 像对筛选时，也按各文件夹中的文件顺序匹配邻居，使用 --overlap 和 --quadratic-overlap，保留较弱的序列连接。"),
-    ZH_HANT("GPU 影像對篩選時，也按各資料夾中的檔案順序比對鄰居，使用 --overlap 和 --quadratic-overlap，保留較弱的序列連接。"),
-    KO("GPU 쌍 선택 시 폴더별 파일 순서 이웃도 매칭합니다. --overlap과 --quadratic-overlap으로 약한 순차 연결을 보존합니다."),
-    DE("Matcht bei GPU-Paarauswahl auch Dateinachbarn je Ordner mit --overlap und --quadratic-overlap, um schwache Sequenzverbindungen zu erhalten."),
-    FR("Lors de la sélection GPU, apparie aussi les voisins par ordre de fichier avec --overlap et --quadratic-overlap pour garder les liens faibles."),
-    ES("En selección GPU, empareja también vecinos por orden de archivo con --overlap y --quadratic-overlap para conservar enlaces débiles."),
-    PT("Na seleção GPU, combina também vizinhos por ordem de ficheiro com --overlap e --quadratic-overlap para manter ligações fracas."),
-    IT("Nella selezione GPU abbina anche i vicini per ordine di file con --overlap e --quadratic-overlap, mantenendo i legami deboli."),
-    NL("Matcht bij GPU-paarselectie ook bestandsburen per map met --overlap en --quadratic-overlap om zwakke reeksverbindingen te behouden."),
-    RU("При GPU-отборе пар также сопоставляет соседние файлы в папке через --overlap и --quadratic-overlap, сохраняя слабые связи последовательности."),
-    TR("GPU çift seçiminde klasör içi dosya komşularını da --overlap ve --quadratic-overlap ile eşleştirerek zayıf sıralı bağlantıları korur."));
 
 SS_MSG(rig_pairs_help,
     EN("Also match the other lenses of each verified dual-fisheye pair.\n- cam0 to cam0 adds cam1 to cam1 for those frames.\n- cam0 to cam1 adds the reversed cam1 to cam0 pair."),
@@ -392,20 +352,20 @@ SS_MSG(flip_mask_help,
     TR("Her maskede korunanla yok sayılanı yer değiştirir; korunacak alan yerine "
        "KALDIRILACAK alanı boyayan dışa aktarma araçları için"));
 
-SS_MSG(feature_masks_help,
-    EN("Extra mask folder for reconstruction only. Intersects --masks: both must be nonzero to keep a keypoint. Never inverted; training is unaffected."),
-    JA("再構成専用の追加マスクフォルダです。--masks と両方が非ゼロの位置だけ特徴点を残します。反転せず、学習には影響しません。"),
-    ZH_HANS("仅用于重建的额外蒙版文件夹。与 --masks 取交集：两者均非零才保留特征点。不反转，不影响训练。"),
-    ZH_HANT("僅用於重建的額外遮罩資料夾。與 --masks 取交集：兩者均非零才保留特徵點。不反轉，不影響訓練。"),
-    KO("재구성 전용 추가 마스크 폴더입니다. --masks와 둘 다 0이 아닌 곳만 특징점을 유지합니다. 반전되지 않으며 학습에는 영향이 없습니다."),
-    DE("Zusätzlicher Maskenordner nur für Rekonstruktion. Schnitt mit --masks: beide müssen ungleich null sein. Nie invertiert; Training unverändert."),
-    FR("Masques supplémentaires pour la reconstruction seule. Intersection avec --masks : les deux doivent être non nuls. Jamais inversés ; entraînement inchangé."),
-    ES("Máscaras extra solo para reconstrucción. Interseca --masks: ambas deben ser no nulas. Nunca se invierten; no afectan al entrenamiento."),
-    PT("Máscaras extra só para reconstrução. Interseta --masks: ambas devem ser não nulas. Nunca invertidas; treino inalterado."),
-    IT("Maschere extra solo per ricostruzione. Interseca --masks: entrambe non nulle per tenere i punti. Mai invertite; addestramento invariato."),
-    NL("Extra maskermap alleen voor reconstructie. Doorsnede met --masks: beide moeten niet nul zijn. Nooit omgekeerd; training blijft gelijk."),
-    RU("Дополнительные маски только для реконструкции. Пересечение с --masks: обе ненулевые для сохранения точки. Без инверсии; обучение не меняется."),
-    TR("Yalnız yeniden yapım için ek maske klasörü. --masks ile kesişir: noktayı tutmak için ikisi de sıfır dışı olmalı. Ters çevrilmez; eğitimi etkilemez."));
+SS_MSG(mask_segment_only_help,
+    EN("Keypoints are dropped only on the masks' 128 band (sky), not on their black. For masks that hide people from training only."),
+    JA("マスクの128帯（空）だけで特徴点を除き、黒は残します。人物を学習からだけ除くマスク用です。"),
+    ZH_HANS("只在蒙版的 128 灰带（天空）处丢弃特征点，黑色区域保留。用于只把行人排除出训练的蒙版。"),
+    ZH_HANT("只在遮罩的 128 灰帶（天空）處捨棄特徵點，黑色區域保留。用於只把行人排除出訓練的遮罩。"),
+    KO("마스크의 128 대역(하늘)에서만 특징점을 버리고 검은색은 유지합니다. 사람을 학습에서만 제외하는 마스크용입니다."),
+    DE("Merkmale fallen nur im 128er-Band der Masken (Himmel) weg, nicht im Schwarz. Für Masken, die Personen nur aus dem Training nehmen."),
+    FR("Points supprimés seulement sur la bande 128 des masques (ciel), pas sur le noir. Pour des masques qui retirent les gens de l’entraînement seul."),
+    ES("Solo se descartan puntos en la banda 128 de las máscaras (cielo), no en el negro. Para máscaras que quitan personas solo del entrenamiento."),
+    PT("Só descarta pontos na banda 128 das máscaras (céu), não no preto. Para máscaras que tiram pessoas apenas do treino."),
+    IT("Scarta i punti solo nella banda 128 delle maschere (cielo), non nel nero. Per maschere che tolgono persone solo dal training."),
+    NL("Kenmerken vallen alleen weg op de 128-band van de maskers (lucht), niet op zwart. Voor maskers die mensen alleen uit training halen."),
+    RU("Точки отбрасываются только в полосе 128 масок (небо), не в чёрном. Для масок, убирающих людей только из обучения."),
+    TR("Noktalar yalnız maskelerin 128 bandında (gökyüzü) atılır, siyahta değil. İnsanları yalnız eğitimden çıkaran maskeler için."));
 
 SS_MSG(mask_dir_help,
     EN("Alias of --masks"),
@@ -620,6 +580,47 @@ SS_MSG(distortion_help,
     TR("Başlangıç bozulma katsayıları, modelin kendi sırasına göre \"k1,k2,...\"; "
        "PREFIX=k1,k2,... biçimini de alır"));
 
+SS_MSG(principal_point_help,
+    EN("Principal point to start from, \"cx,cy\" in pixels; also takes PREFIX=cx,cy. "
+       "Unset is the image centre"),
+    JA("主点の初期値。ピクセル単位で \"cx,cy\" と書きます。PREFIX=cx,cy の形も使えます。"
+       "未指定なら画像の中心"),
+    ZH_HANS("主点的初值，以像素写成 \"cx,cy\"。也可写成 PREFIX=cx,cy。不设则为图像中心"),
+    ZH_HANT("主點的初值，以像素寫成 \"cx,cy\"。也可寫成 PREFIX=cx,cy。不設則為影像中心"),
+    KO("주점의 시작값. 픽셀 단위 \"cx,cy\" 로 씁니다. PREFIX=cx,cy 형태도 됩니다. "
+       "지정하지 않으면 이미지 중심"),
+    DE("Startwert des Hauptpunkts, \"cx,cy\" in Pixeln; nimmt auch PREFIX=cx,cy. "
+       "Ohne Angabe die Bildmitte"),
+    FR("Point principal de départ, « cx,cy » en pixels ; accepte aussi PREFIX=cx,cy. "
+       "Sans valeur, le centre de l'image"),
+    ES("Punto principal de partida, \"cx,cy\" en píxeles; también acepta PREFIX=cx,cy. "
+       "Sin valor, el centro de la imagen"),
+    PT("Ponto principal inicial, \"cx,cy\" em pixels; também aceita PREFIX=cx,cy. "
+       "Sem valor, o centro da imagem"),
+    IT("Punto principale iniziale, \"cx,cy\" in pixel; accetta anche PREFIX=cx,cy. "
+       "Senza valore, il centro dell'immagine"),
+    NL("Beginwaarde van het hoofdpunt, \"cx,cy\" in pixels; neemt ook PREFIX=cx,cy. "
+       "Zonder waarde het beeldmidden"),
+    RU("Начальная главная точка, \"cx,cy\" в пикселях; принимает и PREFIX=cx,cy. "
+       "Без значения — центр изображения"),
+    TR("Başlangıç asal noktası, piksel olarak \"cx,cy\"; PREFIX=cx,cy biçimini de alır. "
+       "Verilmezse görüntü merkezi"));
+
+SS_MSG(exact_intrinsics_help,
+    EN("The --focal, --distortion or camera parameters given for the whole dataset are measured: hold them in every solve"),
+    JA("データセット全体に指定した --focal・--distortion・カメラパラメータは実測値として、すべての最適化で固定します"),
+    ZH_HANS("为整个数据集给出的 --focal、--distortion 或相机参数是实测值：在每次求解中保持不变"),
+    ZH_HANT("為整個資料集給出的 --focal、--distortion 或相機參數是實測值：在每次求解中保持不變"),
+    KO("데이터셋 전체에 지정한 --focal, --distortion, 카메라 매개변수는 측정값이므로 모든 최적화에서 고정합니다"),
+    DE("Die für den ganzen Datensatz angegebenen --focal, --distortion oder Kameraparameter sind gemessen: in jeder Optimierung festhalten"),
+    FR("Les --focal, --distortion ou paramètres de caméra donnés pour tout le jeu sont mesurés : les figer dans chaque optimisation"),
+    ES("Los --focal, --distortion o parámetros de cámara dados para todo el conjunto están medidos: mantenerlos en cada ajuste"),
+    PT("Os --focal, --distortion ou parâmetros de câmera dados para todo o conjunto são medidos: mantê-los em cada ajuste"),
+    IT("I --focal, --distortion o parametri di camera dati per tutto il dataset sono misurati: tenerli fissi in ogni ottimizzazione"),
+    NL("De voor de hele dataset opgegeven --focal, --distortion of cameraparameters zijn gemeten: in elke optimalisatie vasthouden"),
+    RU("Заданные для всего набора --focal, --distortion или параметры камеры измерены: не менять их ни в одной оптимизации"),
+    TR("Tüm veri kümesi için verilen --focal, --distortion veya kamera parametreleri ölçülmüştür: her çözümde sabit tutulur"));
+
 SS_MSG(exif_focal_help,
     EN("Use the focal length EXIF recorded when no --focal covers the group"),
     JA("--focal がそのグループを覆っていないとき、EXIF に記録された焦点距離を"
@@ -720,30 +721,19 @@ SS_MSG(exif_orientation_help,
 // ===========================================================================
 
 SS_MSG(features_help,
-    EN("Which detector and descriptor; the aliked and loma ones are learned and "
-       "fetch a checkpoint on first use"),
-    JA("どの検出器と記述子を使うか。aliked と loma のものは学習済みで、初回に"
-       "チェックポイントを取得します"),
-    ZH_HANS("使用哪种检测子与描述子；aliked 与 loma 系列是学习得到的，首次使用时会下载检查点"),
-    ZH_HANT("使用哪種偵測子與描述子；aliked 與 loma 系列是學習得到的，首次使用時會下載檢查點"),
-    KO("어떤 검출기와 기술자를 쓸지. aliked 와 loma 계열은 학습된 것이라 처음 쓸 때 "
-       "체크포인트를 내려받습니다"),
-    DE("Welcher Detektor und Deskriptor; die aliked- und loma-Varianten sind gelernt und "
-       "holen beim ersten Gebrauch einen Prüfpunkt"),
-    FR("Quel détecteur et quel descripteur ; les variantes aliked et loma sont apprises "
-       "et téléchargent un point de contrôle au premier usage"),
-    ES("Qué detector y qué descriptor; las variantes aliked y loma son aprendidas y "
-       "descargan un punto de control la primera vez"),
-    PT("Qual detector e qual descritor; as variantes aliked e loma são aprendidas e "
-       "baixam um ponto de verificação no primeiro uso"),
-    IT("Quale rivelatore e quale descrittore; le varianti aliked e loma sono apprese e "
-       "scaricano un checkpoint al primo uso"),
-    NL("Welke detector en descriptor; de aliked- en loma-varianten zijn geleerd en halen "
-       "bij het eerste gebruik een controlepunt op"),
-    RU("Какой детектор и дескриптор; варианты aliked и loma обучены и при первом "
-       "использовании скачивают контрольную точку"),
-    TR("Hangi bulucu ve betimleyici; aliked ve loma olanlar öğrenilmiştir ve ilk "
-       "kullanımda bir denetim noktası indirir"));
+    EN("Which detector and descriptor; aliked fetches a learned checkpoint on first use, loma reads the files chosen with `spirula weights`"),
+    JA("どの検出器と記述子を使うか。aliked は初回に学習済みチェックポイントを取得し、loma は `spirula weights` で選んだファイルを読みます"),
+    ZH_HANS("使用哪种检测子与描述子；aliked 首次使用时下载学习得到的检查点，loma 读取通过 `spirula weights` 选择的文件"),
+    ZH_HANT("使用哪種偵測子與描述子；aliked 首次使用時下載學習得到的檢查點，loma 讀取透過 `spirula weights` 選擇的檔案"),
+    KO("어떤 검출기와 기술자를 쓸지. aliked 는 처음 쓸 때 학습된 체크포인트를 내려받고, loma 는 `spirula weights` 로 고른 파일을 읽습니다"),
+    DE("Welcher Detektor und Deskriptor; aliked holt beim ersten Gebrauch einen gelernten Prüfpunkt, loma liest die mit `spirula weights` gewählten Dateien"),
+    FR("Quel détecteur et quel descripteur ; aliked télécharge un point de contrôle appris au premier usage, loma lit les fichiers choisis avec `spirula weights`"),
+    ES("Qué detector y qué descriptor; aliked descarga un punto de control aprendido la primera vez, loma lee los archivos elegidos con `spirula weights`"),
+    PT("Qual detector e qual descritor; aliked baixa um ponto de verificação aprendido no primeiro uso, loma lê os arquivos escolhidos com `spirula weights`"),
+    IT("Quale rivelatore e quale descrittore; aliked scarica un checkpoint appreso al primo uso, loma legge i file scelti con `spirula weights`"),
+    NL("Welke detector en descriptor; aliked haalt bij het eerste gebruik een geleerd controlepunt op, loma leest de bestanden gekozen met `spirula weights`"),
+    RU("Какой детектор и дескриптор; aliked при первом использовании скачивает обученную контрольную точку, loma читает файлы, выбранные через `spirula weights`"),
+    TR("Hangi bulucu ve betimleyici; aliked ilk kullanımda öğrenilmiş bir denetim noktası indirir, loma `spirula weights` ile seçilen dosyaları okur"));
 
 SS_MSG(max_features_help,
     EN("Keypoints kept per image with --features sift, the largest scales first"),
@@ -1114,19 +1104,19 @@ SS_MSG(flexglue_cache_help,
     TR("FlexGlue özellikleri GPU'da kalan görüntüler, her biri 4 MB"));
 
 SS_MSG(flexglue_model_help,
-    EN("Path to flexglue.pth, overriding the fetched one"),
-    JA("flexglue.pth へのパス。取得済みのものを上書きします"),
-    ZH_HANS("flexglue.pth 的路径，覆盖已下载的那个"),
-    ZH_HANT("flexglue.pth 的路徑，覆蓋已下載的那個"),
-    KO("flexglue.pth 경로. 내려받은 것을 대신합니다"),
-    DE("Pfad zu flexglue.pth, der die geholte Datei ersetzt"),
-    FR("Chemin de flexglue.pth, qui remplace celui téléchargé"),
-    ES("Ruta de flexglue.pth, que sustituye al descargado"),
-    PT("Caminho de flexglue.pth, que substitui o baixado"),
-    IT("Percorso di flexglue.pth, che sostituisce quello scaricato"),
-    NL("Pad naar flexglue.pth, dat het opgehaalde vervangt"),
-    RU("Путь к flexglue.pth, заменяющему скачанный"),
-    TR("flexglue.pth yolu; indirilenin yerine geçer"));
+    EN("Path to flexglue.pth, used instead of the file chosen with `spirula weights`"),
+    JA("flexglue.pth へのパス。`spirula weights` で選んだファイルの代わりに使います"),
+    ZH_HANS("flexglue.pth 的路径，代替通过 `spirula weights` 选择的文件"),
+    ZH_HANT("flexglue.pth 的路徑，代替透過 `spirula weights` 選擇的檔案"),
+    KO("flexglue.pth 경로. `spirula weights` 로 고른 파일 대신 씁니다"),
+    DE("Pfad zu flexglue.pth, statt der mit `spirula weights` gewählten Datei"),
+    FR("Chemin de flexglue.pth, utilisé à la place du fichier choisi avec `spirula weights`"),
+    ES("Ruta de flexglue.pth, en lugar del archivo elegido con `spirula weights`"),
+    PT("Caminho de flexglue.pth, em vez do arquivo escolhido com `spirula weights`"),
+    IT("Percorso di flexglue.pth, al posto del file scelto con `spirula weights`"),
+    NL("Pad naar flexglue.pth, in plaats van het bestand gekozen met `spirula weights`"),
+    RU("Путь к flexglue.pth вместо файла, выбранного через `spirula weights`"),
+    TR("flexglue.pth yolu; `spirula weights` ile seçilen dosyanın yerine kullanılır"));
 
 SS_MSG(flexglue_images_help,
     EN("The image folder the features were extracted from: FlexGlue reads the "
@@ -3246,38 +3236,38 @@ SS_MSG(check_help,
 // ===========================================================================
 
 SS_MSG(threads_help,
-    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is every core, 1 is serial, and results do not depend on the count"),
-    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で全コア、1 で逐次。結果はこの数に依存しません"),
-    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示全部核心，1 表示串行，结果与线程数无关"),
-    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示全部核心，1 表示串行，結果與執行緒數無關"),
-    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 모든 코어, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
-    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt jeder Kern, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
-    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut tous les cœurs, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
-    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 son todos los núcleos, 1 es en serie, y los resultados no dependen del número"),
-    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 são todos os núcleos, 1 é em série, e os resultados não dependem do número"),
-    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 significa ogni core, 1 seriale, e i risultati non dipendono dal numero"),
-    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is elke kern, 1 is serieel, en de uitkomsten hangen niet van het aantal af"),
-    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- все ядра, 1 -- последовательно, а результаты от их числа не зависят"),
-    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 tüm çekirdekler, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
+    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is the CPU thread limit, 1 is serial, and results do not depend on the count"),
+    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で CPU スレッド上限、1 で逐次。結果はこの数に依存しません"),
+    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示 CPU 线程上限，1 表示串行，结果与线程数无关"),
+    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示 CPU 執行緒上限，1 表示串行，結果與執行緒數無關"),
+    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 CPU 스레드 한도, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
+    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt CPU-Thread-Limit, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
+    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut la limite de threads CPU, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
+    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 es el límite de hilos de CPU, 1 es en serie, y los resultados no dependen del número"),
+    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 é o limite de threads de CPU, 1 é em série, e os resultados não dependem do número"),
+    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 è il limite CPU, 1 seriale; il numero non cambia i risultati"),
+    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is de CPU-limiet, 1 serieel; het aantal verandert de uitkomst niet"),
+    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- лимит потоков CPU, 1 -- последовательно; от числа результаты не зависят"),
+    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 CPU iş parçacığı sınırı, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
 
 SS_MSG(decode_threads_help,
-    EN("Image decode threads; 0 is every core, 1 decodes inline"),
-    JA("画像デコードのスレッド数。0 で全コア、1 ならその場でデコードします"),
-    ZH_HANS("图像解码线程数；0 表示全部核心，1 表示就地解码"),
-    ZH_HANT("影像解碼執行緒數；0 表示全部核心，1 表示就地解碼"),
-    KO("이미지 디코딩 스레드 수. 0 이면 모든 코어, 1 이면 제자리에서 디코딩합니다"),
-    DE("Threads für die Bilddekodierung; 0 heißt jeder Kern, 1 dekodiert inline"),
-    FR("Fils de décodage d'images ; 0 vaut tous les cœurs, 1 décode sur place"),
-    ES("Hilos de descodificación de imágenes; 0 son todos los núcleos, 1 "
+    EN("Image decode threads; 0 is the CPU thread limit, 1 decodes inline"),
+    JA("画像デコードのスレッド数。0 で CPU スレッド上限、1 ならその場でデコードします"),
+    ZH_HANS("图像解码线程数；0 表示 CPU 线程上限，1 表示就地解码"),
+    ZH_HANT("影像解碼執行緒數；0 表示 CPU 執行緒上限，1 表示就地解碼"),
+    KO("이미지 디코딩 스레드 수. 0 이면 CPU 스레드 한도, 1 이면 제자리에서 디코딩합니다"),
+    DE("Threads für die Bilddekodierung; 0 heißt CPU-Thread-Limit, 1 dekodiert inline"),
+    FR("Fils de décodage d'images ; 0 vaut la limite de threads CPU, 1 décode sur place"),
+    ES("Hilos de descodificación de imágenes; 0 es el límite de hilos de CPU, 1 "
        "descodifica en el sitio"),
-    PT("Threads de decodificação de imagens; 0 são todos os núcleos, 1 "
+    PT("Threads de decodificação de imagens; 0 é o limite de threads de CPU, 1 "
        "decodifica no lugar"),
-    IT("Thread di decodifica delle immagini; 0 significa ogni core, 1 decodifica "
+    IT("Thread di decodifica delle immagini; 0 è il limite di thread CPU, 1 decodifica "
        "sul posto"),
-    NL("Threads voor beelddecodering; 0 is elke kern, 1 decodeert ter plekke"),
-    RU("Потоки декодирования изображений; 0 -- все ядра, 1 -- декодировать на "
+    NL("Threads voor beelddecodering; 0 is de CPU-threadlimiet, 1 decodeert ter plekke"),
+    RU("Потоки декодирования изображений; 0 -- лимит потоков CPU, 1 -- декодировать на "
        "месте"),
-    TR("Görüntü çözme iş parçacıkları; 0 tüm çekirdekler, 1 yerinde çözer"));
+    TR("Görüntü çözme iş parçacıkları; 0 CPU iş parçacığı sınırı, 1 yerinde çözer"));
 
 SS_MSG(decode_budget_help,
     EN("Memory the decode pool may hold in flight, in MB"),
@@ -3550,20 +3540,95 @@ SS_MSG(metric_max_error_help,
     TR("Oturtulan konumdan bu kadar metreden uzak kameralar aykırıdır; 0, yarıçapı "
        "konumların oturtma etrafındaki saçılımından alır"));
 
+SS_MSG(track_help,
+    EN("Camera track that frame extraction wrote for these images (extract --slam): adds pairs along the path, drops pairs matched to another place, starts mapping from its poses."),
+    JA("フレーム抽出がこれらの画像用に書き出したカメラ軌跡（extract --slam）。経路沿いのペアを追加し、別の場所に一致したペアを除外し、その姿勢からマッピングを開始します。"),
+    ZH_HANS("帧提取为这些图像写出的相机轨迹（extract --slam）。沿路径补充像对，丢弃匹配到别处的像对，并从其位姿开始建图。"),
+    ZH_HANT("影格擷取為這些影像寫出的相機軌跡（extract --slam）。沿路徑補充影像對，丟棄匹配到別處的影像對，並從其位姿開始建圖。"),
+    KO("프레임 추출이 이 이미지들을 위해 기록한 카메라 궤적(extract --slam). 경로를 따라 쌍을 추가하고, 다른 장소에 매칭된 쌍을 제외하며, 그 자세에서 매핑을 시작합니다."),
+    DE("Kamerabahn der Bildextraktion zu diesen Bildern (extract --slam): ergänzt Paare entlang des Wegs, verwirft Paare an anderem Ort, startet das Mapping aus ihren Posen."),
+    FR("Trajectoire écrite par l’extraction pour ces images (extract --slam) : ajoute des paires le long du parcours, écarte celles d’un autre lieu, démarre depuis ses poses."),
+    ES("Trayectoria que la extracción escribió para estas imágenes (extract --slam): añade pares por el recorrido, descarta los de otro lugar e inicia el mapeo desde sus poses."),
+    PT("Trajetória que a extração gravou para estas imagens (extract --slam): acrescenta pares pelo percurso, descarta os de outro lugar e inicia o mapeamento pelas suas poses."),
+    IT("Traiettoria scritta dall’estrazione per queste immagini (extract --slam): aggiunge coppie lungo il percorso, scarta quelle di un altro luogo, avvia la mappatura dalle pose."),
+    NL("Camerapad van de extractie bij deze beelden (extract --slam): voegt paren langs het pad toe, verwerpt paren van een andere plek, start het mappen vanuit zijn poses."),
+    RU("Траектория камеры от извлечения кадров (extract --slam): добавляет пары вдоль пути, отбрасывает пары с другим местом, начинает построение с её поз."),
+    TR("Kare çıkarmanın bu görüntüler için yazdığı kamera izi (extract --slam): yol boyunca çift ekler, başka yerle eşleşenleri atar, haritalamayı pozlarından başlatır."));
+
+SS_MSG(track_use_help,
+    EN("Which chunks of a camera track the run uses (all, none, or):\n- auto: firm chunks, and ones with no scale slip found.\n- firm: only chunks with a file lens and IMU scale."),
+    JA("カメラ軌跡のどの区間を使うか（all、none のほか）:\n- auto: 確かな区間と、縮尺の滑りが見つからない区間。\n- firm: ファイルのレンズと IMU の縮尺がある区間のみ。"),
+    ZH_HANS("使用相机轨迹的哪些段（all、none，或）:\n- auto: 可靠的段，以及未发现缩放滑移的段。\n- firm: 仅有文件镜头标定和 IMU 缩放的段。"),
+    ZH_HANT("使用相機軌跡的哪些段（all、none，或）:\n- auto: 可靠的段，以及未發現縮放滑移的段。\n- firm: 僅有檔案鏡頭標定和 IMU 縮放的段。"),
+    KO("카메라 궤적의 어느 구간을 쓸지(all, none 또는):\n- auto: 확실한 구간과 축척 미끄러짐이 없는 구간.\n- firm: 파일 렌즈와 IMU 축척이 있는 구간만."),
+    DE("Welche Abschnitte einer Kamerabahn zählen (all, none oder):\n- auto: feste und solche ohne Maßstabssprung.\n- firm: nur mit Datei-Objektiv und IMU-Maßstab."),
+    FR("Segments de trajectoire utilisés (all, none, ou) :\n- auto : segments fermes, et ceux sans saut d’échelle.\n- firm : seulement objectif du fichier et échelle IMU."),
+    ES("Tramos de la trayectoria que se usan (all, none, o):\n- auto: tramos firmes y los que no saltan de escala.\n- firm: solo con lente del archivo y escala de IMU."),
+    PT("Trechos da trajetória que são usados (all, none, ou):\n- auto: trechos firmes e os sem salto de escala.\n- firm: só com lente do arquivo e escala de IMU."),
+    IT("Tratti della traiettoria usati (all, none, oppure):\n- auto: tratti solidi e quelli senza salti di scala.\n- firm: solo con lente del file e scala IMU."),
+    NL("Welke stukken van een camerapad tellen (all, none of):\n- auto: vaste stukken en die zonder schaalsprong.\n- firm: alleen met bestandslens en IMU-schaal."),
+    RU("Какие участки траектории учитывать (all, none или):\n- auto: надёжные и те, где масштаб не срывался.\n- firm: только с объективом из файла и масштабом IMU."),
+    TR("Kamera izinin hangi parçaları kullanılır (all, none veya):\n- auto: sağlam parçalar ve ölçek kayması olmayanlar.\n- firm: yalnız dosya merceği ve IMU ölçeği olanlar."));
+
+SS_MSG(track_pairs_help,
+    EN("Match the pairs the camera track makes neighbours: along the path, and where the path returned to a place"),
+    JA("カメラ軌跡で隣り合うペア（経路沿いと再訪箇所）をマッチングします"),
+    ZH_HANS("匹配相机轨迹判定为相邻的像对：沿路径以及路径回到同一地点处"),
+    ZH_HANT("匹配相機軌跡判定為相鄰的影像對：沿路徑以及路徑回到同一地點處"),
+    KO("카메라 궤적상 이웃한 쌍(경로를 따라, 그리고 경로가 되돌아온 곳)을 매칭합니다"),
+    DE("Die Paare abgleichen, die die Kamerabahn zu Nachbarn macht: entlang des Wegs und wo er an einen Ort zurückkehrte"),
+    FR("Apparier les paires que la trajectoire rend voisines : le long du parcours et là où il revient au même endroit"),
+    ES("Emparejar los pares que la trayectoria hace vecinos: a lo largo del recorrido y donde este volvió a un lugar"),
+    PT("Casar os pares que a trajetória torna vizinhos: ao longo do percurso e onde ele voltou a um lugar"),
+    IT("Abbinare le coppie che la traiettoria rende vicine: lungo il percorso e dove è tornato in un luogo"),
+    NL("De paren matchen die het camerapad tot buren maakt: langs het pad en waar het op een plek terugkwam"),
+    RU("Сопоставлять пары, которые траектория делает соседними: вдоль пути и там, где путь вернулся в то же место"),
+    TR("Kamera izinin komşu yaptığı çiftleri eşleştir: yol boyunca ve yolun aynı yere döndüğü yerlerde"));
+
+SS_MSG(track_verify_help,
+    EN("Drop a pair whose matches place the two cameras where the camera track says they were not: the same-looking place elsewhere"),
+    JA("マッチが示すカメラ位置がカメラ軌跡と矛盾するペア（別の場所にある同じ見た目の箇所）を除外します"),
+    ZH_HANS("若匹配得出的两个相机位置与相机轨迹不符（别处外观相同的地方），则丢弃该像对"),
+    ZH_HANT("若匹配得出的兩個相機位置與相機軌跡不符（別處外觀相同的地方），則丟棄該影像對"),
+    KO("매칭이 가리키는 두 카메라의 위치가 카메라 궤적과 어긋나는 쌍(다른 곳의 똑같아 보이는 장소)을 제외합니다"),
+    DE("Ein Paar verwerfen, dessen Zuordnungen die Kameras dorthin setzen, wo sie laut Kamerabahn nicht waren: der gleich aussehende Ort anderswo"),
+    FR("Écarter une paire dont les correspondances placent les caméras là où la trajectoire dit qu’elles n’étaient pas : un lieu identique ailleurs"),
+    ES("Descartar un par cuyas correspondencias sitúan las cámaras donde la trayectoria dice que no estaban: el lugar de igual aspecto en otra parte"),
+    PT("Descartar um par cujas correspondências põem as câmeras onde a trajetória diz que não estavam: o lugar de mesmo aspecto em outra parte"),
+    IT("Scartare una coppia le cui corrispondenze collocano le camere dove la traiettoria dice che non erano: il luogo identico altrove"),
+    NL("Een paar verwerpen waarvan de matches de camera's plaatsen waar ze volgens het camerapad niet waren: de gelijk ogende plek elders"),
+    RU("Отбрасывать пару, чьи соответствия ставят камеры туда, где по траектории их не было: такое же на вид место в другой точке"),
+    TR("Eşleşmeleri iki kamerayı kamera izinin olmadıklarını söylediği yere koyan çifti at: başka yerdeki aynı görünen mekan"));
+
+SS_MSG(track_seed_help,
+    EN("Start each tracked chunk's model from its tracked poses instead of from a seed pair, then merge the chunks and register the remaining images"),
+    JA("追跡した各区間のモデルをシードペアではなく追跡姿勢から開始し、その後に区間を結合して残りの画像を登録します"),
+    ZH_HANS("每段轨迹的模型从跟踪位姿而非种子像对开始，然后合并各段并注册其余图像"),
+    ZH_HANT("每段軌跡的模型從追蹤位姿而非種子影像對開始，然後合併各段並註冊其餘影像"),
+    KO("추적한 각 구간의 모델을 시드 쌍이 아니라 추적 자세에서 시작한 뒤, 구간을 병합하고 나머지 이미지를 등록합니다"),
+    DE("Jeden verfolgten Abschnitt aus seinen Posen statt aus einem Startpaar aufbauen, dann die Abschnitte zusammenführen und die übrigen Bilder registrieren"),
+    FR("Démarrer le modèle de chaque segment suivi à partir de ses poses plutôt que d’une paire initiale, puis fusionner les segments et recaler les images restantes"),
+    ES("Iniciar el modelo de cada tramo seguido desde sus poses en vez de un par semilla, luego fusionar los tramos y registrar las imágenes restantes"),
+    PT("Iniciar o modelo de cada trecho rastreado pelas suas poses em vez de um par semente, depois fundir os trechos e registrar as imagens restantes"),
+    IT("Avviare il modello di ogni tratto tracciato dalle sue pose invece che da una coppia iniziale, poi unire i tratti e registrare le immagini rimanenti"),
+    NL("Het model van elk gevolgd stuk starten vanuit zijn gevolgde poses in plaats van een startpaar, daarna de stukken samenvoegen en de overige beelden registreren"),
+    RU("Начинать модель каждого отслеженного участка с его поз, а не с начальной пары, затем объединять участки и регистрировать оставшиеся снимки"),
+    TR("İzlenen her parçanın modelini tohum çifti yerine izlenen pozlarından başlat, sonra parçaları birleştir ve kalan görüntüleri kaydet"));
+
 SS_MSG(telemetry_help,
-    EN("Video telemetry covering the images. Supports Insta360 .insv, GoPro .360/.mp4, DJI .OSV and CAMM.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
-    JA("画像を記録した IMU と GPS 付きの動画 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、CAMM)。上方向は加速度計から、縮尺は加速度計と GPS ログから、方位と位置は GPS から求めます。\nフレーム名には抽出時に付く元のフレーム番号が必要です。マニフェストならカメラグループごとに指定できます"),
-    ZH_HANS("记录了这些图像的、带 IMU 和 GPS 的视频 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、CAMM): 上方向来自加速度计，缩放来自加速度计和 GPS 记录，朝向和位置来自 GPS。\n帧文件名须含提取器写入的源帧序号。清单可以按相机分组各给一个"),
-    ZH_HANT("記錄了這些影像的、帶 IMU 和 GPS 的影片 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、CAMM): 上方向來自加速度計，縮放來自加速度計和 GPS 記錄，朝向和位置來自 GPS。\n幀檔名須含擷取器寫入的來源幀序號。清單可以按相機分組各給一個"),
-    KO("이미지를 담은, IMU 와 GPS 가 있는 영상 (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, CAMM).\n- 위 방향은 가속도계에서, 축척은 가속도계와 GPS 로그에서, 방위와 위치는 GPS 에서 구합니다.\n- 프레임 이름에는 추출기가 쓰는 원본 프레임 번호가 있어야 합니다. 매니페스트는 카메라 그룹마다 하나씩 적을 수 있습니다"),
-    DE("Videotelemetrie zu den Bildern: Insta360 .insv, GoPro .360/.mp4, DJI .OSV oder CAMM.\n- Beschleunigung liefert Oben. Mit GPS liefert sie Maßstab. GPS liefert Richtung und Position.\n- Bildnamen brauchen Quellindizes. Ein Manifest kann je Kameragruppe ein Video angeben."),
-    FR("Télémétrie vidéo couvrant les images : Insta360 .insv, GoPro .360/.mp4, DJI .OSV ou CAMM.\n- Accéléromètre : verticale. Avec GPS : échelle. GPS : cap et position.\n- Noms avec indices source. Un manifeste peut donner une vidéo par groupe de caméras."),
-    ES("Telemetría de las imágenes: Insta360 .insv, GoPro .360/.mp4, DJI .OSV o CAMM.\n- Acelerómetro: vertical. Con GPS: escala. GPS: rumbo y posición.\n- Nombres con índices originales. Un manifiesto puede indicar un vídeo por grupo de cámaras."),
-    PT("Telemetria das imagens: Insta360 .insv, GoPro .360/.mp4, DJI .OSV ou CAMM.\n- Acelerómetro: vertical. Com GPS: escala. GPS: rumo e posição.\n- Nomes com índices de origem. Um manifesto pode indicar um vídeo por grupo de câmaras."),
-    IT("Telemetria delle immagini: Insta360 .insv, GoPro .360/.mp4, DJI .OSV o CAMM.\n- Accelerometro: verticale. Con GPS: scala. GPS: direzione e posizione.\n- Nomi con indici sorgente. Un manifesto può indicare un video per gruppo di camere."),
-    NL("Videotelemetrie bij de beelden: Insta360 .insv, GoPro .360/.mp4, DJI .OSV of CAMM.\n- Versnellingsmeter: boven. Met GPS: schaal. GPS: richting en positie.\n- Namen met bronindex. Een manifest kan per cameragroep één video opgeven."),
-    RU("Видео, чьи IMU и GPS покрывают снимки (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, CAMM): верх по акселерометру, масштаб по акселерометру и журналу GPS, курс и место по GPS.\n- Имена кадров должны нести индекс исходного кадра, как их пишет экстрактор.\n- Манифест задаёт по одному на группу камер"),
-    TR("IMU ve GPS'i görüntüleri kapsayan bir video (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, CAMM): yukarı ivmeölçerden, ölçek ivmeölçer ile GPS kaydından, yön ve konum GPS'ten gelir.\n- Kare adları çıkarıcının yazdığı kaynak kare indeksini taşımalı.\n- Bir manifest kamera grubu başına bir tane listeler"));
+    EN("Video telemetry covering the images: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, DJI drone video with .SRT, or phone video with Android app logs.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
+    JA("画像を記録した IMU と GPS 付きの動画 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM、.SRT 付きの DJI ドローン動画、Android アプリのセンサーログ付きのスマホ動画)。\n- 上方向は加速度計から、縮尺は加速度計と GPS ログから、方位と位置は GPS から求めます。\n- フレーム名には抽出時に付く元のフレーム番号が必要です。マニフェストならカメラグループごとに指定できます"),
+    ZH_HANS("记录了这些图像的、带 IMU 和 GPS 的视频 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM、带 .SRT 的 DJI 无人机视频、带 Android 应用传感器记录的手机视频)。\n- 上方向来自加速度计，缩放来自加速度计和 GPS 记录，朝向和位置来自 GPS。\n- 帧文件名须含提取器写入的源帧序号。清单可以按相机分组各给一个"),
+    ZH_HANT("記錄了這些影像的、帶 IMU 和 GPS 的影片 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM、帶 .SRT 的 DJI 無人機影片、帶 Android 應用程式感測器記錄的手機影片)。\n- 上方向來自加速度計，縮放來自加速度計和 GPS 記錄，朝向和位置來自 GPS。\n- 幀檔名須含擷取器寫入的來源幀序號。清單可以按相機分組各給一個"),
+    KO("이미지를 담은, IMU 와 GPS 가 있는 영상 (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, .SRT 가 있는 DJI 드론 영상, Android 앱 센서 로그가 있는 휴대폰 영상).\n- 위 방향은 가속도계에서, 축척은 가속도계와 GPS 로그에서, 방위와 위치는 GPS 에서 구합니다.\n- 프레임 이름에는 추출기가 쓰는 원본 프레임 번호가 있어야 합니다. 매니페스트는 카메라 그룹마다 하나씩 적을 수 있습니다"),
+    DE("Videotelemetrie zu den Bildern: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, DJI-Drohnenvideo mit .SRT oder Handyvideo mit Sensorlogs einer Android-App.\n- Beschleunigung liefert Oben. Mit GPS liefert sie Maßstab. GPS liefert Richtung und Position.\n- Bildnamen brauchen Quellindizes. Ein Manifest kann je Kameragruppe ein Video angeben."),
+    FR("Télémétrie vidéo des images : Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, drone DJI avec .SRT ou téléphone avec journaux d'app Android.\n- Accéléromètre : verticale. Avec GPS : échelle. GPS : cap et position.\n- Noms avec indices source. Un manifeste peut donner une vidéo par groupe de caméras."),
+    ES("Telemetría de las imágenes: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, vídeo de dron DJI con su .SRT o vídeo de móvil con registros de sensores de una app Android.\n- Acelerómetro: vertical. Con GPS: escala. GPS: rumbo y posición.\n- Nombres con índices originales. Un manifiesto puede indicar un vídeo por grupo de cámaras."),
+    PT("Telemetria das imagens: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, drone DJI com .SRT ou telemóvel com registos de app Android.\n- Acelerómetro: vertical. Com GPS: escala. GPS: rumo e posição.\n- Nomes com índices de origem. Um manifesto pode indicar um vídeo por grupo de câmaras."),
+    IT("Telemetria delle immagini: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, drone DJI con .SRT o telefono con log di app Android.\n- Accelerometro: verticale. Con GPS: scala. GPS: direzione e posizione.\n- Nomi con indici sorgente. Un manifesto può indicare un video per gruppo di camere."),
+    NL("Videotelemetrie bij de beelden: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, DJI-dronevideo met .SRT of telefoonvideo met sensorlogs van een Android-app.\n- Versnellingsmeter: boven. Met GPS: schaal. GPS: richting en positie.\n- Namen met bronindex. Een manifest kan per cameragroep één video opgeven."),
+    RU("Видео, чьи IMU и GPS покрывают снимки: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, дрон DJI с .SRT, телефон с журналами Android-приложения.\n- Верх по акселерометру, масштаб по акселерометру и журналу GPS, курс и место по GPS.\n- Имена кадров должны нести индекс исходного кадра, как их пишет экстрактор.\n- Манифест задаёт по одному на группу камер"),
+    TR("IMU ve GPS'i görüntüleri kapsayan video: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, .SRT ile DJI drone, Android uygulama kayıtlarıyla telefon.\n- Yukarı ivmeölçerden, ölçek ivmeölçer ile GPS kaydından, yön ve konum GPS'ten gelir.\n- Kare adları çıkarıcının yazdığı kaynak kare indeksini taşımalı.\n- Bir manifest kamera grubu başına bir tane listeler"));
 
 SS_MSG(exif_attitude_help,
     EN("Fix the model's up, and north, from the camera attitude each image records (a DJI drone's gimbal angles): `auto` takes both, `up` the tilt alone, `none` ignores it"),

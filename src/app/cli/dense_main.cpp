@@ -1,4 +1,5 @@
 #include "app/Tools.h"
+#include "dense/Clouds.h"
 #include "dense/ConfigFields.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dense.h"
@@ -18,11 +19,13 @@ namespace {
 using namespace spirula::dense;
 using spirula::i18n::format;
 namespace D = spirula::i18n::msg::dense;
+#ifdef SS_HAVE_ROMA
 std::atomic<bool> interrupted{false};
 // The first Ctrl+C stops at the next check and keeps finished pairs; a second one ends the process.
 void interrupt(int signal) {
     if (interrupted.exchange(true)) { std::signal(signal, SIG_DFL); std::raise(signal); }
 }
+#endif
 
 template<class T> void command_value(DenseConfig& config, const char* key, const T&, const std::string& text) {
     JsonValue value;
@@ -111,11 +114,21 @@ int spirula_dense_main(int argc, char** argv) {
         interrupted.store(false);
         std::signal(SIGINT, interrupt); std::signal(SIGTERM, interrupt);
         // Fusion reports permille of its steps, so it prints as a percentage.
-        auto progress = [](const char* stage, uint64_t done, uint64_t total) {
+        auto progress = [&](const char* stage, uint64_t done, uint64_t total) {
             const std::string name = stage;
+            // Not a phase: the run's estimate of its work files against the room for them.
+            if (name == "disk") {
+                char need[32], room[32];
+                std::snprintf(need, sizeof need, "%.0f", (double)done / (double)(1ull << 30));
+                std::snprintf(room, sizeof room, "%.0f", (double)total / (double)(1ull << 30));
+                std::printf("%s\n", format(D::disk_warning, {need, scratch_root(dataset, config.temp_dir).string(), room}).c_str());
+                std::fflush(stdout);
+                return;
+            }
             const auto* message = &D::prepare;
             if (name == "load") message = &D::load_model;
             else if (name == "match") message = &D::match;
+            else if (name == "replay") message = &D::replay;
             else if (name == "refine") message = &D::refine;
             else if (name == "fuse") message = &D::fuse;
             else if (name == "outliers") message = &D::outliers;

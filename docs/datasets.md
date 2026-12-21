@@ -31,13 +31,75 @@ An E57 laser scan is not read in place: it is written out once as a Nerfstudio
 dataset (below, "E57 laser scans"), which then opens like any other.
 
 Default subdirectory names: `images/`, `masks/`, `depths/`, `normals/`.
-The COLMAP reconstruction directory is auto-detected over
-`{sparse/0, colmap/sparse/0, sparse, colmap, .}` unless `recon_dir` is set.
+For COLMAP, Spirula first tries the immediate children of `sparse/` and
+`colmap/sparse/`, ranked together by registered image count (most first).
+For `images.txt` without a count header, the count is estimated by halving
+the number of nonempty data rows. This can underestimate the count when
+some observation rows are empty. Ties go to the lexicographically first
+relative path. Spirula takes the first folder with both camera and image
+tables. If no ranked child matches, it tries `sparse/0`, `colmap/sparse/0`,
+`sparse`, `colmap`, then the dataset root.
+
+Use `--colmap-recon-dir sparse/0` to limit COLMAP detection to `sparse/0`
+(relative to the dataset root) and normally read it even if a sibling ranks
+higher. If `--seed-pointcloud` resolves to a COLMAP model directory, the
+parser reads that model's camera poses instead. A seed PLY replaces only
+the points.
+
 An image name in `images.txt` / `images.bin` is relative to the image folder,
 as COLMAP writes it; a name relative to the dataset instead
 (`images/frame_000001.png`, which some exporters write) is accepted when that
 is where the file is. Masks, depths and normals are then looked up by the
 name relative to the image folder, as always.
+
+### Nerfstudio per-frame maps
+
+In `transforms.json`, `mask_path`, `depth_file_path` and `normal_file_path`
+override the lookup independently for each frame and map. Use nonempty paths
+relative to the dataset root (the folder containing `transforms.json`), not
+relative to `images/` or the map folders.
+
+```json
+{
+  "camera_model": "PINHOLE", "w": 640, "h": 480,
+  "fl_x": 500, "fl_y": 500, "cx": 320, "cy": 240,
+  "frames": [
+    {
+      "file_path": "images/frame_01.png",
+      "mask_path": "aux/subject.png",
+      "depth_file_path": "aux/z-first.png",
+      "normal_file_path": "aux/normals-first.png",
+      "transform_matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
+    },
+    {
+      "file_path": "images/frame_02.png",
+      "transform_matrix": [[1,0,0,1],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
+    },
+    {
+      "file_path": "images/frame_03.png",
+      "depth_file_path": "aux/z-third.png",
+      "transform_matrix": [[1,0,0,2],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
+    }
+  ]
+}
+```
+
+For an omitted key, Spirula looks in `masks/`, `depths/` or `normals/` by
+the image name relative to `images/` (or relative to the dataset root for
+images elsewhere in the dataset). For example, with these files present:
+
+| Frame | Mask | Depth | Normal |
+|---|---|---|---|
+| `frame_01.png` | `aux/subject.png` | `aux/z-first.png` | `aux/normals-first.png` |
+| `frame_02.png` | `masks/frame_02.png` | `depths/frame_02.png` | `normals/frame_02.png` |
+| `frame_03.png` | `masks/frame_03.png` | `aux/z-third.png` | `normals/frame_03.png` |
+
+An explicit path wins even if a conventional file exists or the named file
+is missing. Omit the key, rather than setting it to an empty string, to use
+conventional lookup. If that lookup finds no file, the frame has no map of
+that type.
+
+### Adding maps to a finished dataset
 
 A finished dataset -- any of the layouts above, a COLMAP model sitting at its
 root included -- is an input like any other on the GUI's dataset screen: its
@@ -49,11 +111,13 @@ trainer's Basic Options shows **Use dataset depth maps** (off by default; on
 sets `depth_supervision_weight` to the preset's value, or 0.05) and **Use
 dataset normal maps** (on by default); unticking zeroes the weight.
 
-Which network makes them is `--model`: MoGe-2 (the default, ~0.4 s an image),
-Metric3D v2, or Marigold v2, whose detail is the finest by a margin and which
-takes seconds an image and an 11 GB install built from 45 GB streamed once
-(`spirula geometry --install marigold-v2`, or the GUI's download button).
-`src/marigold/README.md` has its numbers.
+Which network makes them is `--model`: Spirula geometry (the default, ~0.2 s
+an image, a 156 MB download; it reads fisheye and distorted frames as they are,
+where the others see undistorted or split faces), MoGe-2 (~0.4 s), Metric3D v2,
+or Marigold v2, whose detail is the finest by a margin and which takes seconds an
+image and an 11 GB install built from 45 GB streamed once (`spirula geometry
+--install marigold-v2`, or the GUI's download button). `src/marigold/README.md`
+and `src/ssnet/README.md` have their numbers.
 
 ### Primary GPU and Additional GPUs
 
@@ -89,15 +153,17 @@ by one worker, so a single sequence cannot use all requested processes.
 Workers share a host-memory admission budget of half the machine's physical
 RAM, with a minimum of 4 GiB. This is not a per-process allowance, a strict
 runtime RAM cap or a VRAM limit. Model residency, tasks and geometry warp plans
-are charged against it; insufficient admission memory is an error, not a
-silent reduction in workers. A worker decodes its next image while the current
-one runs, and encodes finished outputs on a `WriterPool` before the parent
-accepts them, in the original order. Independent images go to workers in
-pairs; a tracked sequence stays one task, in frame order. Each worker's CPU
-loops and writers use `max(1, hardware_threads / workers)` threads. A mask
+are charged against it. With the default budget, a geometry model too large for
+the requested workers runs serially on the primary GPU, and the log says so;
+an explicit `--worker-memory-mb` that does not fit is an error. A worker decodes
+its next image while the current one runs, and encodes finished outputs on a
+`WriterPool` before the parent accepts them in completion order. Independent
+images go to workers in pairs; a tracked sequence stays one task, in frame
+order. Each worker's CPU loops and writers use
+`max(1, hardware_threads / workers)` threads. A mask
 task reserves two frames of the budget, a tracked sequence's included, and the
-step fails when that does not fit; a geometry pair that does not fit is sent
-as two single images.
+step fails when that does not fit; a geometry pair that exceeds one worker's
+share of the task budget is sent as two single images.
 
 The geometry CLI can explicitly select worker UUIDs and override the shared
 budget: `spirula geometry <dataset> --worker-devices <uuid,...> --worker-memory-mb 8192`.
@@ -106,17 +172,21 @@ empty list uses serial inference unless `SS_WORKERS_PER_GPU` is greater than 1,
 in which case it uses that many workers on the resolved primary GPU.
 Obtain UUIDs with `spirula sam devices`.
 Geometry output ownership, reuse and `--overwrite` rules are unchanged.
+`spirula sam track --worker-devices <uuid,...>` takes the same list, with the
+same `SS_WORKERS_PER_GPU` fallback, and runs the dataset screen's masking loop
+(`app/MaskFrames.h`). Its masks match the in-process run byte for byte.
 
 ### Reusing generated frames and geometry
 
 The GUI records the sources that made a workspace's frames, not just their
 paths. Replacing a video or an imported photo in place, changing the photo
 inventory, or editing a file-backed video LUT invalidates frame reuse.
-Runners check content hashes before planning and verify them again during
-preparation (after transfer for **Move** photo imports, before final frame
-completion otherwise); a same-size, same-timestamp replacement is still a
-change. Existing external-source frames without matching identities also
-need an explicit rebuild. **Keep them, run the rest** cannot bypass this guard:
+Runners compare each file's name, size and modification time before planning
+and again during preparation (after transfer for **Move** photo imports,
+before final frame completion otherwise). They never reread the source, so a
+replacement with the exact same size and timestamp goes unnoticed. Existing
+external-source frames without matching identities also need an explicit
+rebuild. **Keep them, run the rest** cannot bypass this guard:
 confirm **Redo them** on the dataset screen or choose a fresh workspace.
 Dataset images and photographs read in place are already the frames and are
 exempt from this external-source identity check. See
@@ -126,8 +196,10 @@ When `spirula geometry` runs, it reuses a depth or normal map only if the
 map's sibling `<map filename>.geometry-complete` marker matches the request
 and its SHA-256 checksum matches the map. The request binds source image
 content, camera/face planning, model and inference options, colour/exposure,
-and output kind/encoding. Missing or empty maps and stale or damaged marked
-maps are regenerated; depth and normals are checked independently.
+and output kind/encoding. Source images are hashed only when their size or
+modification time changed since the last run (`.spirula-geometry-hashes`).
+Missing or empty maps and stale or damaged marked maps are regenerated; depth
+and normals are checked independently.
 
 **Nonempty outputs without a recognized completion marker are preserved,
 not silently adopted or replaced.** This includes older generated maps.
@@ -148,8 +220,9 @@ geometry tool actually runs. See
 
 A training image's mask comes from up to two places:
 
-- **a mask file** in `masks/`, found by the image's name (`frame.png`,
-  `frame.jpg.png`, `frame_mask.png`), white where the image is kept;
+- **a mask file**, found in `masks/` by the image's name (`frame.png`,
+  `frame.jpg.png`, `frame_mask.png`) or set by Nerfstudio's per-frame
+  [`mask_path`](#nerfstudio-per-frame-maps). White keeps the image;
   `flip_mask` swaps that for files that paint what to remove;
 - **the image's own alpha channel**, for an RGBA (or gray + alpha) image whose
   alpha is not opaque everywhere -- a render or a cut-out with a transparent
@@ -166,13 +239,13 @@ file's -- with the alpha area-resampled before the gate, and
 aspect ratio differs from its image's is stretched onto it with a warning.
 `load_masks` off ignores both.
 
-Against a constant background (`background_mode` `color`), a cut-out image's
+Against a constant background (`background_mode` `black` or `color`), a cut-out image's
 colour is also composited onto `background_color` by its alpha as it is
 decoded (an EXR's colour is premultiplied, so the background fills only what
 its alpha leaves): a transparent pixel's ground truth is the background it is
 rendered on, which is what eval scores a render against over the whole frame,
-what the Images tab shows, and what a soft edge renders as. The other background modes
-have no one colour to composite onto and keep the stored one.
+what the Images tab shows, and what a soft edge renders as. A `skybox` has no
+one colour to composite onto, and the image keeps the stored one.
 
 What a masked-out pixel means is `apply_loss_for_mask` (the GUI's Mask mode):
 ignored ("Ignore distractors") or trained as empty space ("Cut out
@@ -180,17 +253,49 @@ background"). Left unset it resolves per dataset: cut out when the only masks
 are the images' alpha; ignore otherwise. An explicit policy retains precedence. `config.json` records the
 resolved value. The dense panel and trainer use the same Mask mode control;
 Don't use masks disables both alpha and sidecar masks.
+A training image whose mask, once decoded, keeps no pixel at all has nothing
+to train on and reads as a PSNR of 0; the trainer names the first three it
+decodes and logs the total when training ends. Cut out never counts as empty.
 
 Which files carry alpha is read from their headers, then settled by decoding
 the first, middle and last of them: an RGBA export that is opaque everywhere is
 no mask. Training decodes each such image twice, once for its colour and once
 for its alpha.
 
-A dataset the GUI built may also carry `feature_masks/`, mirroring `masks/`:
-what its "Hide from the reconstruction only" prompt matched (the 360-camera
-preset's `sky; cloud; water; wave`). Only the reconstruction reads it -- `spirula sfm
---feature-masks`, intersected with `--masks` -- so training never sees it and
-still learns the sky.
+A dataset the GUI built writes `masks/` in the `segment_and_ignore`
+convention: 0 for what the mask prompt matched, 128 for what its "Hide from
+the reconstruction only" prompt matched (the 360-camera preset's `sky;
+cloud`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
+matching drop the 128 band whatever else they keep; `spirula sfm
+--mask-segment-only` drops nothing else. Training reads 128 as keep, and so
+still learns the sky, unless `--mask-mode segment_and_ignore` trains it as
+empty space. In that mode, sidecar bytes 0–127 mean ignore, 128–250 mean
+segment and 251–255 mean keep. `mask_boundary_offset` moves only the edges of
+ignore there; where segment meets keep, the edge stays put. Binary mask modes
+treat every nonzero sidecar byte as keep before applying `flip_mask`. Older
+datasets may carry a `feature_masks/` that nothing reads.
+
+A segment is trained as empty space, and what shows through it is the
+background (`background_mode`: `black`, `color` or `skybox`).
+`preserve_background` decides whether its colour is supervised too, which is
+what trains a skybox on the sky. Left unset it is on only with a skybox, and
+for `segment` only under a transparency draw too (where the skybox shows
+nowhere else). `black` and `color` cannot learn, so forcing it on there only
+pulls splats into the segment against its empty target; with it off, masked
+eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
+and normals are never read on a segment.
+`background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
+a background that changes every step behind everything else -- kept and
+ignored pixels -- so half-transparent splats cost more; a segment keeps
+`background_mode`. `pseudorandom` suppresses harder than `noise`, `random`
+more gently. The viewer has no mask: `rgb` shows the draw as flat grey, or
+`background_mode` when the run trains segments, and `rgb_raw` the step's draw.
+
+The decoded mask is a byte of flags per pixel: bit 0 says the colour is
+supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a
+segment and 3 a segment whose background trains. In `segment` mode a binary
+mask's 0 decodes as 2. Only kept pixels feed the densification score map, so
+an ignored pixel or a segment scores zero even when its colour trains.
 
 ## Seed points
 
@@ -200,7 +305,7 @@ It requires `x`, `y`, `z`, `red`, `green`, `blue`; coordinates must be finite
 and the cloud nonempty. Integer RGB is 0–255; floating RGB is 0–1.
 Relative paths resolve from the dataset directory; absolute paths also work.
 The CLI flag is `--seed-pointcloud lidar.ply`. Left empty, it picks the
-dataset's finished dense cloud (`dense/roma.ply`, [dense.md](dense.md)) when
+dataset's newest dense cloud (any point-cloud PLY under `dense/`, [dense.md](dense.md)) when
 there is one; `sparse` always keeps the format's own cloud. In the GUI, Basic
 Options shows a **Starting points** choice only when the dataset has a dense
 cloud or a seed is already set: **Dense cloud**, **Sparse points** or **Other
@@ -672,13 +777,28 @@ own up.
 - `interval` — index `% eval_interval == 0` is eval, rest train.
 - `filename` — basename contains `train` / `eval`.
 
-`validation_fraction` additionally holds out a linspace-spread slice for
-validation. Frames whose camera position exceeds `outlier_threshold` MADs from
+`validation_fraction` additionally holds out a linspace-spread slice, scored
+like the eval split every `validation_every` steps (masked PSNR/SSIM when the
+view has a mask), after colour correction and alignment like eval's `cc_`,
+`al_` or `alcc_` metrics: `validation_color_correct` and `validation_align`,
+unset, turn them on with an RGB bilateral grid or PPISP and with the
+calibration warp. Both score a fisheye or panorama that training splits into
+faces as its original image, so scores compare across split settings;
+`eval_on_faces` scores the faces instead. A view's mask is the pixels whose
+colour trains, region masks (`roi_mask_pixels`) included. `early_stop_patience` checks without a gain stop the run; a
+gain is `early_stop_min_delta` dB of PSNR and/or `early_stop_min_delta_ssim`
+of SSIM, as `early_stop_metric` combines them. `early_stop_restore_best` keeps
+the best model in host memory (a file in the run folder when RAM is short) and
+restores it at the end unless the final model scores at least as well.
+Frames whose camera position exceeds `outlier_threshold` MADs from
 the geometric median of all camera positions are rejected (default: off).
 
 `require_image_files=false` keeps frames whose image file is missing — the
 standalone viewer uses this to load camera poses from a dataset shipped
-without pixels.
+without pixels. Geometry processes only photos it can resolve. For Metashape,
+it matches whole names from the project photo table or camera labels. This
+prevents a partial match from applying a missing photo's calibration to a
+different photo.
 
 ## Resolution
 
@@ -701,13 +821,53 @@ When the divisor is a whole number above 1, `cache_downscaled_images` (on by
 default) keeps the shrunk colour images beside the originals, at
 `<image_dir>_<d>/<same relative path>` (`data/DownscaleCache.h`), and later
 loads decode those, so a run over large images stops being bound by decoding
-them. JPEG and PNG only (8/16-bit, grey, RGB, RGBA; RGBA is filtered with
-premultiplied alpha), each in its own format, JPEG at quality 95. A file
-already there is used when its size is the original's divided by `d` under any
-rounding mode and it ends like a whole file; otherwise the original loads, and
-that file is never overwritten. Masks, depths and normals are not affected:
-they load at their own size whatever the divisor. On 60 MP JPEGs at divisor 8,
-500 steps took 49 s uncached, 10 s on the run that writes the cache, 5 s after.
+them. The same folders serve every load at half its file's size or less:
+progressive stages and `max_resolution` read the coarsest of `<image_dir>_<d>`,
+`_<2d>`, `_<4d>` ... (`_2`, `_4`, `_8` ... without a whole divisor) that
+still covers the load, write it on first use, and filter it the rest of the
+way. Each is the previous one halved, rounded down.
+
+- **Formats.** JPEG and PNG sources only. 8-bit grey and RGB copies are JPEG
+  at quality 95 without chroma subsampling, whatever the source's format;
+  16-bit images and images with alpha keep a PNG at their own bit depth,
+  alpha filtered premultiplied, so a composite colour still applies when they
+  load. A copy keeps the original's name, so `images_2/x.png` can hold JPEG
+  data; every decoder here reads the format from the bytes. EXR and TIFF are
+  not copied.
+- **Pixels.** A copy holds the file's own pixels, area filtered; the EXIF turn
+  and any composite apply when it loads, so all of them share one copy. The
+  run that writes a copy trains on the bytes it wrote, so cold and warm runs
+  agree. Against cache off, a JPEG copy differs by its compression error,
+  40-43 dB PSNR on photographs.
+- **Reuse.** A file already there is used when its size is the original's
+  divided by the factor under any rounding mode and it ends like a whole file;
+  otherwise a finer copy or the original loads, and that file is never
+  overwritten. An edited original keeps its old copy until the folder is
+  deleted, which is always safe.
+- **Discovery.** Each folder Spirula writes gets a `.spirula-downscaled`
+  file. SfM and the app's image scans skip marked `<name>_<digits>` folders;
+  one without the marker, such as a dataset's own `images_2/`, stays an
+  ordinary folder.
+- **Disk.** Writing stops with a warning once it would leave the volume with
+  under 4 GiB free; loads then decode the originals.
+
+Sidecar masks and training mask settings have no effect on the cached colour.
+Masks, depths and normals are not affected: they load at their own size
+whatever the divisor. On 60 MP JPEGs at divisor 8, 500 steps took 49 s
+uncached, 10 s on the run that writes the cache, 5 s after. A cap or a
+fractional divisor that leaves the camera above half its file's size per side
+has no copy, and each load decodes the full file and filters it down.
+
+A copy costs a full decode and an encode once, and then saves most of the
+decode. One thread on a Ryzen 7 7800X3D, decoding from memory, Mip-NeRF 360
+garden (17.4 MP JPEGs at 0.64 bytes a pixel) and a 1920 x 1920 video
+extraction at 0.20 bytes a pixel:
+
+| Load | garden | 1920 x 1920 |
+|---|---:|---:|
+| Original, full decode | 140 ms, 11.1 MB | 24 ms, 0.75 MB |
+| `_2` copy: encode, then decode | 116 ms, then 38 ms, 2.4 MB | 22 ms, then 6.9 ms, 0.52 MB |
+| `_4` copy: decode | 8.9 ms, 0.77 MB | |
 
 A caller with no image decoders leaves `probe_image_size` null and gets the
 reconstruction's resolution unchanged; the WebAssembly viewer does exactly that.
@@ -730,8 +890,9 @@ seam between the two tracks.
 
 ### The frame layout
 
-A `.360` is an MP4 with **two HEVC video tracks** (streams 0 and 5 for the
-video modes, 0 and 4 for timelapse -- enumerate them, do not hardcode).
+A `.360` is an MP4 with **two HEVC video tracks** (streams 0 and 5 on a MAX,
+0 and 4 on a MAX 2 or a MAX TimeWarp, 0 and 1 once GoPro's app has remuxed it --
+enumerate them, do not hardcode).
 Together they are a YouTube-style **EAC 3x2 cubemap**: the first track is the
 top row (LEFT, FRONT, RIGHT), the second the bottom (DOWN rot270, BACK rot90,
 UP rot270). Faces are square and as tall as a track. Each track carries three
@@ -740,8 +901,10 @@ two side faces, which is where the two lenses meet:
 
 | mode | track | face | strips | canvas |
 |---|---|---|---|---|
-| 5.6K | 4096x1344 | 1344 | 2 x 32 | 4032x2688 |
-| 3K   | 2272x736  | 736  | 2 x 32 | 2208x1472 |
+| 5.6K (MAX, MAX 2) | 4096x1344 | 1344 | 2 x 32 | 4032x2688 |
+| 3K (MAX)          | 2272x736  | 736  | 2 x 32 | 2208x1472 |
+| 8K (MAX 2, 10-bit) | 5952x1920 | 1920 | 2 x 96 | 5760x3840 |
+| 8K (MAX 2, 8-bit)  | 5888x1920 | 1920 | 2 x 64 | 5760x3840 |
 
 So `face = H` and `strip = (W - 3H)/2`, and the canvas is the frame with each
 strip cut at its middle -- which is exactly where each lens's copy of the seam
@@ -755,43 +918,97 @@ face=1344/strip=32 (1.24 against 1.50 for the constants in ffmpeg's
 unmerged `gopromax_opencl` patch, which are wrong). The canvas the filter
 graph builds is bit-identical to the one the in-process path assembles.
 
-### The MAX 2 layout, which is a different thing entirely
+### A MAX 2 that repeats one lens
 
-A MAX 2 writes 5952x1920 tracks, which the arithmetic above happily reads as
-`face=1920, strip=96` -- and that is wrong. Its tracks are **not** a cube map
-between them. Each one is a whole **equirectangular panorama of the sphere**,
-already stitched, with the sides padded to fill the frame:
+Some MAX 2 files hold only one lens's picture. The cube map is the usual one,
+but the second lens's half of it -- the outer half of each side face, the back
+face, and the halves of the down and up faces beside it -- repeats the first
+lens's picture turned 180 degrees about the vertical. Nothing in the file says
+so: `PRJT` is "EACO" and `PMOD` the same either way (`[48, 2016, 2016, 48]` at
+5952, `[32, 1984, 1984, 32]` at 5888), and so is the frame size. By firmware,
+on the files met so far:
 
-```
-5952 = 1008 + 3936 + 1008          3936 px = 360 deg, 10.933 px/deg
-1920 rows out of the 1968 a 2:1 panorama would want: +-87.8 deg of elevation
-```
+| firmware | tracks | lenses |
+|---|---|---|
+| H24.02.01.09.71 | 5952x1920 | both |
+| H24.02.01.14.00 | 4096x1344 | both |
+| H24.02.01.22.00 | 5888x1920 | both |
+| H24.02.01.12.70 | 5952x1920 | one, repeated |
+| H24.02.01.22.72 | 5952x1920 | one, repeated |
 
-The two tracks hold the same sphere in different orientations (the second is
-rolled about 90 degrees), so either alone is complete; the first is the one
-standing upright and is the only one read. The 1008 px of side padding repeat
-the far side of the panorama from the other lens, so they are dropped.
+Measured on `Clip 2.360` (12.70) and the 22.72 sample:
 
-Nothing about the frame size says where the panorama sits inside it, so the
-camera's own `PMOD` is what places it -- rows cut, then padding -- and both
-numbers have to agree about where the quarter turn lands or the file is
-refused. `PRJT` is "EACO" on both generations and cannot tell them apart; the
-MAX 2 writes a fourth `PMOD` entry and the MAX does not.
+- In the first track, each outer half face is the opposite inner half face
+  again, 3936 px over -- two faces and a strip, which is 180 degrees of
+  azimuth on the cube. SIFT finds 500-1400 matches between those halves, and
+  10-38 (all at the seam strips) on the two-lens files.
+- In the second track, the two halves of the down face are each other turned
+  180 degrees about the nadir (a similarity fit: 178.9 degrees, fixed point
+  (1014, 981)), and likewise the up face about the zenith (-179.4 degrees,
+  (4959, 973)).
+- The back face is the front face, turned as the cube map stores the back:
+  1282 matches, a pure quarter-turn of pixel coordinates to 2.6 px.
 
-These numbers were measured, not documented: the padding boundaries are the
-only strong column discontinuities in the frame (x=1008 and x=4944), which
-fixes the period at 3936; matching the two tracks against each other as one
-rotated sphere peaks at 175.6 degrees of elevation, which is what 10.933
-px/deg over 1920 rows predicts; and 60 frames of the cropped panorama
-reconstruct at **100% registered, 1.02 px mean reprojection** under the
-fixed-geometry equirectangular camera model, which no wrong projection does.
+Read as two lenses, such a file's back views are a second copy of the front
+ones posed facing the other way. A run that did so registered all its images
+at 0.62 px, but only by placing the back lens 4.8 units from the front one,
+behind the scene it copied. Its front views were sound: the front face as a
+pinhole of 1088 px on 2176 holds 0.57 px in its outer band over 67k
+observations, so the first track's middle 1920 px are a 90-degree face.
+
+Until this was understood, these files were read as a "panorama pair", a
+whole equirectangular panorama in each track. That put one lens's 184 degrees
+across 360 -- the numbers that seemed to place it (1008 = 960 + 48, 2016 =
+1920 + 96) are the cube map's own half faces and strips. The panorama-pair
+layout stays, for a file that is one: `--360-layout pair`, or the
+"(panorama pair)" entries of "Unwrap into". Auto never picks it -- the frames
+settle which lenses carry a picture, not the packing.
+
+The frames decide (`app/Pano360Probe.h`), for every file that says it is a
+.360 by its tags or its name: three early frames of the first track, at 0.5,
+1.5 and 3 s and half size, are read two ways (`pano360_evidence`):
+
+- **Seam echo.** In a two-lens cube map, the half strip after each cut is the
+  other lens's copy of the half strip before it, so the gradients there
+  correlate across one strip's shift: 0.64-0.91 on the 8K files, 0.00-0.03 on
+  the repeated ones. A 5.6K cube map's 32 px strip is no such copy: 0.00-0.22.
+- **Lens repeat.** The second lens's outer half faces against the first
+  lens's half faces 180 degrees round, as 16 px block means with each block
+  row's mean taken out (sky over ground matches between any two halves):
+  0.52-0.81 on the repeated files, 0.21 or below on every two-lens one, echo
+  or not.
+
+An echo means two lenses; otherwise a repeat of 0.4 or more means one, and
+the back lens starts switched off. Anything else -- a 5.6K file, or a start
+too dark or plain to show either -- keeps both. The CLI decodes in process
+where it can and with ffmpeg otherwise; the GUI's source probe decodes in
+process only while the preview may use the device, and asks an undecided file
+again once it may.
+
+The lenses are switched as a dual fisheye's are: "Front lens" and "Back lens"
+beside the source preview's view buttons (`PrepInput::active_lens`), or
+`--360-lenses auto|both|front|back`. The front lens is the one the first
+track's middle face looks through. A lens switched off drops its five views,
+the others keeping their folders (`cam5`..`cam9` are the back lens's whichever
+is on), and a panorama goes black over its half -- which is masked: the fixed
+areas cut it, shown as "Lens off" in their "Fisheye border" column, a border
+computed from the sphere rather than fitted (`app/SphereLenses.h`,
+`equirect_lens_region`), and `sam extract` writes the same masks itself
+beside the frames. A dual fisheye stitched to a panorama would cut its lens
+the same way. The source preview's first view is what the run will write, so
+a misread shows there before anything is extracted. On the 6 s `Clip 2.360`
+panorama run: 12 frames, each masked to its front half, 12 of 12 registered
+at 1.07 px.
 
 ### What it is unwrapped into
 
 `--360 faces` (the default) cuts **ten perspective views, five per lens**;
 `--360 equirect` makes one 2:1 panorama; the GUI offers the same two under
-"Unwrap into". (A MAX 2 is stitched already, so it gets **six** views instead
--- see below.) Faces are the default because a MAX file is **not stitched**:
+"Unwrap into", each with the layout to read the tracks as -- one row per 360
+video when there are several, each after the first starting as "same as
+above". (A panorama pair gets **six** views; a file read with one lens, that
+lens's five, or a panorama whose other half is black and masked.) Faces are
+the default because a MAX file is **not stitched**:
 the two lenses meet at azimuth +-90 degrees -- the centre line of the side
 faces -- with real parallax across that seam, and no single camera model
 describes both sides of it.
@@ -836,7 +1053,7 @@ rectilinear face would take 4/pi = 1.27x, and the extra goes to the corners.
 
 Ten views per frame multiply the image count, and the views of one frame share
 no features: they are held together by pairs across TIME, so pairing must stay
-content-based (`--pairs auto`, or COLMAP's vocabulary tree) rather than
+content-based (`--pairs prefilter`, or COLMAP's vocabulary tree) rather than
 sequential, which would give ten disconnected chains. The rig ties them
 together directly -- `docs/notes/sfm-rig-constraints.md`.
 
@@ -845,21 +1062,23 @@ lenses into one spherical camera, seam and all, and reconstruction downsamples
 it to `--max-image-size` (1600 px for the learned front ends at `--quality
 high`) -- about 4.4 px per degree, against 16.7 for a 1504 px face.
 
-### A MAX 2's views
+### Are the views pinhole?
 
-A stitched panorama has no seam to keep views off, so faces mode gives it a
-plain **cube of six** at 100 degrees, and equirect mode hands the panorama
-over as it is. The cube is stood on a corner -- face centres at +-35.26
-degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
+Yes. Every view is resampled from a projection the camera computed, so it is
+an ideal rectilinear camera, and reconstruction agrees. With the focal left
+free and OpenCV's distortion terms on top, 45 frames of each layout:
 
-- A panorama's poles are its own weak point, a few rows of source stretched
-  around the whole frame. A face pointed straight up or down is a starburst
-  through most of its area. Stood on a corner, no face centre is near a pole
-  and the smear is confined to face corners.
-- Every face then holds some horizon, which is what carries the features.
-  Measured on 38 frames of an 8K clip: **56% of images registered**
-  axis-aligned, **74%** stood on a corner, at 0.61 px mean reprojection. The
-  two faces that still lag are the ones looking at the operator and the mount.
+| capture | pinhole | OpenCV k1, k2 | OpenCV |
+|---|---|---|---|
+| MAX 5.6K cube map, 440 views | 100%, 0.69 px | 0.005, -0.001 | 100%, 0.67 px |
+| MAX 2 8K cube map, 390 views | 80%, 0.50 px | 0.0002-0.008, below 0.004 | 80%, 0.50 px |
+
+(The 80% is the view of the car bonnet the camera rode on.) The MAX 2's three
+view shapes all settle within 0.3% of the planned focal. On a MAX the half
+views come out 3% shorter along the axis that points away from the lens --
+fy 728 against 752 for the views above and below, fx 729 for those beside --
+the lens's own calibration near its rim, which the per-shape cameras of
+`--camera-mode single` absorb without a distortion model.
 
 ### What it cannot do for you
 
@@ -873,6 +1092,58 @@ degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
 - **The operator.** Whoever is holding it is in the downward and rearward views
   of every frame of most captures, and wants masking out.
 
+### A dual fisheye, stitched by its own calibration
+
+A dual-fisheye file whose maker calibrated its lenses -- an Insta360 `.insv`
+(X4, X5, X4 Air, Antigravity A1) or its `.lrv`/`.prx` proxy, a DJI `.OSV`
+(Osmo 360, Osmo 360 II, Avata 360) or `.LRF`, an Xtra 360 `.XTV`/`.XRF`, a
+QooCam 3 Ultra `.mp4`, a folder of Insta360 `.insp` photos -- can be
+unwrapped the same two ways: "Stitch into" in Spirula Studio (one row per such
+input, "Fisheye lenses, as recorded" by default), `--360 faces|equirect` on
+the command line for a video (`off`, the lenses as recorded, unless asked).
+
+An `.insp` folder is stitched as it is imported, each photo through the
+calibration of the first photo of its size (each carries its own trailer),
+into a JPEG per view under the photo's name; its EXIF goes along, its focal
+dropped. A redo of the frames clears what the last cut or stitch wrote, since
+no photo of such a folder is ever moved there. A GoPro `.360` needs none of this: it is already a
+cube map, and its GPMF `LENS` is a serial, not a calibration.
+
+`app/Pano360.h` treats it as one more packing (`Fisheye`): the canvas is the
+two tracks side by side, or the one track of a proxy or a QooCam as it is,
+and a direction reads the lens whose axis it is nearer, through that lens's
+own model (`sfm/core/LensModel.h`, the same one the reconstruction refits).
+Within 2 degrees of the seam it reads both and blends. The stitch is at
+infinity: DJI states no baseline (its ladder's rung at infinity is the one
+read), and an Insta360's 32 mm between lenses doubles anything near the seam:
+1.8 degrees apart at a metre, 0.7 at the ceiling of a room. Faces are cut per lens as above, each
+lens's five fed by it alone.
+
+Which way is up is the first lens's picture's up, which every handheld here
+records upright. The two drones fly with their lenses vertical, so their
+calibration readers say up is the sky lens's axis: the A1's second track, the
+Avata 360's master lens. Anything else mounted sideways takes
+`--360-orient`.
+
+The lens switches work as on a `.360`: a lens off leaves its half of a
+panorama black and masked as a fixed area, and its faces out. The manifest
+marks a stitched capture `lens: false`, so its file's lens calibration is not
+applied to the views.
+
+A QooCam keeps its calibration in the `kvar` box's `LENS` string: per lens a
+digit, then 133 bytes in hex -- `KaNDaOC@mERa`, `ff 31 33`, the lens index,
+the u32 frame all lenses share side by side (13888 x 6944, each 6944 square),
+then floats f, cx, cy, theta k1..k4, 16 zero bytes, a rotation and a
+translation. The rotation is camera from world: read so, cables and a building
+edge meet across the seam to a pixel on three clips (firmware 1.0.0 and
+1.0.1); transposed, they slip 1.3 degrees. The translation's unit is not
+stated, so it is left out.
+
+Checked on one frame of every camera above, and end to end on 6 s of the X4
+with its second lens off: 12/12 frames masked and registered at 1.00 px. Twenty
+X5 `.insp` photos: as panoramas 20/20 at 1.06 px; as the first lens's five
+views, 100/100 at 0.44 px.
+
 ## Training after dataset creation
 
 On the GUI's New Dataset screen, enable **Start training after dataset creation**
@@ -885,6 +1156,23 @@ for batch training and partition queueing.
 The training settings are captured when dataset creation starts. Failed or
 cancelled dataset jobs do not start training. Training uses the resulting image
 and mask folders and writes runs under the dataset's `outputs/` folder.
+
+## Dataset finish command
+
+In New Dataset, open **Advanced → Additional Options** and enter a
+**Command to run at the end**. The app remembers it for individual dataset jobs.
+Click **Test** to run it with a sample message and see the result in the log.
+From the CLI, pass `--finish-command` to `spirula sfm auto`:
+
+```sh
+spirula sfm auto photos/ -o dataset/ --finish-command \
+  "curl --fail https://example.invalid/webhook --json '{\"content\":\"{message}\"}'"
+```
+
+The command runs on success or failure. Cancelling skips it. `{message}` is
+replaced with a one-line result and stays within a single argument, including
+inside a webhook's JSON payload. The program runs directly without a shell.
+The CLI waits for the command and returns the reconstruction's exit status.
 
 ## Frames out of a video
 
@@ -954,17 +1242,21 @@ See docs/notes/source-preview.md and docs/notes/dataset-rerun.md.
 
 Several cameras log their exposure per frame beside their IMU
 (`sfm/core/Telemetry.h`): a GoPro's `SHUT` and `ISOE`, the Insta360 trailer's
-shutter record, a DJI Avata 360's ISO and shutter, a QooCam's `EXP`. Shared
-extraction writes the one nearest each frame into that frame's JPEG as EXIF
-`ExposureTime` / `ISOSpeedRatings`, timed `index / fps` exactly as SfM times
+shutter record, a DJI Avata 360's ISO and shutter, a QooCam's `EXP`, the
+`.SRT` a DJI drone writes beside its video, and the per-frame logs of the
+Android apps VideoIMUCapture and AI Capture
+(`docs/notes/imu-gps-for-sfm.md` section 2.8). Shared extraction writes the one
+nearest each frame into that frame's JPEG as EXIF `ExposureTime` /
+`FNumber` / `ISOSpeedRatings`, timed `index / fps` exactly as SfM times
 the frame, so the `hdr` preset's `--ppisp-exposure-from-exif` seeds PPISP from
 video as it does from photos. Nothing else goes into the block: no focal, no
-orientation, no GPS (SfM reads a video's GPS from the video itself). It needs
+orientation, no GPS (SfM reads a video's GPS from the video or its `.SRT`). It needs
 the telemetry reader and shared extraction, so a build without `SS_BUILD_SFM`
 or `SS_BUILD_SAM` writes none, and a PNG frame carries none.
 
-No video logs an aperture, and only some log an ISO, so the trainer compares
-images across sources only when each records shutter, aperture **and** ISO.
+Only a DJI drone's `.SRT` and AI Capture log an aperture, and only some videos log an ISO,
+so the trainer compares images across sources only when each records shutter,
+aperture **and** ISO.
 An image missing any is compared only with its own folder's images that record
 the same factors, and each such group starts at its own mean. A night video
 locked at 1/500 s with an unlogged auto ISO is as bright as photos taken at
@@ -1017,6 +1309,54 @@ Apple Log and Samsung Log require a supplied `.cube`; neither has a built-in
 LUT. Insta360 X6 I-Log can use `insta360-ilog`, selected explicitly rather
 than inferred from BT.709/BT.2020 tags. See docs/notes/log-luts.md.
 
+### Tracking the camera
+
+`--slam` (the GUI: "Track the camera (SLAM)") goes further than spacing by
+motion: it follows the camera through the whole video first and keeps frames
+by **overlap**, one number between 0 and 1 (`--slam-overlap`, 0.8): the share
+of its view each kept frame has in common with the next. A frame is kept once
+the camera has moved `1 - overlap` of the distance to what is near it, or --
+for a lens that does not see the whole sphere -- turned that share of its
+field of view away from its subject; circling something counts by the way
+round alone. A short path past something far is cut finer, to about sixty
+frames at 0.8, so a brief drone pass is not left with a handful. Of the
+frames that would serve, the one the picture moved least in is kept. No
+rate is read; standing still keeps nothing, and a stretch that could not be
+followed falls back to two frames a second.
+
+The pass costs about four times the motion pass and leaves a camera track
+beside the frames (`tracks/<folder>.track`, `--track-file`), which the
+reconstruction starts from: `src/sfm/README.md`, "Camera tracks", and
+`docs/notes/slam-pass.md` for how it works and what it measured. A file's own
+lens calibration and IMU are used where it carries them (Insta360 `.insv`
+and its `.lrv`/`.prx` proxies, DJI `.OSV` and Xtra `.XTV` and their `.LRF`/`.XRF`
+proxies, GoPro `.360`, which is followed as
+the sphere it packs); any other video is tracked through a lens the pass works
+out for itself and corrects as it goes -- focal, radial terms and centre.
+A focal given by hand is where that starts (`--slam-focal <px>`, with
+`--slam-fisheye`; in the GUI the input's lens model and the focal of its
+first row under Advanced > Mapping > "Starting intrinsics"), and
+is held as given with `--slam-lens-exact` (the GUI's "Exact" beside it),
+which the reconstruction then holds too. A fisheye said without a focal
+(`--slam-fisheye` alone, or a fisheye lens model in the GUI) has the pass
+search fisheyes only. That table's Factory switch, on a row whose file
+states a calibration, sets the file's calibration aside for the track and
+the reconstruction both. The frames are extracted again when the lens
+model, the focal or that switch changes, since the track goes with them;
+"Extract frames again" beside "Reconstruct again" forces it. Areas drawn as never scene (the
+fixed areas of an input, `--slam-mask` with shapes as `sam mask --shape`
+spells them or a saved `.svg`) are not followed either, nor the camera body
+a DJI `.OSV` or Xtra `.XTV` outlines. Such a video is followed across a
+pan or a blurred second where its map can be found again or measured
+against; where it cannot -- a wall that fills the frame, a pillar walked
+into -- the track breaks there into **chunks**, each sound by itself, and
+the frames between are spaced two a second. Where the accelerometer gives
+no scale, the file's GPS may (`docs/notes/slam-pass.md`, "Which cameras").
+A track with no scale in metres, a phone's, still starts the reconstruction
+from its poses where the matches agree with them, where one chunk holds half
+of the video or more. The pass is drawn as it runs, in
+the "Camera track" view, under either decoder.
+
 ### Adaptive spacing
 
 `--adaptive` (the GUI: "Adapt the rate to the motion") spaces the kept frames
@@ -1060,7 +1400,7 @@ The global model depends on what the frames are pictures of:
 |---|---|---|
 | ordinary video | 2D affine, in the image | the frame carried over |
 | `.360` | a rotation of the SPHERE, through the packing's own mapping | 0 |
-| dual fisheye (`.insv`, `.osv`) | a rotation of the sphere, equidistant lens | 0 |
+| dual fisheye (`.insv`, `.osv`, `.xtv`) | a rotation of the sphere, equidistant lens | 0 |
 
 A camera that sees every direction keeps every direction when it turns, so a
 360 capture spinning on the spot scores nothing and is given frames at the
@@ -1113,6 +1453,15 @@ pooled motion budgets, 360 views, masking and source frame indices remain
 available. No candidate JPEG directory or per-track remux is needed.
 Its software motion pass reads each frame's Y plane and uses the same
 thumbnail reduction as the native path.
+
+Only the frames a sharpness window covers cross the pipe: FFmpeg's `select`
+filter drops the rest before the colour conversion. A fixed rate is arithmetic
+on the frame number. An adaptive plan is a list of windows, too long for a
+command line, so it goes in a filter script file in the temporary folder
+(`-/filter:v`, or `-filter_script:v` before FFmpeg 7.0), removed when the
+decode ends. An FFmpeg that fails before its first picture is started again
+without the script and every frame is read, which the log says: the frames
+kept are the same either way.
 
 Only GUI builds without `SS_BUILD_SAM` retain disk candidates at
 `fps x max(window, range)` (`gui/FrameSelect.h`). That route plans one input
@@ -1181,6 +1530,38 @@ built-in decoder. The same rule sorts a folder of photographs (camera folders
 holding the same file names are a rig, judged and moved whole), and a finished
 dataset can be sorted again by a tighter rule without reconstructing it:
 docs/notes/dataset-rerun.md.
+
+## ROS bags
+
+A ROS 1 `.bag`, an `.mcap` or a rosbag2 folder is an input like a video:
+`spirula rosbag <bag>` lists its topics, rates, clocks and what is wrong with
+their stamps, and `spirula sam extract <bag>` writes each camera topic to its
+own folder under `images/`, with every frame option a video has. The IMU and
+GNSS go into one sensor log per topic under `sensors/`, beside a
+`manifest.yaml` for `spirula sfm --manifest`: the reconstruction and the
+camera tracker read them as they read a video's. Cameras triggered together
+share their frame names and become a rig; a CameraInfo becomes the topic's
+starting lens, an uncalibrated topic named as a fisheye (`fisheye`,
+`t265`) starts as OPENCV_FISHEYE, and a 2:1 one named as a panorama
+(`equirect`, `panorama`, `360`, `theta`) as an equirectangular panorama. Each
+camera keeps its own model, so a bag of fisheye, pinhole and 360 cameras
+reconstructs as one scene; in the GUI each has a row under **Camera / lens**.
+With no IMU, an odometry topic's orientation stands in for one (a T265's
+`/odom/sample`), and its positions give the metric scale where nothing else
+does.
+
+| flag | |
+|---|---|
+| `--topics /a,/b` | the camera topics written (default: every one that is not a drawn overlay) |
+| `--imu-topic T` / `--gps-topic T` | a topic (odometry or a pose too), `auto` or `none` |
+| `--no-bag-calibration` | ignore CameraInfo |
+| `--no-bag-rig` | cameras triggered together stay separate cameras |
+| `--sensor-dir D` | where the sensor logs and manifest go |
+| `--topic-model T=M,...` | a camera's lens model by topic or folder (`pano=equirectangular`), for its track and the manifest |
+
+LiDAR topics are listed and not used yet. Masking during extraction is not
+offered for a bag; mask the extracted frames. The timing rules, the rig test
+and the calibration conversion are in docs/notes/rosbag.md.
 
 ## E57 laser scans
 
@@ -1343,7 +1724,7 @@ like any other photo folder.
 - **The sky.** An upward face is sky with no points behind it. With the default
   black background the trainer paints it with bright splats close to the
   station, which then hang in front of every other face of that station;
-  `background_mode sh` (a learned skybox) is the setting for outdoor scans, and
+  `background_mode skybox` (a learned skybox) is the setting for outdoor scans, and
   by far the larger gain on held-out faces.
 - **Viewpoints.** A station is one centre of projection for all of its faces,
   so a tripod scan has as many viewpoints as stations -- far fewer than a

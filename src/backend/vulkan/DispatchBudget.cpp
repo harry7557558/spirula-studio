@@ -29,6 +29,9 @@ std::map<std::string, LaunchBudget> g_budgets;
 // kSiblingMargin since they differ.
 std::map<std::string, double> g_entry_rates;
 constexpr double kSiblingMargin = 4.0;
+// A float-add variant without a rate of its own takes the other one's over
+// this: the widest gap measured between them is 19x (ppl_fwd CAS, RTX 5070 Ti).
+constexpr double kVariantMargin = 32.0;
 
 // A sample drains the queue first, so a short launch is re-timed only every
 // this many: often enough to follow splat sizes and binning as they drift.
@@ -53,15 +56,23 @@ bool dispatch_budgeted(Stream stream, const char* entry_name,
         return dispatch(stream, entry_name, spec, groups_x, groups_y,
                         groups_z, params, params_size);
     Context& ctx = Context::get();
+    // One variant for every range; each has its own rate.
+    if (!(work > 0)) work = (double)groups_x * groups_y * groups_z;
+    const FloatAdd fadd = resolve_float_add(
+        entry_name, FloatAdd::Auto, (uint64_t)groups_x * groups_y * groups_z,
+        work);
+    const char* variant =
+        fadd == FloatAdd::Cas && ctx.caps().float32_atomic_add ? "|cas" : "";
+    const std::string entry_key = entry_name + std::string(variant);
 
     std::lock_guard<std::mutex> lock(g_budget_mutex);
-    LaunchBudget& b = g_budgets[key ? key : entry_name];
+    LaunchBudget& b =
+        g_budgets[(key ? key : entry_name) + std::string(variant)];
     const uint32_t grid[3] = {groups_x, groups_y, groups_z};
     const int axis = groups_x >= groups_y && groups_x >= groups_z ? 0
                      : groups_y >= groups_z                       ? 1
                                                                   : 2;
     const uint32_t n = grid[axis];
-    if (!(work > 0)) work = (double)groups_x * groups_y * groups_z;
     const double per_slice = work / n;
     const double target = b.budget.target();
 
@@ -71,8 +82,14 @@ bool dispatch_budgeted(Stream stream, const char* entry_name,
     const bool timed = b.budget.rate() > 0;
     double rate = b.budget.rate();
     if (!timed) {
-        auto it = g_entry_rates.find(entry_name);
-        if (it != g_entry_rates.end()) rate = it->second / kSiblingMargin;
+        auto it = g_entry_rates.find(entry_key);
+        if (it != g_entry_rates.end()) {
+            rate = it->second / kSiblingMargin;
+        } else {
+            it = g_entry_rates.find(*variant ? std::string(entry_name)
+                                             : entry_key + "|cas");
+            if (it != g_entry_rates.end()) rate = it->second / kVariantMargin;
+        }
     }
     const bool long_launch = rate > 0 && work / rate >= target / 4;
     const bool sample =
@@ -104,14 +121,14 @@ bool dispatch_budgeted(Stream stream, const char* entry_name,
         bool ok;
         if (count == n) {
             ok = dispatch(stream, entry_name, spec, groups_x, groups_y,
-                          groups_z, params, params_size);
+                          groups_z, params, params_size, fadd);
         } else {
             uint32_t base[3] = {0, 0, 0};
             uint32_t range[3] = {groups_x, groups_y, groups_z};
             base[axis] = done;
             range[axis] = count;
             ok = dispatch_range(stream, entry_name, spec, base, range, params,
-                                params_size);
+                                params_size, fadd);
         }
         if (!ok) return false;
         done += count;
@@ -139,7 +156,7 @@ bool dispatch_budgeted(Stream stream, const char* entry_name,
     else if (all_sec > 0)
         b.budget.record(all_work, all_sec);
     if (b.budget.rate() > 0) {
-        auto [it, fresh] = g_entry_rates.emplace(entry_name, b.budget.rate());
+        auto [it, fresh] = g_entry_rates.emplace(entry_key, b.budget.rate());
         if (!fresh) it->second = std::min(it->second, b.budget.rate());
     }
     return true;

@@ -1,5 +1,6 @@
 // FrameMask.cpp -- see FrameMask.h.
 
+#include "data/ImageDiscovery.h"
 #include "app/FrameMask.h"
 
 #include "app/FrameLook.h"
@@ -10,6 +11,7 @@
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
 #include "nn/core/Parallel.h"
+#include "sfm/core/Mask.h"
 
 #include <algorithm>
 #include <atomic>
@@ -528,17 +530,6 @@ MaskShape to_shape(const Circle& c, float shrink, int w, int h) {
     return shrink_border(s, shrink);
 }
 
-float kept_fraction(const MaskShape& s, int w, int h) {
-    FrameMask m;
-    m.shapes.push_back(s);
-    std::vector<uint8_t> px;
-    std::string err;
-    if (!rasterize_frame_mask(m, w, h, px, err)) return 1.0f;
-    size_t keep = 0;
-    for (uint8_t v : px) keep += v ? 1 : 0;
-    return (float)keep / (float)std::max<size_t>(px.size(), 1);
-}
-
 // A round-capped polyline as the union of capsules, measured in units of the
 // stroke's half-width on each axis: the brush becomes a unit circle.
 void fill_stroke(const MaskShape& s, int W, int H, uint8_t* out) {
@@ -576,6 +567,17 @@ MaskShape shrink_border(MaskShape shape, float shrink) {
     return shape;
 }
 
+float kept_fraction(const MaskShape& s, int w, int h) {
+    FrameMask m;
+    m.shapes.push_back(s);
+    std::vector<uint8_t> px;
+    std::string err;
+    if (!rasterize_frame_mask(m, w, h, px, err)) return 1.0f;
+    size_t keep = 0;
+    for (uint8_t v : px) keep += v ? 1 : 0;
+    return (float)keep / (float)std::max<size_t>(px.size(), 1);
+}
+
 bool edit_detected_border(CameraStencil& stencil, const BorderDetect& border) {
     if (!stencil.detect_border || !border.found) return false;
     stencil.mask.shapes.insert(stencil.mask.shapes.begin(),
@@ -611,17 +613,13 @@ MaskSet mask_set_of(const FrameStencil& stencil) {
 }
 
 void apply_mask_set(FrameStencil& stencil, const MaskSet& set) {
-    auto put = [](CameraStencil& cs, const std::vector<MaskShape>& list) {
-        cs.mask.shapes = list;
-        if (!list.empty() && !list.front().remove) cs.detect_border = false;
-    };
-    put(stencil, set.shapes);
-    for (auto& [camera, cs] : stencil.cameras) put(cs, set.shapes);
+    stencil.mask.shapes = set.shapes;
+    for (auto& [camera, cs] : stencil.cameras) cs.mask.shapes = set.shapes;
     for (const auto& [camera, list] : set.cameras) {
         auto it = stencil.cameras.find(camera);
         if (it == stencil.cameras.end())
             it = stencil.cameras.emplace(camera, static_cast<const CameraStencil&>(stencil)).first;
-        put(it->second, list);
+        it->second.mask.shapes = list;
     }
 }
 
@@ -709,26 +707,26 @@ bool parse_mask_shapes(const std::string& spec, std::vector<MaskShape>& out,
     return true;
 }
 
-std::string format_mask_shapes(const std::vector<MaskShape>& shapes) {
+std::string format_mask_shapes(const std::vector<MaskShape>& shapes, bool exact) {
     std::string out;
     char buf[96];
     for (const MaskShape& s : shapes) {
         std::string piece = s.remove ? "-" : "";
         if (s.kind == MaskShape::Kind::Bezier) {
-            // A handle is dragged by a fraction of a pixel; four places lose that at 8K.
             piece += "bezier ";
             for (size_t i = 0; i < s.pts.size(); i++)
-                append_printf(piece, "%s%.5f", i ? "," : "", s.pts[i]);
+                append_printf(piece, exact ? "%s%.9g" : "%s%.5f", i ? "," : "", s.pts[i]);
         } else if (s.kind == MaskShape::Kind::Path || s.kind == MaskShape::Kind::Stroke) {
             const bool stroke = s.kind == MaskShape::Kind::Stroke;
             piece += stroke ? "stroke " : "path ";
-            if (stroke) append_printf(piece, "%.5f,%.5f", s.rx, s.ry);
+            if (stroke) append_printf(piece, exact ? "%.9g,%.9g" : "%.5f,%.5f", s.rx, s.ry);
             for (size_t i = 0; i < s.pts.size(); i++) {
-                std::snprintf(buf, sizeof buf, "%s%.4f", i || stroke ? "," : "", s.pts[i]);
+                std::snprintf(buf, sizeof buf, exact ? "%s%.9g" : "%s%.4f",
+                              i || stroke ? "," : "", s.pts[i]);
                 piece += buf;
             }
         } else {
-            append_printf(piece, "%s %.4f,%.4f,%.4f,%.4f",
+            append_printf(piece, exact ? "%s %.9g,%.9g,%.9g,%.9g" : "%s %.4f,%.4f,%.4f,%.4f",
                           s.kind == MaskShape::Kind::Rect ? "rect" : "ellipse",
                           s.cx, s.cy, s.rx, s.ry);
         }
@@ -775,7 +773,8 @@ bool load_stencil(const std::string& path, int& width, int& height,
     width = g.w;
     height = g.h;
     out.resize(g.px.size());
-    for (size_t i = 0; i < g.px.size(); i++) out[i] = g.px[i] > 127 ? 255 : 0;
+    for (size_t i = 0; i < g.px.size(); i++)
+        out[i] = g.px[i] <= 127 ? 0 : sfm::isSegmentByte(g.px[i]) ? kMaskSegment : 255;
     return true;
 }
 
@@ -815,6 +814,17 @@ bool rasterize_frame_mask(const FrameMask& m, int width, int height,
         }
         polyfill::fill_even_odd(px.data(), px.size() / 2, width, height, paths[k].data(), 1);
     }
+    // A lens region known exactly rather than fitted (SphereLenses.h).
+    std::vector<uint8_t> border_path;
+    if (m.border && m.border->kind == MaskShape::Kind::Path && m.border->pts.size() >= 6) {
+        border_path.assign((size_t)width * height, 0);
+        px.resize(m.border->pts.size());
+        for (size_t i = 0; i + 1 < m.border->pts.size(); i += 2) {
+            px[i] = m.border->pts[i] * (float)width;
+            px[i + 1] = m.border->pts[i + 1] * (float)height;
+        }
+        polyfill::fill_even_odd(px.data(), px.size() / 2, width, height, border_path.data(), 1);
+    }
 
     out.assign((size_t)width * height, 255);
     for (int y = 0; y < height; y++) {
@@ -837,6 +847,14 @@ bool rasterize_frame_mask(const FrameMask& m, int width, int height,
                              v >= std::min(s.cy, s.ry) && v <= std::max(s.cy, s.ry);
                 }
                 if (inside) keep = !s.remove;
+            }
+            if (keep && !border_path.empty()) {
+                keep = border_path[(size_t)y * width + x] != 0;
+            } else if (keep && m.border && m.border->kind == MaskShape::Kind::Ellipse &&
+                       m.border->rx > 0.0f && m.border->ry > 0.0f) {
+                const float du = (u - m.border->cx) / m.border->rx,
+                            dv = (v - m.border->cy) / m.border->ry;
+                keep = du * du + dv * dv <= 1.0f;
             }
             row[x] = keep ? 255 : 0;
         }
@@ -875,7 +893,8 @@ struct BorderAccumulator::Impl {
     std::vector<float> gsum, gsum2;
     std::vector<float> lsum;
     std::vector<float> g;
-    std::vector<uint32_t> box;
+    std::vector<uint64_t> box;
+    std::vector<int> x0, y0;   // a frame's source span of each fit pixel, plus the end
     Gray gray;
 };
 
@@ -896,26 +915,49 @@ void BorderAccumulator::add(const uint8_t* px, int width, int height, int channe
         s.gsum.assign(s.maxluma.size(), 0.0f);
         s.gsum2.assign(s.maxluma.size(), 0.0f);
         s.lsum.assign(s.maxluma.size(), 0.0f);
-    } else if (width != s.w || height != s.h) {
-        return;   // a camera is one frame size; anything else is not ours
+    } else if ((int64_t)width * s.h != (int64_t)height * s.w) {
+        return;   // another aspect is another lens
     }
+    // The first frame's f x f boxes, scaled to this frame: one lens recorded at
+    // two sizes (a 1920 and a 2880 clip of one camera) is one circle.
+    auto spans = [&](int n, int size, int first, std::vector<int>& lo) {
+        lo.resize((size_t)n + 1);
+        for (int i = 0; i <= n; i++)
+            lo[(size_t)i] = (int)((int64_t)i * s.f * size / first);
+    };
+    spans(s.sw, width, s.w, s.x0);
+    spans(s.sh, height, s.h, s.y0);
     s.box.assign(s.maxluma.size(), 0);
-    const int f = s.f;
-    for (int y = 0; y < s.sh * f; y++) {
-        const uint8_t* row = px + (size_t)y * width * channels;
-        uint32_t* out = &s.box[(size_t)(y / f) * s.sw];
-        for (int x = 0; x < s.sw * f; x++) {
-            const uint8_t* p = row + (size_t)x * channels;
-            out[x / f] += channels == 1 ? 256u * p[0]
-                                        : 77u * p[0] + 150u * p[1] + 29u * p[2];
+    for (int by = 0; by < s.sh; by++) {
+        const int ya = std::min(s.y0[(size_t)by], height - 1);
+        const int yb = std::max(ya + 1, s.y0[(size_t)by + 1]);
+        uint64_t* out = &s.box[(size_t)by * s.sw];
+        for (int y = ya; y < yb; y++) {
+            const uint8_t* row = px + (size_t)y * width * channels;
+            for (int bx = 0; bx < s.sw; bx++) {
+                const int xa = std::min(s.x0[(size_t)bx], width - 1);
+                const int xb = std::max(xa + 1, s.x0[(size_t)bx + 1]);
+                for (int x = xa; x < xb; x++) {
+                    const uint8_t* p = row + (size_t)x * channels;
+                    out[bx] += channels == 1 ? 256u * p[0]
+                                             : 77u * p[0] + 150u * p[1] + 29u * p[2];
+                }
+            }
         }
     }
     s.gray.w = s.sw;
     s.gray.h = s.sh;
     s.gray.px.resize(s.maxluma.size());
-    const uint32_t div = 256u * (uint32_t)(f * f);
-    for (size_t i = 0; i < s.gray.px.size(); i++)
-        s.gray.px[i] = (uint8_t)(s.box[i] / div);
+    for (int by = 0; by < s.sh; by++) {
+        const int ya = std::min(s.y0[(size_t)by], height - 1);
+        const int rows = std::max(ya + 1, s.y0[(size_t)by + 1]) - ya;
+        for (int bx = 0; bx < s.sw; bx++) {
+            const int xa = std::min(s.x0[(size_t)bx], width - 1);
+            const int cols = std::max(xa + 1, s.x0[(size_t)bx + 1]) - xa;
+            const size_t i = (size_t)by * s.sw + bx;
+            s.gray.px[i] = (uint8_t)(s.box[i] / (256u * (uint64_t)(rows * cols)));
+        }
+    }
     gradient_magnitude(s.gray, s.g);
     for (size_t p = 0; p < s.gray.px.size(); p++) {
         s.maxluma[p] = std::max(s.maxluma[p], s.gray.px[p]);
@@ -1000,20 +1042,26 @@ BorderDetect BorderAccumulator::finish(const BorderDetectOptions& o) const {
 
 BorderDetect detect_fisheye_border(const std::vector<std::string>& files,
                                    const BorderDetectOptions& o) {
-    if (files.empty()) return BorderDetect{};
+    return detect_fisheye_border(std::vector<std::vector<std::string>>{files}, o);
+}
+
+BorderDetect detect_fisheye_border(const std::vector<std::vector<std::string>>& captures,
+                                   const BorderDetectOptions& o) {
     const int want = std::max(2, o.samples);
-    std::vector<size_t> pick;
-    if ((int)files.size() <= want) {
-        for (size_t i = 0; i < files.size(); i++) pick.push_back(i);
-    } else {
-        for (int i = 0; i < want; i++)
-            pick.push_back((size_t)((double)i * (files.size() - 1) / (want - 1) + 0.5));
-        pick.erase(std::unique(pick.begin(), pick.end()), pick.end());
-    }
     BorderAccumulator acc;
-    for (size_t i : pick) {
-        Gray f = load_gray(files[i]);
-        if (!f.px.empty()) acc.add(f.px.data(), f.w, f.h, 1);
+    for (const std::vector<std::string>& files : captures) {
+        std::vector<size_t> pick;
+        if ((int)files.size() <= want) {
+            for (size_t i = 0; i < files.size(); i++) pick.push_back(i);
+        } else {
+            for (int i = 0; i < want; i++)
+                pick.push_back((size_t)((double)i * (files.size() - 1) / (want - 1) + 0.5));
+            pick.erase(std::unique(pick.begin(), pick.end()), pick.end());
+        }
+        for (size_t i : pick) {
+            Gray f = load_gray(files[i]);
+            if (!f.px.empty()) acc.add(f.px.data(), f.w, f.h, 1);
+        }
     }
     return acc.finish(o);
 }
@@ -1027,6 +1075,7 @@ namespace {
 namespace fs = std::filesystem;
 
 bool is_image_file(const fs::path& p) {
+    if (image_discovery::generated_cache(p) || image_discovery::is_hidden(p)) return false;
     std::string e = p.extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" ||
@@ -1042,7 +1091,10 @@ void intersect_with_file(std::vector<uint8_t>& px, int w, int h,
         const int sy = mh == h ? y : std::min(mh - 1, (int)((float)y / h * mh));
         for (int x = 0; x < w; x++) {
             const int sx = mw == w ? x : std::min(mw - 1, (int)((float)x / w * mw));
-            if ((m[(size_t)sy * mw + sx] != 0) == flip) px[(size_t)y * w + x] = 0;
+            const uint8_t v = m[(size_t)sy * mw + sx];
+            uint8_t& o = px[(size_t)y * w + x];
+            if ((v != 0) == flip) o = 0;
+            else if (!flip && sfm::isSegmentByte(v) && o) o = kMaskSegment;
         }
     }
 }
@@ -1071,6 +1123,7 @@ std::map<std::string, std::vector<std::string>> group_frames_by_camera(
              root, fs::directory_options::skip_permission_denied |
                        fs::directory_options::follow_directory_symlink, ec), end;
          !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec) || !is_image_file(it->path())) continue;
         const std::string at = it->path().lexically_normal().generic_string();
         if (std::any_of(skips.begin(), skips.end(),
@@ -1112,8 +1165,7 @@ int64_t apply_frame_stencil(const FrameStencilRun& run,
             BorderDetectOptions o = run.detect;
             o.shrink = stencil.shrink;
             border = detect_fisheye_border(files, o);
-            // First, so the shapes drawn on top are applied to it in order.
-            if (border.found) fm.shapes.insert(fm.shapes.begin(), border.shape);
+            if (border.found) fm.border = border.shape;
         }
         if (sinks.resolved) sinks.resolved(rel, fm, border);
         // Nothing to draw AND nothing to fold in. A camera whose border was not
@@ -1230,22 +1282,37 @@ int64_t apply_frame_stencil(const FrameStencilRun& run,
     return written;
 }
 
-int64_t intersect_mask_trees(const std::string& image_dir, const std::string& a,
-                             bool flip_a, const std::string& b,
-                             const std::string& out, const std::atomic<bool>* cancel,
-                             std::string& error) {
-    struct Item { std::string dst, a, b; int w = 0, h = 0; };
+void fold_segment(std::vector<uint8_t>& mask, int w, int h, const std::vector<uint8_t>& match,
+                  int mw, int mh) {
+    if (match.empty() || mw <= 0 || mh <= 0) return;
+    for (int y = 0; y < h; y++) {
+        const int sy = mh == h ? y : std::min(mh - 1, (int)((float)y / h * mh));
+        for (int x = 0; x < w; x++) {
+            const int sx = mw == w ? x : std::min(mw - 1, (int)((float)x / w * mw));
+            uint8_t& o = mask[(size_t)y * w + x];
+            if (o && match[(size_t)sy * mw + sx] == 0) o = kMaskSegment;
+        }
+    }
+}
+
+std::vector<uint8_t> read_mask_classes(const std::string& path, int w, int h, bool flip) {
+    std::vector<uint8_t> px((size_t)w * h, kMaskKeep);
+    intersect_with_file(px, w, h, path, flip);
+    return px;
+}
+
+int64_t binary_mask_tree(const std::string& image_dir, const std::string& masks, bool flip,
+                         bool segment_only, const std::string& out,
+                         const std::atomic<bool>* cancel, std::string& error) {
+    struct Item { std::string dst, src; int w = 0, h = 0; };
     std::vector<Item> items;
     std::error_code ec;
     for (const auto& [rel, files] : group_frames_by_camera(image_dir)) {
         for (const std::string& f : files) {
             const fs::path name = fs::path(rel) / (fs::path(f).stem().string() + ".png");
             Item it;
-            if (!a.empty() && fs::exists(fs::path(a) / name, ec))
-                it.a = (fs::path(a) / name).string();
-            if (!b.empty() && fs::exists(fs::path(b) / name, ec))
-                it.b = (fs::path(b) / name).string();
-            if ((it.a.empty() && it.b.empty()) || !image_size(f, it.w, it.h)) continue;
+            if (!fs::exists(fs::path(masks) / name, ec) || !image_size(f, it.w, it.h)) continue;
+            it.src = (fs::path(masks) / name).string();
             it.dst = (fs::path(out) / name).string();
             fs::create_directories(fs::path(it.dst).parent_path(), ec);
             items.push_back(std::move(it));
@@ -1257,9 +1324,9 @@ int64_t intersect_mask_trees(const std::string& image_dir, const std::string& a,
         for (int64_t k = lo; k < hi; k++) {
             if (failed.load() || (cancel && cancel->load())) return;
             const Item& it = items[(size_t)k];
-            std::vector<uint8_t> px((size_t)it.w * it.h, 255);
-            if (!it.a.empty()) intersect_with_file(px, it.w, it.h, it.a, flip_a);
-            if (!it.b.empty()) intersect_with_file(px, it.w, it.h, it.b, false);
+            std::vector<uint8_t> px = read_mask_classes(it.src, it.w, it.h, flip);
+            for (uint8_t& v : px)
+                v = v == kMaskKeep || (segment_only && v == kMaskIgnore) ? 255 : 0;
             if (!stbi_write_png(it.dst.c_str(), it.w, it.h, 1, px.data(), it.w)) {
                 std::lock_guard<std::mutex> lk(mu);
                 error = it.dst;

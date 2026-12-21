@@ -53,7 +53,15 @@ struct ConvTScatterParams {
 // tiles large enough to stay compute bound.
 constexpr int64_t kMaxColBytes = 32ll << 20;
 
+int64_t im2col_rows(int64_t positions, int64_t row_elements) {
+    return std::min(positions, std::max<int64_t>(64, kMaxColBytes / (row_elements * 4)));
+}
+
 }  // namespace
+
+uint64_t conv2d_im2col_bytes(int64_t positions, int64_t row_elements) {
+    return im2col_rows(positions, row_elements) * row_elements * sizeof(float);
+}
 
 void conv2d(vk::Arena& arena, const Tensor& out, const Tensor& in, const Tensor& w_in,
             int kh, int kw, const ConvOpts& o) {
@@ -83,8 +91,7 @@ void conv2d(vk::Arena& arena, const Tensor& out, const Tensor& in, const Tensor&
     // the source at arbitrary positions, so that one has to fit whole.
     const KernelName entry = span_entry("conv.im2col", {in, w});
     const int64_t positions = Ho * Wo;
-    int64_t chunk = std::max<int64_t>(64, kMaxColBytes / (K * 4));
-    chunk = std::min(chunk, positions);
+    const int64_t chunk = im2col_rows(positions, K);
 
     vk::ArenaScope scope(arena);
     Tensor cols = arena_tensor(arena, DType::F32, chunk, K);

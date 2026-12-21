@@ -1103,7 +1103,7 @@ void _sh_coeffs_to_color_vjp<let inplace: int>(
     float3 rgb = sh_coeffs_to_color(degree, viewdir, coeff_dc, coeffs);  // TODO: pre-compute
     v_colors *= float3(float(rgb.x >= -0.5), float(rgb.y >= -0.5), float(rgb.z >= -0.5));
 
-    float3 v_viewdir;
+    float3 v_viewdir = float3(0.0f);
     // The (mean, R, t) wrappers never use the block-atomic mode (which needs
     // a per-block thread_id), so pass 0u here — the float3 vjp ignores
     // thread_id for inplace 0/1/2.
@@ -1210,7 +1210,7 @@ void _sh_coeffs_to_color_vjp<let inplace: int>(
     float3 rgb = sh_coeffs_to_color(degree, viewdir, coeff_dc, coeffs);  // TODO: pre-compute
     v_colors *= float3(float(rgb.x >= -0.5), float(rgb.y >= -0.5), float(rgb.z >= -0.5));
 
-    float3 v_viewdir;
+    float3 v_viewdir = float3(0.0f);
     _sh_coeffs_to_color_vjp<inplace>(degree, viewdir, coeff_dc, coeffs, v_colors, v_coeff_dc, v_coeffs, v_viewdir);
 
     DifferentialPair<float3> dp_mean = diffPair(mean);
@@ -1345,32 +1345,82 @@ _DECL(0, float) _DECL(1, float) _DECL(2, float) _DECL(3, float) _DECL(4, float)
 #undef _DECL
 
 
-// Direction-only entry points (no splat-mean indirection). Used for skybox /
-// background SH where the per-pixel world-space ray direction is computed by
-// the caller. Forward returns the raw SH-evaluated color (no +0.5 / clamp);
-// the caller applies that post-processing and the matching clamp gradient.
-//
-// _vjp_atomic       : per-thread atomicAdd per channel per coefficient.
-// _vjp_block_atomic : block-reduced (512-thread) atomicAdd per call; caller
-//                     must launch with BLOCK_SIZE=512 and pass thread_id (see
-//                     sh_block_atomic_add_f3_512 above for requirements).
+// Direction-only entry points (no splat-mean indirection), for the skybox,
+// whose caller computes the world ray. Raw SH colour: the caller adds 0.5
+// and clamps.
 #define _DECL_DIR(sh_degree, dtype) \
     [CudaDeviceExport] \
     float3 sh##sh_degree##_to_color_dir(float3 dir, float3 coeff_dc, dtype* coeffs) \
         { return sh_coeffs_to_color(sh_degree, dir, coeff_dc, coeffs); } \
-    [CudaDeviceExport] \
-    void sh##sh_degree##_to_color_dir_vjp_inplace(float3 dir, float3 coeff_dc, dtype* coeffs, float3 v_colors, inout float3 v_coeff_dc, dtype *v_coeffs, inout float3 v_dir) \
-        { sh_coeffs_to_color_vjp_inplace(sh_degree, dir, coeff_dc, coeffs, v_colors, v_coeff_dc, v_coeffs, v_dir); } \
-    [CudaDeviceExport] \
-    void sh##sh_degree##_to_color_dir_vjp_atomic(float3 dir, float3 coeff_dc, dtype* coeffs, float3 v_colors, inout float3 v_coeff_dc, dtype *v_coeffs, inout float3 v_dir) \
-        { sh_coeffs_to_color_vjp_atomic(sh_degree, dir, coeff_dc, coeffs, v_colors, v_coeff_dc, v_coeffs, v_dir); } \
-    [CudaDeviceExport] \
-    void sh##sh_degree##_to_color_dir_vjp_block_atomic(float3 dir, float3 coeff_dc, dtype* coeffs, float3 v_colors, inout float3 v_coeff_dc, dtype *v_coeffs, inout float3 v_dir, uint thread_id) \
-        { sh_coeffs_to_color_vjp_block_atomic(sh_degree, dir, coeff_dc, coeffs, v_colors, v_coeff_dc, v_coeffs, v_dir, thread_id); } \
 
 _DECL_DIR(0, float3) _DECL_DIR(1, float3) _DECL_DIR(2, float3) _DECL_DIR(3, float3) _DECL_DIR(4, float3)
 
 #undef _DECL_DIR
+
+// The coefficient gradient of sh_coeffs_to_color(degree, dir, ...) for one
+// direction, added into acc: [0] the DC term, then the coefficients in order.
+// The skybox backward sums it over a thread's pixels in registers.
+[ForceInline]
+[CudaDeviceExport]
+void sh_dir_coeffs_grad_add(const int degree, const float3 dir, const float3 v_colors,
+                            inout float3 acc[25]) {
+    acc[0] += 0.2820947917738781f * v_colors;
+    if (degree <= 0)
+        return;
+
+    float inorm = rsqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    float x = dir.x * inorm;
+    float y = dir.y * inorm;
+    float z = dir.z * inorm;
+    acc[1] += -0.48860251190292f * y * v_colors;
+    acc[2] += 0.48860251190292f * z * v_colors;
+    acc[3] += -0.48860251190292f * x * v_colors;
+    if (degree <= 1)
+        return;
+
+    float z2 = z * z;
+    float fTmp0B = -1.092548430592079f * z;
+    float fC1 = x * x - y * y;
+    float fS1 = 2.f * x * y;
+    float pSH6 = (0.9461746957575601f * z2 - 0.3153915652525201f);
+    acc[4] += (0.5462742152960395f * fS1) * v_colors;
+    acc[5] += (fTmp0B * y) * v_colors;
+    acc[6] += pSH6 * v_colors;
+    acc[7] += (fTmp0B * x) * v_colors;
+    acc[8] += (0.5462742152960395f * fC1) * v_colors;
+    if (degree <= 2)
+        return;
+
+    float fTmp0C = -2.285228997322329f * z2 + 0.4570457994644658f;
+    float fTmp1B = 1.445305721320277f * z;
+    float fC2 = x * fC1 - y * fS1;
+    float fS2 = x * fS1 + y * fC1;
+    float pSH12 = z * (1.865881662950577f * z2 - 1.119528997770346f);
+    acc[9] += (-0.5900435899266435f * fS2) * v_colors;
+    acc[10] += (fTmp1B * fS1) * v_colors;
+    acc[11] += (fTmp0C * y) * v_colors;
+    acc[12] += pSH12 * v_colors;
+    acc[13] += (fTmp0C * x) * v_colors;
+    acc[14] += (fTmp1B * fC1) * v_colors;
+    acc[15] += (-0.5900435899266435f * fC2) * v_colors;
+    if (degree <= 3)
+        return;
+
+    float fTmp0D = z * (-4.683325804901025f * z2 + 2.007139630671868f);
+    float fTmp1C = 3.31161143515146f * z2 - 0.47308734787878f;
+    float fTmp2B = -1.770130769779931f * z;
+    float fC3 = x * fC2 - y * fS2;
+    float fS3 = x * fS2 + y * fC2;
+    acc[16] += (0.6258357354491763f * fS3) * v_colors;
+    acc[17] += (fTmp2B * fS2) * v_colors;
+    acc[18] += (fTmp1C * fS1) * v_colors;
+    acc[19] += (fTmp0D * y) * v_colors;
+    acc[20] += (1.984313483298443f * z * pSH12 + -1.006230589874905f * pSH6) * v_colors;
+    acc[21] += (fTmp0D * x) * v_colors;
+    acc[22] += (fTmp1C * fC1) * v_colors;
+    acc[23] += (fTmp2B * fC2) * v_colors;
+    acc[24] += (0.6258357354491763f * fC3) * v_colors;
+}
 
 
 // ============================================================================
@@ -2261,7 +2311,7 @@ void _sh_coeffs_to_color_vjp_q8<let inplace: int>(
     float3 rgb = sh_coeffs_to_color_q8(degree, viewdir, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch);
     v_colors *= float3(float(rgb.x >= -0.5), float(rgb.y >= -0.5), float(rgb.z >= -0.5));
 
-    float3 v_viewdir;
+    float3 v_viewdir = float3(0.0f);
     _sh_coeffs_to_color_vjp_q8<inplace>(
         degree, viewdir, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch,
         v_colors, v_coeff_dc, v_coeffs, v_viewdir, 0u);
@@ -2297,7 +2347,7 @@ void _sh_coeffs_to_color_vjp_q16<let inplace: int>(
     float3 rgb = sh_coeffs_to_color_q16(degree, viewdir, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch);
     v_colors *= float3(float(rgb.x >= -0.5), float(rgb.y >= -0.5), float(rgb.z >= -0.5));
 
-    float3 v_viewdir;
+    float3 v_viewdir = float3(0.0f);
     _sh_coeffs_to_color_vjp_q16<inplace>(
         degree, viewdir, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch,
         v_colors, v_coeff_dc, v_coeffs, v_viewdir, 0u);
@@ -2415,3 +2465,132 @@ _DECL_Q(0,  8, uint8_t)  _DECL_Q(1,  8, uint8_t)  _DECL_Q(2,  8, uint8_t)  _DECL
 _DECL_Q(0, 16, uint16_t) _DECL_Q(1, 16, uint16_t) _DECL_Q(2, 16, uint16_t) _DECL_Q(3, 16, uint16_t) _DECL_Q(4, 16, uint16_t)
 
 #undef _DECL_Q
+
+
+// ----------------------------------------------------------------------------
+// A colour row at a run-time basis for the CUDA kDynamicColor primitives:
+// `degree` SH bands, then `lobes` lobes from float3 sb_base on, the SH clamp
+// excluding the lobes as in Vulkan's view_color.slang (core/ColorBasis.h).
+// ----------------------------------------------------------------------------
+#include "spherical_beta.slang"
+
+interface IColorRowReader {
+    float3 load(int j);
+}
+
+struct ColorRowF32 : IColorRowReader {
+    float3* coeffs;
+    [ForceInline] float3 load(int j) { return coeffs[j]; }
+}
+
+struct ColorRowQ8 : IColorRowReader {
+    uint8_t* packed; float2* bounds; int64_t base, bounds_stride, pair_pitch;
+    [ForceInline] float3 load(int j) { return _sh_load_q8(packed, bounds, base, j, bounds_stride, pair_pitch); }
+}
+
+struct ColorRowQ16 : IColorRowReader {
+    uint16_t* packed; float2* bounds; int64_t base, bounds_stride, pair_pitch;
+    [ForceInline] float3 load(int j) { return _sh_load_q16(packed, bounds, base, j, bounds_stride, pair_pitch); }
+}
+
+[ForceInline]
+float3 _sb_lobes_color<R : IColorRowReader>(int lobes, int sb_base, float3 mean, float3x3 Rm, float3 t, R row) {
+    float3 c = float3(0.0f);
+    if (lobes <= 0)
+        return c;
+    float3 dir = normalize(mean_viewmat_to_unnormalized_viewdir(mean, Rm, t));
+    for (int l = 0; l < lobes; l++)
+        c += sb_lobe_color(dir, row.load(sb_base + 2 * l), row.load(sb_base + 2 * l + 1));
+    return c;
+}
+
+// inplace 1 adds into v_coeffs; 2 adds atomically, skipping zero and
+// non-finite gradients as the SH vjp does.
+[ForceInline]
+void _sb_put<let inplace : int>(float3* v_coeffs, int j, float3 v) {
+    if (inplace == 1) {
+        v_coeffs[j] += v;
+    } else {
+        if (isfinite(dot(v, v)) && dot(v, v) != 0.0) {
+            InterlockedAdd(v_coeffs[j].x, v.x);
+            InterlockedAdd(v_coeffs[j].y, v.y);
+            InterlockedAdd(v_coeffs[j].z, v.z);
+        }
+    }
+}
+
+[ForceInline]
+void _sb_lobes_vjp<let inplace : int, R : IColorRowReader>(
+    int lobes, int sb_base, float3 mean, float3x3 Rm, float3 t, R row,
+    float3 v_colors, float3* v_coeffs,
+    inout float3 v_mean, inout float3x3 v_R, inout float3 v_t
+) {
+    if (lobes <= 0)
+        return;
+    float3 viewdir = mean_viewmat_to_unnormalized_viewdir(mean, Rm, t);
+    float inorm = rsqrt(dot(viewdir, viewdir));
+    float3 dir = viewdir * inorm;
+    float3 v_dir = float3(0.0f);
+    for (int l = 0; l < lobes; l++) {
+        int j = sb_base + 2 * l;
+        float3 v_rgb = float3(0.0f), v_tpb = float3(0.0f);
+        sb_lobe_vjp(dir, row.load(j), row.load(j + 1), v_colors, v_rgb, v_tpb, v_dir);
+        _sb_put<inplace>(v_coeffs, j, v_rgb);
+        _sb_put<inplace>(v_coeffs, j + 1, v_tpb);
+    }
+    DifferentialPair<float3> dp_mean = diffPair(mean);
+    DifferentialPair<float3x3> dp_R = diffPair(Rm);
+    DifferentialPair<float3> dp_t = diffPair(t);
+    bwd_diff(mean_viewmat_to_unnormalized_viewdir)(
+        dp_mean, dp_R, dp_t, (v_dir - dot(v_dir, dir) * dir) * inorm);
+    v_mean += dp_mean.d;
+    v_R += dp_R.d;
+    v_t += dp_t.d;
+}
+
+#define _ROW_F32_ARGS float3* coeffs
+#define _ROW_Q_ARGS(dtype) dtype* packed, float2* bounds, int64_t base, int64_t bounds_stride, int64_t pair_pitch
+#define _ROW_VJP_ARGS float3 v_colors, out float3 v_coeff_dc, float3* v_coeffs, inout float3 v_mean, inout float3x3 v_R, inout float3 v_t
+
+[CudaDeviceExport]
+float3 row_to_color(int degree, int lobes, int sb_base, float3 mean, float3x3 R, float3 t, float3 coeff_dc, _ROW_F32_ARGS) {
+    ColorRowF32 row = { coeffs };
+    return sh_coeffs_to_color(degree, mean, R, t, coeff_dc, coeffs) + _sb_lobes_color(lobes, sb_base, mean, R, t, row);
+}
+
+#define _DECL_ROW_VJP(mode, inplace) \
+    [CudaDeviceExport] \
+    void row_to_color_vjp_##mode(int degree, int lobes, int sb_base, float3 mean, float3x3 R, float3 t, float3 coeff_dc, _ROW_F32_ARGS, _ROW_VJP_ARGS) { \
+        ColorRowF32 row = { coeffs }; \
+        sh_coeffs_to_color_vjp_##mode(degree, mean, R, t, coeff_dc, coeffs, v_colors, v_coeff_dc, v_coeffs, v_mean, v_R, v_t); \
+        _sb_lobes_vjp<inplace>(lobes, sb_base, mean, R, t, row, v_colors, v_coeffs, v_mean, v_R, v_t); \
+    }
+_DECL_ROW_VJP(inplace, 1)
+_DECL_ROW_VJP(atomic, 2)
+#undef _DECL_ROW_VJP
+
+#define _DECL_ROW_Q(qbits, dtype) \
+    [CudaDeviceExport] \
+    float3 row_to_color_q##qbits(int degree, int lobes, int sb_base, float3 mean, float3x3 R, float3 t, float3 coeff_dc, _ROW_Q_ARGS(dtype)) { \
+        ColorRowQ##qbits row = { packed, bounds, base, bounds_stride, pair_pitch }; \
+        return sh_coeffs_to_color_q##qbits(degree, mean, R, t, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch) \
+            + _sb_lobes_color(lobes, sb_base, mean, R, t, row); \
+    } \
+    [CudaDeviceExport] \
+    void row_to_color_q##qbits##_vjp_inplace(int degree, int lobes, int sb_base, float3 mean, float3x3 R, float3 t, float3 coeff_dc, _ROW_Q_ARGS(dtype), _ROW_VJP_ARGS) { \
+        ColorRowQ##qbits row = { packed, bounds, base, bounds_stride, pair_pitch }; \
+        sh_coeffs_to_color_vjp_inplace_q##qbits(degree, mean, R, t, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch, v_colors, v_coeff_dc, v_coeffs, v_mean, v_R, v_t); \
+        _sb_lobes_vjp<1>(lobes, sb_base, mean, R, t, row, v_colors, v_coeffs, v_mean, v_R, v_t); \
+    } \
+    [CudaDeviceExport] \
+    void row_to_color_q##qbits##_vjp_atomic(int degree, int lobes, int sb_base, float3 mean, float3x3 R, float3 t, float3 coeff_dc, _ROW_Q_ARGS(dtype), _ROW_VJP_ARGS) { \
+        ColorRowQ##qbits row = { packed, bounds, base, bounds_stride, pair_pitch }; \
+        sh_coeffs_to_color_vjp_atomic_q##qbits(degree, mean, R, t, coeff_dc, packed, bounds, base, bounds_stride, pair_pitch, v_colors, v_coeff_dc, v_coeffs, v_mean, v_R, v_t); \
+        _sb_lobes_vjp<2>(lobes, sb_base, mean, R, t, row, v_colors, v_coeffs, v_mean, v_R, v_t); \
+    }
+_DECL_ROW_Q(8, uint8_t)
+_DECL_ROW_Q(16, uint16_t)
+#undef _DECL_ROW_Q
+#undef _ROW_F32_ARGS
+#undef _ROW_Q_ARGS
+#undef _ROW_VJP_ARGS

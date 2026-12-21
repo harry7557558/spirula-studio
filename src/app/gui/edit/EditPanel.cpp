@@ -4,6 +4,7 @@
 #include "app/gui/edit/EditSession.h"
 #include "i18n/catalog/Dense.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/NavCamera.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
@@ -43,7 +44,7 @@ enum class Act {
 
 struct ActRow {
     Act act;
-    const char* key;
+    const char* key;   // null for a Ctrl chord: act_button spells it
     ImGuiKey imgui_key;
     bool shift, ctrl, alt;
 };
@@ -58,21 +59,20 @@ const ActRow kActs[] = {
     {Act::Delete,    "X",      ImGuiKey_X,     false, false, false},
     {Act::Isolate,   "Shift+X",ImGuiKey_X,     true,  false, false},
     {Act::Restore,   "Alt+X",  ImGuiKey_X,     false, false, true},
-    {Act::Undo,      "Ctrl+Z", ImGuiKey_Z,     false, true,  false},
-    {Act::Redo,      "Ctrl+Y", ImGuiKey_Y,     false, true,  false},
+    {Act::Undo,      nullptr,  ImGuiKey_Z,     false, true,  false},
+    {Act::Redo,      nullptr,  ImGuiKey_Y,     false, true,  false},
     {Act::Replace,   "1",      ImGuiKey_1,     false, false, false},
     {Act::Add,       "2",      ImGuiKey_2,     false, false, false},
     {Act::Subtract,  "3",      ImGuiKey_3,     false, false, false},
     {Act::Intersect, "4",      ImGuiKey_4,     false, false, false},
     // Aliases: what someone arriving from another editor reaches for. Later
     // than the primaries, so the key printed on a button is still the first.
-    {Act::All,       "Ctrl+A", ImGuiKey_A,     false, true,  false},
-    {Act::None,      "Ctrl+D", ImGuiKey_D,     false, true,  false},
-    {Act::Invert,    "Ctrl+I", ImGuiKey_I,     false, true,  false},
+    {Act::All,       nullptr,  ImGuiKey_A,     false, true,  false},
+    {Act::None,      nullptr,  ImGuiKey_D,     false, true,  false},
+    {Act::Invert,    nullptr,  ImGuiKey_I,     false, true,  false},
     {Act::Delete,    "Del",    ImGuiKey_Delete,false, false, false},
-    {Act::Redo,      "Ctrl+Shift+Z", ImGuiKey_Z, true, true, false},
+    {Act::Redo,      nullptr,  ImGuiKey_Z,     true,  true,  false},
 };
-constexpr int kNumActs = (int)(sizeof kActs / sizeof kActs[0]);
 
 const ActRow& act_row(Act a) {
     for (const ActRow& r : kActs)
@@ -96,7 +96,11 @@ bool key_button(const Msg& m, float w, const char* key, bool on = false) {
 }
 
 bool act_button(Act a, const Msg& m, float w) {
-    return key_button(m, w, act_row(a).key);
+    const ActRow& r = act_row(a);
+    if (r.key) return key_button(m, w, r.key);
+    const ImGuiKeyChord mods = ImGuiMod_Ctrl | (r.shift ? ImGuiMod_Shift : 0) |
+                               (r.alt ? ImGuiMod_Alt : 0);
+    return key_button(m, w, chord_label(mods | r.imgui_key).c_str());
 }
 
 // A checkbox whose change goes through the history. The widget writes a
@@ -314,7 +318,8 @@ void EditSession::draw_status() {
     }
     if (_xform.active()) {
         ui::TextDisabled(_xform.kind() == XformKind::Scale ? xmsg::hint_op_scale
-                                                           : xmsg::hint_op);
+                                                           : xmsg::hint_op,
+                         {ctrl_key_label()});
         return;
     }
     if (_dist_scale.active()) {
@@ -331,7 +336,7 @@ void EditSession::draw_status() {
                                                  : xmsg::hint_pick_origin);
         return;
     }
-    ui::TextDisabled(_tool.hint());
+    ui::TextDisabled(_tool.hint(), {ctrl_key_label()});
     if (_tool.owns_pointer()) {
         ImGui::SameLine();
         ui::TextDisabled(msg::hint_nav_with_tool);
@@ -399,14 +404,18 @@ void EditSession::draw_panel() {
             constexpr int kPerRow = 3;
             const float w = (full - st.ItemSpacing.x * (kPerRow - 1)) / kPerRow;
             int col = 0;
+            static const Icon kToolIcons[kNumSelectTools] = {
+                Icon::Pointer, Icon::Region, Icon::Ellipse, Icon::Lasso,
+                Icon::Polygon, Icon::Brush,  Icon::Partition};
             for (int i = 0; i < kNumSelectTools; i++) {
                 if (col) ImGui::SameLine();
                 const ToolRow& row = tool_table()[i];
-                if (key_button(tool_label(row.id), w, row.key, _tool.id() == row.id)) {
+                if (ui::ToolTile(tool_label(row.id), kToolIcons[i], w, row.key,
+                                 _tool.id() == row.id)) {
                     _tool.set_id(row.id);
                     _pick = Pick::None;
                 }
-                ui::help_on_hover(tool_hint(row.id));
+                ui::help_on_hover(tool_hint(row.id), {ctrl_key_label()});
                 if (++col == kPerRow) col = 0;
             }
         }
@@ -455,7 +464,7 @@ void EditSession::draw_panel() {
                 ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
                 ui::TextDisabledRaw(key);
             }
-            ui::help_on_hover(msg::combine_help);
+            ui::help_on_hover(msg::combine_help, {ctrl_key_label()});
         }
 
         option_box(*this, msg::opt_front_only, &_opt.front_only);
@@ -503,7 +512,7 @@ void EditSession::draw_panel() {
                                    _tool.id() == ToolId::Eyedropper))
                         _tool.set_id(_tool.id() == ToolId::Eyedropper
                                          ? ToolId::Navigate : ToolId::Eyedropper);
-                    ui::help_on_hover(tool_hint(k.id));
+                    ui::help_on_hover(tool_hint(k.id), {ctrl_key_label()});
                     draw_colour_section(full);
                 }
             }
@@ -601,7 +610,7 @@ void EditSession::draw_panel() {
     const SaveTarget& target = targets[(size_t)_save_target];
     const std::string home = d.default_save_path(_save_target);
     ImGui::BeginDisabled(home.empty());
-    if (key_button(msg::save_over, half, "Ctrl+S")) {
+    if (key_button(msg::save_over, half, chord_label(ImGuiMod_Ctrl | ImGuiKey_S).c_str())) {
         _ask_overwrite = true;
         _train_after_save = false;
     }
@@ -618,8 +627,7 @@ void EditSession::draw_panel() {
         ui::TextDisabledWrapped(msg::sparse_edit_help);
     if (d.dirty()) ui::TextDisabled(msg::save_unsaved);
     if (!_status.empty())
-        ui::TextColoredWrappedRaw(_status_err ? ImVec4(1, 0.5f, 0.5f, 1)
-                                              : ImVec4(0.6f, 0.9f, 0.6f, 1),
+        ui::TextColoredWrappedRaw(_status_err ? kErr : kOk,
                                   _status);
     // The edit stays open behind a render, so what it did is what is filmed.
     if (_to_render) {
@@ -641,6 +649,7 @@ void EditSession::draw_panel() {
                              ImGuiCond_Appearing);
     if (ui::BeginPopupModal(msg::save_confirm_title)) {
         ui::TextWrapped(msg::save_confirm_body, {home});
+        draw_dense_choice();
         const int linked = d.linked_count();
         if (linked > 0) {
             // The other outputs of one run are the same surface; whether the
@@ -708,6 +717,28 @@ void EditSession::draw_panel() {
     }
 }
 
+void EditSession::draw_dense_choice() {
+    if (!_doc) return;
+    // Lists dense/ on disk, so not every frame; never while a save rewrites it.
+    const double now = ImGui::GetTime();
+    const bool stale = now - _dense_count_at > 1.0 || _dense_count_target != _save_target ||
+                       _dense_count_rev != _doc->placement_revision();
+    if (!busy() && stale) {
+        _dense_count_at = now;
+        _dense_count_target = _save_target;
+        _dense_count_rev = _doc->placement_revision();
+        try {
+            _dense_count = _doc->dense_to_move(_save_target);
+        } catch (const std::exception&) {
+            _dense_count = 0;
+        }
+    }
+    if (_dense_count <= 0) return;
+    _dense_asked_frame = ImGui::GetFrameCount();
+    ui::Checkbox(msg::move_dense_clouds, {(long long)_dense_count}, &_move_dense);
+    ui::help_on_hover(msg::move_dense_clouds_help);
+}
+
 // Training reads the cloud from disk, so an edit that is only in memory is
 // saved first -- over the original, or as a copy the run then starts from.
 void EditSession::draw_trainer_button(float full) {
@@ -741,6 +772,7 @@ void EditSession::draw_trainer_button(float full) {
     if (ui::BeginPopupModal(msg::to_trainer_title)) {
         _save_target = target;
         ui::TextWrapped(msg::to_trainer_body);
+        draw_dense_choice();
         ImGui::BeginDisabled(!can_save_in_place());
         if (ui::Button(msg::save_over)) {
             _train_after_save = true;
@@ -837,7 +869,7 @@ void EditSession::draw_transform_tab(float full) {
     // ---- letting the model say where its floor is ----
     ui::SeparatorText(xmsg::sec_align);
     if (ui::Button(xmsg::auto_align, ImVec2(full, 0))) auto_align();
-    ui::help_on_hover(xmsg::auto_align_help);
+    ui::help_on_hover(xmsg::auto_align_help, {ctrl_key_label()});
     auto pick_button = [&](Pick what, const Msg& name, const Msg& help, float w) {
         if (key_button(name, w, nullptr, _pick == what)) {
             _pick = _pick == what ? Pick::None : what;
@@ -893,8 +925,8 @@ void EditSession::draw_transform_tab(float full) {
     const bool marker_dataset = !_marker_dataset.directory.empty();
     if (!marker_dataset) ui::TextDisabledWrapped(mmsg::marker_dataset_missing);
     if (!_marker_status.empty())
-        ui::TextColoredWrappedRaw(_marker_status_err ? ImVec4(1, 0.5f, 0.5f, 1)
-                                                   : st.Colors[ImGuiCol_Text], _marker_status);
+        ui::TextColoredWrappedRaw(_marker_status_err ? kErr : st.Colors[ImGuiCol_Text],
+                                  _marker_status);
     if (_marker_busy.load())
         ui::Text(mmsg::marker_progress, {(long long)_marker_done.load(), (long long)_marker_total.load()});
     ImGui::BeginDisabled(!marker_dataset);
@@ -992,6 +1024,13 @@ void EditSession::draw_transform_tab(float full) {
         const float fw = (std::max(full - lw - st.ItemInnerSpacing.x, full * 0.5f) -
                           st.ItemInnerSpacing.x * 2) / 3.0f;
         auto row = [&](const Msg& name, int first, int n, const char* fmt) {
+            // The name in a column of its own, then the fields.
+            const float x0 = ImGui::GetCursorPosX();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, kTextSecondary);
+            ui::Text(name);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(x0 + lw + st.ItemInnerSpacing.x);
             for (int k = 0; k < n; k++) {
                 if (k) ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
                 ImGui::PushID(first + k);
@@ -1001,8 +1040,6 @@ void EditSession::draw_transform_tab(float full) {
                 commit |= ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::PopID();
             }
-            ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
-            ui::Text(name);
         };
         row(xmsg::field_position, 0, 3, "%.4g");
         row(xmsg::field_rotation, 3, 3, "%.2f");

@@ -156,7 +156,7 @@ public:
             const bool has_mc = _clock && _clock(d.handle, 2, &memclk) == 0;
             const bool has_ps = _pstate && _pstate(d.handle, &ps) == 0 && ps >= 0;
             const bool has_r = _reasons && _reasons(d.handle, &reasons) == 0;
-            char pstate[8] = "", why[24] = "";
+            char pstate[12] = "", why[24] = "";
             if (has_ps) std::snprintf(pstate, sizeof pstate, "P%d", ps);
             if (has_r) std::snprintf(why, sizeof why, "0x%016llx", reasons);
             const double mib = 1024.0 * 1024.0;
@@ -653,7 +653,7 @@ bool SystemRecorder::start(const fs::path& dir, double interval_s) {
     auto impl = std::make_unique<Impl>();
     impl->dir = dir;
     impl->interval_s = std::max(0.1, interval_s);
-    impl->cores = std::max(1, (int)spirula::hardware_threads());
+    impl->cores = std::max(1, (int)spirula::logical_processors());
     std::error_code ec;
     fs::create_directories(dir, ec);
     impl->system = std::fopen((dir / "system.csv").string().c_str(), "w");

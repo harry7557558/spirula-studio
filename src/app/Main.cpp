@@ -8,21 +8,27 @@
 // is the only thing such a build can do.
 
 #include "app/AppPaths.h"
+#include "app/CpuThreads.h"
 #include "app/CrashLog.h"
+#include "app/OwnWeights.h"
 #include "app/Tools.h"
-#include "checkpoint/BackgroundExport.h"
+#include "app/VulkanLayers.h"
 #include "core/LicenseTexts.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Cli.h"
-#include "i18n/catalog/BackgroundExport.h"
 #include "i18n/catalog/Dense.h"
+#include "i18n/catalog/Log.h"
+#include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/Weights.h"
+#ifdef SS_TOOL_TRAIN
+#include "checkpoint/BackgroundExport.h"
+#include "i18n/catalog/BackgroundExport.h"
+#endif
 #ifdef SS_HAVE_LPIPS
 #include "app/EvalLpips.h"
 #endif
 #ifdef SS_TOOL_SAM
 #include "app/InferenceWorkerDevices.h"
-#include "app/ModelLicenses.h"
-#include "app/cli/LicenseCli.h"   // --accept-license: the inference layer is in this build
 #include "nn/Device.h"
 #endif
 
@@ -46,6 +52,7 @@
 namespace {
 
 namespace cmsg = spirula::i18n::msg::cli;
+namespace lmsg = spirula::i18n::msg::log;
 
 #ifdef _WIN32
 UINT g_console_cp = 0;
@@ -76,6 +83,7 @@ const std::vector<Tool>& tools() {
     static const std::vector<Tool> kTools = {
 #ifdef SS_TOOL_GUI
         {app::kToolGui, &cmsg::tool_gui, spirula_gui_main},
+        {app::kToolRender, &cmsg::tool_render, spirula_render_main},
 #endif
 #ifdef SS_TOOL_SFM
         {app::kToolSfm, &cmsg::tool_sfm, spirula_sfm_main},
@@ -99,6 +107,9 @@ const std::vector<Tool>& tools() {
         {app::kToolE57, &cmsg::tool_e57, spirula_e57_main},
         {app::kToolLidar, &cmsg::tool_lidar, spirula_lidar_main},
 #endif
+#ifdef SS_TOOL_ROSBAG
+        {app::kToolRosbag, &cmsg::tool_rosbag, spirula_rosbag_main},
+#endif
 #ifdef SS_TOOL_ENCODE
         {app::kToolEncode, &cmsg::tool_encode, spirula_encode_main},
 #endif
@@ -107,6 +118,12 @@ const std::vector<Tool>& tools() {
 #endif
 #ifdef SS_TOOL_MARKER
         {app::kToolMarker, &cmsg::tool_marker, spirula_marker_main},
+#endif
+#ifdef SS_TOOL_EXPORT
+        {app::kToolExport, &spirula::i18n::msg::model_export::summary, spirula_export_main},
+#endif
+#ifdef SS_OWN_WEIGHTS
+        {app::kToolWeights, &spirula::i18n::msg::weights::tagline, app::weights_main},
 #endif
     };
     return kTools;
@@ -150,10 +167,20 @@ void print_usage() {
     std::printf("%s\n", cmsg::usage_commands.get());
     for (const Tool& t : tools())
         std::printf("  %-10s %s\n", t.name, t.summary->get());
+#ifdef SS_TOOL_TRAIN
     std::printf("  %-10s %s\n", "export-bg", spirula::i18n::msg::background_export::summary.get());
+#endif
     std::printf("\n%s\n", cmsg::usage_per_command_help.get());
+    std::printf("\n%s\n", cmsg::usage_cpu_threads.get());
     std::printf("\n%s\n\n%s", cmsg::usage_lang.get(),
                 spirula::i18n::language_list().c_str());
+}
+
+// A tool says so on stderr; the window puts it in its log (GuiApp).
+void print_layers_turned_off() {
+    for (const std::string& product : app::vulkan_layers_turned_off())
+        std::fprintf(stderr, "%s\n",
+                     spirula::i18n::format(lmsg::vk_layer_turned_off, {product}).c_str());
 }
 
 // The inference device must go before static destructors run: a validation
@@ -163,6 +190,65 @@ int finish_tool(int rc) {
     nn::shutdown();
 #endif
     return rc;
+}
+
+// A licence as published, in the terminal's ASCII spelling (i18n/AsciiPunctuation.inc).
+void print_licence(const char* name, const char* text) {
+    std::printf("\n%s\n\n%s", name, spirula::i18n::ascii_copy(text));
+}
+
+#if defined(SS_TOOL_SAM) || defined(SS_TOOL_GEOMETRY)
+// The terms of the weights the inference layer downloads. Shown here, never put
+// to the user to accept: GPLv3 allows no further restrictions, and these ask none.
+void print_model_licenses() {
+    namespace lic = spirula::license;
+    std::printf("\n%s\n", cmsg::licenses_models_heading.get());
+    print_licence("Spirula geometry and masks (Apache-2.0)\n"
+                  "https://github.com/harry7557558/spirula-vision-models\n"
+                  "Part of their weights start from LingBot-Vision:\n"
+                  "https://github.com/Robbyant/lingbot-vision/blob/main/LICENSE",
+                  lic::kLingbotVisionApache);
+#ifdef SS_TOOL_SAM
+    print_licence("SAM 2.1 (Meta)\nhttps://github.com/facebookresearch/sam2/blob/main/LICENSE",
+                  lic::kSam2Apache);
+    print_licence("Grounding DINO (IDEA Research)\n"
+                  "https://github.com/IDEA-Research/GroundingDINO/blob/main/LICENSE",
+                  lic::kGdinoApache);
+    print_licence("BiRefNet\nhttps://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
+                  lic::kBirefnetMit);
+#endif
+}
+#endif
+
+// The notices of third-party code compiled into this build, then the licences
+// of the weights it can download.
+void print_licenses() {
+    namespace lic = spirula::license;
+    std::printf("AprilTag\n\n%s", spirula::i18n::ascii_copy(lic::kAprilTagBsd));
+    std::printf("\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",
+                spirula::i18n::ascii_copy(lic::kAprilTagOpenCvApache));
+    print_licence("Zstandard", lic::kZstdBsd);
+    print_licence("GP-Log2 LUT generator (GoPro Labs)", lic::kGoProLabsApache);
+#ifdef SS_HAVE_ROMA
+    print_licence("RoMa v2", lic::kRomaV2Mit);
+#endif
+#if defined(SS_HAVE_FLEXGLUE) && SS_HAVE_FLEXGLUE
+    print_licence("FlexGlue", lic::kFlexGlueMit);
+#endif
+#ifdef SS_TOOL_SAM
+    print_licence("libnpy (npy.hpp)", lic::kNpyMit);
+#endif
+#ifdef SS_TOOL_GUI
+    // The fonts' own files carry these notices too; Noto's licence file lacks its line.
+    print_licence("Dear ImGui", lic::kImGuiMit);
+    print_licence("Source Sans 3 (interface font)", lic::kOflSourceSans);
+    print_licence("Source Code Pro (log font)", lic::kOflSourceCodePro);
+    print_licence("Noto Sans CJK (CJK fonts)\nCopyright 2014-2021 Adobe (http://www.adobe.com/).",
+                  lic::kOflNotoSansCjk);
+#endif
+#if defined(SS_TOOL_SAM) || defined(SS_TOOL_GEOMETRY)
+    print_model_licenses();
+#endif
 }
 
 }  // namespace
@@ -191,22 +277,20 @@ int main(int argc, char** argv) {
     spirula::i18n::init(lang, nullptr);
     spirula::i18n::set_terminal_output(true);
 
+    // Before any pool is sized, and for every tool: the GUI's jobs are children too.
+    if (std::string error; !app::init_cpu_threads(&argc, argv, &error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 2;
+    }
+
     if (argc == 2 && std::strcmp(argv[1], "--licenses") == 0) {
-        std::printf("AprilTag\n\n%s\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",
-                    spirula::license::kAprilTagBsd,
-                    spirula::license::kAprilTagOpenCvApache);
+        print_licenses();
         return std::fflush(stdout) == 0 ? 0 : 1;
     }
 
 #ifdef SS_TOOL_SAM
-    // --accept-license, anywhere in argv and for every command: how a terminal
-    // accepts a model licence. Removed from argv, so no tool's parser sees it;
-    // the gate installed here answers every command that fetches a licensed model.
     try {
         app::workers_per_gpu();   // a malformed SS_WORKERS_PER_GPU fails every command here
-        app::register_model_licenses();
-        app::install_license_gate();
-        app::consume_accept_license_args(argc, argv);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 2;
@@ -215,6 +299,11 @@ int main(int argc, char** argv) {
 #ifdef SS_HAVE_LPIPS
     spirula::install_eval_lpips();
 #endif
+    app::install_weights_lookup();
+
+    // Before anything opens Vulkan, and before the crash log so that even its
+    // SS_CRASH_TEST report names the layers.
+    app::prepare_vulkan_layers();
 
     // Every tool, not only the window: the GUI runs reconstruction, masking
     // and meshing as child processes, and a child that dies of a fault leaves
@@ -224,6 +313,7 @@ int main(int argc, char** argv) {
     // Explicit subcommands take precedence over the argv[0] alias.
     if (argc > 1) {
         if (const Tool* t = find_tool(argv[1])) {
+            print_layers_turned_off();
             // The tool sees "spirula sfm" as its program name, so its own usage
             // text prints a command line that can be pasted back.
             std::string prog = std::string(argv[0] ? argv[0] : "spirula") + " " + t->name;
@@ -239,31 +329,49 @@ int main(int argc, char** argv) {
     // Named as a tool: hand it everything, --help and --version included, so a
     // spirula-sfm symlink behaves exactly as the separate executable did.
     if (const Tool* t = tool_from_argv0(argc > 0 ? argv[0] : nullptr)) {
+        print_layers_turned_off();
         app::set_crash_note(t->name);
         return finish_tool(t->run(argc, argv));
     }
 
     if (argc > 1) {
         const std::string a = argv[1];
+#ifdef SS_TOOL_TRAIN
         if (a == "export-bg" || a == "export_bg") {
             namespace bgmsg = spirula::i18n::msg::background_export;
             using spirula::i18n::format;
-            const bool help = argc == 3 && (std::string(argv[2]) == "--help" || std::string(argv[2]) == "-h");
-            if (argc < 3 || argc > 4 || help) {
+            std::vector<std::string> paths;
+            bool y_up = true, help = false, bad = false;
+            for (int i = 2; i < argc; ++i) {
+                const std::string arg = argv[i];
+                if (arg == "--help" || arg == "-h") {
+                    help = true;
+                } else if (arg == "--y-up" && i + 1 < argc) {
+                    const std::string v = argv[++i];
+                    bad |= v != "1" && v != "true" && v != "0" && v != "false";
+                    y_up = v == "1" || v == "true";
+                } else if (arg.rfind("--", 0) == 0) {
+                    bad = true;
+                } else {
+                    paths.push_back(arg);
+                }
+            }
+            if (help || bad || paths.empty() || paths.size() > 2) {
                 std::fprintf(help ? stdout : stderr, "%s\n", format(bgmsg::usage,
-                    {"spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp]"}).c_str());
+                    {"spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp] [--y-up 1|0]"}).c_str());
                 return help ? 0 : 1;
             }
-            std::filesystem::path ckpt_dir = argv[2];
-            std::filesystem::path out_path = argc > 3 ? std::filesystem::path(argv[3])
+            std::filesystem::path ckpt_dir = paths[0];
+            std::filesystem::path out_path = paths.size() > 1 ? std::filesystem::path(paths[1])
                 : (ckpt_dir.extension() == ".tar" ? ckpt_dir.parent_path() : ckpt_dir) / "background.webp";
-            if (ckpt::export_background_from_checkpoint(ckpt_dir, out_path)) {
+            if (ckpt::export_background_from_checkpoint(ckpt_dir, out_path, 1024, 512, y_up)) {
                 std::printf("%s\n", format(bgmsg::saved, {out_path.string()}).c_str());
                 return 0;
             }
             std::fprintf(stderr, "%s\n", format(bgmsg::failed, {ckpt_dir.string(), out_path.string()}).c_str());
             return 1;
         }
+#endif
         if (a == "help" || a == "--help" || a == "-h") {
             print_usage();
             return 0;

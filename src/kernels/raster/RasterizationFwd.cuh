@@ -24,8 +24,8 @@ std::tuple<
 > rasterize_to_pixels_3dgs_fwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -39,7 +39,9 @@ std::tuple<
     bool output_depth,            // false: nothing reads the depth, leave it out
     SplatScoreRender score,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
-    float kernel_cut
+    float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama)
+    float wrap_x
 );
 
 
@@ -52,8 +54,8 @@ std::tuple<
 > rasterize_to_pixels_mip_fwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -67,5 +69,7 @@ std::tuple<
     bool output_depth,            // false: nothing reads the depth, leave it out
     SplatScoreRender score,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
-    float kernel_cut
+    float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama)
+    float wrap_x
 );

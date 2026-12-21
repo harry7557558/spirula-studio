@@ -1,5 +1,10 @@
 #include "app/gui/BatchProcess.h"
+#include "app/gui/DatasetPlan.h"
+#include "app/gui/DatasetRecord.h"
+#include "app/gui/SourceList.h"
 #include "app/gui/TrainPreset.h"
+#include "data/Json.h"
+#include "data/rosbag/BagScan.h"
 #include "app/AppPaths.h"
 #include "core/SourcePath.h"
 #include "i18n/catalog/Gui.h"
@@ -10,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -206,6 +212,308 @@ static void queue_roundtrip(const fs::path& root) {
     }
 }
 
+static void queue_save_denial() {
+    const auto file = fs::path(app::config_dir()) / "batch.json";
+    fs::remove(file);
+    fs::create_directory(file);
+    const auto previous = file / "previous";
+    std::ofstream(previous) << "keep";
+    gui::BatchRow row;
+    row.dataset = "updated-dataset";
+    bool reported_failure = false;
+    try {
+        gui::save_batch_list({row});
+    } catch (const std::exception&) {
+        reported_failure = true;
+    }
+    SS_CHECK(reported_failure);
+    SS_CHECK(fs::is_regular_file(previous));
+
+    const std::vector<gui::BatchRow> rows{row};
+    gui::BatchSaveState save;
+    SS_CHECK(!save.dirty() && !save.needs_autosave() && !save.failed());
+    save.edited();
+    SS_CHECK(save.dirty() && save.needs_autosave());
+    SS_CHECK(!save.save(rows));
+    SS_CHECK(save.dirty() && !save.needs_autosave() && save.failed());
+    const std::string detail = save.error();
+    SS_CHECK(detail.find(file.string()) != std::string::npos);
+    SS_CHECK(detail.find("not a regular file") != std::string::npos);
+    save.edited();
+    SS_CHECK(save.dirty() && save.needs_autosave() && !save.failed());
+    SS_CHECK(!save.save(rows));
+    SS_CHECK(save.dirty() && !save.needs_autosave() && save.failed());
+    fs::remove_all(file);
+    SS_CHECK(save.save(rows));  // Explicit retry bypasses the latched failure.
+    SS_CHECK(!save.dirty() && !save.needs_autosave() && !save.failed());
+    const auto loaded = gui::load_batch_list();
+    SS_CHECK(loaded.size() == 1 && loaded.front().dataset == row.dataset);
+}
+
+static void running_task_forecast() {
+    std::vector<gui::BatchTask> tasks(3);
+    tasks[0].status = gui::BatchStatus::Done;
+    tasks[0].seconds = 100.0;
+    tasks[1].status = gui::BatchStatus::Running;
+
+    const auto fallback = gui::batch_progress(tasks, 1, 0.5, 50.0, -1.0);
+    SS_CHECK(fallback.task_remaining == 50.0 && fallback.remaining == 150.0);
+    const auto forecast = gui::batch_progress(tasks, 1, 0.5, 50.0, 80.0);
+    SS_CHECK(forecast.task_remaining == 80.0 && forecast.remaining == 180.0);
+    const auto revised = gui::batch_progress(tasks, 1, 0.5, 51.0, 90.0);
+    SS_CHECK(revised.task_remaining == 90.0 && revised.remaining == 190.0);
+}
+
+// A 360 row unwrapped unlike the job is other frames; following is not.
+static void per_input_unwrap() {
+    using namespace gui;
+    PrepJob job;
+    PrepInput max;
+    max.path = "/captures/max.360";
+    max.is_video = true;
+    max.video_tracks = 2;
+    max.pano360.track_w = 4096;
+    max.pano360.track_h = max.pano360.face = 1344;
+    max.pano360.strip = 64;
+    max.pano360_fit.found = max.pano360;
+    PrepInput other = max;
+    other.path = "/captures/max2.360";
+    other.subdir = "b";
+    max.subdir = "a";
+    job.inputs = {max, other};
+    job.pano.mode = app::Pano360Mode::Faces;
+    settle_source_pano(job.inputs, job.pano);
+    PrepJob own = job;
+    own.inputs[1].pano_follows = false;
+    own.inputs[1].pano_mode = app::Pano360Mode::Equirect;
+    settle_source_pano(own.inputs, own.pano);
+    SS_CHECK(input_pano(own, own.inputs[1]).mode == app::Pano360Mode::Equirect);
+    SS_CHECK(input_pano(own, own.inputs[0]).mode == app::Pano360Mode::Faces);
+    SS_CHECK(lens_dirs(own, own.inputs[1]).empty() && lens_dirs(own, own.inputs[0]).size() == 10);
+    SS_CHECK(!(frames_fields(job) == frames_fields(own)));
+    // Choosing what the row above has is following it.
+    PrepJob same = own;
+    same.inputs[1].pano_mode = app::Pano360Mode::Faces;
+    settle_source_pano(same.inputs, same.pano);
+    SS_CHECK(same.inputs[1].pano_follows && frames_fields(job) == frames_fields(same));
+    // A row the removal of the first promoted keeps what it was read as.
+    PrepJob promoted = own;
+    promoted.inputs.erase(promoted.inputs.begin());
+    settle_source_pano(promoted.inputs, promoted.pano);
+    SS_CHECK(promoted.pano.mode == app::Pano360Mode::Equirect && promoted.inputs[0].pano_follows);
+    const RecordInputs back = decode_record_inputs(json_parse(encode_record_inputs({own.inputs, {}})));
+    SS_CHECK(back.rows.size() == 2 && back.rows[0].pano_follows && !back.rows[1].pano_follows &&
+             back.rows[1].pano_mode == app::Pano360Mode::Equirect);
+}
+
+// A dual fisheye listed between two .360 files: the second .360 cannot follow
+// across it, and each input's views keep a width of their own resolution.
+static void mixed_360_rows() {
+    using namespace gui;
+    PrepJob job;
+    PrepInput max;
+    max.path = "/captures/max.360";
+    max.subdir = "a";
+    max.is_video = true;
+    max.video_tracks = 2;
+    max.pano360.track_w = 4096;
+    max.pano360.track_h = max.pano360.face = 1344;
+    max.pano360.strip = 64;
+    max.pano360_fit.found = max.pano360;
+    PrepInput dual;
+    dual.path = "/captures/dual.insv";
+    dual.subdir = "b";
+    dual.is_video = true;
+    dual.pano360_fit.fisheye.packing = app::Pano360Packing::Fisheye;
+    dual.pano360_fit.fisheye.track_w = dual.pano360_fit.fisheye.track_h = 1440;
+    dual.pano360_fit.fisheye.face = 824;
+    PrepInput lesser = max;
+    lesser.path = "/captures/lesser.360";
+    lesser.subdir = "c";
+    lesser.pano360.face = 800;
+    lesser.pano360_fit.found = lesser.pano360;
+    job.inputs = {max, dual, lesser};
+    job.pano.mode = app::Pano360Mode::Equirect;
+    job.pano.stitch = app::Pano360Mode::Faces;
+    apply_pano_read(job.inputs, job.pano);
+    const PrepInput& last = job.inputs[2];
+    SS_CHECK(!last.pano_follows && last.pano_mode == app::Pano360Mode::Equirect);
+    SS_CHECK(job.inputs[1].stitch == app::Pano360Mode::Faces && job.inputs[1].pano360.valid());
+    // Stitching the dual fisheye into views leaves both .360 widths their own.
+    SS_CHECK(input_pano_size(job.pano, job.inputs[0]) == 4 * 1344);
+    SS_CHECK(input_pano_size(job.pano, last) == 4 * 800);
+    // ... and a record lists the job's width and each other one.
+    int sized = 0;
+    for (const StepField& f : frames_fields(job))
+        if (f.key == "pano_size") sized++;
+    SS_CHECK(sized == 3);
+    // Two alike share a camera until one is given its own width.
+    std::vector<PrepInput> twins = {job.inputs[0], job.inputs[0]};
+    twins[1].subdir = "d";
+    SfmJob sfm;
+    sfm.prep.pano = job.pano;
+    ColmapJob colmap;
+    apply_pano_sharing(twins, sfm, colmap);
+    SS_CHECK(sfm.camera_mode == 0 && colmap.camera_mode == 0);
+    twins[1].pano_size = 2048;
+    apply_pano_sharing(twins, sfm, colmap);
+    SS_CHECK(sfm.camera_mode == 1 && colmap.camera_mode == 1);
+}
+
+// A phone clip under a .360 keeps its own lens whatever the .360 is unwrapped
+// into, even when it followed the .360 before the probe placed its packing.
+static void flat_row_under_360() {
+    using namespace gui;
+    PrepInput pano;
+    pano.path = "/captures/max.360";
+    pano.subdir = "a";
+    pano.is_video = true;
+    pano.camera_model = "opencv";
+    PrepInput phone;
+    phone.path = "/captures/phone.mp4";
+    phone.subdir = "b";
+    phone.is_video = true;
+    std::vector<PrepInput> sources = {pano, phone};
+    SfmJob sfm;
+    ColmapJob colmap;
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[1].camera_model.empty());
+    sources[0].pano360.packing = app::Pano360Packing::Eac;
+    sources[0].pano360.face = 1344;
+    sfm.prep.pano.mode = app::Pano360Mode::Faces;
+    apply_pano_lens(sources, sfm, colmap);
+    SS_CHECK(sources[0].camera_model == "pinhole" && sources[1].camera_model == "opencv");
+    sfm.prep.pano.mode = app::Pano360Mode::Equirect;
+    apply_pano_lens(sources, sfm, colmap);
+    SS_CHECK(sources[0].camera_model == "equirectangular" && sources[1].camera_model == "opencv");
+    // A second flat clip still follows the first.
+    sources.push_back(phone);
+    sources[2].subdir = "c";
+    sources[2].camera_model = "opencv";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[2].camera_model.empty());
+}
+
+// A capture on a camera card gets its dataset beside DCIM/, never among the
+// camera's own files; a folder picked inside DCIM/ is flagged.
+static void output_outside_camera_folder(const fs::path& root) {
+    const fs::path card = root / "card";
+    const fs::path camera = card / "DCIM" / "Camera01";
+    fs::create_directories(camera);
+    gui::PrepInput video;
+    video.path = (camera / "VID_20261205_101010_00_001.insv").string();
+    video.is_video = true;
+    const std::string ws = gui::default_workspace({video});
+    SS_CHECK(fs::path(ws) == card / "VID_20261205_101010_00_001_dataset");
+    SS_CHECK(gui::workspace_named_by({video}, ws));
+    SS_CHECK(!gui::in_camera_folder(ws));
+    SS_CHECK(gui::in_camera_folder(camera.string()));
+    SS_CHECK(gui::in_camera_folder((card / "dcim").string()));
+    SS_CHECK(!gui::in_camera_folder((card / "DCIM_dataset").string()));
+
+    gui::PrepInput photos;
+    photos.path = camera.string();
+    SS_CHECK(fs::path(gui::default_workspace({photos})) == card / "Camera01_dataset");
+    SS_CHECK(fs::path(gui::default_workspace({video, video})) == card / "Camera01_dataset");
+
+    gui::PrepInput elsewhere;
+    elsewhere.path = (root / "clips" / "walk.mp4").string();
+    elsewhere.is_video = true;
+    SS_CHECK(fs::path(gui::default_workspace({elsewhere})) == root / "clips" / "walk_dataset");
+}
+
+// An Android capture session folder is its video, named after the folder; a
+// folder of sessions is all their videos, and a folder of photos stays one.
+static void capture_sessions(const fs::path& root) {
+    const auto touch = [](const fs::path& p) { std::ofstream(p) << "x"; };
+    const fs::path apps = root / "phone", vic = apps / "rec_a", ai = apps / "rec_b";
+    fs::create_directories(vic);
+    fs::create_directories(ai);
+    touch(vic / "video_recording.mp4");
+    touch(vic / "video_meta.pb3");
+    touch(vic / "unrelated.mp4");
+    touch(ai / "camera_0.mp4");
+    touch(ai / "camera_0_frames.csv");
+    touch(ai / "sensors.csv");
+    touch(apps / "unrelated.mp4");
+    SS_CHECK(gui::capture_session_videos(vic.string()) == std::vector<std::string>{(vic / "video_recording.mp4").string()});
+    SS_CHECK(gui::capture_session_videos(apps.string()) ==
+             std::vector<std::string>({(vic / "video_recording.mp4").string(), (ai / "camera_0.mp4").string()}));
+    SS_CHECK(gui::capture_session_videos((vic / "video_recording.mp4").string()).empty());
+
+    std::vector<gui::PrepInput> one = {gui::make_source((ai / "camera_0.mp4").string(), true)};
+    SS_CHECK(fs::path(gui::default_workspace(one)) == apps / "rec_b_dataset");
+    std::vector<gui::PrepInput> both = {gui::make_source((vic / "video_recording.mp4").string(), true), one[0]};
+    gui::assign_source_subdirs(both);
+    SS_CHECK(both[0].subdir == "rec_a" && both[1].subdir == "rec_b");
+    SS_CHECK(fs::path(gui::default_workspace(both)) == apps / "phone_dataset");
+
+    touch(apps / "still.jpg");
+    SS_CHECK(gui::capture_session_videos(apps.string()).empty());
+}
+
+// A bag's cameras are rows below its own: one set to the lens above follows
+// it, each keeps its lens when another topic is switched off and on, and the
+// row below the bag follows its last camera.
+static void bag_rows_follow() {
+    using namespace gui;
+    namespace rb = spirula::rosbag;
+    auto scan = std::make_shared<rb::BagScan>();
+    auto cam = [&](const std::string& topic, int w, int h, int64_t shift) {
+        rb::TopicScan t;
+        t.topic = topic;
+        t.role = rb::Role::Camera;
+        t.width = w;
+        t.height = h;
+        for (int64_t k = 0; k < 20; k++) t.stamps.push_back(k * 100000000 + shift);
+        scan->topics.push_back(t);
+    };
+    cam("/fisheye_left/image_raw", 800, 800, 0);
+    cam("/front_camera/image_raw", 960, 720, 31000000);
+    cam("/theta/image_raw", 1920, 960, 57000000);
+    PrepInput bag;
+    bag.path = "/captures/mixed.bag";
+    bag.subdir = "a";
+    bag.is_bag = bag.is_video = true;
+    bag.bag.rig = false;
+    bag.camera_model = "opencv";
+    PrepInput clip;
+    clip.path = "/captures/clip.mp4";
+    clip.subdir = "b";
+    clip.is_video = true;
+    clip.camera_model = "opencv";
+    std::vector<PrepInput> sources = {bag, clip};
+    SfmJob sfm;
+    // Not read yet, the bag's last camera may be anything.
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[1].camera_model == "opencv");
+    sources[0].bag_scan = scan;
+    sources[0].camera_model = bag_lens_model(sources[0]);
+    bag_start_lenses(sources[0]);
+    sources[1].camera_model = "equirectangular";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].camera_model == "opencv-fisheye" && sources[0].bag.models.at("front_camera") == "opencv" &&
+             sources[0].bag.models.at("theta") == "equirectangular" && sources[1].camera_model.empty());
+    sources[0].bag.models["front_camera"] = "opencv-fisheye";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].bag.models.at("front_camera").empty());
+    sources[0].bag.models["front_camera"] = "pinhole";
+    const app::BagSelect all = sources[0].bag;
+    sources[0].bag.topics = {"/front_camera/image_raw", "/theta/image_raw"};
+    bag_keep_lenses(sources[0], all, "opencv-fisheye");
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].camera_model == "pinhole" &&
+             bag_folder_lenses(sources[0], "pinhole") == std::vector<std::string>({"pinhole", "equirectangular"}));
+    const app::BagSelect two = sources[0].bag;
+    sources[0].bag.topics.clear();
+    bag_keep_lenses(sources[0], two, "pinhole");
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].camera_model == "opencv-fisheye" &&
+             bag_folder_lenses(sources[0], "opencv-fisheye") ==
+                 std::vector<std::string>({"opencv-fisheye", "pinhole", "equirectangular"}));
+    SS_CHECK(camera_group_models(sources, camera_groups(sources), sfm.camera_model).back() == "equirectangular");
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -220,6 +528,14 @@ int main() {
     finish_command_not_loaded(root);
     region_per_run(root);
     queue_roundtrip(root);
+    queue_save_denial();
+    running_task_forecast();
+    per_input_unwrap();
+    flat_row_under_360();
+    bag_rows_follow();
+    mixed_360_rows();
+    output_outside_camera_folder(root);
+    capture_sessions(root);
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

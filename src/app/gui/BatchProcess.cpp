@@ -3,13 +3,16 @@
 #include "app/gui/BatchProcess.h"
 
 #include "app/gui/StencilPreset.h"
+#include "app/gui/StencilRows.h"
 
 #include "app/AppPaths.h"
 #include "app/TrainerCore.h"
 #include "app/gui/SourceList.h"
 #include "app/gui/TrainPreset.h"
 #include "checkpoint/SplatPly.h"
+#include "core/AtomicFile.h"
 #include "data/Json.h"
+#include "i18n/catalog/Weights.h"
 #include "data/JsonWrite.h"
 #include "data/RoiDocument.h"
 #include "i18n/catalog/Gui.h"
@@ -17,7 +20,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <filesystem>
 #include <set>
 #include <stdexcept>
@@ -295,7 +297,7 @@ std::vector<BatchTask> batch_plan(const std::vector<BatchRow>& rows) {
 
 
 BatchProgress batch_progress(const std::vector<BatchTask>& tasks, int current,
-                             double frac, double elapsed) {
+                             double frac, double elapsed, double runner_remaining) {
     BatchProgress p;
     p.total = (int)tasks.size();
     // What a finished task of each stage took, which is the only honest thing
@@ -323,15 +325,14 @@ BatchProgress batch_progress(const std::vector<BatchTask>& tasks, int current,
     for (int i = 0; i < (int)tasks.size(); i++) {
         const BatchTask& t = tasks[(size_t)i];
         if (i == current) {
-            // Its own runner knows best, except a dataset run, whose fraction
-            // counts steps rather than time: there a finished one's length wins.
-            // A task cannot be estimated to finish before now.
-            double rem = -1.0;
-            const double g = guess(t.stage);
-            if (t.stage == BatchStage::Dataset && stage_n[(int)t.stage] > 0)
-                rem = std::max(g - elapsed, 0.0);
-            else if (frac > 0.02 && frac < 1.0) rem = elapsed * (1.0 - frac) / frac;
-            else if (g > 0.0) rem = std::max(g - elapsed, 0.0);
+            double rem = runner_remaining;
+            if (rem < 0.0) {
+                const double g = guess(t.stage);
+                if (t.stage == BatchStage::Dataset && stage_n[(int)t.stage] > 0)
+                    rem = std::max(g - elapsed, 0.0);
+                else if (frac > 0.02 && frac < 1.0) rem = elapsed * (1.0 - frac) / frac;
+                else if (g > 0.0) rem = std::max(g - elapsed, 0.0);
+            }
             p.task_remaining = rem;
             if (rem < 0.0) known = false;
             else total += rem;
@@ -399,7 +400,7 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
             if (p.empty() || !fs::exists(p, ec)) {
                 out.push_back(issue_of(msg::chk_source_missing, kSt, true, p));
             } else if (fs::is_directory(p, ec)) {
-                if (!folder_has_images(p))
+                if (!is_bag_path(p) && !folder_has_images(p))
                     out.push_back(issue_of(msg::chk_source_no_images, kSt, true, p));
             } else if (!is_video_path(p)) {
                 out.push_back(issue_of(msg::chk_source_unsupported, kSt, true, p));
@@ -440,10 +441,16 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
         // on and a preset cannot carry them -- so the text prompt is the only
         // prompt there is.
         const bool prompted = !caps.mask_model_prompted || caps.mask_model_prompted(s.mask_model_id);
-        if (prompted && s.mask.prompt.empty() && s.mask.feature_prompt.empty())
+        const bool classes = caps.mask_model_classes && caps.mask_model_classes(s.mask_model_id);
+        const MaskSettings m = classes ? s.mask.as_classes() : s.mask;
+        if (prompted && m.prompt.empty() && m.feature_prompt.empty())
             out.push_back(issue_of(msg::chk_mask_no_prompt, kSt, true));
+        const std::string own =
+            caps.own_weights_missing ? caps.own_weights_missing(s.mask_model_id) : "";
         if (!caps.masking) {
             out.push_back(issue_of(msg::chk_masking_unavailable, kSt, true));
+        } else if (!own.empty()) {
+            out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, own));
         } else if (caps.mask_model_ready &&
                    !caps.mask_model_ready(s.mask_model_id, s.mask_detector_id)) {
             out.push_back(issue_of(msg::chk_mask_model_missing, kSt, true,
@@ -452,15 +459,24 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
     }
 
     if (s.sfm.geometry.enable) {
+        const std::string own =
+            caps.own_weights_missing ? caps.own_weights_missing(s.sfm.geometry.model) : "";
         if (!caps.geometry)
             out.push_back(issue_of(msg::chk_geometry_unavailable, kSt, true));
+        else if (!own.empty())
+            out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, own));
         else if (caps.geometry_model_ready &&
                  !caps.geometry_model_ready(s.sfm.geometry.model))
             out.push_back(issue_of(msg::chk_geometry_model_missing, kSt, true,
                                    s.sfm.geometry.model));
     }
 
-    if (s.sfm.dense.enable && caps.dense_model_ready &&
+    const std::string dense_own = s.sfm.dense.enable && caps.own_weights_missing
+                                      ? caps.own_weights_missing(s.sfm.dense.config.checkpoint)
+                                      : "";
+    if (!dense_own.empty())
+        out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, dense_own));
+    else if (s.sfm.dense.enable && caps.dense_model_ready &&
         !caps.dense_model_ready(s.sfm.dense.config.checkpoint))
         out.push_back(issue_of(msg::chk_dense_model_missing, kSt, true,
                                s.sfm.dense.config.checkpoint));
@@ -468,7 +484,7 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
     // A preset that pairs frames in video order, pointed at photographs: it
     // still runs, and it picks the wrong pairing strategy. The other way round
     // is ordinary -- a video's order is off unless asked for.
-    if (!row.sources.empty() && !row.dataset_preset.path.empty() && s.sfm.data_type == 1) {
+    if (!row.sources.empty() && !row.dataset_preset.path.empty() && s.videos_in_order) {
         bool any_video = false;
         for (const std::string& p : row.sources)
             any_video = any_video || (!fs::is_directory(p, ec) && is_video_path(p));
@@ -698,7 +714,8 @@ std::vector<BatchIssue> batch_check_row(const BatchRow& row,
 bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
                              std::vector<PrepInput>& sources,
                              DatasetSettings& settings, std::string& workspace,
-                             std::string& error) {
+                             std::string& error,
+                             const app::Pano360BuiltinGate& builtin) {
     sources.clear();
     settings = DatasetSettings{};
     const bool from_file = !row.dataset_preset.path.empty();
@@ -712,7 +729,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
     }
     for (const std::string& p : row.sources)
         sources.push_back(make_source(p, settings.use_found_masks));
-    probe_sources(sources, ffmpeg_exe);
+    probe_sources(sources, ffmpeg_exe, builtin);
 
     if (!from_file) {
         // The capture's own answers first and the built-in over them, so a
@@ -733,12 +750,12 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         DatasetSettings capture;
         apply_capture_defaults(sources, capture.sfm, capture.colmap);
         app::Pano360Options& pano = settings.sfm.prep.pano;
+        apply_pano_read(sources, pano);
         if (!any_pano360(sources)) {
             pano.mode = app::Pano360Mode::Off;
         } else {
             if (pano.mode == app::Pano360Mode::Off)
                 pano.mode = capture.sfm.prep.pano.mode;
-            if (pano.size <= 0) reset_pano_size(sources, pano);
             settings.sfm.camera_mode = capture.sfm.camera_mode;
             settings.colmap.camera_mode = capture.colmap.camera_mode;
         }
@@ -758,12 +775,29 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         }
     }
     // A row has no Sequential switch to tick: a preset captured as video is it.
-    for (PrepInput& in : sources) in.sequential = in.is_video && settings.sfm.data_type == 1;
+    for (PrepInput& in : sources) in.sequential = in.is_video && settings.videos_in_order;
     resolve_source_lenses(sources, settings.sfm, settings.colmap);
     assign_source_subdirs(sources);
     refresh_subcameras(sources);
     guess_source_rigs(sources, /*force=*/false);
     normalize_source_lenses(sources, settings.sfm.camera_model);
+    // No table meets these rows, so each dual lens's shared circle starts here.
+    if (settings.border_enable) {
+        std::vector<std::vector<std::string>> keys;
+        std::vector<std::string> setups;
+        for (const PrepInput& in : sources) {
+            keys.push_back(stencil_cameras(settings.sfm.prep, in));
+            int w = 0, h = 0;
+            LensCamera cam;
+            if (is_dual_lens(in)) {
+                source_pixel_size(in, ffmpeg_exe, w, h);
+                if (in.is_video) cam = lens_camera(in.path);
+            }
+            setups.push_back(lens_setup(in, w, h, cam));
+        }
+        settle_follow(sources, stencil_rows(keys), setups);
+        apply_lens_borders(sources, settings.sfm.prep.pano);
+    }
 
     workspace = batch_dataset_workspace(row);
     if (workspace.empty()) {
@@ -969,8 +1003,7 @@ std::vector<BatchRow> load_batch_list() {
             }
         }
     } catch (const std::exception&) {
-        // No list yet, or one a crash left half-written. Starting empty is the
-        // only useful answer either way.
+        // A missing or unreadable list starts empty.
     }
     return out;
 }
@@ -1027,11 +1060,32 @@ void save_batch_list(const std::vector<BatchRow>& rows) {
     w.end();
     w.end();
 
-    FILE* f = std::fopen(batch_list_path().c_str(), "wb");
-    if (!f) return;
     const std::string text = w.str();
-    std::fwrite(text.data(), 1, text.size(), f);
-    std::fclose(f);
+    const auto path = batch_list_path();
+    try {
+        spirula::AtomicOutputFile file(spirula::resolve_output_symlink(path), 0);
+        file.stream().write(text.data(), static_cast<std::streamsize>(text.size()));
+        file.close_checked();
+        file.commit();
+    } catch (const std::exception& e) {
+        throw std::runtime_error(path + ": " + e.what());
+    }
+}
+
+bool BatchSaveState::save(const std::vector<BatchRow>& rows) noexcept {
+    try {
+        save_batch_list(rows);
+        error_.clear();
+        state_ = State::Clean;
+        return true;
+    } catch (const std::exception& e) {
+        try { error_ = e.what(); }
+        catch (...) { error_.clear(); }
+    } catch (...) {
+        error_.clear();
+    }
+    state_ = State::Failed;
+    return false;
 }
 
 }  // namespace gui

@@ -173,6 +173,9 @@ public:
     // Runs the backbone. Every prompt below reuses the result, so encode once
     // per frame and prompt as often as you like.
     bool encodeImage(const Image& image);
+    // Set the pixel space for prompts and masks. A zero axis uses the source
+    // size; the backbone always samples the supplied image.
+    bool encodeImage(const Image& image, int output_width, int output_height);
     bool imageEncoded() const;
 
     Result segmentConcept(const ConceptPrompt& prompt);

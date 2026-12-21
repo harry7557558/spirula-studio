@@ -13,6 +13,7 @@
 // transition (the rest of its row is skipped, the next row still runs), and
 // batch_check_row() reports the reasons a row will fail BEFORE anything starts.
 
+#include "app/Pano360Probe.h"
 #include "app/gui/DatasetPreset.h"
 #include "app/gui/MeshPreset.h"
 #include "config/TrainConfig.h"
@@ -161,14 +162,14 @@ int batch_num_meshes(const BatchRow& row);
 
 // What the queue has taken and what is left. `frac` is how far through the
 // running task its own runner says it is (<0 when it cannot say), and
-// `elapsed` how long that task has been going.
+// `elapsed` is the task's wall time. `runner_remaining` is preferred when known.
 struct BatchProgress {
     int done = 0, total = 0, running = 0;
     double task_remaining = -1.0;   // the running task, seconds; -1 unknown
     double remaining = -1.0;        // the whole queue, seconds; -1 unknown
 };
 BatchProgress batch_progress(const std::vector<BatchTask>& tasks, int current,
-                             double frac, double elapsed);
+                             double frac, double elapsed, double runner_remaining);
 
 // What this build and this machine can do, asked once and handed to every
 // row's check so that no two rows can get different answers.
@@ -184,8 +185,13 @@ struct BatchCapabilities {
     std::function<bool(const std::string&, const std::string&)> mask_model_ready;
     // Does it read the text prompt? BiRefNet needs none, and runs without one.
     std::function<bool(const std::string&)> mask_model_prompted;
+    // Does it read MaskSettings::classes instead (MaskModelKind::Classes)?
+    std::function<bool(const std::string&)> mask_model_classes;
     std::function<bool(const std::string&)> geometry_model_ready;
     std::function<bool(const std::string&)> dense_model_ready;   // by DenseConfig::checkpoint
+    // For a mask, geometry or dense model: the name of one whose weights file
+    // the user has yet to choose (app/OwnWeights.h), else empty.
+    std::function<std::string(const std::string&)> own_weights_missing;
 };
 
 // Check one row. `all`/`index` are for the checks that are about the list
@@ -221,7 +227,8 @@ bool batch_model_needs(const BatchRow& row, BatchModelNeeds& out);
 bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
                              std::vector<PrepInput>& sources,
                              DatasetSettings& settings, std::string& workspace,
-                             std::string& error);
+                             std::string& error,
+                             const app::Pano360BuiltinGate& builtin = {});
 
 // The config a row's `variant`-th training run uses; `dataset` and the two
 // folders beside it are what the Train stage resolved. `preset_base` comes
@@ -244,10 +251,23 @@ bool batch_build_mesh_job(const BatchRow& row, const std::string& model,
 // sources exactly as the New Dataset screen derives it.
 std::string batch_dataset_workspace(const BatchRow& row);
 
-// The list, kept across sessions in <config_dir>/batch.json: losing a queue to
-// a crash three hours in is the one failure a user cannot recover from by
-// trying again. Neither call throws; an unreadable list comes back empty.
+// The list lives in <config_dir>/batch.json. An unreadable list comes back
+// empty; a failed save throws without replacing the previous list.
 std::vector<BatchRow> load_batch_list();
 void save_batch_list(const std::vector<BatchRow>& rows);
+
+class BatchSaveState {
+    enum class State { Clean, Dirty, Failed };
+    State state_ = State::Clean;
+    std::string error_;
+
+public:
+    void edited() { state_ = State::Dirty; }
+    bool dirty() const { return state_ != State::Clean; }
+    bool needs_autosave() const { return state_ == State::Dirty; }
+    bool failed() const { return state_ == State::Failed; }
+    const char* error() const { return error_.empty() ? "batch.json" : error_.c_str(); }
+    bool save(const std::vector<BatchRow>& rows) noexcept;
+};
 
 }  // namespace gui

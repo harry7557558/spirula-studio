@@ -49,11 +49,15 @@
 #include "sfm/map/Merge.h"
 #include "sfm/map/ModelOps.h"
 #include "sfm/map/Partition.h"
+#include "sfm/map/PathSeed.h"
 #include "sfm/core/Log.h"
 
 namespace sfm {
 
 struct BottomUpOptions {
+    // The prior source's followed stretches (a camera track's) are seeded
+    // atom by atom, and no chunk of one is cut between two atoms.
+    bool follow_paths = false;
     // Atom size, and how many images neighbouring atoms share.
     //
     // The overlap is what a Sim(3) merge aligns on, so it is not optional: two
@@ -132,8 +136,19 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
     // pick for all the others from a few dozen images (D48).
     mapper.bootstrapCameras();
 
-    ViewGraph g = buildViewGraph(db);
-    std::vector<std::vector<uint32_t>> atoms = partitionViewGraph(g, opt.partition);
+    // About the stretches something followed, where there are any; else by
+    // content, a marked sequence too: one pass's stretch alone builds weak and
+    // bent, and the passes that saw its places are what a merge aligns on.
+    const SequenceTable* seqs = mapper.sequences();
+    std::vector<std::vector<uint32_t>> blocks;
+    if (opt.follow_paths && mapper.priors())
+        for (const FollowedStretch& s : mapper.priors()->stretches()) {
+            blocks.emplace_back();
+            for (const auto& p : s.poses) blocks.back().push_back(p.first);
+        }
+    std::vector<std::vector<uint32_t>> atoms;
+    if (!blocks.empty()) atoms = partitionAboutStretches(db, seqs, blocks, opt.partition);
+    if (atoms.empty()) atoms = partitionViewGraph(buildViewGraph(db), opt.partition);
     st.atoms = atoms.size();
     for (const std::vector<uint32_t>& a : atoms) st.atom_images += a.size();
     if (opt.verbose) {
@@ -152,13 +167,22 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
     // merge, and the flat mapper is what a single atom would have run anyway.
     if (atoms.size() < 2) {
         if (opt.verbose) slog::diag(slog::Tag::Map, "[bup] one atom: reconstructing it flat");
-        return mapper.run();
+        if (opt.follow_paths && mapper.priors()) {
+            PathSeedOptions po;
+            po.manager = mopt;
+            po.verbose = opt.verbose;
+            std::vector<Reconstruction> start = seedFollowedPaths(mapper, *mapper.priors(), db.images.size(), po);
+            if (!start.empty()) return growSeeded(mapper, std::move(start), opt.verbose);
+        }
+        return mapper.run(/*wall_budget=*/false);
     }
 
     // ---- the atoms -------------------------------------------------------
     AtomStats as;
     AtomOptions ao = opt.atom;
     ao.verbose = opt.verbose;
+    ao.follow_paths = opt.follow_paths;
+    ao.paths.manager = mopt;
     std::vector<Reconstruction> models =
         reconstructAtoms(db, feats, mapper.options(), mapper.cameraIds(),
                          mapper.startingCameras(), atoms, ao, as, mapper.rigs(),
@@ -174,7 +198,7 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
     mapper.claimAll(models);
     // Every atom failed. The flat mapper will fail the same way and fail fast,
     // and it is what gives the caller a model to report the failure on.
-    if (models.empty()) return mapper.run();
+    if (models.empty()) return mapper.run(/*wall_budget=*/false);
 
     // The solve the cheap per-atom cadence is traded for: every atom in one
     // problem, intrinsics shared per camera group. Hundreds of forty-image

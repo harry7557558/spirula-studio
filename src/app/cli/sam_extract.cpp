@@ -10,19 +10,29 @@
 
 #include "app/FfmpegVideo.h"
 #include "app/FrameExtract.h"
+#include "app/FrameMask.h"
+#include "app/FrameMaskSvg.h"
+#include "app/Pano360Probe.h"
+#include "app/SphereLenses.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
-#include "app/cli/ModelLicense.h"
+#include "data/rosbag/RosBag.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/SamHelp.h"
 #include "nn/core/Log.h"
 #include "birefnet/BiRefNet.h"
 #include "sam/Masking.h"
+#include "sam/Sam.h"
 #ifdef SS_TOOL_SFM
+#include "app/FrameTrack.h"
+#include "core/Env.h"
+#include "sfm/core/Camera.h"
 #include "sfm/core/Telemetry.h"
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +51,80 @@ void set_env(const char* key, const char* value) {
     setenv(key, value, 1);
 #endif
 }
+
+#ifdef SS_TOOL_SFM
+// SS_SLAM_SCAN=DIR: follow the camera, write DIR/track.ply, DIR/track.txt (one
+// line a frame), DIR/scan.track and DIR/plan.txt (the frames 0.8 keeps), and
+// stop. For looking at the tracker alone.
+int scan_only(const app::FrameExtractJob& job, const app::FrameExtractSinks& sinks,
+              const std::string& dir) {
+    app::TrackScan scan;
+    std::string error;
+    if (!app::scan_track(job, sinks, scan, error)) {
+        std::fprintf(stderr, "track: %s\n", error.c_str());
+        return 1;
+    }
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const sfm::slam::Trajectory& tr = scan.trajectory;
+    sfm::slam::writeTrajectoryPly((fs::path(dir) / "track.ply").string(), tr, scan.points);
+    sfm::slam::writeTrajectory((fs::path(dir) / "scan.track").string(), tr);
+    if (FILE* f = std::fopen((fs::path(dir) / "track.txt").string().c_str(), "w")) {
+        for (const sfm::slam::TrackedFrame& fr : tr.frames)
+            std::fprintf(f, "%lld %.4f %d %d %d %.6f %.6f %.6f %.4f %d %.4f %.5f %.5f %.5f %.5f "
+                            "%.5f %.5f %.5f %.5f %.5f %.4f %.3f\n",
+                         (long long)fr.index, fr.t, fr.chunk, (int)fr.status, fr.keyframe ? 1 : 0,
+                         fr.c.x, fr.c.y, fr.c.z, fr.depth, fr.tracked, fr.path, fr.R[0], fr.R[1],
+                         fr.R[2], fr.R[3], fr.R[4], fr.R[5], fr.R[6], fr.R[7], fr.R[8], fr.near_depth,
+                         fr.flow);
+        std::fclose(f);
+    }
+    const sfm::slam::TrackerStats& st = scan.stats;
+    std::fprintf(stderr,
+                 "track: %lld frames (every %d of %.2f fps), %d lens(es)%s%s, %.1f s\n"
+                 "track: %lld posed, %lld bridged, %lld keyframes, %zu chunk(s)\n"
+                 "track: per frame %.2f ms tracking, %.2f ms pose, %.2f ms keyframes (%.2f ms "
+                 "bundle)\n",
+                 (long long)st.frames, scan.stride, scan.fps, scan.lenses,
+                 scan.calibrated ? ", factory lens" : ", guessed lens",
+                 tr.imu_calibrated ? ", gyro" : scan.imu ? ", gyro not calibrated" : "",
+                 scan.seconds, (long long)st.tracked, (long long)st.bridged,
+                 (long long)st.keyframes, tr.chunks.size(), st.ms_track / std::max<int64_t>(1, st.frames),
+                 st.ms_pose / std::max<int64_t>(1, st.frames),
+                 st.ms_keyframe / std::max<int64_t>(1, st.frames),
+                 st.ms_bundle / std::max<int64_t>(1, st.frames));
+    {
+        // The frames each overlap would keep, as extraction plans them.
+        const double fps = scan.fps > 1.0 ? scan.fps : 30.0;
+        const int64_t min_gap = std::max<int64_t>(std::lround(0.1 * fps), (int64_t)std::ceil(fps / 10.0));
+        const int64_t fallback = std::max<int64_t>(min_gap, (int64_t)std::lround(0.5 * fps));
+        std::fprintf(stderr, "track: frames kept at overlap");
+        for (double o : {0.6, 0.7, 0.8, 0.9}) {
+            const std::vector<int64_t> plan = sfm::slam::planByOverlap(tr, o, scan.fov, min_gap, fallback);
+            std::fprintf(stderr, " %.1f: %zu", o, plan.size());
+            if (o != 0.8) continue;
+            if (FILE* f = std::fopen((fs::path(dir) / "plan.txt").string().c_str(), "w")) {
+                for (int64_t i : plan) std::fprintf(f, "%lld\n", (long long)i);
+                std::fclose(f);
+            }
+        }
+        std::fprintf(stderr, "\n");
+    }
+    for (size_t c = 0; c < tr.chunks.size(); c++) {
+        const sfm::slam::TrackedChunk& ch = tr.chunks[c];
+        std::fprintf(stderr, "track: chunk %zu frames %lld..%lld, %d keyframes, path %.2f%s", c,
+                     (long long)tr.frames[ch.first].index, (long long)tr.frames[ch.last].index,
+                     ch.keyframes, tr.frames[ch.last].path, ch.metric ? " m" : "");
+        if (ch.upright)
+            std::fprintf(stderr, ", up to %.2f deg", ch.up_spread_deg);
+        if (ch.metric)
+            std::fprintf(stderr, ", scale %.4f..%.4f (%.1f%%), g %.2f", ch.scale_lo, ch.scale_hi,
+                         100 * ch.scale_sigma, ch.gravity);
+        std::fprintf(stderr, "\n");
+    }
+    return 0;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Options
@@ -90,6 +174,15 @@ void usage() {
     help_row("    --sync", H::xh_sync);
     help_row("    --adaptive", H::xh_adaptive);
     help_row("    --adaptive-range <f>", H::xh_adaptive_range);
+    help_row("    --lenses <n>", H::xh_lenses);
+    help_row("    --slam", H::xh_slam);
+    help_row("    --slam-overlap <f>", H::xh_slam_overlap);
+    help_row("    --slam-focal <px>", H::xh_slam_focal);
+    help_row("    --slam-fisheye", H::xh_slam_fisheye);
+    help_row("    --slam-equirect", H::xh_slam_equirect);
+    help_row("    --slam-lens-exact", H::xh_slam_lens_exact);
+    help_row("    --slam-mask <shapes|svg>", H::xh_slam_mask);
+    help_row("    --track-file <file>", H::xh_track_file);
     help_row("    --blur-reject <f>", H::xh_blur_reject);
     help_row("    --similar <n>", H::xh_similar);
     help_row("    --skipped-dir <dir>", H::xh_skipped_dir);
@@ -98,8 +191,19 @@ void usage() {
     help_row("    --decoder <d>", H::xh_decoder);
     help_row("    --ffmpeg <exe>", H::xh_ffmpeg);
 
+    std::fprintf(stderr, "\n%s\n", H::xh_bag_section.get());
+    help_row("    --topics <t,...>", H::xh_bag_topics);
+    help_row("    --imu-topic <t>", H::xh_bag_imu);
+    help_row("    --gps-topic <t>", H::xh_bag_gps);
+    help_row("    --no-bag-calibration", H::xh_bag_no_calibration);
+    help_row("    --no-bag-rig", H::xh_bag_no_rig);
+    help_row("    --sensor-dir <dir>", H::xh_bag_sensor_dir);
+    help_row("    --topic-model <t=model,...>", H::xh_bag_topic_model);
+
     std::fprintf(stderr, "\n%s\n", H::xh_360_section.get());
     help_row("    --360 <mode>", H::xh_360);
+    help_row("    --360-layout <l>", H::xh_360_layout);
+    help_row("    --360-lenses <l>", H::xh_360_lenses);
     help_row("    --360-size <n>", H::xh_360_size);
     help_row("    --360-orient <y,p,r>", H::xh_360_orient);
 
@@ -116,7 +220,7 @@ void usage() {
     help_row("    --mask-out <dir>", H::xh_mask_out);
     help_row("    --detect-every <n>", H::xh_detect_every);
     help_row("    --memory-frames <n>", H::xh_memory_frames);
-    help_row("    --max-size <n>", H::xh_max_size);
+    help_row("    --max-size <n>", H::mask_max_size);
     help_row("    --threshold <f>", H::xh_threshold);
     help_row("    --nms <f>", H::xh_nms);
     help_row("    --dilate-ratio <f>", H::mask_dilate);
@@ -158,6 +262,12 @@ struct Options {
     bool   sync = false;
     bool   adaptive = false;
     float  adaptive_range = 4.0f;
+    bool   slam = false;
+    float  slam_overlap = 0.8f;
+    app::StatedLens slam_lens;
+    std::string slam_mask;
+    int    lenses = 0;
+    std::string track_file;
     float  blur_reject = 0.0f;
     int    similar = 0;
     std::string skipped_dir;
@@ -165,13 +275,16 @@ struct Options {
     int    threads = 0;
     app::FrameDecoder decoder = app::FrameDecoder::Auto;
     std::string ffmpeg = "ffmpeg";
+    app::BagSelect bag;
 
     std::string pano_mode = "faces";
+    bool pano_mode_given = false;   // a dual fisheye is stitched only when asked
     app::Pano360Options pano;
+    int pano_lenses = 0;   // 0: as the frames say (SphereLenses.h bits)
 
     std::string model, text, neg_text, device, detector;
     float  detector_threshold = 0.3f;   // sam::MaskOptions, same default
-    std::string mask_mode = "video";
+    std::string mask_mode = "image";
     std::optional<bool> keep_subject;   // unset: BiRefNet keeps, SAM removes
     int    detect_every = 1, memory_frames = 0, max_size = 1600;
     float  threshold = 0.5f, nms = 0.1f;
@@ -220,6 +333,54 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--adaptive") o.adaptive = true;
         else if (a == "--adaptive-range")
             o.adaptive_range = std::strtof(next("--adaptive-range"), nullptr);
+        else if (a == "--topics") {
+            o.bag.topics.clear();
+            std::string list = next("--topics"), cur;
+            for (char ch : list + ",") {
+                if (ch != ',') cur += ch;
+                else if (!cur.empty()) o.bag.topics.push_back(cur), cur.clear();
+            }
+        }
+        else if (a == "--imu-topic") o.bag.imu = next("--imu-topic");
+        else if (a == "--gps-topic") o.bag.gps = next("--gps-topic");
+        else if (a == "--no-bag-calibration") o.bag.calibration = false;
+        else if (a == "--no-bag-rig") o.bag.rig = false;
+        else if (a == "--sensor-dir") o.bag.sensor_dir = next("--sensor-dir");
+        else if (a == "--topic-model") {
+            std::string list = next("--topic-model"), cur;
+            for (char ch : list + ",") {
+                if (ch != ',') {
+                    cur += ch;
+                    continue;
+                }
+                if (cur.empty()) continue;
+                const size_t eq = cur.rfind('=');
+                bool known = eq != std::string::npos && eq > 0;
+#ifdef SS_TOOL_SFM
+                sfm::CamModel m;
+                known = known && sfm::parseCamModelName(cur.substr(eq + 1), m);
+#endif
+                if (!known) {
+                    std::fprintf(stderr, "%s\n",
+                                 spirula::i18n::format(spirula::i18n::msg::cli::sam_unexpected_argument,
+                                                       {"--topic-model " + cur}).c_str());
+                    return false;
+                }
+                o.bag.models[cur.substr(0, eq)] = cur.substr(eq + 1);
+                cur.clear();
+            }
+        }
+        else if (a == "--slam") o.slam = true;
+        else if (a == "--lenses") o.lenses = std::atoi(next("--lenses"));
+        else if (a == "--slam-overlap")
+            o.slam_overlap = std::strtof(next("--slam-overlap"), nullptr);
+        else if (a == "--slam-focal")
+            o.slam_lens.focal_px = std::strtod(next("--slam-focal"), nullptr);
+        else if (a == "--slam-fisheye") o.slam_lens.fisheye = true;
+        else if (a == "--slam-equirect") o.slam_lens.equirect = true;
+        else if (a == "--slam-lens-exact") o.slam_lens.exact = true;
+        else if (a == "--slam-mask") o.slam_mask = next("--slam-mask");
+        else if (a == "--track-file") o.track_file = next("--track-file");
         else if (a == "--blur-reject")
             o.blur_reject = std::strtof(next("--blur-reject"), nullptr);
         else if (a == "--similar")
@@ -243,7 +404,37 @@ bool parse_args(int argc, char** argv, Options& o) {
             }
         }
         else if (a == "--ffmpeg") o.ffmpeg = next("--ffmpeg");
-        else if (a == "--360") o.pano_mode = next("--360");
+        else if (a == "--360") {
+            o.pano_mode = next("--360");
+            o.pano_mode_given = true;
+        }
+        else if (a == "--360-layout") {
+            const std::string l = next("--360-layout");
+            if (l == "auto") o.pano.read = app::Pano360Read::Auto;
+            else if (l == "cubemap") o.pano.read = app::Pano360Read::Eac;
+            else if (l == "pair") o.pano.read = app::Pano360Read::Sphere;
+            else {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(
+                                 spirula::i18n::msg::cli::sam_unexpected_argument,
+                                 {"--360-layout " + l}).c_str());
+                return false;
+            }
+        }
+        else if (a == "--360-lenses") {
+            const std::string l = next("--360-lenses");
+            if (l == "auto") o.pano_lenses = 0;
+            else if (l == "both") o.pano_lenses = app::kBothLenses;
+            else if (l == "front") o.pano_lenses = 1;
+            else if (l == "back") o.pano_lenses = 2;
+            else {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(
+                                 spirula::i18n::msg::cli::sam_unexpected_argument,
+                                 {"--360-lenses " + l}).c_str());
+                return false;
+            }
+        }
         else if (a == "--360-size") o.pano.size = std::atoi(next("--360-size"));
         else if (a == "--360-orient") {
             const char* v = next("--360-orient");
@@ -321,12 +512,16 @@ int sam_cli_extract(int argc, char** argv) {
     if (o.validate) set_env("SS_VK_VALIDATION", "1");
     if (o.profile) set_env("SS_PROFILE", "1");
 
-    if (!o.model.empty() && !app::require_model_license(o.model)) return 2;
-
     const fs::path input(o.input);
-    const fs::path base = o.out_dir.empty()
-                              ? (input.parent_path() / input.stem() / "images")
-                              : fs::path(o.out_dir);
+    const bool is_bag = spirula::rosbag::Bag::probe(o.input);
+    // A rosbag2 folder is not written into: the frames go beside it.
+    std::error_code dir_ec;
+    const fs::path named = fs::is_directory(input, dir_ec) && input.filename().empty()
+                               ? input.parent_path() : input;
+    const fs::path stem = fs::is_directory(named, dir_ec)
+                              ? named.parent_path() / (named.filename().string() + "-frames")
+                              : named.parent_path() / named.stem();
+    const fs::path base = o.out_dir.empty() ? stem / "images" : fs::path(o.out_dir);
 
     app::FrameExtractJob job;
     job.input = o.input;
@@ -351,6 +546,24 @@ int sam_cli_extract(int argc, char** argv) {
     job.sync_tracks = o.sync;
     job.adaptive = o.adaptive;
     job.adaptive_range = o.adaptive_range;
+    job.slam = o.slam;
+    job.slam_overlap = o.slam_overlap;
+    job.slam_lens = o.slam_lens;
+    if (!o.slam_mask.empty()) {
+        // As `sam mask --shape` spells shapes, or a set the app saved.
+        app::MaskSet set;
+        std::string bad, title;
+        const bool svg = o.slam_mask.size() > 4 && o.slam_mask.compare(o.slam_mask.size() - 4, 4, ".svg") == 0;
+        if (svg ? !app::load_mask_svg_set(o.slam_mask, set, title, bad)
+                : !app::parse_mask_shapes(o.slam_mask, set.shapes, bad)) {
+            std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(spirula::i18n::msg::cli::sam_slam_mask_bad, {bad}).c_str());
+            return 2;
+        }
+        app::apply_mask_set(job.slam_drawn, set);
+    }
+    job.track_lenses = o.lenses >= 2 ? o.lenses : 0;
+    job.track_file = o.track_file;
     job.blur_reject = o.blur_reject;
     job.similar_bits = o.similar;
     job.skipped_dir = o.skipped_dir;
@@ -358,36 +571,57 @@ int sam_cli_extract(int argc, char** argv) {
     job.decoder = o.decoder;
     job.ffmpeg_exe = o.ffmpeg;
     job.write_overlay = o.overlay;
+    job.bag = o.bag;
     // A 360 file is recognised by its packing, not by its name, and only then
     // is there anything for --360 to select.
-    if (o.pano_mode != "off") {
-        std::vector<std::pair<int, int>> tracks;
-#ifdef SS_HAVE_VIDEO
-        std::string err;
-        tracks = app::video_track_sizes(o.input, err);
-#endif
-        if (tracks.empty()) {
-            app::VideoFacts facts;
-            const std::atomic<bool> never{false};
-            if (app::ffmpeg_probe_video(o.ffmpeg, o.input, facts, never))
-                tracks = facts.tracks;
+    if (o.pano_mode != "off" && !is_bag) {
+        const std::atomic<bool> never{false};
+        app::Pano360BuiltinGate builtin;
+        if (o.decoder != app::FrameDecoder::Ffmpeg)
+            builtin = [&](const std::function<void()>& decode) {
+                std::string err;
+                if (!sam::freeze_device(o.device, err)) return false;
+                decode();
+                return true;
+            };
+        const app::Pano360Probe probe = app::pano360_probe(o.input, o.ffmpeg, builtin, never);
+        // A layout asked for is read as asked: only a cube map's room is checked.
+        if (!probe.fit.fits(o.pano.read)) {
+            std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(spirula::i18n::msg::cli::sam_360_no_cube_room,
+                                               {probe.fit.sphere.track_w, probe.fit.sphere.track_h})
+                             .c_str());
+            return 2;
         }
-        app::Pano360Meta meta;
-#ifdef SS_TOOL_SFM
-        const sfm::VideoProjection pr = sfm::video_projection(o.input);
-        meta = app::Pano360Meta{pr.name, pr.mode};
-#endif
-        if (tracks.size() == 2 && tracks[0] == tracks[1] &&
-            app::pano360_detect(2, tracks[0].first, tracks[0].second, meta,
-                                job.eac)) {
+        // A dual fisheye's tracks are its lenses as recorded unless --360 says.
+        if (!probe.fit.fisheye.valid() || o.pano_mode_given)
+            job.eac = probe.fit.chosen(o.pano.read, o.pano_lenses);
+        if (job.eac.valid()) {
             o.pano.mode = o.pano_mode == "equirect" ? app::Pano360Mode::Equirect
                                                     : app::Pano360Mode::Faces;
             job.views = app::pano360_views(job.eac, o.pano);
-            std::fprintf(stderr, "360: %d x %d tracks -> %zu view(s) of %dx%d\n",
-                         job.eac.track_w, job.eac.track_h, job.views.size(),
-                         job.views[0].width, job.views[0].height);
-        } else {
-            job.eac = app::Pano360Layout{};
+            float strip = -1.0f, repeat = 0.0f;
+            for (const app::Pano360Evidence& e : probe.evidence) {
+                strip = std::max(strip, e.strip);
+                repeat += e.repeat / (float)probe.evidence.size();
+            }
+            const bool asked = o.pano.read != app::Pano360Read::Auto && !job.eac.is_fisheye();
+            const bool fisheye = job.eac.is_fisheye();
+            const char* lenses[] = {"", fisheye ? "cam0 lens" : "front lens",
+                                    fisheye ? "cam1 lens" : "back lens", "both lenses"};
+            std::fprintf(stderr, "360: %d x %d %s, %s, %s%s -> %zu view(s) of %dx%d\n",
+                         job.eac.track_w, job.eac.track_h, job.eac.packed ? "frames" : "tracks",
+                         fisheye ? "dual fisheye stitched by its calibration"
+                         : job.eac.sphere() ? "panorama pair" : "cube map",
+                         lenses[job.eac.lenses & 3],
+                         asked                    ? " (as asked)"
+                         : probe.evidence.empty() ? ""
+                         : probe.undecided        ? " (frames did not tell)"
+                                                  : " (by its frames)",
+                         job.views.size(), job.views[0].width, job.views[0].height);
+            if (!probe.evidence.empty())
+                std::fprintf(stderr, "360: seam echo %.2f, lens repeat %.2f, %zu frame(s)\n",
+                             strip, repeat, probe.evidence.size());
         }
     }
     if (!o.model.empty()) {
@@ -395,7 +629,7 @@ int sam_cli_extract(int argc, char** argv) {
         job.mask.device = o.device;
         job.mask.text = o.text;
         job.mask.neg_text = o.neg_text;
-        job.mask.video = o.mask_mode != "image";
+        job.mask.video = o.mask_mode == "video";
         job.mask.keep_prompted = o.keep_subject.value_or(
             birefnet::find_model_source(o.model) || birefnet::is_checkpoint(o.model));
         job.mask.detector = o.detector;
@@ -437,6 +671,9 @@ int sam_cli_extract(int argc, char** argv) {
     app::FrameExtractStats stats;
     std::string error;
     int rc = 0;
+#ifdef SS_TOOL_SFM
+    if (const char* dump = spirula::env("SLAM_SCAN")) return scan_only(job, sinks, dump);
+#endif
     if (!app::extract_frames(job, sinks, stats, error)) {
         std::fprintf(stderr, "%s\n",
                      spirula::i18n::format(spirula::i18n::msg::cli::error_line,
@@ -444,6 +681,28 @@ int sam_cli_extract(int argc, char** argv) {
         rc = 1;
     }
     if (report) std::fclose(report);
+    // A panorama with a lens off is black over that half: masked as the GUI's
+    // fixed areas mask it, folding in any masks the run wrote.
+    if (rc == 0 && job.eac.valid() && !job.views.empty() && job.views[0].fov == 0.0f) {
+        if (const auto region = app::equirect_lens_region(job.views[0].rot, job.eac.lenses)) {
+            app::FrameStencilRun run;
+            run.image_dir = base.string();
+            run.mask_dir = o.mask_dir.empty() ? (base.parent_path() / "masks").string() : o.mask_dir;
+            run.skip_dirs = {run.mask_dir};
+            run.stencil.mask.border = *region;
+            std::string mask_error;
+            const int64_t n = app::apply_frame_stencil(run, app::FrameStencilSinks{}, mask_error);
+            if (n < 0) {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(spirula::i18n::msg::cli::error_line, {mask_error})
+                                 .c_str());
+                rc = 1;
+            } else {
+                std::fprintf(stderr, "360: the lens not read masked in %lld frame(s) -> %s\n",
+                             (long long)n, run.mask_dir.c_str());
+            }
+        }
+    }
     std::printf("%s", app::format_extract_stats(stats, base.string(),
                                                 !o.model.empty()).c_str());
     if (stats.write_failures) {

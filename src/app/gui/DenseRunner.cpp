@@ -44,8 +44,8 @@ bool run_dense_step(const DenseJob& job, const std::string& dataset, const std::
     try { config.validate_run(); }
     catch (const std::exception& e) { error = spirula::i18n::format(D::error, {e.what()}); return false; }
     const fs::path root = fs::path(dataset) / "dense";
-    fs::create_directories(root);
-    const fs::path settings = root / "job.json";
+    fs::create_directories(spirula::dense::work_root(dataset));
+    const fs::path settings = spirula::dense::work_root(dataset) / "job.json";
     std::ofstream file(settings); file << spirula::dense::config_json(config); file.flush();
     if (!file) { error = spirula::i18n::format(D::error, {settings.string()}); return false; }
     file.close();
@@ -66,8 +66,8 @@ bool run_dense_step(const DenseJob& job, const std::string& dataset, const std::
         std::vector<std::string> fields;
         // Each phase counts its own items, so each gets a bar of its own.
         auto stage_label = [&](const std::string& label) {
-            const bool known = label == D::prepare.get() || label == D::match.get() || label == D::refine.get() ||
-                               label == D::fuse.get() || label == D::load_model.get() || label == D::outliers.get() ||
+            const bool known = label == D::prepare.get() || label == D::match.get() || label == D::replay.get() ||
+                               label == D::refine.get() || label == D::fuse.get() || label == D::load_model.get() || label == D::outliers.get() ||
                                label == D::export_cloud.get();
             if (known && label != phase) {
                 if (!phase.empty()) progress.restart(Stage::Dense);
@@ -95,11 +95,6 @@ bool run_dense_step(const DenseJob& job, const std::string& dataset, const std::
             spirula::i18n::format(D::error, {code == kCancelled ? "cancelled" : "child process did not complete"});
         return false;
     }
-    try {
-        if (!spirula::dense::artifact_available(spirula::dense::artifact_files(dataset))) {
-            error = spirula::i18n::format(D::error, {"cloud file is missing or empty"}); return false;
-        }
-    } catch (const std::exception& e) { error = spirula::i18n::format(D::error, {e.what()}); return false; }
     progress.mark(Stage::Dense, StageStatus::Done);
     return true;
 }

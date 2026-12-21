@@ -16,6 +16,7 @@
 #include "app/gui/Picture.h"
 #include "app/gui/SfmProgress.h"    // KeyPoint2D
 
+#include <atomic>
 #include <cstddef>
 #include <chrono>
 #include <condition_variable>
@@ -51,7 +52,7 @@ struct FilmFrame {
     std::string name;          // the caption; the image's name in the dataset
     std::string image_path;
     std::string mask_path;     // "" when there is none
-    std::string feature_mask_path;   // for feature extraction alone; "" for none
+    bool mask_flipped = false; // the mask file's white is what is removed
     std::string points_path;   // feature file to overlay; "" for none
     // Set instead of the three above when the frame is a ROW -- the geometry
     // step's photograph, normal map and depth map of one frame, which are
@@ -64,11 +65,18 @@ class PickSheet;
 
 // The reels a run feeds as it works, one per step that produces pictures.
 // Any may be null: a caller with no screen wants the pipeline without them.
+}  // namespace gui
+namespace app {
+class TrackLiveSet;
+}
+namespace gui {
+
 struct RunFilms {
     FilmReel* frames = nullptr;
     FilmReel* masks = nullptr;
     FilmReel* geometry = nullptr;
     PickSheet* picks = nullptr;      // what the blur gate ruled on (PickSheet.h)
+    app::TrackLiveSet* tracks = nullptr;   // each video's camera-tracking pass (app/TrackLive.h)
 };
 
 class FilmReel {
@@ -80,12 +88,11 @@ public:
     // keeps the copy off a decode running at hundreds of frames a second. The
     // frame is registered either way, so the slider still reaches it.
     bool wants(double min_interval_s = 0.12) const;
-    // Appends `f`. `rgb` (w*h*3), `mask` and `feature_mask` (w*h, 255 = keep)
-    // are the pixels the producer already holds; without them the picture is
+    // Appends `f`. `rgb` (w*h*3) and `mask` (w*h, Picture.h's classes) are
+    // the pixels the producer already holds; without them the picture is
     // read from `f.image_path` when it is asked for.
     void add(const FilmFrame& f, const uint8_t* rgb = nullptr, int w = 0,
-             int h = 0, const uint8_t* mask = nullptr, FramePoints points = {},
-             const uint8_t* feature_mask = nullptr);
+             int h = 0, const uint8_t* mask = nullptr, FramePoints points = {});
     // Appends `f` AND reads its files now, on the calling thread. The reel
     // follows the newest picture it HOLDS (see draw), so a producer that only
     // registers paths never advances the slider.
@@ -120,6 +127,9 @@ private:
     void start_loader();
     void stop_loader();
     void loader_loop();
+    // `f`'s files as a picture and the points over it; empty when unreadable.
+    static void read_frame(const FilmFrame& f, int target, Picture& pic,
+                           std::vector<KeyPoint2D>& pts);
     // Points as fractions of the picture, thinned to kMaxOverlay.
     static std::vector<KeyPoint2D> thin(const KeyPoint2D* pts, size_t count,
                                         int w, int h);
@@ -162,10 +172,11 @@ class OutputWatch {
 public:
     // Rows combine a map with its photograph and optional depth map.
     // `fresh_only` skips unchanged files; `atomic_outputs` displays renamed,
-    // complete maps without waiting for another scan.
+    // complete maps at once; `stop` cuts a poll of a large folder short.
     OutputWatch(FilmReel* reel, std::filesystem::path dir,
                 std::filesystem::path images, std::filesystem::path depths,
-                bool fresh_only = false, bool atomic_outputs = false);
+                bool fresh_only = false, bool atomic_outputs = false,
+                const std::atomic<bool>* stop = nullptr);
 
     // One scan of lag before a file is shown: what appeared this tick may
     // still be half written, and a truncated PNG reads as a failure rather
@@ -177,8 +188,11 @@ private:
     void publish(const std::vector<std::string>& batch);
     std::vector<PicturePanel> row_for(const std::string& map) const;
 
+    bool stopped() const { return _stop && _stop->load(); }
+
     FilmReel* _reel;
     bool _atomic_outputs;
+    const std::atomic<bool>* _stop;
     std::filesystem::path _dir, _images, _depths;
     std::set<std::string> _seen;
     std::map<std::string, std::filesystem::file_time_type> _before;

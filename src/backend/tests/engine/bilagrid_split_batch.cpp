@@ -12,8 +12,9 @@ namespace {
 constexpr int kGrids = 5, kL = 4, kGH = 6, kGW = 6, kC = 12;
 constexpr int kCells = kL * kGH * kGW * kC;
 
-TorchTensorView view(const void* p, std::vector<int64_t> shape) {
-    return TorchTensorView((uint64_t)p, 4u, std::move(shape));
+template <size_t R>
+BufferView<(int)R> view(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 enum class Mode { Whole, Split, Mixed };
@@ -63,7 +64,7 @@ Trained train(Mode mode, bool adagrad) {
         intrinsics.insert(intrinsics.end(), {40, 40, 20, 16});
     }
     const int32_t picks[3][batch] = {{4, 1, 2}, {0, 3, 1}, {2, 4, 0}};
-    const auto empty = view(nullptr, {0});
+    const BufferView<4> empty;
     for (int step = 1; step <= 3; step++) {
         std::vector<float> rgb((size_t)batch * height * width * 3);
         for (int b = 0; b < batch; b++)
@@ -84,7 +85,7 @@ Trained train(Mode mode, bool adagrad) {
             sub.gt_rgb = view(rgb.data() + (size_t)first * height * width * 3,
                               {count, height, width, 3});
             sub.gt_depth = sub.gt_normal = sub.gt_alpha = empty;
-            sub.bilagrid_cam_indices = view(picks[step - 1] + first, {count, 1});
+            sub.bilagrid_cam_indices = view(picks[step - 1] + first, {count});
             return sub;
         };
         if (mode == Mode::Mixed) {

@@ -40,8 +40,7 @@ struct Dev {
     Dev(const Dev&) = delete;
     Dev& operator=(const Dev&) = delete;
     DeviceVector<T> v() const {
-        return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                               std::vector<int64_t>{n, 1}));
+        return DeviceVector<T>((T*)p, n);
     }
     std::vector<T> host() const {
         std::vector<T> h((size_t)n);
@@ -272,7 +271,6 @@ HostGrad host_grad(const Cloud& c, const std::vector<int32_t>& perm,
         const double gap = std::min(s.ev[1] - s.ev[0], s.ev[2] - s.ev[1]);
         const bool ill = gap < 1e-2 * std::max(s.ev[2], 1e-30);
         const double spread = s.ev[0] + s.ev[1] + s.ev[2];
-        const D3 at = c.at(self);
         const double inv_t = !sa ? 1.0 : spread > 1e-30 ? 1.0 / spread : 0.0;
         const double g = 2.0 / (double)pts.size() * inv_t;
         for (size_t m = 0; m < ids.size(); m++) {
@@ -712,12 +710,7 @@ MathLoss math_loss(const MathCloud& c, int covariance, bool sa, const MathLoss* 
     const double inv = sa ? 1 / (frozen ? frozen->trace : out.trace) : 1;
     out.value[0] = ev[0] * inv;
     out.value[1] = (ev[2] - ev[1]) * inv;
-    double entropy = 0;
-    for (double l : ev) {
-        const double p = (std::max(l, 0.0) / out.trace + 1e-8) / (1 + 3e-8);
-        entropy -= p * std::log(p);
-    }
-    out.value[4] = std::pow(std::max(std::exp(entropy) - 2, 0.0), 2);
+    out.value[4] = std::pow(std::max(ev[0], 0.0) / out.trace, 2);
     for (int i = 0; i < n; i++) {
         int axis = 0;
         for (int a = 1; a < 3; a++) if (c.scales[3 * i + a] < c.scales[3 * i + axis]) axis = a;
@@ -848,7 +841,7 @@ void test_covariance_limits() {
         scan((const float*)m.data(), 3*n); scan((const float*)q.data(), 4*n);
         scan((const float*)s.data(), 3*n); scan(a.data(), n); scan(l.data(), 5);
         check(finite, "degenerate/saturated covariance case " + std::to_string(shape) + " is finite");
-        if (shape < 2) check(l[3] < 1e-10, "effective rank hinge is inactive on rank <= 2");
+        if (shape < 2) check(l[3] < 1e-10, "smallest-eigenvalue share vanishes on rank <= 2");
         if (shape == 0) check(l[2] == 0 && l[4] == 0, "undefined PCA normal disables directional terms");
         vm.zero(); sums.zero();
         pca_reg_neighborhood_tensor(n, (int)PcaRegMode::List, k, 0, d.means.v(), d.quats.v(),

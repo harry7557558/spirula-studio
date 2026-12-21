@@ -12,6 +12,9 @@
 
 namespace app {
 
+// Source image hashes by size and time (core/HashLedger.h), in the dataset folder.
+inline constexpr const char* kGeometryHashLedger = ".spirula-geometry-hashes";
+
 inline std::filesystem::path geometry_completion_path(const std::filesystem::path& path) {
     return path.string() + ".geometry-complete";
 }

@@ -227,7 +227,7 @@ bool apply_marker_alignment(const std::string& dataset_dir,
                             std::string& error) {
     try {
         SparseKeep keep;
-        sparse_write_filtered(dataset_dir, keep, &T, nullptr);
+        sparse_write_filtered(dataset_dir, keep, &T, nullptr, true);
 
         auto write_gauge = [](const fs::path& p) {
             std::ofstream f(p);

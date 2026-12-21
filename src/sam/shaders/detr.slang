@@ -1,17 +1,4 @@
 // DETR decoder support kernels.
-//
-// Three small pieces of the reference that are not a matmul, a norm or an
-// attention, and would otherwise need a host round-trip per decoder layer:
-//
-//   sine_embed_boxes  gen_sineembed_for_position on the refined reference boxes
-//   rpb_deltas        the log-scaled query-to-column offsets the box-relative
-//                     positional bias MLP consumes
-//   rpb_combine       the outer sum that turns the two per-axis MLP outputs
-//                     into the [head][query][key] attention bias
-//   pool_weighted     the masked mean over prompt tokens in DotProductScoring
-//
-// All four run six times per image (once per decoder layer) on tensors of at
-// most 8 x 201 x 5184.
 
 #include "_common.slang"
 
@@ -59,75 +46,105 @@ void sine_embed_boxes(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 // Box-relative positional bias
 // ---------------------------------------------------------------------------
 
-struct RpbDeltaParams {
-    float* out;     // [nq * S, 2]
-    uint*  boxes;   // [nq, 4] f32 (cx, cy, w, h)
-    uint*  coords;  // [S] f32, i / S
-    uint   nq;
-    uint   S;
-    uint   axis;    // 0 = x (uses cx, w), 1 = y (uses cy, h)
-    uint   groups_per_row;
-    uint   _pad0;
+struct RpbAxisWeights {
+    uint* w0;  // [hidden, 2]
+    uint* b0;  // [hidden]
+    uint* w1;  // [heads, hidden]
+    uint* b1;  // [heads]
 };
 
-// delta = coord - box_edge, then sign(8d) * log2(|8d| + 1) / log2(8).
-// The log squashing is what lets one small MLP cover the whole image extent;
-// the constant 8 and base-8 normalization are the reference's.
-[shader("compute")]
-[numthreads(WG, 1, 1)]
-void rpb_deltas(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
-                uniform RpbDeltaParams p) {
-    uint i = fold_index(gid, tid, p.groups_per_row, uint(WG));
-    if (i >= p.nq * p.S * 2u) return;
-    uint which = i % 2u;           // 0 -> low edge, 1 -> high edge
-    uint rest = i / 2u;
-    uint s = rest % p.S;
-    uint q = rest / p.S;
+struct RpbParams {
+    float* out;     // [batch, heads, nq + 1, grid, grid]
+    float* boxes;   // [batch, nq, 4] (cx, cy, w, h)
+    float* coords;  // [grid] i / grid
+    RpbAxisWeights x;
+    RpbAxisWeights y;
+    uint nq;
+    uint grid;
+    uint hidden;
+    uint heads;
+    uint half_weights;
+    uint batch;
+    uint groups_per_row;
+};
 
-    float center = asfloat(p.boxes[q * 4u + p.axis]);
-    float extent = asfloat(p.boxes[q * 4u + 2u + p.axis]);
-    float edge = (which == 0u) ? (center - 0.5f * extent) : (center + 0.5f * extent);
-    float d = (asfloat(p.coords[s]) - edge) * 8.0f;
-    float sgn = (d > 0.0f) ? 1.0f : ((d < 0.0f) ? -1.0f : 0.0f);
+static const uint RPB_AXIS_TILE = WG / 2;
+static const uint RPB_HEAD_TILE = 8;
+groupshared float rpb_axes[2 * RPB_AXIS_TILE * RPB_HEAD_TILE];
+
+float rpb_log_delta(float coord, float edge) {
+    float d = (coord - edge) * 8.0f;
     float lg = log(abs(d) + 1.0f) / log(2.0f);
-    p.out[i] = sgn * lg * (1.0f / 3.0f);   // 1 / log2(8)
+    return sign(d) * lg * (1.0f / 3.0f);
 }
 
-struct RpbCombineParams {
-    float* out;     // [n_heads, nq + 1, S*S]
-    uint*  rpb_x;   // [nq * S, n_heads]
-    uint*  rpb_y;   // [nq * S, n_heads]
-    uint   nq;
-    uint   S;
-    uint   n_heads;
-    uint   groups_per_row;
-    uint   _pad0;
-};
-
-// bias[h][q][hy * S + hx] = rpb_y[q][hy][h] + rpb_x[q][hx][h], with query row 0
-// (the presence token) left at zero -- it has no reference box.
+// Each group shares the axis MLP outputs across their outer sum.
+// Native SAM 3 fits all coordinates and heads of a query in one tile.
 [shader("compute")]
 [numthreads(WG, 1, 1)]
-void rpb_combine(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
-                 uniform RpbCombineParams p) {
-    uint i = fold_index(gid, tid, p.groups_per_row, uint(WG));
-    uint nkv = p.S * p.S;
-    uint nq1 = p.nq + 1u;
-    if (i >= p.n_heads * nq1 * nkv) return;
-    uint kv = i % nkv;
-    uint rest = i / nkv;
-    uint qi = rest % nq1;
-    uint h = rest / nq1;
-    if (qi == 0u) {
-        p.out[i] = 0.0f;
-        return;
+void rpb_fused(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
+               uniform RpbParams p) {
+    uint tiles = (p.grid + RPB_AXIS_TILE - 1u) / RPB_AXIS_TILE;
+    uint group = gid.y * p.groups_per_row + gid.x;
+    uint x0 = (group % tiles) * RPB_AXIS_TILE;
+    uint y0 = ((group / tiles) % tiles) * RPB_AXIS_TILE;
+    uint row = group / (tiles * tiles);
+    uint qi = row % (p.nq + 1u);
+    uint head_tiles = (p.heads + RPB_HEAD_TILE - 1u) / RPB_HEAD_TILE;
+    uint head_row = row / (p.nq + 1u);
+    uint b = head_row / head_tiles;
+    uint h0 = (head_row % head_tiles) * RPB_HEAD_TILE;
+    if (b >= p.batch) return;
+
+    uint width = min(RPB_AXIS_TILE, p.grid - x0);
+    uint height = min(RPB_AXIS_TILE, p.grid - y0);
+    uint heads = min(RPB_HEAD_TILE, p.heads - h0);
+
+    if (qi != 0u && tid.x < width + height) {
+        uint axis = uint(tid.x >= width);
+        uint s = axis == 0u ? tid.x + x0 : tid.x - width + y0;
+        RpbAxisWeights w = axis == 0u ? p.x : p.y;
+        uint half_weights = p.half_weights >> (2u * axis);
+        float coord = p.coords[s];
+        uint box = (b * p.nq + qi - 1u) * 4u + axis;
+        float center = p.boxes[box];
+        float radius = 0.5f * p.boxes[box + 2u];
+        float low = rpb_log_delta(coord, center - radius);
+        float high = rpb_log_delta(coord, center + radius);
+
+        float acc[RPB_HEAD_TILE];
+        [ForceUnroll] for (uint h = 0u; h < RPB_HEAD_TILE; ++h)
+            acc[h] = 0.0f;
+        for (uint k = 0u; k < p.hidden; ++k) {
+            float a = load_elem(w.w0, k * 2u, (half_weights & 1u) != 0u);
+            float b = load_elem(w.w0, k * 2u + 1u, (half_weights & 1u) != 0u);
+            float v = max(0.0f, low * a + high * b + asfloat(w.b0[k]));
+            [ForceUnroll] for (uint h = 0u; h < RPB_HEAD_TILE; ++h) {
+                if (h < heads) {
+                    float weight = load_elem(w.w1, (h0 + h) * p.hidden + k,
+                                             (half_weights & 2u) != 0u);
+                    acc[h] += v * weight;
+                }
+            }
+        }
+        [ForceUnroll] for (uint h = 0u; h < RPB_HEAD_TILE; ++h) {
+            if (h < heads)
+                rpb_axes[h * (2u * RPB_AXIS_TILE) + tid.x] = acc[h] + asfloat(w.b1[h0 + h]);
+        }
     }
-    uint q = qi - 1u;
-    uint hy = kv / p.S;
-    uint hx = kv % p.S;
-    float vy = asfloat(p.rpb_y[(q * p.S + hy) * p.n_heads + h]);
-    float vx = asfloat(p.rpb_x[(q * p.S + hx) * p.n_heads + h]);
-    p.out[i] = vy + vx;
+    GroupMemoryBarrierWithGroupSync();
+
+    uint area = width * height;
+    for (uint i = tid.x; i < heads * area; i += uint(WG)) {
+        uint h = i / area;
+        uint cell = i - h * area;
+        uint y = cell / width;
+        uint x = cell - y * width;
+        uint head = b * p.heads + h0 + h;
+        uint dst = ((head * (p.nq + 1u) + qi) * p.grid + y0 + y) * p.grid + x0 + x;
+        uint base = h * (2u * RPB_AXIS_TILE);
+        p.out[dst] = qi == 0u ? 0.0f : rpb_axes[base + width + y] + rpb_axes[base + x];
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -135,11 +152,12 @@ void rpb_combine(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 // ---------------------------------------------------------------------------
 
 struct PoolParams {
-    float* out;      // [C]
-    uint*  x;        // [T, C]
-    uint*  weights;  // [T] f32; already 1/n_valid for valid tokens, 0 for padding
+    float* out;      // [batch, C]
+    uint*  x;        // [batch, T, C]
+    uint*  weights;  // [batch, T] f32; 1/n_valid for valid tokens, 0 for padding
     uint   T;
     uint   C;
+    uint   batch;
     uint   groups_per_row;
 };
 
@@ -147,12 +165,35 @@ struct PoolParams {
 [numthreads(WG, 1, 1)]
 void pool_weighted(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                    uniform PoolParams p) {
-    uint c = fold_index(gid, tid, p.groups_per_row, uint(WG));
-    if (c >= p.C) return;
+    uint i = fold_index(gid, tid, p.groups_per_row, uint(WG));
+    if (i >= p.batch * p.C) return;
+    uint c = i % p.C;
+    uint base = (i / p.C) * p.T;
     float acc = 0.0f;
     for (uint t = 0; t < p.T; ++t)
-        acc += asfloat(p.x[t * p.C + c]) * asfloat(p.weights[t]);
-    p.out[c] = acc;
+        acc += asfloat(p.x[(base + t) * p.C + c]) * asfloat(p.weights[base + t]);
+    p.out[i] = acc;
+}
+
+struct ScoreParams {
+    float* out;
+    float* queries;
+    float* prompt;
+    uint nq, C, rows, groups_per_row;
+    float scale;
+};
+
+[shader("compute")]
+[numthreads(WG, 1, 1)]
+void score_queries(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
+                   uniform ScoreParams p) {
+    uint q = fold_index(gid, tid, p.groups_per_row, uint(WG));
+    if (q >= p.rows) return;
+    uint prompt_base = (q / p.nq) * p.C;
+    float score = 0.0f;
+    for (uint c = 0; c < p.C; ++c)
+        score += p.queries[q * p.C + c] * p.prompt[prompt_base + c];
+    p.out[q] = score * p.scale;
 }
 
 // ---------------------------------------------------------------------------

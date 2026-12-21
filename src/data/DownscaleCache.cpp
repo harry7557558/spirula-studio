@@ -2,13 +2,13 @@
 
 #include "core/PngWrite.h"
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -24,6 +24,9 @@ namespace {
 
 // No chroma subsampling above 90 in stb's encoder.
 constexpr int kJpegQuality = 95;
+
+// Free space a copy must leave, so a run's checkpoints still fit.
+constexpr uint64_t kReserveBytes = 4ull << 30;
 
 // A camera's maker trailer can follow the end marker, so look a little way back.
 constexpr long kTailBytes = 64 * 1024;
@@ -58,7 +61,8 @@ Format format_of(const std::string& path) {
     return Format::None;
 }
 
-std::string path_for(const std::string& image, const std::string& image_dir, int d) {
+std::string path_for(const std::string& image, const std::string& image_dir, int d,
+                     std::string* folder) {
     if (d < 2 || format_of(image) == Format::None) return "";
     std::error_code ec;
     const fs::path img = fs::absolute(image, ec).lexically_normal();
@@ -75,7 +79,9 @@ std::string path_for(const std::string& image, const std::string& image_dir, int
     if (dir.filename().empty()) dir = dir.parent_path();   // a trailing separator
     const std::string name = dir.filename().string();
     if (name.empty() || name == "." || name == "..") return "";
-    return (dir.parent_path() / (name + "_" + std::to_string(d)) / rel).string();
+    const fs::path top = dir.parent_path() / (name + "_" + std::to_string(d));
+    if (folder) *folder = top.string();
+    return (top / rel).string();
 }
 
 int scaled_side(int full, int d, const std::string& mode) {
@@ -83,6 +89,18 @@ int scaled_side(int full, int d, const std::string& mode) {
     const double r = mode == "ceil" ? std::ceil(v) : mode == "round" ? std::round(v)
                                                                      : std::floor(v);
     return std::max(1, (int)r);
+}
+
+Format copy_format(int channels, int bits) {
+    return bits == 8 && (channels == 1 || channels == 3) ? Format::Jpeg : Format::Png;
+}
+
+bool has_room(const std::string& cached, uint64_t bytes) {
+    std::error_code ec;
+    fs::path at = fs::path(cached).parent_path();
+    while (!fs::exists(at, ec) && at.has_relative_path()) at = at.parent_path();
+    const fs::space_info room = fs::space(at, ec);
+    return !ec && room.available > bytes + kReserveBytes;
 }
 
 bool usable(const std::string& cached, const std::string& image, int d) {
@@ -107,7 +125,8 @@ bool usable(const std::string& cached, const std::string& image, int d) {
 
 std::vector<uint8_t> encode(Format fmt, const void* px, int w, int h, int channels,
                             int bits) {
-    if (fmt == Format::Png) return png::encode(px, w, h, channels, bits);
+    // Least deflate effort: a fifth of the time on a photo, for 3% more bytes.
+    if (fmt == Format::Png) return png::encode(px, w, h, channels, bits, MZ_BEST_SPEED);
     if (fmt != Format::Jpeg || bits != 8 || (channels != 1 && channels != 3)) return {};
     std::vector<uint8_t> out;
     auto append = [](void* ctx, void* data, int size) {
@@ -118,11 +137,20 @@ std::vector<uint8_t> encode(Format fmt, const void* px, int w, int h, int channe
     return out;
 }
 
-bool store(const std::string& cached, const std::vector<uint8_t>& bytes) {
+bool store(const std::string& cached, const std::vector<uint8_t>& bytes,
+           const std::string& folder) {
     std::error_code ec;
     const fs::path dst(cached);
     if (fs::exists(dst, ec)) return true;
     fs::create_directories(dst.parent_path(), ec);
+    const fs::path marker = fs::path(folder) / image_discovery::kDownscaleMarker;
+    if (!folder.empty() && !fs::exists(marker, ec)) {
+        std::FILE* m = std::fopen(marker.string().c_str(), "wb");
+        if (!m) return false;
+        static const char note[] = "Downscaled training images written by Spirula Studio.\n";
+        const bool wrote = std::fwrite(note, 1, sizeof note - 1, m) == sizeof note - 1;
+        if (std::fclose(m) != 0 || !wrote) return false;
+    }
 
     static std::atomic<uint64_t> serial{std::random_device{}()};
     fs::path tmp = dst;

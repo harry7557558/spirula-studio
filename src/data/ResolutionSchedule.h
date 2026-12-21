@@ -43,6 +43,15 @@ inline Setpoints automatic_setpoints(int start_divisor, double full_at, int64_t 
     return out;
 }
 
+// Halves while the short side is at least `min_pixels`, as loss_scale_min_pixels
+// picks loss scales: 1920 gives 2 at 1920..3839 and 4 at 3840. 1 means no stages.
+inline int automatic_start_divisor(int short_side, int min_pixels) {
+    int divisor = 1;
+    if (min_pixels <= 0) return divisor;
+    while (divisor < 64 && short_side / divisor >= min_pixels) divisor *= 2;
+    return divisor;
+}
+
 // "step:divisor" pairs separated by commas or spaces, e.g. "0:4, 3000:2, 9000:1".
 inline Setpoints parse_setpoints(const std::string& text) {
     std::string flat = text;

@@ -1,7 +1,10 @@
 // `spirula-sfm ba` -- one global bundle adjustment of a sparse model, the one
 // the mapper runs, written back out; or the solver on a BAL problem (Bundle
 // Adjustment in the Large), for benchmarking. See src/sfm/ba/README.md.
+#include <cerrno>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -60,8 +63,8 @@ void printBaHelp(FILE* out) {
     struct Row { const char* flag; const char* def; const spirula::i18n::Msg* help; };
     static const Row kRows[] = {
         {"--real {float|double|df|cpu}", "double", &H::ba_opt_real},
-        {"--loss {trivial|huber|cauchy}", "huber", &H::ba_opt_loss},
-        {"--loss-param X", "2", &H::ba_opt_loss_param},
+        {"--loss {trivial|huber|cauchy}", "huber (COLMAP), trivial (BAL)", &H::ba_opt_loss},
+        {"--loss-param X", "2 (COLMAP), 1 (BAL)", &H::ba_opt_loss_param},
         {"--model {snavely|snavely_f}", "snavely", &H::ba_opt_model},
         {"--shared-intrinsics", "", &H::ba_opt_shared_intrinsics},
         {"--rig [KIND=]PREFIX,PREFIX,...", "", &H::opt_rig},
@@ -145,10 +148,11 @@ static size_t calibratedMembers(const sfm::Reconstruction& rec) {
 }
 
 int cmdBa(int argc, char** argv) {
+    namespace H = spirula::i18n::msg::sfmhelp;
     std::vector<std::string> paths;
-    std::string loss = "trivial", model = "snavely";
+    std::string model = "snavely";
     SolverOptions opt;
-    bool shared_intr = false, loss_given = false;
+    bool shared_intr = false, loss_given = false, loss_param_given = false;
     std::vector<sfm::RigDef> rig_defs;
 
     for (int i = 0; i < argc; i++) {
@@ -160,9 +164,22 @@ int cmdBa(int argc, char** argv) {
         try {
             if (a == "--help" || a == "-h") { printBaHelp(stdout); return 0; }
             else if (a == "--real") opt.real = realCfgFromName(next());
-            else if (a == "--loss") { loss = next(); loss_given = true; }
+            else if (a == "--loss") {
+                opt.loss = next();
+                if (opt.loss != "trivial" && opt.loss != "huber" && opt.loss != "cauchy")
+                    throw std::runtime_error(spirula::i18n::format(H::ba_err_loss, {opt.loss}));
+                loss_given = true;
+            }
             else if (a == "--spv-path") opt.spv_path = next();
-            else if (a == "--loss-param") { opt.loss_param = std::stof(next()); loss_given = true; }
+            else if (a == "--loss-param") {
+                const std::string value = next();
+                char* end;
+                errno = 0;
+                opt.loss_param = std::strtof(value.c_str(), &end);
+                if (*end || errno == ERANGE || !std::isfinite(opt.loss_param) || opt.loss_param <= 0)
+                    throw std::runtime_error(H::ba_err_loss_param.get());
+                loss_param_given = true;
+            }
             else if (a == "--model") model = next();
             else if (a == "--shared-intrinsics") shared_intr = true;
             else if (a == "--rig") {
@@ -273,7 +290,8 @@ int cmdBa(int argc, char** argv) {
     sfm::RigTable rigs;
     if (is_model) {
         sfm::BundleOptions bopt;
-        if (!loss_given) { loss = bopt.loss; opt.loss_param = bopt.loss_param; }
+        if (!loss_given) opt.loss = bopt.loss;
+        if (!loss_param_given) opt.loss_param = bopt.loss_param;
         try {
             rec = sfm::Reconstruction::readBinary(file);
             if (!rig_defs.empty()) {
@@ -303,7 +321,6 @@ int cmdBa(int argc, char** argv) {
         fprintf(stderr, "[model] %u images, %u points, %u observations\n", layout.P.num_images,
                 layout.P.num_points, layout.P.num_obs);
     }
-    opt.loss = loss;
     BAProblem P = is_model ? std::move(layout.P) : loadBAL(file, model_id, shared_intr);
     auto t1 = std::chrono::high_resolution_clock::now();
 
@@ -352,11 +369,10 @@ int cmdBa(int argc, char** argv) {
     fprintf(stderr, "[model] wrote %s\n", out_path.c_str());
 
     const SolverStats& st = run.stats;
-    printf("real=%s loss=%s solver=%s", realCfgName(run.real), loss.c_str(), st.solver);
+    printf("real=%s loss=%s solver=%s", realCfgName(run.real), opt.loss.c_str(), st.solver);
     if (!is_model) printf(" model=%s%s", model.c_str(), shared_intr ? " shared-intrinsics" : "");
     printf("\n");
     {
-        namespace H = spirula::i18n::msg::sfmhelp;
         using spirula::i18n::format;
         auto num = [](double v, int dec) {
             char b[64];

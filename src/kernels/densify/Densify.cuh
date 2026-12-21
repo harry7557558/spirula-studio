@@ -36,14 +36,14 @@ void quantile_of_abs_of_finite_elements_tensor(
 
 
 void normalize_clip_map_inplace_tensor(
-    TorchTensorView data,  // [B, ...], rows normalized independently
+    const DeviceTensor3D<float>& data,  // [B, H, W], rows normalized independently
     bool normalize_median,
     float clip_quantile,
     float power,
     // The learned score's rendered map, same shape: the result is then the
     // map, conditioned but not powered, over it -- the ratio the score update
     // reads (docs/notes/learned-densify-score.md). Null skips.
-    TorchTensorView fit
+    const DeviceTensor3D<float>& fit
 );
 
 
@@ -85,7 +85,7 @@ void cov_scale_init_tensor(
     DeviceVector<int2> sizes,  // [C, 2], int32
     DeviceVector<float4> intrins,  // [C, 4]
     DeviceVector<float4> viewmats,  // [C, 4, 4] as 4*C float4 elements
-    TorchTensorView dist_coeffs, // [C, 8]
+    const DeviceTensor2D<float>& dist_coeffs, // [C, 8]
     DeviceVector<float> log_scales  // [N, 1] output
 );
 
@@ -95,6 +95,7 @@ void densify_clip_scale_tensor(
     DeviceVector<float> radii,
     DeviceVector<float3> log_scales,
     float* logit_opacs_ptr,
+    DeviceVector<uint32_t> visit_counters,
     float max_scale2d,
     float clip_hardness,
     float max_scale3d
@@ -158,7 +159,7 @@ void visit_camera_stats_tensor(
     bool packed,
     DeviceVector<int32_t> camera_ids,
     DeviceVector<int32_t> gaussian_ids,
-    DeviceTensorFloatND v_screen,    // packed screen-gradient rows
+    DeviceTensorFloat2D v_screen,    // packed screen-gradient rows
     int row_stride,
     int opac_offset,
     DeviceVector<uint32_t> visit_counters,
@@ -206,6 +207,7 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     // densify_accum_buffer. Separate so a transformed score can drive the
     // draw while the kernel still propagates the raw accumulator src -> dst.
     DeviceVector<float2> sample_weights,
+    DeviceVector<float2> export_score,
     DeviceVector<int32_t> bias_correction_steps,
     DeviceVector<uint32_t> visit_counters,
     uint32_t dead_after_steps,
@@ -251,6 +253,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     // densify_accum_buffer. Separate so a transformed score can drive the
     // draw while the kernel still propagates the raw accumulator src -> dst.
     DeviceVector<float2> sample_weights,
+    DeviceVector<float2> export_score,
     // The oversize split channel's accumulator, [N]: the draw's weight is then
     // (oversize_accum + floor) * weight^oversize_blend. Empty to skip.
     DeviceVector<float> oversize_accum,
@@ -269,64 +272,6 @@ int64_t add_splats_with_long_axis_split_tensor(
     int  num_sh_buffer,
     NonShQuantState non_sh,
     DeviceVector<float4> projective_state, DeviceVector<float> projective_information,
-    uint32_t seed
-);
-
-
-void relocate_splats_mcmc_tensor(
-    int64_t cur_num_splats,
-    float min_opacity,
-    DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
-    DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
-    DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
-    DeviceVector<int32_t> bias_correction_steps,
-    int sh_optim_bits,
-    int num_sh,
-    DeviceVector<float4> sh_quant_bounds,
-    bool sh_bounds_per_splat,
-    DeviceVector<uint8_t> sh_value_packed,
-    DeviceVector<float2>  sh_value_bounds,
-    int  sh_value_bits,
-    bool sh_value_bounds_per_splat,
-    int  num_sh_buffer,
-    NonShQuantState non_sh,
-    DeviceVector<float4> projective_state, DeviceVector<float> projective_information,
-    uint32_t seed,
-    DeviceVector<float> draw_weight   // [N] or empty: scales each live splat's draw
-);
-
-
-void add_splats_mcmc_tensor(
-    int64_t cur_num_splats,
-    int64_t num_add,
-    float min_opacity,
-    DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
-    DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
-    DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
-    DeviceVector<int32_t> bias_correction_steps,
-    int sh_optim_bits,
-    int num_sh,
-    DeviceVector<float4> sh_quant_bounds,
-    bool sh_bounds_per_splat,
-    DeviceVector<uint8_t> sh_value_packed,
-    DeviceVector<float2>  sh_value_bounds,
-    int  sh_value_bits,
-    bool sh_value_bounds_per_splat,
-    int  num_sh_buffer,
-    NonShQuantState non_sh,
-    DeviceVector<float4> projective_state, DeviceVector<float> projective_information,
-    uint32_t seed,
-    DeviceVector<float> draw_weight   // [N] or empty: scales each live splat's draw
-);
-
-
-void mcmc_add_noise_tensor(
-    int64_t num_splats,
-    float scaler,
-    DeviceVector<float3> means,
-    DeviceVector<float3> log_scales,
-    DeviceVector<float4> quats,
-    DeviceVector<float> opacs,
     uint32_t seed
 );
 
@@ -371,7 +316,7 @@ void smoothed_laplacian_edge_filter_tensor(
 
 void canny_edge_filter_tensor(
     DeviceTensor3D<float3> img_in,
-    bool* mask_in_ptr,
+    const DeviceTensor3D<uint8_t>& mask,  // [B, Hm, Wm], or null
     DeviceTensor3D<float> img_out
 );
 
@@ -379,7 +324,7 @@ void canny_edge_filter_tensor(
 void robust_canny_residual_tensor(
     DeviceTensor3D<float3> render,   // [B, H, W, 3]
     DeviceTensor3D<float3> ref,      // [B, H, W, 3]
-    bool* mask_in_ptr,               // optional [B*H*W] mask; nullptr for none
+    const DeviceTensor3D<uint8_t>& mask,  // [B, Hm, Wm], or null
     float quantile,                  // Tukey cutoff = per-image q-quantile of |r|
     DeviceTensor3D<float> img_out    // [B, H, W, 1] -- written (not added)
 );
@@ -390,7 +335,7 @@ void region_weight_tensor(
     DeviceVector<float3> means,
     DeviceVector<float4> quats,          // optional with scales: the cameras orient the
     DeviceVector<float3> scales,         // test, the pattern samples it
-    DeviceVector<float4> camera_bvh,     // a label field over the cameras, index as label
+    DeviceVector<float4> camera_bvh,     // a BVH over camera positions
     DeviceVector<float4> camera_seeds,
     DeviceVector<float4> pattern,        // region_sample_pattern, or empty: centre only
     uint32_t seed,                       // turns the pattern, per call

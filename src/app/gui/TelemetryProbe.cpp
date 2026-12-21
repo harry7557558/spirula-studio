@@ -2,6 +2,11 @@
 
 #include "app/gui/TelemetryProbe.h"
 
+#include "app/BagSelect.h"
+#include "data/rosbag/BagScan.h"
+
+#include "data/ImageDiscovery.h"
+
 #ifdef SS_TOOL_SFM
 #include "sfm/core/Attitude.h"
 #include "sfm/core/Exif.h"
@@ -17,11 +22,14 @@ namespace gui {
 
 namespace {
 
+#ifdef SS_TOOL_SFM
 bool is_photo(const fs::path& p) {
+    if (image_discovery::is_hidden(p)) return false;
     std::string e = p.extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".tif" || e == ".tiff";
 }
+#endif
 
 TelemetryInfo probe(const std::string& path, bool is_video) {
     TelemetryInfo out;
@@ -31,6 +39,7 @@ TelemetryInfo probe(const std::string& path, bool is_video) {
     if (is_video) {
         sfm::Telemetry t;
         std::string err;
+        out.lenses = (int)sfm::video_lenses(path).size();
         if (!sfm::telemetry_read(path, t, err)) return out;
         out.gyro = !t.gyro.empty();
         out.accel = !t.accel.empty();
@@ -57,6 +66,27 @@ TelemetryInfo probe(const std::string& path, bool is_video) {
 }
 
 }  // namespace
+
+TelemetryInfo bag_sensors(const spirula::rosbag::BagScan* scan, const app::BagSelect& select) {
+    namespace rb = spirula::rosbag;
+    TelemetryInfo out;
+    out.video = true;
+    if (!scan) return out;
+    out.done = true;
+    rb::Choice c;
+    std::string error;
+    if (!rb::choose(*scan, select.topics, select.imu, select.gps, false, c, error)) return out;
+    if (c.imu >= 0) {
+        const rb::TopicScan& t = scan->topics[(size_t)c.imu];
+        out.gyro = t.has_gyro;
+        out.accel = t.has_accel;
+        out.attitude = t.has_orientation || t.role == rb::Role::Odometry || t.role == rb::Role::Pose;
+    }
+    out.gps = c.gps >= 0;
+    for (int k : c.topics) out.lenses += select.calibration && scan->topics[(size_t)k].calib.valid;
+    if (out.any()) out.carrier = "ROS bag";
+    return out;
+}
 
 TelemetryProbe::~TelemetryProbe() {
     {

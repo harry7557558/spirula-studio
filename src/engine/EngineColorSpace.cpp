@@ -88,12 +88,10 @@ void _engine_color_space_forward() {
 }
 
 
-void _engine_color_space_backward_hook(TorchTensorView v_render_rgb) {
+void _engine_color_space_backward_hook(const DeviceTensor3D<float3>& v_rgb_t) {
     auto& cs = engine().color_space;
     if (!cs.splat_enabled) return;
     if (cs.fwd_pre.data_ptr() == nullptr) return;
-
-    DeviceTensor3D<float3> v_rgb_t = DeviceTensor3D<float3>(v_render_rgb);
     if (v_rgb_t.data_ptr() == nullptr) return;
 
     // In-place is safe: the vjp is per-pixel local. The background backward
@@ -109,7 +107,7 @@ void _engine_color_space_apply_to_gt() {
     auto& cs = engine().color_space;
     if (!cs.image_enabled) return;
 
-    if (std::get<0>(engine().gt.rgb) == 0) return;
+    if (engine().gt.rgb.data == nullptr) return;
     DeviceTensor3D<float3> rgb(engine().gt.rgb);
 
     working_to_display_forward(cs.image_transfer, cs.image_is_linear, rgb,

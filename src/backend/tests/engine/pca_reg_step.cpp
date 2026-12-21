@@ -9,8 +9,9 @@
 #include <vector>
 
 namespace {
-TorchTensorView view(const void* p, std::vector<int64_t> shape) {
-    return TorchTensorView((uint64_t)p, 4u, std::move(shape));
+template <size_t R>
+BufferView<(int)R> view(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 bool run(const char* primitive, bool fused, bool quantized) {
@@ -47,11 +48,11 @@ bool run(const char* primitive, bool fused, bool quantized) {
     const float intrinsics[4] = {30,30,16,16};
     const float distortion[kCameraDistortionParams] = {};
     std::vector<float> rgb(width * height * 3, 0);
-    const auto empty = view(nullptr, {0});
+    const BufferView<4> empty;
     for (int step = 1; step <= 2; step++)
         engine_train_step(step, 100, primitive, 1, false, width, height, "PINHOLE", "NONE",
             view(camera, {1,4,4}), view(intrinsics, {1,4}), view(distortion, {1,kCameraDistortionParams}),
-            view(rgb.data(), {1,height,width,3}), empty, empty, empty, empty, cfg);
+            view(rgb.data(), {1,height,width,3}), empty, empty, empty, {}, cfg);
     backend::device_synchronize();
     backend::memcpy_sync(opacities.data(), engine().world.opacities.data_ptr(), n * sizeof(float),
                          backend::MemcpyKind::DeviceToHost);

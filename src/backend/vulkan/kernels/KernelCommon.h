@@ -27,6 +27,12 @@
 
 namespace vkk {
 
+inline uint32_t f32_spec(float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 // A 1D range of `threads` threads folded into a (per_row, rows) workgroup
 // grid: grid dimensions cap at 65535, so long ranges fold into rows and the
 // shader recovers the flat index as
@@ -246,8 +252,8 @@ inline uint32_t distortion_spec(const std::string& distortion) {
 // (256 * 3 * num_sh_buffer). out_stride is never 0 (the shaders divide by
 // it even in the fp32 specialization).
 inline uint32_t resolve_sh_quant(
-    const std::optional<TorchTensorView>& sh_value_packed,
-    const std::optional<TorchTensorView>& sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer, const int sh_value_bits,
     const int64_t sh_bounds_stride, uint64_t* out_packed,
     uint64_t* out_bounds, int64_t* out_stride) {
@@ -264,8 +270,8 @@ inline uint32_t resolve_sh_quant(
             throw std::runtime_error(
                 "projection: sh_value_bits != 32 requires "
                 "sh_value_packed and sh_value_bounds");
-        *out_packed = std::get<0>(sh_value_packed.value());
-        *out_bounds = std::get<0>(sh_value_bounds.value());
+        *out_packed = (uint64_t)sh_value_packed->data_ptr();
+        *out_bounds = (uint64_t)sh_value_bounds->data_ptr();
     }
     // Passed through raw: 0 means the FPBO layout, which the shaders resolve
     // with sh_quant_addr_w (docs/notes/sh-quant-layout.md).
@@ -273,39 +279,12 @@ inline uint32_t resolve_sh_quant(
     return (uint32_t)sh_value_bits;
 }
 
-// The kShDegree / kSbLobes values of a launch and where its lobes start: the
-// bands `color` asks for, capped at those the row stores, and the lobes at
-// the end of a `row_coeffs`-float3 features_sh row (core/ColorBasis.h).
-struct ColorSpec {
-    uint32_t sh_degree, sb_lobes, sb_base;
-};
-
 // float3 coefficients in a world buffer's features_sh row. A value-quantized
 // row keeps its shape on a null tensor, so the stride is there either way.
 template <typename WorldBuffer>
 inline int64_t row_coeffs(const WorldBuffer& wb, uint32_t num_sh_buffer) {
     const int64_t stride = wb.raw_stride(5);
     return stride > 0 ? stride / 3 : (int64_t)num_sh_buffer;
-}
-
-inline ColorSpec color_spec(const ColorBasis& color, int64_t row_coeffs) {
-    if (color.sb_lobes < 0 || color.sb_lobes > ColorBasis::kMaxSbLobes)
-        throw std::runtime_error(
-            "spherical beta: " + std::to_string(color.sb_lobes) +
-            " lobes is outside 0.." +
-            std::to_string(ColorBasis::kMaxSbLobes));
-    const int64_t sh_row = row_coeffs - 2 * (int64_t)color.sb_lobes;
-    if (sh_row < 0)
-        throw std::runtime_error(
-            "spherical beta: a features_sh row of " +
-            std::to_string(row_coeffs) + " coefficients cannot hold " +
-            std::to_string(color.sb_lobes) + " lobes");
-    int stored = 0;
-    while (stored < ColorBasis::kMaxShDegree &&
-           ColorBasis::sh_coeffs_of(stored + 1) <= sh_row)
-        stored++;
-    return {(uint32_t)std::max(0, std::min(stored, color.sh_degree)),
-            (uint32_t)color.sb_lobes, (uint32_t)sh_row};
 }
 
 // Per-splat [N+1] intersection ranges for the grad-quant and FPBO projection

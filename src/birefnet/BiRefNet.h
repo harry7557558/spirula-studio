@@ -5,6 +5,7 @@
 
 #include "nn/io/Fetch.h"
 #include "nn/io/Image.h"
+#include "nn/io/OwnWeights.h"
 
 #include <cstdint>
 #include <memory>
@@ -20,9 +21,13 @@ struct ModelSource {
 
 const ModelSource* find_model_source(const std::string& id);
 std::string model_id_list();
-// A known id is fetched into the model cache; anything else must be a file.
-// Throws nn::Error.
+// A known id is the file chosen for it (nn::chosen_weights), else fetched into
+// the model cache; anything else must be a file. Throws nn::Error.
 std::string resolve_model(const std::string& id_or_path);
+
+const nn::KnownWeights* known_weights(size_t& n);
+// Never throws.
+nn::WeightsIdentity identify(const std::string& path);
 
 // Whether `path` is a BiRefNet checkpoint, by its tensor names. Cheap: reads
 // the safetensors header only.

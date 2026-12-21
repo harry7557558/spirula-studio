@@ -119,21 +119,6 @@ SS_MSG(run_quality,
     RU("Качество: {0}   Предел размера изображения: {1} px   Предел числа точек: {2}"),
     TR("Kalite: {0}   Görüntü boyutu sınırı: {1} px   Öznitelik sınırı: {2}"));
 
-SS_MSG(run_data_type,
-    EN("Capture type: {0}"),
-    JA("撮影の種類: {0}"),
-    ZH_HANS("拍摄类型: {0}"),
-    ZH_HANT("拍攝類型: {0}"),
-    KO("촬영 종류: {0}"),
-    DE("Aufnahmeart: {0}"),
-    FR("Type de prise de vue : {0}"),
-    ES("Tipo de captura: {0}"),
-    PT("Tipo de captura: {0}"),
-    IT("Tipo di ripresa: {0}"),
-    NL("Soort opname: {0}"),
-    RU("Тип съёмки: {0}"),
-    TR("Çekim türü: {0}"));
-
 SS_MSG(run_cameras,
     EN("Lens: {0}   Camera grouping: {1}"),
     JA("レンズ: {0}   カメラのまとめ方: {1}"),
@@ -210,6 +195,21 @@ SS_MSG(lens_skip_override,
     NL("een daarvoor opgegeven camera-instelling gaat voor"),
     RU("приоритет у заданной для него настройки камеры"),
     TR("onun için verilen kamera ayarı önceliklidir"));
+
+SS_MSG(lens_skip_off,
+    EN("switched off for it"),
+    JA("このカメラではオフにされています"),
+    ZH_HANS("已为它关闭"),
+    ZH_HANT("已為它關閉"),
+    KO("이 카메라에서는 꺼져 있습니다"),
+    DE("dafür ausgeschaltet"),
+    FR("désactivée pour lui"),
+    ES("desactivada para él"),
+    PT("desligada para ela"),
+    IT("disattivata per esso"),
+    NL("daarvoor uitgeschakeld"),
+    RU("отключена для него"),
+    TR("onun için kapatıldı"));
 
 SS_MSG(lens_skip_dataset,
     EN("a dataset-wide focal, distortion or calibration wins"),
@@ -416,6 +416,36 @@ SS_MSG(run_nested_images,
     NL("{0} bevat behalve een map images/ niets om te reconstrueren, dus {1} is de afbeeldingenmap."),
     RU("В {0} нет ничего для восстановления, кроме папки images/, поэтому каталог изображений — {1}."),
     TR("{0} içinde images/ klasöründen başka yeniden oluşturulacak bir şey yok, bu yüzden görüntü dizini {1}."));
+
+SS_MSG(run_workspace_busy,
+    EN("Another run is using this workspace: {0}"),
+    JA("別の実行がこの作業フォルダーを使用しています: {0}"),
+    ZH_HANS("另一个任务正在使用此工作区：{0}"),
+    ZH_HANT("另一個工作正在使用此工作區：{0}"),
+    KO("다른 실행에서 이 작업 공간을 사용 중입니다: {0}"),
+    DE("Ein anderer Lauf verwendet diesen Arbeitsordner: {0}"),
+    FR("Une autre exécution utilise ce dossier de travail : {0}"),
+    ES("Otra ejecución está usando este espacio de trabajo: {0}"),
+    PT("Outra execução está a usar esta pasta de trabalho: {0}"),
+    IT("Un'altra esecuzione sta usando questa cartella di lavoro: {0}"),
+    NL("Een andere taak gebruikt deze werkmap: {0}"),
+    RU("Это рабочее пространство уже используется: {0}"),
+    TR("Bu çalışma alanı başka bir çalıştırmada kullanılıyor: {0}"));
+
+SS_MSG(run_workspace_lock_failed,
+    EN("Cannot lock workspace. Check write access: {0}"),
+    JA("作業フォルダーをロックできません。書き込み権限を確認してください: {0}"),
+    ZH_HANS("无法锁定工作区。请检查写入权限：{0}"),
+    ZH_HANT("無法鎖定工作區。請檢查寫入權限：{0}"),
+    KO("작업 공간을 잠글 수 없습니다. 쓰기 권한을 확인하세요: {0}"),
+    DE("Arbeitsordner kann nicht gesperrt werden. Schreibrechte prüfen: {0}"),
+    FR("Impossible de verrouiller le dossier. Vérifiez les droits d'écriture : {0}"),
+    ES("No se puede bloquear el espacio de trabajo. Compruebe los permisos de escritura: {0}"),
+    PT("Não é possível bloquear a pasta de trabalho. Verifique as permissões de escrita: {0}"),
+    IT("Impossibile bloccare la cartella di lavoro. Verifica i permessi di scrittura: {0}"),
+    NL("Kan de werkmap niet vergrendelen. Controleer de schrijfrechten: {0}"),
+    RU("Не удалось заблокировать рабочее пространство. Проверьте права на запись: {0}"),
+    TR("Çalışma alanı kilitlenemedi. Yazma iznini kontrol edin: {0}"));
 
 SS_MSG(device_using,
     EN("Using {0}"),
@@ -848,11 +878,60 @@ SS_MSG(focal_given,
     PT("informada"), IT("indicata"), NL("opgegeven"),  RU("задан"),
     TR("verilen"));
 
-SS_MSG(focal_prior,
+SS_MSG(focal_exact,
+    EN("given as exact, held"), JA("正確な値として指定、固定"), ZH_HANS("指定为精确值，保持不变"),
+    ZH_HANT("指定為精確值，保持不變"), KO("정확한 값으로 지정, 고정"), DE("als exakt angegeben, fest"),
+    FR("fournie comme exacte, figée"), ES("indicada como exacta, fija"), PT("informada como exata, fixa"),
+    IT("indicata come esatta, fissa"), NL("als exact opgegeven, vast"), RU("задан как точный, зафиксирован"),
+    TR("kesin olarak verildi, sabit"));
+
+SS_MSG(focal_exif,
     EN("from EXIF"), JA("EXIFより"),  ZH_HANS("来自 EXIF"), ZH_HANT("來自 EXIF"),
     KO("EXIF에서"),  DE("aus EXIF"), FR("depuis EXIF"), ES("desde EXIF"),
     PT("do EXIF"),   IT("da EXIF"),  NL("uit EXIF"),   RU("из EXIF"),
     TR("EXIF'ten"));
+
+SS_MSG(focal_factory,
+    EN("factory calibration"), JA("工場キャリブレーション"), ZH_HANS("出厂标定"),
+    ZH_HANT("出廠校正"), KO("공장 캘리브레이션"), DE("Werkskalibrierung"),
+    FR("calibrage d'usine"), ES("calibración de fábrica"), PT("calibração de fábrica"),
+    IT("calibrazione di fabbrica"), NL("fabriekskalibratie"), RU("заводская калибровка"),
+    TR("fabrika kalibrasyonu"));
+
+SS_MSG(focal_factory_held,
+    EN("factory calibration, held"), JA("工場キャリブレーション、固定"), ZH_HANS("出厂标定，保持不变"),
+    ZH_HANT("出廠校正，保持不變"), KO("공장 캘리브레이션, 고정"), DE("Werkskalibrierung, fest"),
+    FR("calibrage d'usine, figé"), ES("calibración de fábrica, fija"), PT("calibração de fábrica, fixa"),
+    IT("calibrazione di fabbrica, fissa"), NL("fabriekskalibratie, vast"), RU("заводская калибровка, зафиксирована"),
+    TR("fabrika kalibrasyonu, sabit"));
+
+SS_MSG(focal_track,
+    EN("from the camera track"), JA("カメラトラッキングより"), ZH_HANS("来自相机跟踪"),
+    ZH_HANT("來自相機追蹤"), KO("카메라 추적에서"), DE("aus der Kameraverfolgung"),
+    FR("du suivi de caméra"), ES("del seguimiento de cámara"), PT("do rastreamento da câmera"),
+    IT("dal tracciamento della camera"), NL("uit het cameraspoor"), RU("из трекинга камеры"),
+    TR("kamera takibinden"));
+
+SS_MSG(focal_measured,
+    EN("measured on the matches"), JA("マッチから計測"), ZH_HANS("由匹配测得"),
+    ZH_HANT("由匹配測得"), KO("매칭에서 측정"), DE("an den Zuordnungen gemessen"),
+    FR("mesurée sur les appariements"), ES("medida en las correspondencias"),
+    PT("medida nas correspondências"), IT("misurata sulle corrispondenze"),
+    NL("gemeten op de overeenkomsten"), RU("измерено по сопоставлениям"),
+    TR("eşleşmelerden ölçüldü"));
+
+SS_MSG(focal_panorama,
+    EN("set by the panorama size"), JA("パノラマのサイズで決定"), ZH_HANS("由全景图尺寸决定"),
+    ZH_HANT("由全景圖尺寸決定"), KO("파노라마 크기로 결정"), DE("durch die Panoramagröße bestimmt"),
+    FR("fixée par la taille du panorama"), ES("fijada por el tamaño del panorama"),
+    PT("definida pelo tamanho do panorama"), IT("fissata dalla dimensione del panorama"),
+    NL("bepaald door de panoramagrootte"), RU("задано размером панорамы"),
+    TR("panorama boyutuyla belirlendi"));
+
+SS_MSG(focal_known,
+    EN("known"), JA("既知"), ZH_HANS("已知"), ZH_HANT("已知"), KO("알려짐"),
+    DE("bekannt"), FR("connue"), ES("conocida"), PT("conhecida"), IT("nota"),
+    NL("bekend"), RU("известно"), TR("biliniyor"));
 
 SS_MSG(match_camera_mode_switched,
     EN("Distinct frame sizes: {0} over {1} images -- this is a photo collection "
@@ -1028,6 +1107,21 @@ SS_MSG(match_resuming,
     RU("Пар, уже проверенных прошлым запуском: {0}/{1} — продолжаем с этого места."),
     TR("Önceki çalıştırmanın doğruladığı çift: {0}/{1} -- oradan devam ediliyor."));
 
+SS_MSG(match_checkpoint_disabled,
+    EN("Matching will not checkpoint to {0}: {1}"),
+    JA("照合の途中結果を {0} に保存しません: {1}"),
+    ZH_HANS("不在 {0} 保存匹配进度：{1}"),
+    ZH_HANT("不在 {0} 儲存匹配進度：{1}"),
+    KO("정합 진행 상황을 {0}에 저장하지 않습니다: {1}"),
+    DE("Kein Zwischenstand der Paarbildung in {0}: {1}"),
+    FR("La progression de l'appariement ne sera pas sauvegardée dans {0} : {1}"),
+    ES("No se guardará el progreso del emparejamiento en {0}: {1}"),
+    PT("O progresso do pareamento não será salvo em {0}: {1}"),
+    IT("L'avanzamento dell'abbinamento non verrà salvato in {0}: {1}"),
+    NL("De voortgang van het koppelen wordt niet opgeslagen in {0}: {1}"),
+    RU("Ход сопоставления не будет сохранён в {0}: {1}"),
+    TR("Eşleme ilerlemesi {0} konumuna kaydedilmeyecek: {1}"));
+
 SS_MSG(match_reusing_matches,
     EN("Matching is already done: pairs kept: {0}, from {1}"),
     JA("照合は完了済みです。残っているペア: {0}（{1} から）"),
@@ -1102,21 +1196,6 @@ SS_MSG(match_need_two,
     NL("Er zijn minstens 2 kenmerkbestanden nodig in {0}."),
     RU("В {0} нужно не менее 2 файлов признаков."),
     TR("{0} içinde en az 2 öznitelik dosyası gerekli."));
-
-SS_MSG(match_switch_to_selection,
-    EN("Images: {0}, at or above the exhaustive cutoff -- switching from {1} pairing to content-based pair selection. --pairs {1} forces the old behaviour."),
-    JA("画像 {0} 枚は総当たりの上限以上です。{1} のペア選択から内容に基づくペア選択に切り替えます。--pairs {1} を指定すると従来どおりになります。"),
-    ZH_HANS("图像 {0} 张，达到或超过穷举上限——从 {1} 配对切换到基于内容的配对选择。指定 --pairs {1} 可保持原行为。"),
-    ZH_HANT("影像 {0} 張，達到或超過窮舉上限——從 {1} 配對切換到基於內容的配對選擇。指定 --pairs {1} 可保持原行為。"),
-    KO("이미지 {0} 장으로 전수 비교 한계 이상입니다. {1} 짝짓기에서 내용 기반 선택으로 바꿉니다. --pairs {1} 을(를) 주면 이전 동작을 유지합니다."),
-    DE("{0} Bilder erreichen die Vollpaar-Grenze: wechselt von {1} zu inhaltsbasierter Auswahl. --pairs {1} erzwingt das bisherige Verhalten."),
-    FR("{0} images atteignent le seuil exhaustif : passage de {1} à la sélection par contenu. --pairs {1} impose le comportement précédent."),
-    ES("Imágenes: {0}, en el umbral exhaustivo o por encima: se pasa del emparejamiento {1} a una selección de pares basada en el contenido. --pairs {1} fuerza el comportamiento anterior."),
-    PT("Imagens: {0}, no limite exaustivo ou acima dele -- passando do pareamento {1} para uma seleção de pares baseada no conteúdo. --pairs {1} força o comportamento antigo."),
-    IT("Immagini: {0}, alla soglia esaustiva o oltre: si passa dall'accoppiamento {1} a una selezione di coppie basata sul contenuto. --pairs {1} impone il comportamento precedente."),
-    NL("Afbeeldingen: {0}, op of boven de uitputtende drempel -- er wordt van {1}-paarvorming overgestapt op inhoudsgebaseerde paarselectie. --pairs {1} dwingt het oude gedrag af."),
-    RU("Изображений: {0} — на пороге полного перебора или выше: переход от режима {1} к отбору пар по содержимому. --pairs {1} возвращает прежнее поведение."),
-    TR("Görüntü: {0}, tam tarama eşiğinde veya üzerinde -- {1} çift seçiminden içerik temelli çift seçimine geçiliyor. --pairs {1} eski davranışı zorlar."));
 
 SS_MSG(match_exhaustive_quadratic,
     EN("Images: {0} with exhaustive pairing means {1} pairs, which grows with the square "
@@ -1277,6 +1356,66 @@ SS_MSG(ba_host_fallback,
     NL("De bundelaanpassing kon niet op de GPU worden afgemaakt ({0}).\n- Hij draait nu op de CPU: langzamer, maar hij komt klaar.\n- Met --ba-real cpu --ba-real-coarse cpu begint hij daar de volgende keer."),
     RU("Уравнивание связок не удалось завершить на GPU ({0}). Оно выполняется на CPU: медленнее, но доходит до конца.\nС --ba-real cpu --ba-real-coarse cpu оно сразу начнётся там в следующий раз."),
     TR("Demet düzeltmesi GPU'da tamamlanamadı ({0}). Bunun yerine CPU'da çalışıyor: daha yavaş ama bitiyor.\n--ba-real cpu --ba-real-coarse cpu bir dahaki sefere doğrudan orada başlatır."));
+
+SS_MSG(lens_prior_cpu,
+    EN("Using the {0} for bundle adjustment with the fisheye prior."),
+    JA("魚眼レンズの事前情報を使うバンドル調整は {0} で実行します。"),
+    ZH_HANS("使用 {0} 执行带鱼眼先验的光束法平差。"),
+    ZH_HANT("使用 {0} 執行含魚眼先驗的光束法平差。"),
+    KO("어안 렌즈 사전 정보가 있는 번들 조정을 {0}에서 실행합니다."),
+    DE("Bündelausgleichung mit Fischaugen-Prior läuft auf der {0}."),
+    FR("Ajustement de faisceaux avec a priori fisheye sur le {0}."),
+    ES("Ajuste de haces con prior de ojo de pez en la {0}."),
+    PT("Ajustamento de feixes com prior olho de peixe na {0}."),
+    IT("Bundle adjustment con prior fisheye sulla {0}."),
+    NL("Bundelaanpassing met fisheye-prior draait op de {0}."),
+    RU("Уравнивание связок с априорными параметрами фишай на {0}."),
+    TR("Balık gözü önseliyle demet düzeltmesi {0} üzerinde çalışıyor."));
+
+SS_MSG(lens_prior_no_samples,
+    EN("Shared camera {0}: no usable lens circle samples. Prior skipped."),
+    JA("共有カメラ {0}: レンズ円に有効なサンプルがなく、事前情報を使いません。"),
+    ZH_HANS("共享相机 {0}: 镜头成像圆无有效采样点，跳过先验。"),
+    ZH_HANT("共用相機 {0}: 鏡頭成像圓無有效取樣點，略過先驗。"),
+    KO("공유 카메라 {0}: 렌즈 원에 유효한 표본이 없어 사전 정보를 건너뜁니다."),
+    DE("Gemeinsame Kamera {0}: keine gültigen Bildkreisproben. Prior entfällt."),
+    FR("Caméra partagée {0} : aucun point valide dans le cercle image. A priori ignoré."),
+    ES("Cámara compartida {0}: no hay muestras válidas del círculo de imagen. Se omite el prior."),
+    PT("Câmera compartilhada {0}: sem amostras válidas do círculo de imagem. Prior ignorado."),
+    IT("Fotocamera condivisa {0}: nessun campione valido nel cerchio d'immagine. Prior ignorato."),
+    NL("Gedeelde camera {0}: geen bruikbare monsters in de beeldcirkel. Prior overgeslagen."),
+    RU("Общая камера {0}: нет пригодных отсчётов в круге изображения. Априорные данные пропущены."),
+    TR("Paylaşılan kamera {0}: görüntü çemberinde geçerli örnek yok. Önsel atlandı."));
+
+SS_MSG(lens_prior_singular,
+    EN("Camera {0}: singular lens circle metric. Prior skipped."),
+    JA("カメラ {0}: レンズ円の計量が特異なため、事前情報を使いません。"),
+    ZH_HANS("相机 {0}: 镜头成像圆的度量矩阵奇异，跳过先验。"),
+    ZH_HANT("相機 {0}: 鏡頭成像圓的度量矩陣奇異，略過先驗。"),
+    KO("카메라 {0}: 렌즈 원의 계량 행렬이 특이해 사전 정보를 건너뜁니다."),
+    DE("Kamera {0}: singuläre Bildkreismetrik. Prior entfällt."),
+    FR("Caméra {0} : métrique du cercle image singulière. A priori ignoré."),
+    ES("Cámara {0}: métrica singular del círculo de imagen. Se omite el prior."),
+    PT("Câmera {0}: métrica singular do círculo de imagem. Prior ignorado."),
+    IT("Fotocamera {0}: metrica del cerchio d'immagine singolare. Prior ignorato."),
+    NL("Camera {0}: singuliere beeldcirkelmetriek. Prior overgeslagen."),
+    RU("Камера {0}: вырожденная метрика круга изображения. Априорные данные пропущены."),
+    TR("Kamera {0}: görüntü çemberi metriği tekil. Önsel atlandı."));
+
+SS_MSG(lens_prior_weight,
+    EN("Lens prior weight too high. Lower {0} (maximum {1})."),
+    JA("レンズの事前情報の重みが大きすぎます。{0} を下げてください（上限 {1}）。"),
+    ZH_HANS("镜头先验权重过高。请降低 {0}（上限 {1}）。"),
+    ZH_HANT("鏡頭先驗權重過高。請降低 {0}（上限 {1}）。"),
+    KO("렌즈 사전 정보의 가중치가 너무 높습니다. {0} 값을 낮추세요(최대 {1})."),
+    DE("Objektiv-Prior zu stark. {0} senken (maximal {1})."),
+    FR("Poids de l'a priori de l'objectif trop élevé. Réduisez {0} (maximum {1})."),
+    ES("El peso del prior del objetivo es demasiado alto. Reduce {0} (máximo {1})."),
+    PT("O peso do prior da lente é alto demais. Reduza {0} (máximo {1})."),
+    IT("Peso del prior dell'obiettivo troppo alto. Ridurre {0} (massimo {1})."),
+    NL("Lensprior te zwaar. Verlaag {0} (maximaal {1})."),
+    RU("Вес априорных параметров объектива слишком велик. Уменьшите {0} (максимум {1})."),
+    TR("Lens önselinin ağırlığı çok yüksek. {0} değerini azaltın (en çok {1})."));
 
 SS_MSG(map_registered,
     EN("Registered image {0} (PnP inliers {1}/{2}); images in the model: {3}"),
@@ -1573,6 +1712,21 @@ SS_MSG(map_per_image_done,
     NL("Verfijning van de interne parameters per beeld over {0} model(len): {1}"),
     RU("Уточнение внутренних параметров по кадрам, по {0} моделям: {1}"),
     TR("{0} model üzerinde görüntü başına iç parametre iyileştirmesi: {1}"));
+
+SS_MSG(map_per_image_failed,
+    EN("Per-image intrinsics refinement failed. Keeping shared intrinsics. {0}"),
+    JA("画像ごとの内部パラメータ調整に失敗しました。共有パラメータを維持します。{0}"),
+    ZH_HANS("逐图像内参优化失败。保留共享内参。{0}"),
+    ZH_HANT("逐影像內參最佳化失敗。保留共用內參。{0}"),
+    KO("이미지별 내부 파라미터 보정에 실패했습니다. 공유 내부 파라미터를 유지합니다. {0}"),
+    DE("Innere Orientierung je Bild nicht verfeinert. Gemeinsame Parameter bleiben. {0}"),
+    FR("Échec de l'affinage par image. Les paramètres internes restent partagés. {0}"),
+    ES("Falló el refinamiento por imagen. Se mantienen los parámetros internos compartidos. {0}"),
+    PT("Falha no refinamento por imagem. Os parâmetros internos compartilhados serão mantidos. {0}"),
+    IT("Affinamento per immagine non riuscito. I parametri interni restano condivisi. {0}"),
+    NL("Verfijning per beeld mislukt. De interne parameters blijven gedeeld. {0}"),
+    RU("Сбой уточнения по кадрам. Общие внутренние параметры сохранены. {0}"),
+    TR("Görüntü başına iyileştirme başarısız. Ortak iç parametreler korunuyor. {0}"));
 
 SS_MSG(map_init_failed,
     EN("Initialization failed after {0} pairs; best median triangulation angle {1} degrees. Insufficient parallax: camera still or views too similar."),
@@ -2121,39 +2275,6 @@ SS_MSG(match_prefilter_kept,
     RU("отбор пар оставил: {0}/{1}; лучших признаков: {2}, соседей: {3} ({4})"),
     TR("çift seçimi tuttu: {0}/{1}; en iyi öznitelik: {2}, komşu: {3} ({4})"));
 
-SS_MSG(match_sequential_added,
-    EN("neighbours in file order added pairs: {0}, on top of selected pairs: {1} "
-       "(window: {2}). --no-prefilter-sequential turns this off."),
-    JA("ファイル順の隣接で追加したペア: {0}、選択済みペア: {1}（ウィンドウ: {2}）。"
-       "--no-prefilter-sequential で無効にできます。"),
-    ZH_HANS("按文件顺序相邻新增的像对：{0}，此外还有筛选出的像对：{1}（窗口：{2}）。"
-            "用 --no-prefilter-sequential 可关闭。"),
-    ZH_HANT("依檔案順序相鄰新增的影像對：{0}，此外還有篩選出的影像對：{1}（視窗：{2}）。"
-            "用 --no-prefilter-sequential 可關閉。"),
-    KO("파일 순서상 이웃으로 더한 쌍: {0}, 선택된 쌍: {1}(창: {2}). "
-       "--no-prefilter-sequential 로 끌 수 있습니다."),
-    DE("Nachbarn in Dateireihenfolge ergänzten Paare: {0}, zu ausgewählten "
-       "Paaren: {1} (Fenster: {2}). --no-prefilter-sequential schaltet das ab."),
-    FR("les voisines dans l'ordre des fichiers ont ajouté des paires : {0}, en "
-       "plus des paires sélectionnées : {1} (fenêtre : {2}). "
-       "--no-prefilter-sequential désactive cela."),
-    ES("las vecinas en el orden de archivos añadieron pares: {0}, además de los "
-       "pares seleccionados: {1} (ventana: {2}). --no-prefilter-sequential lo "
-       "desactiva."),
-    PT("as vizinhas na ordem dos arquivos acrescentaram pares: {0}, além dos "
-       "pares selecionados: {1} (janela: {2}). --no-prefilter-sequential "
-       "desliga isso."),
-    IT("le vicine nell'ordine dei file hanno aggiunto coppie: {0}, oltre alle "
-       "coppie selezionate: {1} (finestra: {2}). --no-prefilter-sequential lo "
-       "disattiva."),
-    NL("buren in bestandsvolgorde voegden paren toe: {0}, boven op "
-       "geselecteerde paren: {1} (venster: {2}). --no-prefilter-sequential zet "
-       "dit uit."),
-    RU("соседи по порядку файлов добавили пар: {0}, к отобранным парам: {1} "
-       "(окно: {2}). --no-prefilter-sequential это отключает."),
-    TR("dosya sırasındaki komşular eklenen çift: {0}, seçilen çiftlere ek "
-       "olarak: {1} (pencere: {2}). --no-prefilter-sequential bunu kapatır."));
-
 SS_MSG(match_rig_pairs_added,
     EN("rig-mates of verified pairs kept: {0}/{1} (from {2} pairs with enough "
        "inliers). --no-rig-pairs turns this off."),
@@ -2622,6 +2743,36 @@ SS_MSG(map_global_initial,
     RU("глобальная инициализация: рёбер {0}, треков {1}, конфликтов {2}, моделей {3}"),
     TR("genel başlatma: kenar {0}, iz {1}, çakışma {2}, model {3}"));
 
+SS_MSG(map_global_yields,
+    EN("global mapper: the rotation average contradicts the camera track along most of its path (look-alike pairs); building on the track's chunks instead"),
+    JA("グローバルマッパー: 回転平均がカメラ軌跡の大部分と矛盾しています (似た見た目のペア)。軌跡の区間から構築します"),
+    ZH_HANS("全局建图：旋转平均与相机轨迹的大部分路径矛盾（相似外观的像对），改为基于轨迹分段建图"),
+    ZH_HANT("全域建圖：旋轉平均與相機軌跡的大部分路徑矛盾（相似外觀的影像對），改為基於軌跡分段建圖"),
+    KO("전역 매퍼: 회전 평균이 카메라 궤적의 대부분과 모순됩니다(닮은 쌍). 궤적 구간을 바탕으로 구축합니다"),
+    DE("Globaler Mapper: Der Rotationsmittelwert widerspricht der Kamerabahn auf dem größten Teil des Pfads (gleich aussehende Paare); es wird auf den Bahnabschnitten aufgebaut"),
+    FR("mappeur global : la moyenne des rotations contredit la trajectoire sur l'essentiel du parcours (paires semblables) ; construction à partir de ses tronçons"),
+    ES("mapeador global: el promedio de rotaciones contradice la trayectoria de cámara en la mayor parte del recorrido (pares parecidos); se construye sobre los tramos de la trayectoria"),
+    PT("mapeador global: a média de rotações contradiz a trajetória da câmera na maior parte do percurso (pares parecidos); construindo sobre os trechos da trajetória"),
+    IT("mappatore globale: la media delle rotazioni contraddice la traiettoria della camera su gran parte del percorso (coppie simili); si costruisce sui tratti della traiettoria"),
+    NL("globale mapper: het rotatiegemiddelde spreekt het camerapad over het grootste deel tegen (gelijkende paren); er wordt op de stukken van het pad gebouwd"),
+    RU("глобальный маппер: усреднение вращений противоречит траектории камеры на большей части пути (похожие пары); построение идёт от участков траектории"),
+    TR("genel haritalayıcı: dönüş ortalaması kamera iziyle yolun çoğunda çelişiyor (benzer çiftler); izin parçaları üzerine kuruluyor"));
+
+SS_MSG(map_global_paths,
+    EN("camera track: {0} stretch(es) of the path gave {1} of {2} cameras the place the global solve starts from"),
+    JA("カメラ軌跡: 経路の {0} 区間が、{2} 台中 {1} 台のカメラにグローバル解の初期位置を与えました"),
+    ZH_HANS("相机轨迹：{0} 段路径为 {2} 个相机中的 {1} 个提供了全局求解的初始位置"),
+    ZH_HANT("相機軌跡：{0} 段路徑為 {2} 個相機中的 {1} 個提供了全域求解的初始位置"),
+    KO("카메라 궤적: 경로 {0}개 구간이 카메라 {2}대 중 {1}대에 전역 해의 시작 위치를 주었습니다"),
+    DE("Kamerabahn: {0} Abschnitt(e) des Pfads gaben {1} von {2} Kameras den Startort der globalen Lösung"),
+    FR("trajectoire caméra : {0} tronçon(s) du parcours ont donné à {1} caméras sur {2} leur position de départ pour la résolution globale"),
+    ES("trayectoria de cámara: {0} tramo(s) del recorrido dieron a {1} de {2} cámaras su posición inicial para la solución global"),
+    PT("trajetória da câmera: {0} trecho(s) do percurso deram a {1} de {2} câmeras a posição inicial da solução global"),
+    IT("traiettoria della camera: {0} tratto/i del percorso hanno dato a {1} camere su {2} la posizione iniziale della soluzione globale"),
+    NL("camerapad: {0} stuk(ken) van het pad gaven {1} van {2} camera's de startplaats van de globale oplossing"),
+    RU("траектория камеры: {0} участок(-ов) пути дали {1} из {2} камер начальное положение для глобального решения"),
+    TR("kamera izi: yolun {0} parçası, {2} kameradan {1} tanesine genel çözümün başlangıç konumunu verdi"));
+
 SS_MSG(map_no_model_to_work_with,
     EN("there is no model to work with"),
     JA("扱えるモデルがありません"),
@@ -2926,6 +3077,21 @@ SS_MSG(metric_failed,
        "системе -- {1}"),
     TR("Model {0}: metrik çerçeve UYGULANMADI, normalize çerçevede yazıldı -- {1}"));
 
+SS_MSG(metric_failed_odometry,
+    EN("Model {0}: metric frame NOT applied, the odometry's scale is kept -- {1}"),
+    JA("モデル {0}: メートル座標系は適用せず、オドメトリの縮尺のままにしました -- {1}"),
+    ZH_HANS("模型 {0}: 未应用米制坐标系，保留里程计的缩放 -- {1}"),
+    ZH_HANT("模型 {0}: 未套用公尺座標系，保留里程計的縮放 -- {1}"),
+    KO("모델 {0}: 미터 좌표계를 적용하지 않고 오도메트리 축척을 유지했습니다 -- {1}"),
+    DE("Modell {0}: metrischer Rahmen NICHT angewandt, der Odometrie-Maßstab bleibt -- {1}"),
+    FR("Modèle {0} : repère métrique NON appliqué, l'échelle de l'odométrie est gardée -- {1}"),
+    ES("Modelo {0}: marco métrico NO aplicado, se mantiene la escala de la odometría -- {1}"),
+    PT("Modelo {0}: referencial métrico NÃO aplicado, mantém-se a escala da odometria -- {1}"),
+    IT("Modello {0}: sistema metrico NON applicato, resta la scala dell'odometria -- {1}"),
+    NL("Model {0}: metrisch stelsel NIET toegepast, de odometrieschaal blijft -- {1}"),
+    RU("Модель {0}: метрическая система НЕ применена, оставлен масштаб по одометрии -- {1}"),
+    TR("Model {0}: metrik çerçeve UYGULANMADI, odometri ölçeği korundu -- {1}"));
+
 SS_MSG(metric_mapped,
     EN("Model {0}: metric frame kept from the GPS factors the reconstruction was solved with "
        "-- scale {1}, radius {2} m"),
@@ -2949,6 +3115,30 @@ SS_MSG(metric_mapped,
        "реконструкция -- масштаб {1}, радиус {2} м"),
     TR("Model {0}: yeniden yapılandırmanın çözüldüğü GPS faktörlerinin metrik çerçevesi "
        "korundu -- ölçek {1}, yarıçap {2} m"));
+
+SS_MSG(metric_tracked,
+    EN("Model {0}: metres from the camera track over {1} frames -- scale {2} (the sensor "
+       "frame's own: {3})"),
+    JA("モデル {0}: {1} フレームのカメラ軌跡からメートル単位を決定 -- 縮尺 {2}（センサー座標系の値: {3}）"),
+    ZH_HANS("模型 {0}: 由 {1} 帧的相机轨迹确定米制 -- 缩放 {2}（传感器坐标系自身的值: {3}）"),
+    ZH_HANT("模型 {0}: 由 {1} 幀的相機軌跡決定公尺制 -- 縮放 {2}（感測器座標系自身的值: {3}）"),
+    KO("모델 {0}: {1} 프레임의 카메라 궤적에서 미터 단위 결정 -- 배율 {2} (센서 좌표계 자체 값: {3})"),
+    DE("Modell {0}: Meter aus der Kamerabahn über {1} Bilder -- Maßstab {2} (der des "
+       "Sensorrahmens selbst: {3})"),
+    FR("Modèle {0} : mètres tirés de la trajectoire caméra sur {1} images -- échelle {2} "
+       "(celle du repère capteur : {3})"),
+    ES("Modelo {0}: metros a partir de la trayectoria de cámara sobre {1} fotogramas -- escala "
+       "{2} (la del marco de sensores: {3})"),
+    PT("Modelo {0}: metros a partir da trajetória da câmara em {1} fotogramas -- escala {2} (a "
+       "do referencial dos sensores: {3})"),
+    IT("Modello {0}: metri dalla traiettoria della camera su {1} fotogrammi -- scala {2} "
+       "(quella del sistema dei sensori: {3})"),
+    NL("Model {0}: meters uit het camerapad over {1} frames -- schaal {2} (die van het "
+       "sensorstelsel zelf: {3})"),
+    RU("Модель {0}: метры по траектории камеры за {1} кадров -- масштаб {2} (собственный "
+       "масштаб системы датчиков: {3})"),
+    TR("Model {0}: {1} karelik kamera izinden metre -- ölçek {2} (sensör çerçevesinin kendi "
+       "değeri: {3})"));
 
 SS_MSG(metric_fail_pairs,
     EN("cameras with a metric position: {0}, need 3"),
@@ -3280,6 +3470,141 @@ SS_MSG(sensor_file,
     TR("{0} telemetrisi ({1}): jiroskop {2} Hz, ivmeölçer {3} Hz, duruş {4} Hz, "
        "GPS {5} farklı konum, {6} m yol"));
 
+SS_MSG(track_file_bad,
+    EN("Camera track: cannot read {0} -- {1}"),
+    JA("カメラ軌跡: {0} を読み取れません -- {1}"),
+    ZH_HANS("相机轨迹: 无法读取 {0} -- {1}"),
+    ZH_HANT("相機軌跡: 無法讀取 {0} -- {1}"),
+    KO("카메라 궤적: {0} 을 읽을 수 없습니다 -- {1}"),
+    DE("Kamerabahn: {0} lässt sich nicht lesen -- {1}"),
+    FR("Trajectoire de caméra : {0} est illisible -- {1}"),
+    ES("Trayectoria de cámara: no se puede leer {0} -- {1}"),
+    PT("Trajetória da câmera: não é possível ler {0} -- {1}"),
+    IT("Traiettoria della camera: impossibile leggere {0} -- {1}"),
+    NL("Camerapad: {0} kan niet gelezen worden -- {1}"),
+    RU("Траектория камеры: не удаётся прочитать {0} -- {1}"),
+    TR("Kamera izi: {0} okunamıyor -- {1}"));
+
+SS_MSG(track_loaded,
+    EN("Camera track: {0} of {1} images posed, in {2} chunk(s)."),
+    JA("カメラ軌跡: {1} 枚中 {0} 枚に姿勢あり（{2} 区間）。"),
+    ZH_HANS("相机轨迹: {1} 张图像中有 {0} 张带位姿，分为 {2} 段。"),
+    ZH_HANT("相機軌跡: {1} 張影像中有 {0} 張帶位姿，分為 {2} 段。"),
+    KO("카메라 궤적: 이미지 {1}장 중 {0}장에 자세가 있습니다({2}개 구간)."),
+    DE("Kamerabahn: {0} von {1} Bildern verortet, in {2} Abschnitt(en)."),
+    FR("Trajectoire de caméra : {0} images sur {1} positionnées, en {2} segment(s)."),
+    ES("Trayectoria de cámara: {0} de {1} imágenes con pose, en {2} tramo(s)."),
+    PT("Trajetória da câmera: {0} de {1} imagens com pose, em {2} trecho(s)."),
+    IT("Traiettoria della camera: {0} immagini su {1} con posa, in {2} tratto/i."),
+    NL("Camerapad: {0} van {1} beelden geplaatst, in {2} stuk(ken)."),
+    RU("Траектория камеры: позы у {0} из {1} снимков, участков: {2}."),
+    TR("Kamera izi: {1} görüntüden {0} tanesi konumlu, {2} parçada."));
+
+SS_MSG(track_use_summary,
+    EN("Camera track {0}: {1} of {2} chunk(s) used (--track-use {3})."),
+    JA("カメラ軌跡 {0}: {2} 区間中 {1} 区間を使用（--track-use {3}）。"),
+    ZH_HANS("相机轨迹 {0}: {2} 段中使用 {1} 段（--track-use {3}）。"),
+    ZH_HANT("相機軌跡 {0}: {2} 段中使用 {1} 段（--track-use {3}）。"),
+    KO("카메라 궤적 {0}: {2}개 구간 중 {1}개 사용(--track-use {3})."),
+    DE("Kamerabahn {0}: {1} von {2} Abschnitt(en) genutzt (--track-use {3})."),
+    FR("Trajectoire de caméra {0} : {1} segment(s) sur {2} utilisé(s) (--track-use {3})."),
+    ES("Trayectoria de cámara {0}: {1} de {2} tramo(s) en uso (--track-use {3})."),
+    PT("Trajetória da câmera {0}: {1} de {2} trecho(s) em uso (--track-use {3})."),
+    IT("Traiettoria della camera {0}: {1} tratto/i su {2} in uso (--track-use {3})."),
+    NL("Camerapad {0}: {1} van {2} stuk(ken) gebruikt (--track-use {3})."),
+    RU("Траектория камеры {0}: используется участков: {1} из {2} (--track-use {3})."),
+    TR("Kamera izi {0}: {2} parçadan {1} tanesi kullanılıyor (--track-use {3})."));
+
+SS_MSG(track_pairs_added,
+    EN("Camera track added {0} pairs ({1} along the path and where it returned)."),
+    JA("カメラ軌跡により {0} ペアを追加しました（経路沿いと再訪箇所で {1} ペア）。"),
+    ZH_HANS("相机轨迹补充了 {0} 个像对（沿路径及回访处共 {1} 个）。"),
+    ZH_HANT("相機軌跡補充了 {0} 個影像對（沿路徑及回訪處共 {1} 個）。"),
+    KO("카메라 궤적으로 {0} 쌍을 추가했습니다(경로와 재방문 지점에서 {1} 쌍)."),
+    DE("Kamerabahn ergänzte {0} Paare ({1} entlang des Wegs und an Rückkehrstellen)."),
+    FR("La trajectoire a ajouté {0} paires ({1} le long du parcours et aux retours)."),
+    ES("La trayectoria añadió {0} pares ({1} a lo largo del recorrido y en los regresos)."),
+    PT("A trajetória acrescentou {0} pares ({1} ao longo do percurso e nos retornos)."),
+    IT("La traiettoria ha aggiunto {0} coppie ({1} lungo il percorso e nei ritorni)."),
+    NL("Camerapad voegde {0} paren toe ({1} langs het pad en waar het terugkwam)."),
+    RU("Траектория добавила пар: {0} ({1} вдоль пути и в местах возврата)."),
+    TR("Kamera izi {0} çift ekledi (yol boyunca ve dönülen yerlerde {1})."));
+
+SS_MSG(track_verify_summary,
+    EN("Checked {0} pairs against the camera track's positions; dropped {1} matched to another place."),
+    JA("カメラ軌跡の位置と {0} ペアを照合し、別の場所に一致した {1} ペアを除外しました。"),
+    ZH_HANS("按相机轨迹的位置核对了 {0} 个像对；丢弃了 {1} 个匹配到别处的像对。"),
+    ZH_HANT("按相機軌跡的位置核對了 {0} 個影像對；丟棄了 {1} 個匹配到別處的影像對。"),
+    KO("카메라 궤적의 위치로 {0} 쌍을 확인했고, 다른 장소에 매칭된 {1} 쌍을 제외했습니다."),
+    DE("{0} Paare gegen die Positionen der Kamerabahn geprüft; {1} an anderem Ort zugeordnete verworfen."),
+    FR("{0} paires vérifiées avec les positions de la trajectoire ; {1} appariées à un autre lieu écartées."),
+    ES("{0} pares comprobados con las posiciones de la trayectoria; {1} emparejados con otro lugar descartados."),
+    PT("{0} pares conferidos com as posições da trajetória; {1} casados com outro lugar descartados."),
+    IT("{0} coppie controllate con le posizioni della traiettoria; {1} abbinate a un altro luogo scartate."),
+    NL("{0} paren getoetst aan de posities van het camerapad; {1} met een andere plek gematcht verworpen."),
+    RU("Пар сверено с положениями траектории: {0}; отброшено сопоставленных с другим местом: {1}."),
+    TR("{0} çift kamera izinin konumlarıyla sınandı; başka bir yerle eşleşen {1} çift atıldı."));
+
+SS_MSG(track_seeded,
+    EN("Camera track chunk {0}: {1} of {2} images placed from tracked poses, {3} points, {4}."),
+    JA("カメラ軌跡の区間 {0}: {2} 枚中 {1} 枚を追跡姿勢から配置、{3} 点、{4}。"),
+    ZH_HANS("相机轨迹第 {0} 段: {2} 张图像中有 {1} 张按跟踪位姿放置，{3} 个点，{4}。"),
+    ZH_HANT("相機軌跡第 {0} 段: {2} 張影像中有 {1} 張按追蹤位姿放置，{3} 個點，{4}。"),
+    KO("카메라 궤적 구간 {0}: 이미지 {2}장 중 {1}장을 추적 자세로 배치, 점 {3}개, {4}."),
+    DE("Kamerabahn-Abschnitt {0}: {1} von {2} Bildern aus verfolgten Posen gesetzt, {3} Punkte, {4}."),
+    FR("Segment de trajectoire {0} : {1} images sur {2} placées d’après les poses suivies, {3} points, {4}."),
+    ES("Tramo de trayectoria {0}: {1} de {2} imágenes colocadas con las poses seguidas, {3} puntos, {4}."),
+    PT("Trecho da trajetória {0}: {1} de {2} imagens posicionadas pelas poses rastreadas, {3} pontos, {4}."),
+    IT("Tratto di traiettoria {0}: {1} immagini su {2} collocate dalle pose tracciate, {3} punti, {4}."),
+    NL("Camerapad-stuk {0}: {1} van {2} beelden geplaatst uit gevolgde poses, {3} punten, {4}."),
+    RU("Участок траектории {0}: размещено по отслеженным позам {1} из {2} снимков, точек: {3}, {4}."),
+    TR("Kamera izi parçası {0}: {2} görüntüden {1} tanesi izlenen pozlarla yerleştirildi, {3} nokta, {4}."));
+
+SS_MSG(track_seed_refused,
+    EN("Camera track chunk {0}: its poses did not fit the matches; mapping it without them."),
+    JA("カメラ軌跡の区間 {0}: 姿勢が対応点と合わないため、姿勢を使わずにマッピングします。"),
+    ZH_HANS("相机轨迹第 {0} 段: 位姿与匹配不符，改为不用位姿建图。"),
+    ZH_HANT("相機軌跡第 {0} 段: 位姿與匹配不符，改為不用位姿建圖。"),
+    KO("카메라 궤적 구간 {0}: 자세가 매칭과 맞지 않아 자세 없이 매핑합니다."),
+    DE("Kamerabahn-Abschnitt {0}: Posen passen nicht zu den Zuordnungen; Kartierung ohne sie."),
+    FR("Segment de trajectoire {0} : poses incompatibles avec les appariements ; cartographie sans elles."),
+    ES("Tramo de trayectoria {0}: las poses no encajan con las correspondencias; se mapea sin ellas."),
+    PT("Trecho da trajetória {0}: as poses não condizem com as correspondências; mapeado sem elas."),
+    IT("Tratto di traiettoria {0}: le pose non concordano con le corrispondenze; mappato senza di esse."),
+    NL("Camerapad-stuk {0}: poses passen niet bij de matches; gemapt zonder."),
+    RU("Участок траектории {0}: позы не согласуются с сопоставлениями; строится без них."),
+    TR("Kamera izi parçası {0}: pozlar eşleşmelerle uyuşmuyor; pozsuz haritalanıyor."));
+
+SS_MSG(track_joined,
+    EN("Camera track: {0} tracked stretches joined on shared points; {1} model(s) start the reconstruction."),
+    JA("カメラ軌跡: 追跡した {0} 区間を共有点で結合しました。{1} 個のモデルから再構成を開始します。"),
+    ZH_HANS("相机轨迹: 已按共有点拼接 {0} 段跟踪路径；重建从 {1} 个模型开始。"),
+    ZH_HANT("相機軌跡: 已依共有點拼接 {0} 段追蹤路徑；重建從 {1} 個模型開始。"),
+    KO("카메라 궤적: 추적 구간 {0}개를 공유 점으로 이었습니다. 모델 {1}개에서 재구성을 시작합니다."),
+    DE("Kamerabahn: {0} verfolgte Abschnitte über gemeinsame Punkte verbunden; {1} Modell(e) beginnen die Rekonstruktion."),
+    FR("Trajectoire de caméra : {0} segments suivis réunis par des points communs ; {1} modèle(s) amorcent la reconstruction."),
+    ES("Trayectoria de cámara: {0} tramos seguidos unidos por puntos comunes; {1} modelo(s) inician la reconstrucción."),
+    PT("Trajetória da câmera: {0} trechos rastreados unidos por pontos em comum; {1} modelo(s) iniciam a reconstrução."),
+    IT("Traiettoria della camera: {0} tratti tracciati uniti su punti comuni; {1} modello/i avviano la ricostruzione."),
+    NL("Camerapad: {0} gevolgde stukken verbonden via gedeelde punten; {1} model(len) starten de reconstructie."),
+    RU("Траектория камеры: отслеженных участков соединено по общим точкам: {0}; моделей в начале реконструкции: {1}."),
+    TR("Kamera izi: izlenen {0} parça ortak noktalarla birleştirildi; yeniden yapılandırma {1} modelle başlıyor."));
+
+SS_MSG(track_seed_parts,
+    EN("Camera track chunk {0}: the matches hold its poses together in {1} parts; each starts a model."),
+    JA("カメラ軌跡の区間 {0}: 対応点が姿勢を {1} つの部分にまとめました。それぞれがモデルの起点になります。"),
+    ZH_HANS("相机轨迹第 {0} 段: 匹配将其位姿连成 {1} 个部分，各自作为一个模型的起点。"),
+    ZH_HANT("相機軌跡第 {0} 段: 匹配將其位姿連成 {1} 個部分，各自作為一個模型的起點。"),
+    KO("카메라 궤적 구간 {0}: 매칭이 자세를 {1}개 부분으로 묶었습니다. 각 부분이 모델의 시작점이 됩니다."),
+    DE("Kamerabahn-Abschnitt {0}: Die Zuordnungen halten die Posen in {1} Teilen zusammen; jeder beginnt ein Modell."),
+    FR("Segment de trajectoire {0} : les appariements tiennent ses poses en {1} parties ; chacune amorce un modèle."),
+    ES("Tramo de trayectoria {0}: las correspondencias mantienen sus poses en {1} partes; cada una inicia un modelo."),
+    PT("Trecho da trajetória {0}: as correspondências mantêm as poses em {1} partes; cada uma inicia um modelo."),
+    IT("Tratto di traiettoria {0}: le corrispondenze tengono le pose in {1} parti; ognuna avvia un modello."),
+    NL("Camerapad-stuk {0}: de matches houden de poses in {1} delen bijeen; elk deel start een model."),
+    RU("Участок траектории {0}: сопоставления удерживают позы в {1} частях; каждая начинает модель."),
+    TR("Kamera izi parçası {0}: eşleşmeler pozları {1} parçada bir arada tutuyor; her biri bir model başlatır."));
+
 SS_MSG(sensor_file_bad,
     EN("Telemetry: cannot read {0} -- {1}"),
     JA("テレメトリ: {0} を読み取れません -- {1}"),
@@ -3591,6 +3916,56 @@ SS_MSG(sensor_scale_gps_failed,
     RU("Модель {0}: журнал GPS непригоден для масштаба -- {1}"),
     TR("Model {0}: GPS kaydı ölçek için kullanılamaz -- {1}"));
 
+SS_MSG(sensor_scale_odom,
+    EN("Model {0}: odometry scale {1} (uncertainty {2}%) from {3} of {4} intervals, which "
+       "spread {5}%"),
+    JA("モデル {0}: オドメトリによる縮尺 {1} (不確かさ {2}%)、{4} 区間中 {3} 区間。ばらつき {5}%"),
+    ZH_HANS("模型 {0}: 里程计缩放 {1} (不确定度 {2}%)，取 {4} 段中的 {3} 段; 离散 {5}%"),
+    ZH_HANT("模型 {0}: 里程計縮放 {1} (不確定度 {2}%)，取 {4} 段中的 {3} 段; 離散 {5}%"),
+    KO("모델 {0}: 오도메트리 축척 {1} (불확실도 {2}%), {4} 개 구간 중 {3} 개. 편차 {5}%"),
+    DE("Modell {0}: Odometrie-Maßstab {1} (Unsicherheit {2}%) aus {3} von {4} Intervallen, "
+       "Streuung {5}%"),
+    FR("Modèle {0} : échelle de l'odométrie {1} (incertitude {2}%) sur {3} de {4} intervalles, "
+       "dispersion {5}%"),
+    ES("Modelo {0}: escala de la odometría {1} (incertidumbre {2}%) en {3} de {4} intervalos, "
+       "dispersión {5}%"),
+    PT("Modelo {0}: escala da odometria {1} (incerteza {2}%) em {3} de {4} intervalos, "
+       "dispersão {5}%"),
+    IT("Modello {0}: scala dell'odometria {1} (incertezza {2}%) su {3} di {4} intervalli, "
+       "dispersione {5}%"),
+    NL("Model {0}: odometrieschaal {1} (onzekerheid {2}%) uit {3} van {4} intervallen, "
+       "spreiding {5}%"),
+    RU("Модель {0}: масштаб по одометрии {1} (неопределённость {2}%) по {3} из {4} интервалов, "
+       "разброс {5}%"),
+    TR("Model {0}: odometri ölçeği {1} (belirsizlik %{2}), {4} aralığın {3} tanesinden, "
+       "dağılım %{5}"));
+
+SS_MSG(sensor_scale_odom_weak,
+    EN("Model {0}: odometry scale not usable ({1} of {2} intervals kept, which spread {3}%): "
+       "the odometry slipped, or the camera moved too little"),
+    JA("モデル {0}: オドメトリによる縮尺は使えません ({2} 区間中 {1} 区間、ばらつき {3}%)。"
+       "オドメトリがずれたか、カメラの動きが小さすぎます"),
+    ZH_HANS("模型 {0}: 里程计缩放不可用 (取 {2} 段中的 {1} 段，离散 {3}%): 里程计跑偏了，或相机动得太少"),
+    ZH_HANT("模型 {0}: 里程計縮放不可用 (取 {2} 段中的 {1} 段，離散 {3}%): 里程計跑偏了，或相機動得太少"),
+    KO("모델 {0}: 오도메트리 축척을 쓸 수 없습니다 ({2} 개 구간 중 {1} 개, 편차 {3}%). "
+       "오도메트리가 어긋났거나 카메라가 너무 적게 움직였습니다"),
+    DE("Modell {0}: Odometrie-Maßstab nicht brauchbar ({1} von {2} Intervallen, Streuung {3}%): "
+       "die Odometrie ist verrutscht oder die Kamera bewegte sich zu wenig"),
+    FR("Modèle {0} : échelle de l'odométrie inutilisable ({1} de {2} intervalles, dispersion "
+       "{3}%) : l'odométrie a dérivé, ou la caméra a trop peu bougé"),
+    ES("Modelo {0}: escala de la odometría no utilizable ({1} de {2} intervalos, dispersión "
+       "{3}%): la odometría derivó, o la cámara se movió demasiado poco"),
+    PT("Modelo {0}: escala da odometria não utilizável ({1} de {2} intervalos, dispersão {3}%): "
+       "a odometria derivou, ou a câmera moveu-se pouco"),
+    IT("Modello {0}: scala dell'odometria non utilizzabile ({1} di {2} intervalli, dispersione "
+       "{3}%): l'odometria è slittata, o la camera si è mossa troppo poco"),
+    NL("Model {0}: odometrieschaal onbruikbaar ({1} van {2} intervallen, spreiding {3}%): de "
+       "odometrie gleed weg, of de camera bewoog te weinig"),
+    RU("Модель {0}: масштаб по одометрии непригоден ({1} из {2} интервалов, разброс {3}%): "
+       "одометрия сбилась или камера двигалась слишком мало"),
+    TR("Model {0}: odometri ölçeği kullanılamaz ({2} aralıktan {1} tanesi, dağılım %{3}): "
+       "odometri kaydı ya da kamera çok az hareket etti"));
+
 SS_MSG(sensor_disagree,
     EN("Model {0}: accelerometer scale {1} and GPS scale {2} disagree; keeping the more certain one"),
     JA("モデル {0}: 加速度計の縮尺 {1} と GPS の縮尺 {2} が食い違います。確かなほうを採用します"),
@@ -3625,6 +4000,11 @@ SS_MSG(sensor_src_both,
     FR("l'IMU et le journal GPS"), ES("la IMU y el registro GPS"), PT("a IMU e o registo GPS"),
     IT("l'IMU e il log GPS"), NL("de IMU en de GPS-log"), RU("IMU и журнала GPS"),
     TR("IMU ve GPS kaydı"));
+
+SS_MSG(sensor_src_odom,
+    EN("the odometry"), JA("オドメトリ"), ZH_HANS("里程计"), ZH_HANT("里程計"), KO("오도메트리"),
+    DE("der Odometrie"), FR("l'odométrie"), ES("la odometría"), PT("a odometria"),
+    IT("l'odometria"), NL("de odometrie"), RU("одометрии"), TR("odometri"));
 
 SS_MSG(sensor_done,
     EN("Model {0}: sensor frame from {1} -- scale {2}, uncertainty {3}%, tilt uncertainty {4} deg"),
@@ -3702,6 +4082,16 @@ SS_MSG(sensor_no_scale_gps_refused,
     FR("l'ajustement GPS a été refusé"), ES("el ajuste GPS fue rechazado"),
     PT("o ajuste GPS foi recusado"), IT("la stima GPS è stata rifiutata"),
     NL("de GPS-fit is geweigerd"), RU("подгонка по GPS отклонена"), TR("GPS uyumu reddedildi"));
+
+SS_MSG(sensor_no_scale_odom_weak,
+    EN("the odometry scale is too uncertain"), JA("オドメトリの縮尺が不確かすぎます"),
+    ZH_HANS("里程计缩放太不确定"), ZH_HANT("里程計縮放太不確定"),
+    KO("오도메트리 축척이 너무 불확실합니다"), DE("der Odometrie-Maßstab ist zu unsicher"),
+    FR("l'échelle de l'odométrie est trop incertaine"),
+    ES("la escala de la odometría es demasiado incierta"),
+    PT("a escala da odometria é demasiado incerta"), IT("la scala dell'odometria è troppo incerta"),
+    NL("de odometrieschaal is te onzeker"), RU("масштаб по одометрии слишком неопределён"),
+    TR("odometri ölçeği fazla belirsiz"));
 
 SS_MSG(sensor_no_scale_disagree,
     EN("the scale sources disagree"), JA("縮尺の情報源が食い違います"), ZH_HANS("缩放来源不一致"),

@@ -56,12 +56,37 @@ void check_slicing(const char* name, double work, const nn::Tensor& out, F run) 
     nn::vk::testing::override_work_cap(-1);
 }
 
-}  // namespace
+void check_profile(nn::vk::Arena& arena, const nn::vk::Context& ctx) {
+    if (!ctx.hasTimestamps()) {
+        std::printf("  SKIP profiling: compute queue does not support timestamps\n");
+        return;
+    }
 
-int main() {
-    nn::vk::Context::get();
-    nn::vk::Arena arena("budget-test");
-    arena.reserve(512ull << 20);
+    nn::vk::ArenaScope scope(arena);
+    auto& stream = nn::vk::Stream::get();
+    const auto input = nn::arena_tensor(arena, nn::DType::F32, 2);
+    const auto output = nn::arena_tensor(arena, nn::DType::F16, 2);
+    nn::fill(input, 1.0f);
+
+    constexpr int budgeted = 321, dispatches = 8193;
+    const uint64_t first = stream.lastSubmitted();
+    nn::vk::testing::override_work_cap(64 * nn::vk::Stream::kElemWork);
+    for (int i = 0; i < budgeted; ++i) nn::copy(output, input);
+    const bool flushed = stream.lastSubmitted() > first + 1;
+    stream.flush();
+    nn::vk::testing::override_work_cap(1e30);
+    for (int i = budgeted; i < dispatches; ++i) nn::copy(output, input);
+    nn::vk::testing::override_work_cap(-1);
+
+    stream.sync();
+    const uint64_t count = stream.report();
+    const bool pass = flushed && count == dispatches;
+    std::printf("  %s profile across flushes: %llu of %d dispatches\n",
+                pass ? "ok  " : "FAIL", (unsigned long long)count, dispatches);
+    g_failures += !pass;
+}
+
+void check_budget_slicing(nn::vk::Arena& arena) {
     {
         struct Shape { const char* name; int64_t n; int heads, batch; };
         // Each splits its key range once sliced (fewer than 512 workgroups) but
@@ -100,6 +125,19 @@ int main() {
         nn::tensor_from_host(w, hw.data(), (int64_t)hw.size());
         check_slicing("gemm", 2.0 * M * N * K, out, [&] { nn::linear(out, x, w); });
     }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const bool profile_only = argc == 2 && std::strcmp(argv[1], "--profile-only") == 0;
+    nn::vk::ContextOptions opts;
+    opts.profile = true;
+    auto& ctx = nn::vk::Context::get(opts);
+    nn::vk::Arena arena("budget-test");
+    arena.reserve(profile_only ? 1ull << 20 : 512ull << 20);
+    check_profile(arena, ctx);
+    if (!profile_only) check_budget_slicing(arena);
     std::printf("%s\n", g_failures ? "FAIL" : "PASS");
     nn::vk::Stream::shutdown();
     nn::vk::Pipelines::get().shutdown();

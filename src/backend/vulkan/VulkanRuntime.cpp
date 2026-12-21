@@ -272,6 +272,7 @@ VkCommandBuffer stream_begin(StreamImpl* s) {
     int next = (s->cur + 1) % StreamImpl::kRing;
     if (!ctx.wait(s->cb_submitted[next])) return VK_NULL_HANDLE;
     s->cur = next;
+    s->cb_begun[s->cur]++;
     VkCommandBuffer cb = s->cbs[s->cur];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -603,6 +604,28 @@ void staged_upload_sync(const ResolvedPtr& dst, const void* src,
     }
 }
 
+// H2D from pageable host memory via the staging ring: each chunk is submitted,
+// not waited, so the call returns once the data is staged.
+void staged_upload_async(vk::StreamImpl* st, const ResolvedPtr& dst,
+                         const void* src, size_t bytes) {
+    std::lock_guard<std::mutex> lock(vk::g_transfer_mutex);
+    size_t done = 0;
+    while (done < bytes) {
+        size_t n = std::min((size_t)vk::staging_max_chunk(), bytes - done);
+        vk::StagingRegion reg;
+        if (!vk::staging_acquire(n, &reg)) return;
+        std::memcpy(reg.mapped, (const char*)src + done, n);
+        VkCommandBuffer cb = vk::stream_begin(st);
+        if (cb == VK_NULL_HANDLE) return;
+        VkBufferCopy c{reg.offset, dst.offset + done, n};
+        timed_copy(cb, reg.buffer, dst.alloc.buffer, c);
+        vk::stream_barrier(cb);
+        uint64_t value = vk::stream_flush(st);
+        vk::staging_release(reg, n, value);
+        done += n;
+    }
+}
+
 // Sync D2H to pageable host memory via the staging ring.
 void staged_download_sync(void* dst, const ResolvedPtr& src, size_t bytes) {
     std::lock_guard<std::mutex> lock(vk::g_transfer_mutex);
@@ -662,6 +685,25 @@ void memcpy_sync(void* dst, const void* src, size_t bytes, MemcpyKind kind) {
                                            : prof::D2H;
         prof::drain_before_copy();
         _psc.emplace(c, bytes);
+    }
+
+    // Into the device nothing on the host waits for the copy: submitting every
+    // stream first puts it after all earlier work on the one queue and before
+    // all later work. A pinned source stays sync; its owner may rewrite it.
+    if (dst_dev && (src_dev || !s.known) && !prof::enabled()) {
+        vk::flush_all_streams();
+        vk::StreamImpl* st = vk::stream_impl(kDefaultStream);
+        if (!src_dev) {
+            staged_upload_async(st, d, src, bytes);
+            return;
+        }
+        VkCommandBuffer cb = vk::stream_begin(st);
+        if (cb == VK_NULL_HANDLE) return;
+        VkBufferCopy c{s.offset, d.offset, bytes};
+        timed_copy(cb, s.alloc.buffer, d.alloc.buffer, c);
+        vk::stream_barrier(cb);
+        vk::stream_flush(st);
+        return;
     }
 
     // cudaMemcpy is ordered after previously issued device work.
@@ -758,26 +800,8 @@ void memcpy_async(void* dst, const void* src, size_t bytes, MemcpyKind kind,
             vk::stream_barrier(cb);
             return;
         }
-        // Pageable source: stage chunks; each chunk is submitted (not
-        // waited), so the call returns once the data is staged — the CUDA
-        // pageable-async contract.
-        std::lock_guard<std::mutex> lock(vk::g_transfer_mutex);
-        size_t done = 0;
-        while (done < bytes) {
-            size_t n =
-                std::min((size_t)vk::staging_max_chunk(), bytes - done);
-            vk::StagingRegion reg;
-            if (!vk::staging_acquire(n, &reg)) return;
-            std::memcpy(reg.mapped, (const char*)src + done, n);
-            VkCommandBuffer cb = vk::stream_begin(st);
-            if (cb == VK_NULL_HANDLE) return;
-            VkBufferCopy c{reg.offset, d.offset + done, n};
-            timed_copy(cb, reg.buffer, d.alloc.buffer, c);
-            vk::stream_barrier(cb);
-            uint64_t value = vk::stream_flush(st);
-            vk::staging_release(reg, n, value);
-            done += n;
-        }
+        // Pageable source: the CUDA pageable-async contract.
+        staged_upload_async(st, d, src, bytes);
         return;
     }
 
@@ -826,10 +850,13 @@ void record_fill(const ResolvedPtr& d, size_t bytes, VkDeviceSize fill,
     // Opening a fresh command buffer waits for the ring entry's previous
     // submission, so it is a GPU wait and not fill cost: charging it to
     // MEMSET made a free 450 MB/step of zeroing read as 12 s of a 56 s run.
-    std::optional<prof::Scope> _pwait;
-    if (prof::enabled() && !st->recording) _pwait.emplace(prof::DEVSYNC);
-    VkCommandBuffer cb = vk::stream_begin(st);
-    _pwait.reset();
+    VkCommandBuffer cb;
+    if (prof::enabled() && !st->recording) {
+        prof::Scope wait(prof::DEVSYNC);
+        cb = vk::stream_begin(st);
+    } else {
+        cb = vk::stream_begin(st);
+    }
     if (cb == VK_NULL_HANDLE) return;
     std::optional<prof::Scope> _pms;
     if (prof::enabled()) _pms.emplace(prof::MEMSET, bytes);
@@ -932,7 +959,7 @@ std::mutex g_query_mutex;
 VkQueryPool g_query_pool = VK_NULL_HANDLE;
 std::vector<int> g_query_free;
 
-int query_slot_acquire() {
+int query_slot_acquire(bool report_failure = true) {
     vk::Context& ctx = vk::Context::get();
     if (!ctx.ok() || !ctx.caps().timestamps) return -1;
     std::lock_guard<std::mutex> lock(g_query_mutex);
@@ -940,12 +967,13 @@ int query_slot_acquire() {
         VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qci.queryCount = kMaxTimestamps;
-        VkResult r =
-            vkCreateQueryPool(ctx.device(), &qci, nullptr, &g_query_pool);
+        VkQueryPool pool = VK_NULL_HANDLE;
+        const VkResult r = vkCreateQueryPool(ctx.device(), &qci, nullptr, &pool);
         if (r != VK_SUCCESS) {
-            vk::set_error("vkCreateQueryPool failed", r);
+            if (report_failure) vk::set_error("vkCreateQueryPool failed", r);
             return -1;
         }
+        g_query_pool = pool;
         g_query_free.reserve(kMaxTimestamps);
         for (int i = kMaxTimestamps - 1; i >= 0; i--)
             g_query_free.push_back(i);
@@ -980,6 +1008,11 @@ Event* event_create(bool enable_timing) {
     e->timing = enable_timing;
     if (enable_timing) e->slot = query_slot_acquire();
     return e;
+}
+
+Event* try_create_timing_event() {
+    const int slot = query_slot_acquire(/*report_failure=*/false);
+    return slot < 0 ? nullptr : new Event{0, true, slot};
 }
 
 void event_record(Event* event, Stream stream) {
@@ -1162,10 +1195,11 @@ struct DispatchTiming {
     std::unordered_set<std::string> names;   // node-based: c_str() stays put
 };
 
-DispatchTiming& dispatch_timing() {
-    static DispatchTiming t;
-    return t;
-}
+// Namespace scope, not a local static: built before the Context, so it is
+// still alive when ~Context runs runtime_shutdown.
+DispatchTiming g_dispatch_timing;
+
+DispatchTiming& dispatch_timing() { return g_dispatch_timing; }
 
 }  // namespace
 
@@ -1198,12 +1232,14 @@ void dispatch_ts_end(VkCommandBuffer cb, int handle) {
 }
 
 void pipelines_shutdown();  // VulkanPipelines.cpp
+void float_add_shutdown();  // FloatAddChoice.cpp
 
 void runtime_shutdown() {
     Context& ctx = Context::get();  // called from within ~Context's body;
     VkDevice dev = ctx.device();    // the device is still alive here
 
     gpu_ts_report_by_entry();  // per-kernel GPU breakdown (SS_PROFILE)
+    float_add_shutdown();
     pipelines_shutdown();
     {
         std::lock_guard<std::mutex> lock(g_stream_mutex);

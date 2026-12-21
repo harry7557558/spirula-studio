@@ -74,14 +74,32 @@
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0              0x84C0
 #endif
+#ifndef GL_TEXTURE1
+#define GL_TEXTURE1              0x84C1
+#endif
+#ifndef GL_TEXTURE2
+#define GL_TEXTURE2              0x84C2
+#endif
+#ifndef GL_TEXTURE3
+#define GL_TEXTURE3              0x84C3
+#endif
+#ifndef GL_TEXTURE4
+#define GL_TEXTURE4              0x84C4
+#endif
+#ifndef GL_RGBA32F
+#define GL_RGBA32F               0x8814
+#endif
 
 namespace glx {
 
 using glSizeiptr = std::ptrdiff_t;
 
-// Load all pointers below via glfwGetProcAddress. Returns false if any is
-// missing. Idempotent; call with a current GL context.
+// Load all pointers below through the proc loader, glfwGetProcAddress unless
+// one was set first. Returns false if any is missing. Idempotent; call with a
+// current GL context.
 bool init();
+using ProcLoader = void* (*)(const char* name);
+void set_proc_loader(ProcLoader loader);
 
 extern GLuint (*CreateShader)(GLenum type);
 extern void (*ShaderSource)(GLuint shader, GLsizei count, const char* const* string, const GLint* length);
