@@ -127,7 +127,9 @@ picture with the scan, so nothing anchors their model. Then:
 complete, so a run killed or cancelled half way
 leaves the dataset as it found it. Then the numbered models it started from
 are moved to `sparse_unaligned/` (never deleted; a rerun reads them there),
-and the result becomes `sparse/0`. A model written flat into `sparse/` (an
+and the result becomes `sparse/0`. The reconstruction's own points, in the
+scan's frame, are kept as `lidar/sfm_points.ply`: the trainer's Starting
+points offers them beside the scan's. A model written flat into `sparse/` (an
 export's) is read where it is and never touched; `sparse/0` goes beside it,
 and the parser prefers it. A model it cannot read (COLMAP text) is refused and
 left alone. `sparse/0/lidar_alignment.json` holds the transforms, a signature

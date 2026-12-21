@@ -33,10 +33,11 @@ std::shared_ptr<Place> buildPlace(const Track& track, const std::vector<Keyframe
     auto out = std::make_shared<Place>();
     Place& pl = *out;
     for (size_t k = k0; k < k1; k++) {
-        const SweepState& s = track.sweeps[keys[k].sweep];
-        pl.stood.push_back(s.p);
+        const Mat3 R = track.sweepR(keys[k].sweep);
+        const Vec3 p = track.sweepP(keys[k].sweep);
+        pl.stood.push_back(p);
         for (size_t i = 0; i + 2 < keys[k].xyz.size(); i += 3) {
-            const Vec3 x = mul(s.R, Vec3{keys[k].xyz[i], keys[k].xyz[i + 1], keys[k].xyz[i + 2]}) + s.p;
+            const Vec3 x = mul(R, Vec3{keys[k].xyz[i], keys[k].xyz[i + 1], keys[k].xyz[i + 2]}) + p;
             for (double v : {x.x, x.y, x.z}) pl.xyz.push_back((float)v);
             pl.centre = pl.centre + x;
         }
@@ -78,14 +79,52 @@ struct Registration {
     Vec3 shift{0, 0, 0}, centre{0, 0, 0};
     double info[36] = {};        // of (turn, shift)
     double rms = 0, overlap = 0;
+    // Walls all one way say nothing of where along them: `info` holds none
+    // along `weak`, and what `shift` has along it means nothing.
+    bool partial = false;
+    Vec3 weak{0, 0, 0};
     const char* why = "few points";   // it is not ok
+    Vec3 across() const { return partial ? shift - weak * shift.dot(weak) : shift; }
 };
 
-// Where `b` best lies over `a` seen from above, by their upright surfaces
-// alone: every turn within a few degrees and every shift within `reach`,
-// a fifth of a metre apart. False when no place stands out.
-bool coarsePlace(const Place& a, const Place& b, double reach, double& yaw, Vec3& shift) {
-    constexpr double kCell = 0.2, kTurn = 0.013, kTurns = 4;
+// How much higher `b` lies than the track has it, by the level surfaces of the
+// two: floors and ceilings a twentieth of a metre apart, within `reach` of `from`.
+double heightOver(const Place& a, const Place& b, double from, double reach) {
+    constexpr double kBin = 0.05;
+    auto level = [](const Place& p, size_t i) { return std::fabs(p.normal[i * 3 + 2]) > 0.87f; };
+    double lo = 1e30, hi = -1e30;
+    for (size_t i = 0; i < a.xyz.size() / 3; i++)
+        if (level(a, i)) {
+            lo = std::min(lo, (double)a.xyz[i * 3 + 2]);
+            hi = std::max(hi, (double)a.xyz[i * 3 + 2]);
+        }
+    if (hi < lo || hi - lo > 200.0) return 0.0;
+    const int bins = (int)((hi - lo) / kBin) + 3, span = (int)std::ceil(reach / kBin);
+    std::vector<int> seen((size_t)bins, 0);
+    for (size_t i = 0; i < a.xyz.size() / 3; i++)
+        if (level(a, i)) seen[(size_t)((a.xyz[i * 3 + 2] - lo) / kBin) + 1]++;
+    std::vector<double> score((size_t)(2 * span + 1), 0.0);
+    int nb = 0;
+    for (size_t i = 0; i < b.xyz.size() / 3; i++) {
+        if (!level(b, i)) continue;
+        nb++;
+        const int at = (int)std::floor((b.xyz[i * 3 + 2] + from - lo) / kBin) + 1;
+        for (int o = std::max(-span, -at); o <= std::min(span, bins - 1 - at); o++) score[(size_t)(o + span)] += seen[(size_t)(at + o)];
+    }
+    if (nb < 100) return 0.0;
+    int best = span;
+    for (int o = 0; o <= 2 * span; o++)
+        if (score[(size_t)o] > score[(size_t)best]) best = o;
+    // As it is, unless another height is clearly the better one.
+    return from + (score[(size_t)best] > 1.3 * score[(size_t)span] ? (best - span) * kBin : 0.0);
+}
+
+// Where `b`, started at (R0, t0), best lies over `a` seen from above, by their
+// upright surfaces: turns within a few degrees, shifts within `reach`. `along`:
+// the line it may as well lie anywhere on, when walls all run one way.
+bool coarsePlace(const Place& a, const Place& b, const Mat3& R0, const Vec3& t0, double reach, double& yaw,
+                 Vec3& shift, Vec3& along) {
+    constexpr double kCell = 0.2, kTurn = 0.013, kTurns = 6;
     auto upright = [](const Place& p, size_t i) {
         const float* n = &p.normal[i * 3];
         return n[0] * n[0] + n[1] * n[1] > 0.75f;
@@ -111,9 +150,11 @@ bool coarsePlace(const Place& a, const Place& b, double reach, double& yaw, Vec3
     std::vector<double> bx, by;
     for (size_t i = 0; i < b.xyz.size() / 3; i++)
         if (upright(b, i)) {
-            bx.push_back(b.xyz[i * 3] - b.centre.x);
-            by.push_back(b.xyz[i * 3 + 1] - b.centre.y);
+            const Vec3 arm = mul(R0, Vec3{b.xyz[i * 3], b.xyz[i * 3 + 1], b.xyz[i * 3 + 2]} - b.centre);
+            bx.push_back(arm.x);
+            by.push_back(arm.y);
         }
+    const double ox = b.centre.x + t0.x, oy = b.centre.y + t0.y;
     const size_t stride = std::max<size_t>(1, bx.size() / 3000), nb = bx.size() / stride;
     if (nb < 300) return false;
     const int span = (int)std::ceil(reach / kCell), side = 2 * span + 1, turns = 2 * (int)kTurns + 1;
@@ -122,8 +163,8 @@ bool coarsePlace(const Place& a, const Place& b, double reach, double& yaw, Vec3
         const double ang = (k - kTurns) * kTurn, c = std::cos(ang), sn = std::sin(ang);
         int* out = &score[(size_t)k * side * side];
         for (size_t i = 0; i < nb; i++) {
-            const double x = c * bx[i * stride] - sn * by[i * stride] + b.centre.x;
-            const double y = sn * bx[i * stride] + c * by[i * stride] + b.centre.y;
+            const double x = c * bx[i * stride] - sn * by[i * stride] + ox;
+            const double y = sn * bx[i * stride] + c * by[i * stride] + oy;
             const int cx = (int)std::floor((x - lo[0]) / kCell) + 1, cy = (int)std::floor((y - lo[1]) / kCell) + 1;
             for (int j = -span; j <= span; j++) {
                 const int yy = cy + j;
@@ -134,24 +175,66 @@ bool coarsePlace(const Place& a, const Place& b, double reach, double& yaw, Vec3
             }
         }
     });
+    auto cell = [&](size_t i, int& k, int& j, int& m) {
+        k = (int)(i / ((size_t)side * side)) - (int)kTurns;
+        j = (int)(i / side % side) - span;
+        m = (int)(i % side) - span;
+    };
+    int top = 0;
+    for (int v : score) top = std::max(top, v);
+    // Of those about as good, the one the track is least out by.
     size_t best = 0;
-    for (size_t i = 1; i < score.size(); i++)
-        if (score[i] > score[best]) best = i;
-    const int bk = (int)(best / ((size_t)side * side)), bj = (int)(best / side % side), bm = (int)(best % side);
-    // The best that is not the same place again, a metre or more off.
-    int next = 0;
+    double least = 1e30;
     for (size_t i = 0; i < score.size(); i++) {
-        const int j = (int)(i / side % side) - bj, m = (int)(i % side) - bm;
-        if (j * j + m * m >= 25) next = std::max(next, score[i]);
+        if (score[i] < 0.9 * top) continue;
+        int k, j, m;
+        cell(i, k, j, m);
+        const double out_by = j * j + m * m + 0.25 * k * k - 1e-6 * score[i];
+        if (out_by < least) {
+            least = out_by;
+            best = i;
+        }
     }
-    if (score[best] < 0.3 * nb || score[best] < 1.2 * next) return false;
-    yaw = (bk - kTurns) * kTurn;
-    shift = {(bm - span) * kCell, (bj - span) * kCell, 0};
+    int bk, bj, bm;
+    cell(best, bk, bj, bm);
+    // Others as good a metre or more off: fine on one line through it, not elsewhere.
+    double sxx = 0, sxy = 0, syy = 0;
+    int rivals = 0, next = 0;
+    for (size_t i = 0; i < score.size(); i++) {
+        int k, j, m;
+        cell(i, k, j, m);
+        const int dj = j - bj, dm = m - bm;
+        if (dj * dj + dm * dm < 25) continue;
+        next = std::max(next, score[i]);
+        if (score[i] * 1.2 < top) continue;
+        sxx += dm * dm;
+        sxy += dm * dj;
+        syy += dj * dj;
+        rivals++;
+    }
+    along = {0, 0, 0};
+    bool lined = true;
+    if (rivals) {
+        const double mean = 0.5 * (sxx + syy), gap = std::sqrt(0.25 * (sxx - syy) * (sxx - syy) + sxy * sxy);
+        lined = std::sqrt(std::max(0.0, mean - gap) / rivals) * kCell <= 0.4;
+        const double ang = 0.5 * std::atan2(2 * sxy, sxx - syy);
+        along = {std::cos(ang), std::sin(ang), 0};
+    }
+    if (spirula::env("LIDAR_LOOP_LOG"))
+        std::fprintf(stderr, "  looked within %.1f m: %.0f%% at yaw %+.2f deg, %+.1f %+.1f m; next %.0f%%, %d as good%s\n",
+                     reach, 100.0 * score[best] / nb, bk * kTurn * 57.29578, bm * kCell, bj * kCell, 100.0 * next / nb,
+                     rivals, rivals ? (lined ? " on a line" : " all over") : "");
+    if (score[best] < 0.3 * nb || !lined) return false;
+    yaw = bk * kTurn;
+    shift = {bm * kCell, bj * kCell, 0};
     return true;
 }
 
-// `loose` is the sweeps' own fit to the map: a registration is no tighter.
-Registration registerPlaces(const Place& a, const Place& b, double reach, double loose, const LoopOptions& opt) {
+// `b` is looked for from (R0, t0), where the track and the loops closed so far
+// have it. `loose` is the sweeps' own fit to the map: no registration is
+// tighter. `level`: both stand upright, and floors say how high one lies.
+Registration registerPlaces(const Place& a, const Place& b, const Mat3& R0, const Vec3& t0, double reach,
+                            double loose, bool level, const LoopOptions& opt) {
     Registration out;
     out.centre = b.centre;
     const int nb = (int)(b.xyz.size() / 3);
@@ -226,51 +309,91 @@ Registration registerPlaces(const Place& a, const Place& b, double reach, double
         f.ok = true;
         return f;
     };
-    // Further out than the planes can pull it in from, the place is looked for first.
-    double yaw0 = 0, gate = std::max(0.4, reach);
-    Vec3 t0{0, 0, 0};
-    if (reach > 0.6) {
-        out.why = "no one place stands out";
-        if (!coarsePlace(a, b, reach, yaw0, t0)) return out;
-        gate = 0.6;
+    // What a settled fit is worth; `ok` with why not otherwise. `along`, when
+    // the search could not tell where on that line it lies; `most`, its rms.
+    auto judge = [&](const Fit& fit, const Vec3& along, double most) {
+        Registration reg = out;
+        reg.why = "nothing under it";
+        if (!fit.ok) return reg;
+        const Sum& all = fit.sum;
+        reg.R = fit.R;
+        reg.shift = fit.t;
+        reg.rms = std::sqrt(all.sse / all.pairs);
+        reg.overlap = (double)all.pairs / n;
+        reg.why = "little shared, or loose";
+        if (all.pairs < 300 || reg.overlap < 0.15 || reg.rms > most) return reg;
+        const double hxx = all.H[21] / all.pairs, hxy = all.H[22] / all.pairs, hyy = all.H[28] / all.pairs;
+        const double mean = 0.5 * (hxx + hyy), gap = std::sqrt(0.25 * (hxx - hyy) * (hxx - hyy) + hxy * hxy);
+        const double tilt = 0.5 * std::atan2(2 * hxy, hxx - hyy) + 1.5707963267948966;
+        reg.weak = {std::cos(tilt), std::sin(tilt), 0};
+        reg.partial = mean - gap < 0.04;
+        if (!reg.partial && along.dot(along) > 0.5) {
+            reg.partial = true;
+            reg.weak = along;
+        }
+        reg.why = "no walls";
+        if (reg.partial && (mean + gap < 0.15 || reg.overlap < 0.3)) return reg;
+        // Started off to either side along the weakest way, it must settle in the
+        // same place: where the walls repeat, it does not.
+        reg.why = "settles elsewhere from another start";
+        for (double side : {-1.0, 1.0}) {
+            const Fit other = settle(fit.R, fit.t + reg.weak * (side * 0.25), 0.5);
+            Vec3 off = other.t - fit.t;
+            if (reg.partial) off = off - reg.weak * off.dot(reg.weak);
+            if (!other.ok || so3Log(mul(other.R, transpose(fit.R))).norm() > 0.003 || off.norm() > 0.05) return reg;
+        }
+        // What the planes pin down, no surer than the floors.
+        const double sigma = std::max(reg.rms, 0.02);
+        double M[36], C[36];
+        for (int u = 0; u < 36; u++) M[u] = all.H[u] / (50.0 * sigma * sigma);
+        for (int u = 0; u < 6; u++) M[u * 6 + u] += 1e-2;
+        reg.why = "not solved";
+        if (!spdInverse(6, M, C)) return reg;
+        for (int u = 0; u < 3; u++) C[u * 6 + u] += opt.sigma_turn * opt.sigma_turn;
+        for (int u = 3; u < 6; u++) C[u * 6 + u] += opt.sigma_shift * opt.sigma_shift;
+        if (!spdInverse(6, C, reg.info)) return reg;
+        if (reg.partial) {
+            const double w[6] = {0, 0, 0, reg.weak.x, reg.weak.y, 0};
+            double Iw[6], wIw = 0;
+            for (int u = 0; u < 6; u++) {
+                Iw[u] = 0;
+                for (int v = 0; v < 6; v++) Iw[u] += reg.info[u * 6 + v] * w[v];
+                wIw += w[u] * Iw[u];
+            }
+            for (int u = 0; u < 6; u++)
+                for (int v = 0; v < 6; v++)
+                    reg.info[u * 6 + v] += -Iw[u] * w[v] - w[u] * Iw[v] + w[u] * w[v] * wIw;
+        }
+        reg.ok = true;
+        reg.why = "";
+        return reg;
+    };
+    // As the track has them first: what it had right is not looked for elsewhere.
+    const double rise = level ? heightOver(a, b, t0.z, std::min(1.5, 0.3 + 0.3 * reach)) : t0.z;
+    const Vec3 start{t0.x, t0.y, rise};
+    const Registration here = judge(settle(R0, start, std::min(0.6, std::max(0.4, reach))), Vec3{0, 0, 0},
+                                    std::max(0.05, 2.0 * loose));
+    if ((here.ok && !here.partial) || reach <= 0.6) return here;
+    // Further out than the planes can pull it in from, the place is looked for.
+    double yaw = 0;
+    Vec3 by{0, 0, 0}, along{0, 0, 0};
+    const bool found = coarsePlace(a, b, R0, start, reach, yaw, by, along);
+    // Found far from where the track has it, it has to fit as the sweeps do.
+    Registration there = found ? judge(settle(mul(aboutUp(yaw), R0), start + by, 0.6), along, std::max(0.04, 1.5 * loose)) : out;
+    Vec3 off = there.shift - start;
+    if (there.partial) off = off - there.weak * off.dot(there.weak);
+    if (there.ok && off.norm() > 1.5 * reach) {
+        there.ok = false;
+        there.why = "further than the track can be out";
     }
-    const Fit fit = settle(aboutUp(yaw0), t0, gate);
-    out.why = "nothing under it";
-    if (!fit.ok) return out;
-    const Sum& all = fit.sum;
-    out.R = fit.R;
-    out.shift = fit.t;
-    out.rms = std::sqrt(all.sse / all.pairs);
-    out.overlap = (double)all.pairs / n;
-    out.why = "little shared, or loose";
-    if (all.pairs < 300 || out.overlap < 0.15 || out.rms > std::max(0.05, 2.0 * loose)) return out;
-    out.why = "walls all one way";
-    // Walls all one way (a corridor) say nothing of where along them: no loop.
-    const double hxx = all.H[21] / all.pairs, hxy = all.H[22] / all.pairs, hyy = all.H[28] / all.pairs;
-    const double mean = 0.5 * (hxx + hyy), gap = std::sqrt(0.25 * (hxx - hyy) * (hxx - hyy) + hxy * hxy);
-    if (mean - gap < 0.04) return out;
-    // Started off to either side along the weakest way, it must settle in the
-    // same place: where the walls repeat, it does not.
-    const double tilt = 0.5 * std::atan2(2 * hxy, hxx - hyy) + 1.5707963267948966;
-    const Vec3 weak{std::cos(tilt), std::sin(tilt), 0};
-    out.why = "settles elsewhere from another start";
-    for (double side : {-1.0, 1.0}) {
-        const Fit other = settle(fit.R, fit.t + weak * (side * 0.25), 0.5);
-        if (!other.ok || so3Log(mul(other.R, transpose(fit.R))).norm() > 0.003 || (other.t - fit.t).norm() > 0.05)
-            return out;
-    }
-    // What the planes pin down, no surer than the floors.
-    const double sigma = std::max(out.rms, 0.02);
-    double M[36], C[36];
-    for (int u = 0; u < 36; u++) M[u] = all.H[u] / (50.0 * sigma * sigma);
-    for (int u = 0; u < 6; u++) M[u * 6 + u] += 1e-2;
-    if (!spdInverse(6, M, C)) return out;
-    for (int u = 0; u < 3; u++) C[u * 6 + u] += opt.sigma_turn * opt.sigma_turn;
-    for (int u = 3; u < 6; u++) C[u * 6 + u] += opt.sigma_shift * opt.sigma_shift;
-    if (!spdInverse(6, C, out.info)) return out;
-    out.ok = true;
-    out.why = "";
-    return out;
+    if (spirula::env("LIDAR_LOOP_LOG"))
+        std::fprintf(stderr, "  rise %+.2f; here %.0f%% %.3f m (%s); there %.0f%% %.3f m (%s)%s, shift %+.2f %+.2f %+.2f, "
+                     "turn %+.2f %+.2f %+.2f deg, weak %+.2f %+.2f\n", rise - t0.z, 100 * here.overlap, here.rms, here.why,
+                     100 * there.overlap, there.rms, there.why, there.partial ? " one way" : "", there.shift.x,
+                     there.shift.y, there.shift.z, so3Log(there.R).x * 57.29578, so3Log(there.R).y * 57.29578,
+                     so3Log(there.R).z * 57.29578, there.weak.x, there.weak.y);
+    if (there.ok && !(here.ok && there.partial)) return there;
+    return here;
 }
 
 struct Edge {
@@ -278,11 +401,16 @@ struct Edge {
     Registration reg;
 };
 
-// Each submap's turn and shift (about and of its own first pose), so that
-// neighbours agree where they meet and loops where they were registered.
-// `level`: the tracks' up is the IMU's, and a submap's tilt stays near it.
+// The tilt a submap is to end with, and how surely: radians about x and y.
+struct Tilt {
+    double x = 0, y = 0, sigma = 0.003;
+};
+
+// Each submap's turn and shift (about and of its own first pose): neighbours
+// agree where they meet, loops where they were registered, and a submap ends
+// near its tilt in `tilts`. `fixed`: the first one's tilt is not to change.
 bool solveGraph(const std::vector<Vec3>& at, const std::vector<double>& length, const std::vector<Edge>& edges,
-                bool level, std::vector<Vec3>& turn, std::vector<Vec3>& shift) {
+                const std::vector<Tilt>& tilts, bool fixed, std::vector<Vec3>& turn, std::vector<Vec3>& shift) {
     constexpr int K = 6;
     const int n = (int)at.size(), N = K * n;
     turn.assign((size_t)n, Vec3{0, 0, 0});
@@ -361,17 +489,17 @@ bool solveGraph(const std::vector<Vec3>& at, const std::vector<double>& length, 
             jacobian(1.0, lb, Jb);
             add(e.a, e.b, r, Ja, Jb, W);
         }
-        // The IMU saw which way is down all along: a submap tilts little.
-        const double tilt = level ? 1.0 / (0.003 * 0.003) : 0.0;
-        for (int s = 0; s < n; s++) {
-            const double th[2] = {turn[(size_t)s].x, turn[(size_t)s].y};
+        // The IMU saw which way is down all along.
+        for (size_t s = 0; s < tilts.size(); s++) {
+            const double th[2] = {turn[s].x - tilts[s].x, turn[s].y - tilts[s].y};
+            const double tilt = 1.0 / (tilts[s].sigma * tilts[s].sigma);
             for (int u = 0; u < 2; u++) {
-                H[((size_t)s * K + u) * N + (size_t)s * K + u] += tilt;
-                g[(size_t)s * K + u] += tilt * th[u];
+                H[(s * K + u) * N + s * K + u] += tilt;
+                g[s * K + u] += tilt * th[u];
             }
         }
         // The first submap stays where it is.
-        for (int u = 0; u < K; u++) H[(size_t)u * N + u] += 1e12;
+        for (int u = fixed ? 0 : 2; u < K; u++) H[(size_t)u * N + u] += 1e12;
         for (int u = 0; u < N; u++) {
             H[(size_t)u * N + u] += 1e-9;
             g[(size_t)u] = -g[(size_t)u];
@@ -390,7 +518,83 @@ bool solveGraph(const std::vector<Vec3>& at, const std::vector<double>& length, 
     return true;
 }
 
+// Each sweep goes with its submap at the submap's start and with the next
+// one at its end, so what the graph could not reconcile is spread between.
+// The furthest a sweep ends from where it was.
+double moveSweeps(Track& track, const std::vector<OdometryMap::Submap>& submaps, const std::vector<Vec3>& at,
+                  const std::vector<Vec3>& turn, const std::vector<Vec3>& shift) {
+    const size_t n = submaps.size();
+    std::vector<Mat3> closed_R(track.sweeps.size());
+    std::vector<Vec3> closed_p(track.sweeps.size());
+    double moved = 0;
+    for (size_t k = 0; k < track.sweeps.size(); k++) {
+        const SweepState& sw = track.sweeps[k];
+        const Vec3 p = track.sweepP(k);
+        const size_t s = (size_t)std::min((int)n - 1, std::max(0, sw.submap));
+        const size_t e = std::min(s + 1, n - 1);
+        const double t0 = track.sweeps[submaps[s].first_sweep].t1, t1 = track.sweeps[submaps[e].first_sweep].t1;
+        const double w = t1 > t0 ? std::min(1.0, std::max(0.0, (sw.t1 - t0) / (t1 - t0))) : 0.0;
+        const Vec3 pa = mul(so3Exp(turn[s]), p - at[s]) + at[s] + shift[s];
+        const Vec3 pb = mul(so3Exp(turn[e]), p - at[e]) + at[e] + shift[e];
+        closed_p[k] = pa + (pb - pa) * w;
+        closed_R[k] = mul(so3Exp(turn[s] + (turn[e] - turn[s]) * w), track.sweepR(k));
+        moved = std::max(moved, (closed_p[k] - p).norm());
+    }
+    if (moved >= 0.01) {
+        track.closed_R = std::move(closed_R);
+        track.closed_p = std::move(closed_p);
+    }
+    return moved;
+}
+
+// Where each submap begins, and the path it covers.
+void layOut(const Track& track, const std::vector<OdometryMap::Submap>& submaps, std::vector<Vec3>& at,
+            std::vector<double>& length) {
+    const size_t n = submaps.size();
+    at.resize(n);
+    length.assign(n, 0.0);
+    for (size_t s = 0; s < n; s++) {
+        at[s] = track.sweepP(submaps[s].first_sweep);
+        const double end = s + 1 < n ? submaps[s + 1].path : track.sweeps.back().path;
+        length[s] = std::max(0.0, end - submaps[s].path);
+    }
+}
+
 }  // namespace
+
+double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps, const Lean& lean) {
+    const size_t n = submaps.size(), knots = lean.t.size();
+    if (n < 2 || knots < 2 || !track.upright) return 0.0;
+    // Each submap's lean: the knots' over the time it covers.
+    std::vector<Tilt> tilts(n);
+    double worst = 0;
+    bool sure = false;
+    for (size_t s = 0; s < n; s++) {
+        const double t0 = track.sweeps[submaps[s].first_sweep].t1, t1 = track.sweeps[submaps[s].last_sweep].t1;
+        double x = 0, y = 0, sigma = 0;
+        const int steps = 8;
+        for (int i = 0; i < steps; i++) {
+            const double t = t0 + (t1 - t0) * (i + 0.5) / steps;
+            const size_t k = std::min(knots - 2, (size_t)(std::upper_bound(lean.t.begin(), lean.t.end(), t) -
+                                                          lean.t.begin() - (t >= lean.t.front() ? 1 : 0)));
+            const double f = std::min(1.0, std::max(0.0, (t - lean.t[k]) / (lean.t[k + 1] - lean.t[k])));
+            x += (lean.x[k] + (lean.x[k + 1] - lean.x[k]) * f) / steps;
+            y += (lean.y[k] + (lean.y[k + 1] - lean.y[k]) * f) / steps;
+            sigma += (lean.sigma[k] + (lean.sigma[k + 1] - lean.sigma[k]) * f) / steps;
+        }
+        // The turn that brings an up of (x, y, 1) to +Z.
+        tilts[s] = {y, -x, std::max(0.002, sigma)};
+        const double off = std::hypot(x, y);
+        worst = std::max(worst, off);
+        sure = sure || off > std::max(0.005, 4.0 * sigma);
+    }
+    if (!sure) return 0.0;
+    std::vector<Vec3> at, turn, shift;
+    std::vector<double> length;
+    layOut(track, submaps, at, length);
+    if (!solveGraph(at, length, {}, tilts, false, turn, shift)) return 0.0;
+    return moveSweeps(track, submaps, at, turn, shift) >= 0.01 ? worst : 0.0;
+}
 
 LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& submaps,
                      const std::vector<Keyframe>& keys, const LoopOptions& opt) {
@@ -406,13 +610,9 @@ LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& subma
     std::vector<size_t> key0((size_t)n + 1, keys.size());
     for (size_t k = keys.size(); k-- > 0;) key0[(size_t)track.sweeps[keys[k].sweep].submap] = k;
     for (int s = n - 1; s >= 0; s--) key0[(size_t)s] = std::min(key0[(size_t)s], key0[(size_t)s + 1]);
-    std::vector<Vec3> at((size_t)n);
-    std::vector<double> length((size_t)n, 0.0);
-    for (int s = 0; s < n; s++) {
-        at[(size_t)s] = track.sweeps[submaps[(size_t)s].first_sweep].p;
-        const double end = s + 1 < n ? submaps[(size_t)s + 1].path : track.sweeps.back().path;
-        length[(size_t)s] = std::max(0.0, end - submaps[(size_t)s].path);
-    }
+    std::vector<Vec3> at;
+    std::vector<double> length;
+    layOut(track, submaps, at, length);
     std::vector<float> fits;
     for (const SweepState& s : track.sweeps)
         if (s.tracked && s.matched > 0) fits.push_back(s.rms);
@@ -426,7 +626,18 @@ LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& subma
         return places[s] = buildPlace(track, keys, key0[(size_t)s], key0[(size_t)s + 1]);
     };
 
+    // The graph's moves so far: a place closed is where the next is looked from.
+    const std::vector<Tilt> tilts(level ? (size_t)n : 0);
+    std::vector<Vec3> turn((size_t)n, Vec3{0, 0, 0}), shift((size_t)n, Vec3{0, 0, 0});
+    auto moved = [&](int s, const Vec3& x) {
+        return mul(so3Exp(turn[(size_t)s]), x - at[(size_t)s]) + at[(size_t)s] + shift[(size_t)s];
+    };
     std::vector<Edge> edges;
+    size_t solved = 0;
+    bool out = false;
+    // Once over for the places it came back to; when that moved the track, once
+    // more for every other two that now lie over each other, as they are.
+    for (int round = 0; round < 2 && (round == 0 || out); round++)
     for (int b = 2; b < n; b++) {
         if (cancelled()) return st;
         std::vector<std::pair<double, int>> cand;
@@ -436,61 +647,52 @@ LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& subma
             double nearest = 1e30;
             for (size_t i = key0[(size_t)a]; i < key0[(size_t)a + 1]; i++)
                 for (size_t j = key0[(size_t)b]; j < key0[(size_t)b + 1]; j++)
-                    nearest = std::min(nearest, (track.sweeps[keys[i].sweep].p - track.sweeps[keys[j].sweep].p).norm());
+                    nearest = std::min(nearest, (moved(a, track.sweepP(keys[i].sweep)) -
+                                                 moved(b, track.sweepP(keys[j].sweep))).norm());
             // Near enough for the two to have seen the same walls.
             if (nearest <= 4.0 + 1.0 + opt.drift * between) cand.push_back({nearest, a});
         }
         std::sort(cand.begin(), cand.end());
         std::vector<int> taken;
         for (const auto& [d, a] : cand) {
-            if ((int)taken.size() >= opt.per_submap) break;
-            if (std::any_of(taken.begin(), taken.end(), [&](int o) { return std::abs(o - a) <= 1; })) continue;
+            if ((int)taken.size() >= opt.per_submap * (round + 1)) break;
+            if (std::any_of(taken.begin(), taken.end(), [&](int o) { return std::abs(o - a) <= (round ? 0 : 1); })) continue;
             taken.push_back(a);
+            if (std::any_of(edges.begin(), edges.end(), [&](const Edge& e) { return e.a == a && e.b == b; })) continue;
             const double between = submaps[(size_t)b].path - submaps[(size_t)a + 1].path;
             const std::shared_ptr<Place> pa = place(a), pb = place(b);
-            const double reach = level ? std::min(6.0, 0.4 + opt.drift * between) : 0.6;
-            const Registration reg = registerPlaces(*pa, *pb, reach, loose, opt);
-            const double turned = so3Log(reg.R).norm();
+            const double reach = level && round == 0 ? std::min(6.0, 0.8 + opt.drift * between) : 0.6;
+            // `b` as the graph has moved the two by now, against `a` as it was.
+            const Mat3 back = transpose(so3Exp(turn[(size_t)a]));
+            const Mat3 R0 = mul(back, so3Exp(turn[(size_t)b]));
+            const Vec3 t0 = mul(back, moved(b, pb->centre) - at[(size_t)a] - shift[(size_t)a]) + at[(size_t)a] - pb->centre;
+            const Registration reg = registerPlaces(*pa, *pb, R0, t0, reach, loose, level, opt);
+            Vec3 off = reg.shift - t0;
+            if (reg.partial) off = off - reg.weak * off.dot(reg.weak);
+            const double turned = so3Log(mul(reg.R, transpose(R0))).norm();
             st.tried++;
             // SS_LIDAR_LOOP_LOG=1: each registration tried, and why it was not taken.
             if (spirula::env("LIDAR_LOOP_LOG"))
-                std::fprintf(stderr, "loop %d-%d: %.0f m between, %.1f m apart; shared %.0f%%, rms %.3f m, shift %.3f m, "
-                             "turn %.3f deg%s%s\n", a, b, between, d, 100 * reg.overlap, reg.rms, reg.shift.norm(),
-                             turned * 57.29578, reg.ok ? "" : "; not taken: ", reg.why);
+                std::fprintf(stderr, "loop %d-%d: %.0f m between, %.1f m apart; shared %.0f%%, rms %.3f m, out by %.3f m "
+                             "%.3f deg%s%s%s\n", a, b, between, d, 100 * reg.overlap, reg.rms, off.norm(),
+                             turned * 57.29578, reg.partial ? ", walls one way" : "", reg.ok ? "" : "; not taken: ",
+                             reg.why);
             if (!reg.ok) continue;
             st.closed++;
-            st.worst_shift = std::max(st.worst_shift, reg.shift.norm());
+            st.worst_shift = std::max(st.worst_shift, off.norm());
             st.worst_turn = std::max(st.worst_turn, turned);
             edges.push_back({a, b, reg});
+            // Places that already agree to within the sweeps' own fit confirm the
+            // track; moving it by what they differ would only add their noise to it.
+            if (off.norm() < std::max(0.05, 1.5 * loose) && turned < 0.006) continue;
+            out = true;
+            if (!solveGraph(at, length, edges, tilts, true, turn, shift)) return st;
+            solved = edges.size();
         }
     }
-    // Places that already agree to within the sweeps' own fit confirm the
-    // track; moving it by what they differ would only add their noise to it.
-    if (st.worst_shift < std::max(0.05, 1.5 * loose) && st.worst_turn < 0.006) return st;
-
-    std::vector<Vec3> turn, shift;
-    if (!solveGraph(at, length, edges, level, turn, shift)) return st;
-
-    // Each sweep goes with its submap at the submap's start and with the next
-    // one at its end, so what the graph could not reconcile is spread between.
-    std::vector<Mat3> closed_R(track.sweeps.size());
-    std::vector<Vec3> closed_p(track.sweeps.size());
-    for (size_t k = 0; k < track.sweeps.size(); k++) {
-        const SweepState& sw = track.sweeps[k];
-        const size_t s = (size_t)std::min(n - 1, std::max(0, sw.submap));
-        const size_t e = std::min(s + 1, (size_t)n - 1);
-        const double t0 = track.sweeps[submaps[s].first_sweep].t1, t1 = track.sweeps[submaps[e].first_sweep].t1;
-        const double w = t1 > t0 ? std::min(1.0, std::max(0.0, (sw.t1 - t0) / (t1 - t0))) : 0.0;
-        const Vec3 pa = mul(so3Exp(turn[s]), sw.p - at[s]) + at[s] + shift[s];
-        const Vec3 pb = mul(so3Exp(turn[e]), sw.p - at[e]) + at[e] + shift[e];
-        closed_p[k] = pa + (pb - pa) * w;
-        closed_R[k] = mul(so3Exp(turn[s] + (turn[e] - turn[s]) * w), sw.R);
-        st.moved = std::max(st.moved, (closed_p[k] - sw.p).norm());
-    }
-    if (st.moved >= 0.01) {
-        track.closed_R = std::move(closed_R);
-        track.closed_p = std::move(closed_p);
-    }
+    if (!out) return st;
+    if (solved < edges.size() && !solveGraph(at, length, edges, tilts, true, turn, shift)) return st;
+    st.moved = moveSweeps(track, submaps, at, turn, shift);
     return st;
 }
 

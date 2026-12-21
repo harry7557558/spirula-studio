@@ -1,6 +1,7 @@
 #include "app/BagLidar.h"
 
 #include "app/LidarDataset.h"
+#include "app/TrackFile.h"
 
 #include "core/BufferedFile.h"
 #include "core/Env.h"
@@ -11,6 +12,7 @@
 #include "sfm/slam/Trajectory.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -76,22 +78,25 @@ bool bag_lidar_topics(const rb::BagScan& scan, const BagLidarOptions& opt, int& 
     return true;
 }
 
-bool follow_bag_lidar(rb::Bag& bag, const rb::BagScan& scan, const BagLidarOptions& opt,
-                      const BagLidarSinks& sinks, BagLidarPass& out, std::string& error) {
-    out = BagLidarPass();
+bool open_bag_lidar(rb::Bag& bag, const rb::BagScan& scan, const BagLidarOptions& opt, const BagLidarSinks& sinks,
+                    BagLidarRun& run, std::string& error) {
+    run = BagLidarRun();
+    run.bag = &bag;
+    run.scan = &scan;
+    BagLidarPass& out = run.pass;
     auto log = [&](const std::string& s) {
         if (sinks.log) sinks.log(s);
     };
     if (!bag_lidar_topics(scan, opt, out.lidar, out.imu, error)) return false;
     const rb::TopicScan& lt = scan.topics[(size_t)out.lidar];
-    const rb::Connection& conn = bag.connections()[lt.conn];
     out.t0_ns = *std::min_element(lt.stamps.begin(), lt.stamps.end());
     const double length = (double)(*std::max_element(lt.stamps.begin(), lt.stamps.end()) - out.t0_ns) * 1e-9;
-    const double period = lt.timing.rate_hz > 0 ? 1.0 / lt.timing.rate_hz : 0.1;
-    const double from = std::max(0.0, opt.begin_s);
-    const double to = opt.end_s > from ? std::min(opt.end_s, length + period) : length + period;
+    run.period = lt.timing.rate_hz > 0 ? 1.0 / lt.timing.rate_hz : 0.1;
+    run.from = std::max(0.0, opt.begin_s);
+    run.to = opt.end_s > run.from ? std::min(opt.end_s, length + run.period) : length + run.period;
+    const double from = run.from, to = run.to;
 
-    std::vector<sfm::ImuSample> imu;
+    std::vector<sfm::ImuSample>& imu = run.imu;
     if (out.imu >= 0) {
         const rb::TopicScan& it = scan.topics[(size_t)out.imu];
         out.imu_shift_s = rb::clock_shift_s(scan, out.lidar, out.imu);
@@ -127,7 +132,10 @@ bool follow_bag_lidar(rb::Bag& bag, const rb::BagScan& scan, const BagLidarOptio
     // SS_LIDAR_WINDOW=<metres>: fit only to what was mapped that far back (Odometry.h).
     if (const char* w = spirula::env("LIDAR_WINDOW")) so.odometry.window = std::atof(w);
     if (spirula::env("LIDAR_NO_LOOPS")) so.loops = false;
-    if (out.imu >= 0) {
+    // SS_LIDAR_NO_LEVEL: submaps keep the tilt the filter left them.
+    if (spirula::env("LIDAR_NO_LEVEL")) so.level = false;
+    // SS_LIDAR_NO_TF: the bag's transforms are not read, to see the mount found without them.
+    if (out.imu >= 0 && !spirula::env("LIDAR_NO_TF")) {
         rb::Transform T;
         const std::string& a = scan.topics[(size_t)out.imu].frame_id;
         // tf's x_lidar = T x_imu is the IMU in the LiDAR's frame.
@@ -136,28 +144,33 @@ bool follow_bag_lidar(rb::Bag& bag, const rb::BagScan& scan, const BagLidarOptio
             so.odometry.p_imu = {T.t[0], T.t[1], T.t[2]};
             so.odometry.turn_sigma = 0.005;
             so.odometry.arm_sigma = 0.01;
-        } else {
-            so.find_mount = true;
+            so.mount_given = true;
         }
     }
     log(format(L::slam_reading, {lt.topic, out.imu >= 0 ? scan.topics[(size_t)out.imu].topic
                                                         : std::string(L::slam_no_imu.get())}));
 
     // Sweeps in stamp order, each fetched by where the scan found it.
-    std::vector<uint32_t> order(std::min(lt.stamps.size(), lt.refs.size()));
-    std::iota(order.begin(), order.end(), 0u);
-    std::stable_sort(order.begin(), order.end(),
+    run.order.resize(std::min(lt.stamps.size(), lt.refs.size()));
+    std::iota(run.order.begin(), run.order.end(), 0u);
+    std::stable_sort(run.order.begin(), run.order.end(),
                      [&](uint32_t x, uint32_t y) { return lt.stamps[x] < lt.stamps[y]; });
-    const sfm::lidar::SweepSource source = [&](const sfm::lidar::SweepSink& sink, std::string& err) {
+    return true;
+}
+
+sfm::lidar::SweepSource BagLidarRun::source() const {
+    return [this](const sfm::lidar::SweepSink& sink, std::string& err) {
+        const rb::TopicScan& lt = scan->topics[(size_t)pass.lidar];
+        const rb::Connection& conn = bag->connections()[lt.conn];
         rb::FetchCache cache(256u << 20);
         rb::LidarLayout layout;
         rb::LidarSweep sw;
         std::vector<uint8_t> bytes;
         sfm::lidar::Sweep s;
         for (uint32_t k : order) {
-            const double t = (double)(lt.stamps[k] - out.t0_ns) * 1e-9;
+            const double t = (double)(lt.stamps[k] - pass.t0_ns) * 1e-9;
             if (t < from || t > to) continue;
-            if (!bag.fetch(lt.refs[k], bytes, err, &cache)) return false;
+            if (!bag->fetch(lt.refs[k], bytes, err, &cache)) return false;
             if (!rb::decode_lidar(conn, bytes.data(), bytes.size(), period, layout, sw)) continue;
             if (sw.points.empty()) continue;
             s.t0 = t + sw.lead;
@@ -174,20 +187,396 @@ bool follow_bag_lidar(rb::Bag& bag, const rb::BagScan& scan, const BagLidarOptio
         }
         return true;
     };
+}
 
+namespace {
+
+sfm::lidar::SlamSinks slam_sinks(const BagLidarSinks& sinks) {
     sfm::lidar::SlamSinks ss;
     ss.cancel = sinks.cancel;
-    ss.progress = [&](int pass, double at, double all) {
-        if (sinks.progress) sinks.progress(pass, all > 0 ? std::min(1.0, std::max(0.0, at / all)) : 0.0);
+    ss.progress = [progress = sinks.progress](int pass, double at, double all) {
+        if (progress) progress(pass, all > 0 ? std::min(1.0, std::max(0.0, at / all)) : 0.0);
     };
-    if (!sfm::lidar::runLidarSlam(source, imu, to - from, so, ss, out.slam, error)) return false;
+    return ss;
+}
+
+// A panel's view of the sweeps as they are followed alone: begun again
+// whenever the track is, as the start is before the pass.
+struct SweepView {
+    TrackLive& panel;
+    const BagLidarRun& run;
+    std::unique_ptr<LidarLive> live;
+
+    void operator()(const sfm::lidar::Odometry& odo) {
+        const sfm::lidar::Track& tr = odo.track();
+        if (tr.sweeps.empty()) return;
+        if (!live || tr.sweeps.size() == 1)
+            live = std::make_unique<LidarLive>(panel, (int64_t)std::llround((run.to - run.from) / run.period),
+                                               1.0 / run.period, !run.imu.empty(), 0);
+        const sfm::lidar::SweepState& s = tr.sweeps.back();
+        live->map(odo.map(), s.p);
+        live->pose((int64_t)tr.sweeps.size() - 1, s.R, s.p);
+    }
+};
+
+}  // namespace
+
+bool start_bag_lidar(BagLidarRun& run, double least_seconds, const BagLidarSinks& sinks, std::string& error) {
+    run.started = false;
+    sfm::lidar::SlamSinks ss = slam_sinks(sinks);
+    std::unique_ptr<SweepView> view;
+    if (sinks.live) {
+        view.reset(new SweepView{*sinks.live, run, nullptr});
+        ss.start_sweep = [&](const sfm::lidar::Odometry& odo) { (*view)(odo); };
+    }
+    if (!sfm::lidar::followStart(run.source(), run.imu, run.pass.options, least_seconds, ss, run.start, error))
+        return false;
+    run.started = true;
+    if (spirula::env("LIDAR_RIG_LOG")) {
+        const sfm::lidar::OdometryOptions& o = run.start.odometry;
+        const sfm::Vec3 turn = sfm::so3Log(o.R_imu);
+        std::fprintf(stderr, "lidar start: %.1f s in %.1f s, %zu sweeps; imu turn %.4f %.4f %.4f rad (found %d), arm %.4f %.4f %.4f m, "
+                             "lag %.4f s; sigmas %.4f rad %.4f m %.4f s\n",
+                     run.start.seconds, run.start.took, run.start.stretch->track().sweeps.size(), turn.x, turn.y, turn.z,
+                     run.start.mount_found ? 1 : 0, o.p_imu.x, o.p_imu.y, o.p_imu.z, run.start.lag, o.turn_sigma,
+                     o.arm_sigma, o.lag_sigma);
+    }
+    return true;
+}
+
+bool follow_bag_lidar(BagLidarRun& run, const BagRide* ride, const BagLidarSinks& sinks, BagLidarPass& out,
+                      std::string& error) {
+    auto log = [&](const std::string& s) {
+        if (sinks.log) sinks.log(s);
+    };
+    out = BagLidarPass();
+    out.lidar = run.pass.lidar;
+    out.imu = run.pass.imu;
+    out.t0_ns = run.pass.t0_ns;
+    out.imu_shift_s = run.pass.imu_shift_s;
+    out.options = run.pass.options;
+    sfm::lidar::SlamSinks ss = slam_sinks(sinks);
+    // Followed alone, the sweeps themselves are what a panel draws.
+    std::unique_ptr<SweepView> view;
+    if (ride) {
+        ss.rider = ride->rider;
+        ss.before_sweep = ride->before;
+        ss.after_sweep = ride->after;
+        ss.followed = ride->followed;
+        ss.closed = ride->closed;
+        ss.laid = ride->laid;
+    }
+    if (sinks.live && !ss.after_sweep) {
+        view.reset(new SweepView{*sinks.live, run, nullptr});
+        ss.start_sweep = ss.after_sweep = [&](const sfm::lidar::Odometry& odo) { (*view)(odo); };
+        ss.closed = [&](const sfm::lidar::Track& tr) {
+            if (!view->live) return;
+            view->live->settle(tr, [&](int64_t k, sfm::Vec3& c) {
+                if (k < 0 || (size_t)k >= tr.sweeps.size()) return false;
+                c = tr.sweepP((size_t)k);
+                return true;
+            });
+        };
+        ss.laid = [&](const sfm::lidar::Track& tr, size_t k, const float* xyz, const float* inten, size_t n) {
+            if (view->live) view->live->lay(tr, k, xyz, inten, n);
+        };
+    }
+    if (!sfm::lidar::runLidarSlam(run.source(), run.imu, run.to - run.from, out.options, ss, out.slam, error,
+                                  run.started ? &run.start : nullptr))
+        return false;
+    // The run was followed with the mount the start found.
+    if (run.started) out.options.odometry = run.start.odometry;
     const sfm::lidar::SlamStats& st = out.slam.stats;
     log(format(L::slam_followed, {(long long)st.tracked, (long long)st.sweeps, num(st.path, 1),
                                   num(st.duration, 1), num(st.rms * 100.0, 1)}));
-    if (!out.slam.track.closed_p.empty())
-        log(format(L::slam_loops, {(long long)st.loops, num(st.loop_moved, 2)}));
-    if (opt.cloud) log(format(L::slam_cloud, {(long long)st.cloud_points}));
+    if (out.imu >= 0) {
+        const sfm::Vec3 a = st.arm;
+        log(format(out.options.mount_given ? L::slam_mount_given : L::slam_mount_found,
+                   {num(st.mount_deg, 1), num(a.x * 100.0, 1), num(a.y * 100.0, 1), num(a.z * 100.0, 1),
+                    num(st.lag * 1000.0, 1)}));
+    }
+    if (st.levelled > 0) log(format(L::slam_levelled, {num(st.levelled * 57.29577951308232, 1)}));
+    if (st.loop_moved > 0) log(format(L::slam_loops, {(long long)st.loops, num(st.loop_moved, 2)}));
+    if (out.options.dense) log(format(L::slam_cloud, {(long long)st.cloud_points}));
+    if (view && view->live)
+        view->live->finish(out, [&](int64_t k, sfm::Vec3& c) {
+            if (k < 0 || (size_t)k >= out.slam.track.sweeps.size()) return false;
+            c = out.slam.track.sweepP((size_t)k);
+            return true;
+        });
+    if (ride && ride->done) ride->done(out);
     return true;
+}
+
+bool follow_bag_lidar(rb::Bag& bag, const rb::BagScan& scan, const BagLidarOptions& opt,
+                      const BagLidarSinks& sinks, BagLidarPass& out, std::string& error) {
+    BagLidarRun run;
+    return open_bag_lidar(bag, scan, opt, sinks, run, error) && follow_bag_lidar(run, nullptr, sinks, out, error);
+}
+
+// ---------------------------------------------------------------------------
+// The pass for a panel
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr size_t kLiveCloudCap = 400000;
+constexpr size_t kLiveBuildCap = 700000;   // of the cloud's points, laid over the map
+
+double wall_s() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// By how far above or below the sensor: floors dark, what is overhead light.
+void shade_height(float above, uint8_t rgb[3]) {
+    const float f = std::min(1.0f, std::max(0.0f, (above + 2.5f) / 9.0f));
+    const float lo[3] = {70, 96, 132}, mid[3] = {168, 172, 160}, hi[3] = {236, 214, 170};
+    for (int a = 0; a < 3; a++) {
+        const float v = f < 0.5f ? lo[a] + (mid[a] - lo[a]) * 2.0f * f : mid[a] + (hi[a] - mid[a]) * (2.0f * f - 1.0f);
+        rgb[a] = (uint8_t)std::lround(v);
+    }
+}
+
+}  // namespace
+
+LidarLive::LidarLive(TrackLive& live, int64_t frames, double fps, bool imu, int lenses, int64_t first)
+    : live_(live), t_start_(wall_s()), first_(first) {
+    live_.reset();
+    live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>&, TrackLiveStatus& s) {
+        chunks.resize(1);
+        chunks[0].metric = true;
+        chunks[0].upright = true;
+        s.frames = frames;
+        s.fps = fps;
+        s.imu = imu;
+        s.lenses = lenses;
+        s.calibrated = true;
+        s.lidar = lenses > 0 ? 2 : 1;
+        s.open = 0;
+    });
+}
+
+void LidarLive::searching(bool on) {
+    live_.write([&](std::vector<TrackLiveChunk>&, std::vector<float>&, TrackLiveStatus& s) {
+        s.searching = on;
+        s.seconds = wall_s() - t_start_;
+    });
+}
+
+void LidarLive::map(const sfm::lidar::OdometryMap& map, const sfm::Vec3& sensor, const Colour& colour) {
+    const size_t n = map.size();
+    if (n < seen_) seen_ = 0;
+    first_sweep_.resize(map.submaps.size());
+    for (size_t i = 0; i < first_sweep_.size(); i++) first_sweep_[i] = (uint32_t)map.submaps[i].first_sweep;
+    if (n == seen_) return;
+    std::vector<float> xyz;
+    std::vector<uint8_t> rgb;
+    for (size_t i = seen_; i < n; i++) {
+        if (i % stride_) continue;
+        const float* q = &map.xyz[i * 3];
+        uint8_t c[3];
+        if (colour && colour(sfm::Vec3{q[0], q[1], q[2]}, c))
+            coloured_ = true;
+        else
+            shade_height(q[2] - (float)sensor.z, c);
+        xyz.insert(xyz.end(), q, q + 3);
+        rgb.insert(rgb.end(), c, c + 3);
+        local_.insert(local_.end(), &map.local[i * 3], &map.local[i * 3] + 3);
+        submap_.push_back(map.submap[i]);
+    }
+    seen_ = n;
+    const bool thin = submap_.size() > kLiveCloudCap;
+    live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>&, TrackLiveStatus&) {
+        TrackLiveChunk& c = chunks[0];
+        c.cloud.insert(c.cloud.end(), xyz.begin(), xyz.end());
+        c.rgb.insert(c.rgb.end(), rgb.begin(), rgb.end());
+        if (!thin) return;
+        // Over the cap: every other point goes, and half as many are taken from here on.
+        size_t w = 0;
+        for (size_t i = 0; i < submap_.size(); i += 2, w++) {
+            std::copy_n(&c.cloud[i * 3], 3, &c.cloud[w * 3]);
+            std::copy_n(&c.rgb[i * 3], 3, &c.rgb[w * 3]);
+            std::copy_n(&local_[i * 3], 3, &local_[w * 3]);
+            submap_[w] = submap_[i];
+        }
+        c.cloud.resize(w * 3);
+        c.rgb.resize(w * 3);
+        local_.resize(w * 3);
+        submap_.resize(w);
+        c.epoch++;
+    });
+    if (thin) stride_ *= 2;
+}
+
+void LidarLive::pose(int64_t frame, const sfm::Mat3& R, const sfm::Vec3& c) {
+    posed_++;
+    live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>&, TrackLiveStatus& s) {
+        TrackLiveChunk& ch = chunks[0];
+        if (ch.path.empty()) ch.first = frame;
+        ch.last = frame;
+        ch.path.insert(ch.path.end(), {(float)c.x, (float)c.y, (float)c.z});
+        ch.frame.push_back(frame);
+        s.frame = frame - first_;
+        s.posed = posed_;
+        s.seconds = wall_s() - t_start_;
+        s.open = 0;
+        s.following = true;
+        s.searching = false;
+        for (int k = 0; k < 9; k++) s.rig[k] = (float)R[(size_t)k];
+        s.rig[9] = (float)c.x;
+        s.rig[10] = (float)c.y;
+        s.rig[11] = (float)c.z;
+    });
+}
+
+void LidarLive::move(const sfm::lidar::Track& tr, const FinalPose& final_pose, std::vector<TrackLiveChunk>& chunks) {
+    TrackLiveChunk& c = chunks[0];
+    std::vector<float> path;
+    std::vector<int64_t> frame;
+    for (int64_t f : c.frame) {
+        sfm::Vec3 at;
+        if (!final_pose(f, at)) continue;
+        path.insert(path.end(), {(float)at.x, (float)at.y, (float)at.z});
+        frame.push_back(f);
+    }
+    c.path.swap(path);
+    c.frame.swap(frame);
+    // Each point goes where its submap's first sweep ended up.
+    for (size_t i = 0; i < submap_.size() && i * 3 + 2 < c.cloud.size(); i++) {
+        const size_t k = submap_[i] < first_sweep_.size() ? first_sweep_[submap_[i]] : 0;
+        if (k >= tr.sweeps.size()) continue;
+        const sfm::Vec3 x = sfm::mul(tr.sweepR(k), sfm::Vec3{local_[i * 3], local_[i * 3 + 1], local_[i * 3 + 2]}) +
+                            tr.sweepP(k);
+        c.cloud[i * 3] = (float)x.x;
+        c.cloud[i * 3 + 1] = (float)x.y;
+        c.cloud[i * 3 + 2] = (float)x.z;
+    }
+    c.epoch++;
+    c.closed = true;
+    c.upright = tr.upright || !tr.imu;
+}
+
+void LidarLive::settle(const sfm::lidar::Track& tr, const FinalPose& final_pose) {
+    per_sweep_ = std::max<size_t>(48, kLiveBuildCap / std::max<size_t>(1, tr.sweeps.size()));
+    live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>& live, TrackLiveStatus& s) {
+        move(tr, final_pose, chunks);
+        TrackLiveChunk& c = chunks[0];
+        ghosts_ = c.cloud.size() / 3;
+        tint_ = c.rgb;
+        for (uint8_t& v : c.rgb) v = (uint8_t)(18 + v * 3 / 10);
+        live.clear();
+        s.laid = 0;
+        s.sweeps = (int64_t)tr.sweeps.size();
+        s.searching = false;
+        s.seconds = wall_s() - t_start_;
+    });
+    settled_ = true;
+}
+
+void LidarLive::lay(const sfm::lidar::Track& tr, size_t sweep, const float* xyz, const float* intensity, size_t n) {
+    if (!settled_ || n == 0 || sweep >= tr.sweeps.size()) return;
+    const size_t step = std::max<size_t>(1, n / per_sweep_), from = sweep % step;
+    const sfm::Mat3 R = tr.sweepR(sweep);
+    const sfm::Vec3 p = tr.sweepP(sweep);
+    double sum = 0;
+    size_t taken = 0;
+    for (size_t i = from; i < n; i += step, taken++) sum += intensity[i];
+    if (taken == 0) return;
+    bright_ = bright_ > 0 ? 0.95 * bright_ + 0.05 * sum / (double)taken : sum / (double)taken;
+    std::vector<float> at;
+    std::vector<uint8_t> rgb;
+    for (size_t i = from; i < n; i += step) {
+        uint8_t c[3];
+        shade_height(xyz[i * 3 + 2] - (float)p.z, c);
+        // Twice the mean is white: what a return's strength adds to its height.
+        const float v = bright_ > 0 ? std::min(1.0f, intensity[i] / (float)(2.0 * bright_)) : 0.5f;
+        const float gain = 0.5f + 0.6f * std::sqrt(std::max(0.0f, v));
+        for (uint8_t& ch : c) ch = (uint8_t)std::min(255.0f, ch * gain);
+        at.insert(at.end(), &xyz[i * 3], &xyz[i * 3] + 3);
+        rgb.insert(rgb.end(), c, c + 3);
+    }
+    live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>&, TrackLiveStatus& s) {
+        TrackLiveChunk& c = chunks[0];
+        c.cloud.insert(c.cloud.end(), at.begin(), at.end());
+        c.rgb.insert(c.rgb.end(), rgb.begin(), rgb.end());
+        s.laid = (int64_t)sweep + 1;
+        s.following = true;
+        s.open = 0;
+        s.seconds = wall_s() - t_start_;
+        for (int k = 0; k < 9; k++) s.rig[k] = (float)R[(size_t)k];
+        s.rig[9] = (float)p.x;
+        s.rig[10] = (float)p.y;
+        s.rig[11] = (float)p.z;
+    });
+}
+
+void LidarLive::finish(const BagLidarPass& pass, const FinalPose& final_pose) {
+    live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>& live, TrackLiveStatus& s) {
+        TrackLiveChunk& c = chunks[0];
+        if (!settled_) {
+            move(pass.slam.track, final_pose, chunks);
+        } else if (coloured_ || c.cloud.size() / 3 == ghosts_) {
+            c.cloud.resize(ghosts_ * 3);
+            c.rgb = tint_;
+            c.epoch++;
+        } else {
+            c.cloud.erase(c.cloud.begin(), c.cloud.begin() + (std::ptrdiff_t)(ghosts_ * 3));
+            c.rgb.erase(c.rgb.begin(), c.rgb.begin() + (std::ptrdiff_t)(ghosts_ * 3));
+            c.epoch++;
+        }
+        live.clear();
+        s.posed = (int64_t)c.frame.size();
+        s.open = -1;
+        s.laid = -1;
+        s.following = false;
+        s.searching = false;
+        s.seconds = wall_s() - t_start_;
+        s.done = true;
+    });
+}
+
+std::string lidar_view_path(const std::string& cloud_path) {
+    fs::path p = fs::path(cloud_path);
+    p.replace_extension(".track");
+    return p.string();
+}
+
+bool write_lidar_view(const std::string& cloud_path, const BagLidarPass& pass, const TrackLive& live) {
+    namespace slam = sfm::slam;
+    TrackLive::View v;
+    live.read(v);
+    if (v.chunks.size() != 1 || v.chunks[0].path.empty()) return false;
+    const TrackLiveChunk& c = v.chunks[0];
+    const sfm::lidar::Track& lt = pass.slam.track;
+    slam::Trajectory tr;
+    tr.fps = v.status.fps;
+    tr.ranged = true;
+    slam::TrackedChunk chunk;
+    chunk.metric = true;
+    chunk.upright = c.upright;
+    chunk.scale_lo = chunk.scale_hi = 1.0;
+    chunk.last = c.frame.size() - 1;
+    tr.chunks.push_back(chunk);
+    // A frame a sweep, as the panel has them: its map file is checked against these.
+    slam::PathMeter meter;
+    for (size_t i = 0; i < c.frame.size(); i++) {
+        slam::TrackedFrame f;
+        f.index = c.frame[i];
+        f.t = tr.fps > 0 ? (double)f.index / tr.fps : 0.0;
+        f.chunk = 0;
+        f.status = slam::FrameStatus::Tracked;
+        f.c = {c.path[i * 3], c.path[i * 3 + 1], c.path[i * 3 + 2]};
+        if (f.index >= 0 && (size_t)f.index < lt.sweeps.size()) {
+            f.R = sfm::transpose(lt.sweepR((size_t)f.index));
+            f.depth = lt.sweeps[(size_t)f.index].depth;
+            f.near_depth = lt.sweeps[(size_t)f.index].near_depth;
+            f.tracked = lt.sweeps[(size_t)f.index].matched;
+        }
+        f.path = meter.at(f.c, std::max(0.5f, f.depth));
+        tr.frames.push_back(f);
+    }
+    const std::string file = lidar_view_path(cloud_path);
+    return slam::writeTrajectory(file, tr) && write_track_map(file, live);
 }
 
 std::string lidar_poses_path(const std::string& cloud_path) {
@@ -257,8 +646,12 @@ bool follow_bag_cloud(const std::string& bag_path, const std::string& dir, const
     so.cancel = sinks.cancel;
     if (!bag.open(bag_path, error) || !rb::scan_bag(bag, scan, error, so)) return false;
     BagLidarPass pass;
-    return follow_bag_lidar(bag, scan, opt, sinks, pass, error) &&
-           write_lidar_pass(pass, dir, fs::path(cloud_path).stem().string(), cloud_path, error, source);
+    if (!follow_bag_lidar(bag, scan, opt, sinks, pass, error) ||
+        !write_lidar_pass(pass, dir, fs::path(cloud_path).stem().string(), cloud_path, error, source))
+        return false;
+    // Only for looking at: a run without it loses nothing.
+    if (sinks.live) write_lidar_view(cloud_path, pass, *sinks.live);
+    return true;
 }
 
 bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const std::string& name,
@@ -297,8 +690,9 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
         const sfm::lidar::SlamStats& st = pass.slam.stats;
         std::fprintf(stderr, "lidar pass: mount %.1f s, follow %.1f s, loops %.1f s, cloud %.1f s; mount %.2f deg, lag %.4f s, drift %.0f ppm\n",
                      st.mount_seconds, st.follow_seconds, st.loop_seconds, st.cloud_seconds, st.mount_deg, st.lag, st.drift * 1e6);
-        std::fprintf(stderr, "loops: submaps %d, tried %d, closed %d; worst %.3f m %.3f deg; moved %.3f m\n",
-                     st.submaps, st.loops_tried, st.loops, st.loop_shift, st.loop_turn * 57.29578, st.loop_moved);
+        std::fprintf(stderr, "loops: submaps %d, tried %d, closed %d; worst %.3f m %.3f deg; moved %.3f m; levelled %.2f deg\n",
+                     st.submaps, st.loops_tried, st.loops, st.loop_shift, st.loop_turn * 57.29578, st.loop_moved,
+                     st.levelled * 57.29578);
         for (const sfm::lidar::SweepState& s : tr.sweeps) {
             const sfm::lidar::MotionSample& m0 = tr.motion[s.motion];
             const sfm::lidar::MotionSample& m1 = tr.motion[s.motion + s.motions - 1];
@@ -444,9 +838,8 @@ std::vector<sfm::lidar::RigView> track_views(const sfm::slam::Trajectory& tr, co
 
 }  // namespace
 
-sfm::lidar::RigFit fit_camera_rig(const sfm::slam::Trajectory& tr, const BagLidarPass& pass,
+sfm::lidar::RigFit fit_camera_rig(const sfm::slam::Trajectory& tr, const sfm::lidar::Track& lt,
                                   const std::vector<double>& frame_s) {
-    const sfm::lidar::Track& lt = pass.slam.track;
     const sfm::lidar::PoseAt lidar = [&](double t, sfm::Mat3& R, sfm::Vec3& p) { return lt.poseAt(t, R, p); };
     std::vector<sfm::lidar::RigView> views = track_views(tr, frame_s);
     // SS_LIDAR_RIG_SHIFT_S: the camera's clock put seconds off, to see a pair that is not one rig refused.
@@ -465,7 +858,7 @@ TrackFusion fuse_camera_track(sfm::slam::Trajectory& tr, const BagLidarPass& pas
     const sfm::lidar::Track& lt = pass.slam.track;
     const sfm::lidar::PoseAt lidar = [&](double t, sfm::Mat3& R, sfm::Vec3& p) { return lt.poseAt(t, R, p); };
     const slam::TrackedLens lens = tr.lenses.empty() ? slam::TrackedLens{} : tr.lenses[0];
-    out.fit = fit_camera_rig(tr, pass, frame_s);
+    out.fit = fit_camera_rig(tr, lt, frame_s);
     out.frames = (int64_t)tr.frames.size();
     if (!out.fit.turns_agree) return out;
 

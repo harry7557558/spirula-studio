@@ -245,7 +245,16 @@ int spirula_lidar_main(int argc, char** argv) {
 #endif
         }
         std::error_code ec;
-        if (!std::filesystem::exists(std::filesystem::path(opt.dataset) / "sparse", ec)) return 0;
+        if (!std::filesystem::exists(std::filesystem::path(opt.dataset) / "sparse", ec)) {
+            // Scans and no reconstruction: they are put together as one cloud.
+            if (opt.clouds.size() < 2) return 0;
+            app::lidar::MergeOptions mo;
+            mo.clouds = opt.clouds;
+            mo.out = (std::filesystem::path(opt.dataset) / app::lidar::kMergedCloud).string();
+            mo.frames = opt.frames;
+            mo.overwrite = opt.overwrite;
+            return app::lidar::merge_scans(mo, say).cancelled ? 1 : 0;
+        }
         const app::lidar::DatasetResult r = app::lidar::write_lidar_dataset(opt, say);
         if (r.cancelled) return 1;
     } catch (const std::exception& e) {

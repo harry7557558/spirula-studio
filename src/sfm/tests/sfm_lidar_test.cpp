@@ -1,9 +1,10 @@
 // The LiDAR pass on a synthetic recording: a room with pillars seen from a
 // sensor carried through it, with an IMU. Checks the neighbour search and the
 // thinning, the followed track and its cloud against the truth, an IMU turned
-// against the LiDAR, a camera's place on the rig, a drifted track's loops
-// closed, a model placed in a cloud by its shape alone, and a camera track
-// the LiDAR posed through its file. Prints FAIL lines and returns the count.
+// against the LiDAR, a camera's place on the rig by its poses and by what it
+// saw of the mapped surface, a drifted track's loops closed, a model placed in
+// a cloud by its shape alone, and a camera track the LiDAR posed through its
+// file. Prints FAIL lines and returns the count.
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "sfm/core/Pose.h"
+#include "sfm/lidar/EyeFit.h"
 #include "sfm/lidar/KdForest.h"
 #include "sfm/lidar/LidarSlam.h"
 #include "sfm/lidar/Loops.h"
@@ -249,7 +251,7 @@ bool follow(const Recording& rec, const Mat3& mount, bool find_mount, SlamResult
         s.a = mul(back, s.a);
     }
     SlamOptions opt;
-    opt.find_mount = find_mount;
+    opt.mount_given = !find_mount;
     const SweepSource source = [&](const SweepSink& sink, std::string&) {
         for (const Sweep& s : rec.sweeps) {
             Sweep copy = s;
@@ -405,6 +407,170 @@ void testRig() {
     std::printf("  another's camera: ok %d, one rig %d, turns shared %d of %d\n", (int)apart.ok, (int)apart.turns_agree,
                 apart.turns_shared, apart.turns);
     check(!apart.ok && !apart.turns_agree, "a camera that moved its own way was taken as the LiDAR's rig");
+}
+
+// The outward normal of the face `x` lies on, and that face's offset.
+bool faceAt(const Vec3& x, Vec3& n, double& d) {
+    const double xs[3] = {x.x, x.y, x.z};
+    auto on = [&](const Box& b, bool inside) {
+        const double lo[3] = {b.lo.x, b.lo.y, b.lo.z}, hi[3] = {b.hi.x, b.hi.y, b.hi.z};
+        for (int c = 0; c < 3; c++)
+            if (xs[c] < lo[c] - 1e-6 || xs[c] > hi[c] + 1e-6) return false;
+        for (int c = 0; c < 3; c++)
+            for (int side = 0; side < 2; side++) {
+                const double at = side ? hi[c] : lo[c];
+                if (std::fabs(xs[c] - at) > 1e-6) continue;
+                const double out = (side ? 1.0 : -1.0) * (inside ? -1.0 : 1.0);
+                n = {c == 0 ? out : 0.0, c == 1 ? out : 0.0, c == 2 ? out : 0.0};
+                d = -out * at;
+                return true;
+            }
+        return false;
+    };
+    for (const Box& b : kPillars)
+        if (on(b, false)) return true;
+    return on(kRoom, true);
+}
+
+void testRay() {
+    std::printf("a ray onto the map\n");
+    // The room's surfaces as a LiDAR would leave them: a point every 6 cm.
+    OdometryMap map;
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<double> uni(-1.0, 1.0);
+    const Vec3 eye{0.5, 0.3, 1.4};
+    for (int i = 0; i < 260000; i++) {
+        Vec3 dir{uni(rng), uni(rng), uni(rng)};
+        if (dir.norm() < 0.1 || dir.norm() > 1.0) continue;
+        dir = dir.normalized();
+        const Vec3 x = eye + dir * cast(eye, dir);
+        map.xyz.insert(map.xyz.end(), {(float)x.x, (float)x.y, (float)x.z});
+        map.submap.push_back(0);
+    }
+    map.local = map.xyz;
+    map.submaps.emplace_back();
+    map.forest.grow(map.xyz.data(), (uint32_t)map.size());
+    const Spacing spacing;
+    int met = 0, asked = 0;
+    double worst = 0, tilt = 0;
+    for (int i = 0; i < 400; i++) {
+        Vec3 dir{uni(rng), uni(rng), 0.6 * uni(rng)};
+        if (dir.norm() < 0.1) continue;
+        dir = dir.normalized();
+        const Vec3 o = eye + Vec3{0.4 * uni(rng), 0.4 * uni(rng), 0.2 * uni(rng)};
+        const Vec3 truth = o + dir * cast(o, dir);
+        Vec3 tn;
+        double td = 0;
+        // Edges are anyone's guess: only rays that meet a face well inside it count.
+        if (!faceAt(truth, tn, td) || std::fabs(tn.dot(dir)) < 0.4) continue;
+        if (offSurface(truth + tn * 0.3) < 0.29 || offSurface(truth - tn * 0.3) < 0.29) continue;
+        asked++;
+        Vec3 X;
+        float n[3], d = 0;
+        if (!castRay(map, spacing, o, dir, 80.0, X, n, d)) continue;
+        if ((X - truth).norm() > 0.3) continue;   // met the next face over, at an edge
+        met++;
+        worst = std::max(worst, (X - truth).norm());
+        tilt = std::max(tilt, std::acos(std::min(1.0, std::fabs(Vec3{n[0], n[1], n[2]}.dot(tn)))) * 57.29577951308232);
+    }
+    std::printf("  %d of %d rays met their face, off by at most %.3f m, normals by %.2f deg\n", met, asked, worst, tilt);
+    check(asked > 200 && met > asked * 9 / 10, "rays miss the mapped surface");
+    check(worst < 0.03, "a ray met the surface " + std::to_string(worst) + " m off");
+    check(tilt < 3.0, "a surface's normal is off");
+}
+
+// A camera's corners on the room, as Sight.h would log them from a start that
+// is a little wrong: where it sits, its clock and its lens come back.
+void testEye() {
+    std::printf("a camera placed by what it saw\n");
+    Eye truth;
+    truth.lens.cam.model = CamModel::OpenCVFisheye;
+    truth.lens.cam.width = 960;
+    truth.lens.cam.height = 720;
+    truth.lens.cam.fx = truth.lens.cam.fy = 320.0;
+    truth.lens.cam.cx = 479.5;
+    truth.lens.cam.cy = 359.5;
+    truth.lens.cam.k1 = -0.02;
+    truth.lens.cam.k2 = 0.004;
+    truth.lens.R = so3Exp(Vec3{-1.3, 0.5, 0.9});
+    truth.lens.t = {0.08, -0.03, 0.12};
+    truth.lag = 0.03;
+    const PoseAt lidar = [](double t, Mat3& R, Vec3& p) {
+        if (t < 0 || t > 30) return false;
+        poseAt(t, R, p);
+        return true;
+    };
+    auto cameraAt = [&](double stamp, Mat3& R, Vec3& c) {
+        Mat3 Rl;
+        Vec3 pl;
+        poseAt(stamp + truth.lag, Rl, pl);
+        R = mul(Rl, truth.lens.R);
+        c = pl + mul(Rl, truth.lens.t);
+    };
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> uni(0.0, 1.0);
+    std::normal_distribution<double> noise(0.0, 0.3);
+    std::vector<Sighting> sightings;
+    std::vector<Placement> placements;
+    uint32_t corner = 1;
+    const double period = 0.1;
+    for (double stamp = 2.0; stamp < 27.0; stamp += 0.5) {
+        Mat3 R;
+        Vec3 c;
+        cameraAt(stamp, R, c);
+        for (int k = 0; k < 60; k++) {
+            const Vec2 px{60.0 + 840.0 * uni(rng), 60.0 + 600.0 * uni(rng)};
+            const Vec3 dir = mul(R, truth.lens.cam.bearing(px).normalized());
+            const Vec3 X = c + dir * cast(c, dir);
+            Vec3 n;
+            double d = 0;
+            if (!faceAt(X, n, d) || std::fabs(n.dot(dir)) < 0.2) continue;
+            Placement pl;
+            pl.corner = corner;
+            pl.t = stamp;
+            pl.x = (float)px.x;
+            pl.y = (float)px.y;
+            pl.n[0] = (float)n.x, pl.n[1] = (float)n.y, pl.n[2] = (float)n.z;
+            pl.d = (float)d;
+            placements.push_back(pl);
+            for (int later = 1; later <= 8; later++) {
+                Mat3 Ra;
+                Vec3 ca;
+                cameraAt(stamp + later * period, Ra, ca);
+                const Vec3 q = mul(transpose(Ra), X - ca);
+                // Hidden behind a pillar from there.
+                if (cast(ca, (X - ca).normalized()) < (X - ca).norm() - 1e-3) break;
+                const Vec2 at = truth.lens.cam.project(q);
+                if (at.x < 4 || at.y < 4 || at.x > 955 || at.y > 715) break;
+                Sighting s;
+                s.corner = corner;
+                s.t = stamp + later * period;
+                s.x = (float)(at.x + noise(rng));
+                s.y = (float)(at.y + noise(rng));
+                sightings.push_back(s);
+            }
+            corner++;
+        }
+    }
+    Eye start = truth;
+    start.lens.R = mul(truth.lens.R, so3Exp(Vec3{0.02, -0.03, 0.025}));
+    start.lens.t = {0, 0, 0};
+    start.lag = 0;
+    start.lens.cam.fx = start.lens.cam.fy = 320.0 * 1.03;
+    start.lens.cam.k1 = start.lens.cam.k2 = 0;
+    const EyeFit fit = solveEye(lidar, start, sightings, placements);
+    const double turn = so3Log(mul(transpose(truth.lens.R), fit.eye.lens.R)).norm() * 57.29577951308232;
+    const double arm = (fit.eye.lens.t - truth.lens.t).norm();
+    std::printf("  ok %d over %d sightings: turn off by %.3f deg, arm by %.4f m, lag %.4f s, focal %.2f px, "
+                "k %.4f %.4f, error %.2f px\n", (int)fit.ok, fit.sightings, turn, arm, fit.eye.lag, fit.eye.lens.cam.fx,
+                fit.eye.lens.cam.k1, fit.eye.lens.cam.k2, fit.error_px);
+    check(fit.ok, "the camera was not placed");
+    check(turn < 0.05, "the camera's turn is off");
+    check(arm < 0.01, "the camera's arm is off by " + std::to_string(arm) + " m");
+    check(std::fabs(fit.eye.lag - truth.lag) < 0.003, "the camera's clock offset is off");
+    check(std::fabs(fit.eye.lens.cam.fx - 320.0) < 1.0, "the focal length is off");
+    check(std::fabs(fit.eye.lens.cam.k1 + 0.02) < 0.005, "the lens's first radial term is off");
+    check(fit.arm_sigma < 0.02 && fit.turn_sigma < 0.002, "the fit is unsure of a camera it saw plenty with");
 }
 
 void testLoops() {
@@ -599,6 +765,8 @@ int run(int, char**) {
     testMount(rec);
     testMovingStart();
     testRig();
+    testRay();
+    testEye();
     testLoops();
     testShape();
     testTrackFile();

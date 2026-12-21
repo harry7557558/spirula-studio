@@ -959,6 +959,7 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
     tracker->finish();
     if (feed) feed->finish();
     out.trajectory = tracker->trajectory();
+    out.rig = tracker->rig();
     out.points = tracker->chunkPoints();
     out.stats = tracker->stats();
     out.imu = have_imu;

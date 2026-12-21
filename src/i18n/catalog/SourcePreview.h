@@ -142,6 +142,21 @@ SS_MSG(tab_sensors,
     RU("Датчики"),
     TR("Algılayıcılar"));
 
+SS_MSG(tab_sweeps,
+    EN("LiDAR"),
+    JA("LiDAR"),
+    ZH_HANS("LiDAR"),
+    ZH_HANT("LiDAR"),
+    KO("LiDAR"),
+    DE("LiDAR"),
+    FR("LiDAR"),
+    ES("LiDAR"),
+    PT("LiDAR"),
+    IT("LiDAR"),
+    NL("LiDAR"),
+    RU("LiDAR"),
+    TR("LiDAR"));
+
 SS_MSG(tab_cloud,
     EN("3D"),
     JA("3D"),

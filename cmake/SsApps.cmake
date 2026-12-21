@@ -164,6 +164,7 @@ if(SS_BUILD_SFM)
          ${SS_SRC}/app/cli/sfm_main.cpp
          ${SS_SRC}/app/cli/sfm_ba.cpp
          ${SS_SRC}/app/BagLidar.cpp
+         ${SS_SRC}/app/BagRig.cpp
          ${SS_SRC}/app/TrackFile.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SFM=1)
     list(APPEND SS_TOOL_LIBS ss_sfm)

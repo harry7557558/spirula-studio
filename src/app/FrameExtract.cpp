@@ -13,12 +13,14 @@
 #include "app/GreyQueue.h"
 #ifdef SS_TOOL_SFM
 #include "app/BagLidar.h"
+#include "app/BagRig.h"
 #include "app/LidarDataset.h"
 #include "app/FrameTrack.h"
 #include "app/TrackFile.h"
 #endif
 #include "app/WriterPool.h"
 #include "app/gui/Subprocess.h"
+#include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/Log.h"
@@ -423,6 +425,16 @@ void say_track_use(const FrameExtractSinks& sinks, const TrackScan& scan,
     }
 }
 
+// How the frames will be kept, for a panel that draws the plan as the track grows.
+void say_plan_rule(const FrameExtractJob& job, bool keep_given, const FrameExtractSinks& sinks) {
+    if (!sinks.tracking) return;
+    TrackLivePlanRule rule;
+    rule.overlap = std::min(0.98, std::max(0.0, (double)job.slam_overlap));
+    rule.keep = keep_given ? std::max(job.keep, 1) : 1;
+    rule.fallback = job.slam_fallback;
+    sinks.tracking->setPlanRule(rule);
+}
+
 // The frames a tracked video keeps, and its track on disk. `keep` is the
 // sharpness window, settled here when the caller left it to the spacing.
 using FollowCamera = std::function<bool(TrackScan& out, std::string& error)>;
@@ -433,13 +445,7 @@ bool plan_from_track(FrameExtractJob& job, bool keep_given, const FrameExtractSi
                      std::vector<int64_t>& plan, FrameExtractStats& stats, std::string& error,
                      const RestateTrack& restate = nullptr) {
     TrackScan scan;
-    if (sinks.tracking) {
-        TrackLivePlanRule rule;
-        rule.overlap = std::min(0.98, std::max(0.0, (double)job.slam_overlap));
-        rule.keep = keep_given ? std::max(job.keep, 1) : 1;
-        rule.fallback = job.slam_fallback;
-        sinks.tracking->setPlanRule(rule);
-    }
+    say_plan_rule(job, keep_given, sinks);
     if (!follow(scan, error)) return false;
     log_line(sinks, spirula::i18n::format(
                         lmsg::track_summary,
@@ -705,50 +711,263 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
         log_line(sinks_in, format(lmsg::video_lut_applied, {lut_display_name(job.lut)}));
     }
 
-    // ---- the LiDAR, before the cameras that rode with it ----
+    stats.tracks = 0;
+    for (const BagTracks& g : layout.groups) stats.tracks += (int)g.topics.size();
+
+    // The job as one group's frames are spaced: by the bag's rate where one was asked for.
+    auto group_job = [&](const BagTracks& g) {
+        FrameExtractJob gj = job;
+        if (gj.bag_fps > 0) {
+            gj.skip = frame_skip(gj.bag_fps, g.fps);
+            gj.slam_fallback = gj.skip;
+            if (!keep_given) gj.keep = (int)(0.5 * gj.skip + 0.5);
+            if (!gj.slam) gj.keep = std::min(gj.keep, gj.skip);
+        }
+        return gj;
+    };
+    // ---- the LiDAR, with the cameras that ride it ----
 #ifdef SS_TOOL_SFM
     BagLidarPass lidar;
+    BagLidarRun lidar_run;
+    std::unique_ptr<BagRigRide> rig;
     bool has_lidar = false;
+    // A camera's own track over the whole bag, where placing it late already made one.
+    std::vector<std::vector<std::shared_ptr<TrackScan>>> own_tracks(layout.groups.size());
+    for (size_t gi = 0; gi < layout.groups.size(); gi++) own_tracks[gi].resize(layout.groups[gi].topics.size());
     const fs::path lidar_dir =
         job.bag.lidar_dir.empty() ? job_dataset_dir(job) / "lidar" : fs::path(job.bag.lidar_dir);
+    // A camera's frame times, seconds from the LiDAR pass's epoch.
+    auto lidar_times = [&](const BagTracks& g, size_t k) {
+        const double shift = rb::clock_shift_s(*scan, lidar_run.pass.lidar, g.topics[k]);
+        std::vector<double> at(g.stamps[k].size());
+        for (size_t i = 0; i < at.size(); i++)
+            at[i] = (double)(g.stamps[k][i] - lidar_run.pass.t0_ns) * 1e-9 + shift;
+        return at;
+    };
+    // A camera is followed in the model given for it, else in what its
+    // CameraInfo or name says; a shape stated for the job is the first's.
+    auto camera_job = [&](size_t gi, size_t k) {
+        const BagTracks& g = layout.groups[gi];
+        const rb::TopicScan& topic = scan->topics[(size_t)g.topics[k]];
+        FrameExtractJob kj = job;
+        if (gi > 0 || k > 0) kj.slam_lens = StatedLens{};
+        std::string model = job.bag.model_for(topic.topic, g.folders[k]);
+        if (model.empty() && !kj.slam_lens.fisheye && !kj.slam_lens.equirect)
+            model = rb::topic_lens_model(topic, job.bag.calibration);
+        if (!model.empty()) {
+            kj.slam_lens.fisheye = model.find("fisheye") != std::string::npos;
+            kj.slam_lens.equirect = model == "equirectangular";
+        }
+        return kj;
+    };
+    auto sensor_log = [&](const BagTracks& g, size_t k) {
+        return g.sensors.size() <= k || g.sensors[k].empty() ? job.input : g.sensors[k];
+    };
     if (job.bag.lidar != "none" && (job.bag.lidar != "auto" || rb::default_lidar(*scan) >= 0)) {
         BagLidarOptions lo;
         if (job.bag.lidar != "auto") lo.lidar_topic = job.bag.lidar;
         if (job.bag.lidar_imu != "auto") lo.imu_topic = job.bag.lidar_imu;
+        // The part of the bag kept is the LiDAR's too: its sweeps from a
+        // second before the first frame read to a second past the last.
+        int clip_lidar = -1, clip_imu = -1;
+        std::string no_topic;
+        if (lidar_only) {
+            lo.begin_s = job.clip_start;
+            lo.end_s = job.clip_end;
+        } else if ((job.clip_start > 0 || job.clip_end > 0) && !layout.groups.empty() &&
+                   bag_lidar_topics(*scan, lo, clip_lidar, clip_imu, no_topic)) {
+            const BagTracks& g = layout.groups[0];
+            const FrameSpan span = clip_frames(job, g.fps);
+            const std::vector<int64_t>& lidar_stamps = scan->topics[(size_t)clip_lidar].stamps;
+            const int64_t t0 = *std::min_element(lidar_stamps.begin(), lidar_stamps.end());
+            const double shift = rb::clock_shift_s(*scan, clip_lidar, g.topics[0]);
+            const int64_t stems = (int64_t)g.stamps[0].size();
+            const int64_t last = (span.end >= 0 ? std::min(span.end, stems) : stems) - 1;
+            auto second = [&](int64_t stem) { return (double)(g.stamps[0][(size_t)stem] - t0) * 1e-9 + shift; };
+            if (span.first > 0 && span.first < stems) lo.begin_s = std::max(0.0, second(span.first) - 1.0);
+            if (span.end >= 0 && last >= 0) lo.end_s = std::max(lo.begin_s + 1.0, second(last) + 1.0);
+        }
         BagLidarSinks ls;
         ls.log = [&](const std::string& line) { log_line(sinks_in, line); };
         ls.progress = sinks_in.ranging;
         ls.cancel = sinks_in.cancel;
+        auto stopped = [&] { return sinks_in.cancel && sinks_in.cancel->load(); };
         std::string why;
         const std::string name = fs::path(bag_cloud_path(job.input, lidar_dir.string())).stem().string();
-        if (follow_bag_lidar(*bag, *scan, lo, ls, lidar, why) &&
-            write_lidar_pass(lidar, lidar_dir.string(), name, stats.lidar_cloud, why)) {
+        bool followed = open_bag_lidar(*bag, *scan, lo, ls, lidar_run, why);
+        // Each camera is placed on the LiDAR by the recording's start, and the ones placed ride the pass.
+        const bool tracked = job.slam && !lidar_only && (layout.groups.size() != 1 || job.plan.empty());
+        std::vector<BagRigCamera> cameras;
+        std::vector<FrameExtractJob> jobs;
+        auto mount = [&] {
+            // The first camera that rides is the one a panel follows: its group's frames are the plan it draws.
+            for (const BagRigCamera& c : cameras)
+                if (c.rides) {
+                    say_plan_rule(group_job(layout.groups[(size_t)c.group]), keep_given, sinks_in);
+                    break;
+                }
+            rig = std::make_unique<BagRigRide>(lidar_run, layout, cameras, jobs, sinks_in, sinks_in.tracking);
+            if (!rig->any()) rig.reset();
+        };
+        // Another camera of its group, already placed, may lend its lens.
+        auto alike = [&](const BagRigCamera& c) {
+            const BagTracks& g = layout.groups[(size_t)c.group];
+            const BagRigCamera* like = nullptr;
+            for (const BagRigCamera& o : cameras)
+                if (&o != &c && o.group == c.group && o.rides && g.sizes[(size_t)o.track] == g.sizes[(size_t)c.track])
+                    like = &o;
+            return like;
+        };
+        if (followed && tracked) {
+            double least = 20.0;
+            for (const BagTracks& g : layout.groups)
+                if (g.fps > 0) least = std::max(least, std::min(100.0, 160.0 / g.fps));
+            std::string start_error;
+            // The start is drawn as it is followed, until what rides it draws the pass.
+            ls.live = sinks_in.tracking;
+            if (start_bag_lidar(lidar_run, least, ls, start_error)) {
+                for (size_t gi = 0; gi < layout.groups.size(); gi++) {
+                    const BagTracks& g = layout.groups[gi];
+                    for (size_t k = 0; k < g.topics.size(); k++) {
+                        BagRigCamera c;
+                        c.group = (int)gi;
+                        c.track = (int)k;
+                        c.folder = g.folders[k];
+                        c.times = lidar_times(g, k);
+                        jobs.push_back(camera_job(gi, k));
+                        if (sinks_in.ranging) sinks_in.ranging(3, (double)cameras.size() / std::max(1, stats.tracks));
+                        // SS_LIDAR_LATE: no camera is placed by the start, to try the whole pass's placing.
+                        if (!jobs.back().slam_lens.equirect && !spirula::env("LIDAR_LATE") &&
+                            !place_bag_camera(lidar_run, jobs.back(), sinks_in, g, sensor_log(g, k), alike(c), c, error))
+                            return false;
+                        cameras.push_back(std::move(c));
+                    }
+                }
+                // The rig is one throughout: a camera the part kept cannot place
+                // is placed by the recording's own start, where that is another stretch.
+                const bool other = lo.begin_s > 0 ||
+                                   (lo.end_s > 0 && lidar_run.start.seconds > lidar_run.to - lidar_run.from - 1.0);
+                const bool wanting = std::any_of(cameras.begin(), cameras.end(), [&](const BagRigCamera& c) {
+                    return !c.rides && !jobs[(size_t)(&c - cameras.data())].slam_lens.equirect;
+                });
+                BagLidarOptions all = lo;
+                all.begin_s = all.end_s = 0.0;
+                BagLidarSinks quiet;
+                quiet.progress = ls.progress;
+                quiet.cancel = ls.cancel;
+                quiet.live = ls.live;
+                BagLidarRun whole;
+                std::string unused;
+                if (other && wanting && !spirula::env("LIDAR_LATE") &&
+                    open_bag_lidar(*bag, *scan, all, quiet, whole, unused) &&
+                    start_bag_lidar(whole, least, quiet, unused)) {
+                    for (size_t i = 0; i < cameras.size(); i++) {
+                        BagRigCamera& c = cameras[i];
+                        if (c.rides || jobs[i].slam_lens.equirect) continue;
+                        const BagTracks& g = layout.groups[(size_t)c.group];
+                        FrameExtractJob unclipped = jobs[i];
+                        unclipped.clip_start = unclipped.clip_end = 0.0;
+                        if (!place_bag_camera(whole, unclipped, sinks_in, g, sensor_log(g, (size_t)c.track), alike(c),
+                                              c, error))
+                            return false;
+                        if (c.rides) log_line(sinks_in, format(rmsg::lidar_placed_outside, {c.folder}));
+                    }
+                }
+                if (stopped()) return false;
+                for (const BagRigCamera& c : cameras)
+                    if (!c.rides) log_line(sinks_in, format(rmsg::lidar_unplaced, {c.folder}));
+                mount();
+            } else if (stopped()) {
+                return false;
+            }
+        }
+        // SS_LIDAR_NO_SIGHT: the cameras are placed and decoded, and add nothing to the sweeps' fits.
+        const bool blind = spirula::env("LIDAR_NO_SIGHT") != nullptr;
+        // The pass once. With `late`, a camera the start left unplaced is
+        // followed on its own once the sweeps are, and placed by all of them:
+        // `again` then, and the pass is given up to be followed with it.
+        bool again = false;
+        auto pass = [&](bool late) {
+            again = false;
+            // Followed alone, the sweeps are what a panel shows of the pass.
+            ls.live = rig ? nullptr : sinks_in.tracking;
+            BagRide ride;
+            if (rig) ride = rig->ride();
+            if (blind) ride.rider = nullptr;
+            ride.followed = [&, whole = ride.followed, late](const sfm::lidar::Odometry& odo) {
+                if (whole && !whole(odo) && !blind) return false;
+                if (rig) cameras = rig->cameras();
+                for (size_t i = 0; late && i < cameras.size(); i++) {
+                    BagRigCamera& c = cameras[i];
+                    if (c.rides || jobs[i].slam_lens.equirect) continue;
+                    const BagTracks& g = layout.groups[(size_t)c.group];
+                    auto own = std::make_shared<TrackScan>();
+                    bool whole_track = false;
+                    // The one camera of the one group is the track a panel would show next anyway.
+                    TrackLive* panel = layout.groups.size() == 1 && c.track == 0 ? sinks_in.tracking : nullptr;
+                    if (!place_bag_camera_late(lidar_run, odo, jobs[i], sinks_in, g, sensor_log(g, (size_t)c.track),
+                                               alike(c), panel, c, *own, whole_track, error))
+                        return false;
+                    if (whole_track) own_tracks[(size_t)c.group][(size_t)c.track] = own;
+                    if (c.rides) log_line(sinks_in, format(rmsg::lidar_placed_whole, {c.folder}));
+                    again = again || c.rides;
+                }
+                return !again;
+            };
+            return follow_bag_lidar(lidar_run, &ride, ls, lidar, why);
+        };
+        followed = followed && pass(tracked && !cameras.empty());
+        if (rig) rig->stop();
+        if (!followed && again && !stopped()) {
+            mount();
+            followed = pass(false);
+            if (rig) rig->stop();
+        }
+        // A camera the whole pass put elsewhere than the start did was not
+        // riding as one rig: the LiDAR again alone, the cameras after it.
+        if (!followed && rig && !rig->held() && !stopped()) {
+            log_line(sinks_in, rmsg::lidar_unheld.get());
+            rig.reset();
+            for (auto& group : own_tracks) group.assign(group.size(), nullptr);
+            followed = pass(false);
+        }
+        for (const BagRigCamera& c : cameras) stats.track += c.seconds * 1000.0;
+        if (followed && write_lidar_pass(lidar, lidar_dir.string(), name, stats.lidar_cloud, why)) {
             has_lidar = true;
             // The cameras' anchors in it are this run's to write.
             std::error_code gone;
             fs::remove(::app::lidar::cloud_anchors_path(stats.lidar_cloud), gone);
             log_line(sinks_in, format(rmsg::lidar_cloud, {stats.lidar_cloud}));
+            // Only for looking at: a run without it loses nothing.
+            if (ls.live) write_lidar_view(stats.lidar_cloud, lidar, *ls.live);
+            // Where each camera that rode sits, as the whole pass has it.
+            for (size_t i = 0; rig && i < rig->cameras().size(); i++) {
+                const BagRigCamera& c = rig->cameras()[i];
+                if (!c.rides) continue;
+                const sfm::Vec3 t = c.eye.lens.t;
+                const int src_w = layout.groups[(size_t)c.group].sizes[(size_t)c.track].first;
+                auto cm = [](double m) { return std::round(m * 1000.0) / 10.0; };
+                log_line(sinks_in, format(rmsg::lidar_placed,
+                                          {c.folder, cm(t.x), cm(t.y), cm(t.z), std::round(c.eye.lag * 1e4) / 10.0,
+                                           std::round(c.eye.lens.cam.focal() * src_w / std::max(1, c.gw) * 10.0) / 10.0,
+                                           std::round(c.fit.error_px * 100.0) / 100.0}));
+            }
+            if (rig) log_line(sinks_in, format(rmsg::lidar_joint, {(long long)rig->sightings()}));
             // Followed apart, the camera's place on the LiDAR is left to the reconstruction.
             if (!job.slam) log_line(sinks_in, rmsg::lidar_slam_off.get());
-        } else if (sinks_in.cancel && sinks_in.cancel->load()) {
+        } else if (stopped()) {
             return false;
         } else if (job.bag.lidar != "auto" || lidar_only) {
             error = why;
             return false;
         } else {
+            rig.reset();
             log_line(sinks_in, format(rmsg::lidar_failed, {why}));
         }
     }
     // The frames each camera left, to anchor them in the LiDAR's cloud.
     std::vector<std::vector<std::vector<int64_t>>> lidar_stems(layout.groups.size());
     std::vector<std::vector<sfm::lidar::RigFit>> lidar_fits(layout.groups.size());
-    // A camera's frame times, seconds from the LiDAR pass's epoch.
-    auto lidar_times = [&](const BagTracks& g, size_t k) {
-        const double shift = rb::clock_shift_s(*scan, lidar.lidar, g.topics[k]);
-        std::vector<double> at(g.stamps[k].size());
-        for (size_t i = 0; i < at.size(); i++) at[i] = (double)(g.stamps[k][i] - lidar.t0_ns) * 1e-9 + shift;
-        return at;
-    };
     if (lidar_only) return has_lidar;
 #endif
 
@@ -757,8 +976,6 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
     WriterPool pool(stats.encoder_threads);
     const bool jpeg = job.quality >= 0 && job.quality <= 100;
     const fs::path base(job.image_dir);
-    stats.tracks = 0;
-    for (const BagTracks& g : layout.groups) stats.tracks += (int)g.topics.size();
     if (!job.skipped_dir.empty() && stats.tracks == 1) {
         fs::create_directories(job.skipped_dir);
         sinks.judged = [&](const FramePick& p, const nn::Image& im) {
@@ -780,13 +997,7 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
     bool ok = true;
     for (size_t gi = 0; gi < layout.groups.size() && ok; gi++) {
         const BagTracks& g = layout.groups[gi];
-        FrameExtractJob gj = job;
-        if (gj.bag_fps > 0) {
-            gj.skip = frame_skip(gj.bag_fps, g.fps);
-            gj.slam_fallback = gj.skip;
-            if (!keep_given) gj.keep = (int)(0.5 * gj.skip + 0.5);
-            if (!gj.slam) gj.keep = std::min(gj.keep, gj.skip);
-        }
+        FrameExtractJob gj = group_job(g);
         std::vector<fs::path> dirs;
         std::string names;
         for (size_t k = 0; k < g.topics.size(); k++) {
@@ -799,17 +1010,9 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
             names += (k ? ", " : "") + g.folders[k];
         }
         if (g.topics.size() > 1) log_line(sinks, format(rmsg::rig_frames, {names}));
-        // A group's camera is followed in the model given for it, else in what
-        // its CameraInfo or name says; a shape stated for the job is the first's.
-        const rb::TopicScan& lead = scan->topics[(size_t)g.topics[0]];
-        std::string model = job.bag.model_for(lead.topic, g.folders[0]);
-        if (gi > 0) gj.slam_lens = StatedLens{};
-        if (model.empty() && !gj.slam_lens.fisheye && !gj.slam_lens.equirect)
-            model = rb::topic_lens_model(lead, job.bag.calibration);
-        if (!model.empty()) {
-            gj.slam_lens.fisheye = model.find("fisheye") != std::string::npos;
-            gj.slam_lens.equirect = model == "equirectangular";
-        }
+#ifdef SS_TOOL_SFM
+        gj.slam_lens = camera_job(gi, 0).slam_lens;
+#endif
         const GreyRun grey = [&](const std::vector<int>& tr, const GreyPlan& plan,
                                  const GreySink& on_frame, int64_t& last, std::string& err) {
             return decode_grey_bag(gj, sinks, g, tr, plan, on_frame, last, err);
@@ -822,16 +1025,34 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
             track_files[gi] = layout.groups.size() == 1
                                   ? one.string()
                                   : (one.parent_path() / (one.stem().string() + "_" + g.folders[0] + ".track")).string();
+            // The pass a panel shows is the LiDAR's where cameras rode it.
+            FrameExtractSinks apart = sinks;
+            if (rig) apart.tracking = nullptr;
             const FollowCamera follow = [&](TrackScan& scan_out, std::string& err) {
+                if (own_tracks[gi][0]) {
+                    scan_out = std::move(*own_tracks[gi][0]);
+                    return true;
+                }
                 FrameLook look = gj;
                 look.packed_lenses = 0;
                 // A panorama is followed as the sphere, as a 360 video is.
                 const auto [w, h] = g.sizes[0];
                 if (gj.slam_lens.equirect && look.rotate % 360 == 0 && w == 2 * h)
                     pano360_place(Pano360Packing::Sphere, w, h, {}, look.eac);
-                const std::string telemetry = g.sensors.empty() || g.sensors[0].empty() ? job.input : g.sensors[0];
-                return track_camera(telemetry, {g.sizes[0]}, 0, look, gj.slam_lens, grey, scan_out, err,
-                                    sinks.tracking);
+                return track_camera(sensor_log(g, 0), {g.sizes[0]}, 0, look, gj.slam_lens, grey, scan_out, err,
+                                    apart.tracking);
+            };
+            // Its frames are the pass's own where its first camera rode the LiDAR.
+            const FollowCamera ridden = [&](TrackScan& scan_out, std::string& err) {
+                if (!rig->trajectory((int)gi, lidar, gj.rotate, scan_out)) {
+                    err = "the LiDAR's track holds no frame of " + g.folders[0];
+                    return false;
+                }
+                stats.lidar_posed += scan_out.stats.tracked;
+                lidar_fits[gi].assign(g.topics.size(), {});
+                for (const BagRigCamera& c : rig->cameras())
+                    if (c.group == (int)gi && c.rides) lidar_fits[gi][(size_t)c.track] = c.rig;
+                return true;
             };
             // The LiDAR's track poses the frames of the cameras that moved with it.
             auto say_fused = [&](size_t k, const sfm::lidar::RigFit& fit, int64_t posed, int64_t frames) {
@@ -851,13 +1072,8 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
                 say_fused(0, fu.fit, fu.posed, fu.frames);
                 // The rig's other cameras, each followed for where it sits on the LiDAR.
                 for (size_t k = 1; k < g.topics.size() && !(sinks.cancel && sinks.cancel->load()); k++) {
-                    const rb::TopicScan& topic = scan->topics[(size_t)g.topics[k]];
                     FrameExtractJob kj = gj;
-                    kj.slam_lens = StatedLens{};
-                    std::string lens = job.bag.model_for(topic.topic, g.folders[k]);
-                    if (lens.empty()) lens = rb::topic_lens_model(topic, job.bag.calibration);
-                    kj.slam_lens.fisheye = lens.find("fisheye") != std::string::npos;
-                    kj.slam_lens.equirect = lens == "equirectangular";
+                    kj.slam_lens = camera_job(gi, k).slam_lens;
                     FrameLook look = kj;
                     look.packed_lenses = 0;
                     const auto [w, h] = g.sizes[k];
@@ -867,15 +1083,16 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
                                                int64_t& last, std::string& err) {
                         return decode_grey_bag(kj, sinks, g, {(int)k}, plan, on_frame, last, err);
                     };
-                    const std::string telemetry = g.sensors.size() <= k || g.sensors[k].empty() ? job.input : g.sensors[k];
                     TrackScan other;
                     std::string err;
                     sfm::lidar::RigFit fit;
-                    const bool tracked =
-                        track_camera(telemetry, {g.sizes[k]}, 0, look, kj.slam_lens, grey_k, other, err, nullptr);
+                    const bool kept = own_tracks[gi][k] != nullptr;
+                    if (kept) other = std::move(*own_tracks[gi][k]);
+                    const bool tracked = kept || track_camera(sensor_log(g, k), {g.sizes[k]}, 0, look, kj.slam_lens,
+                                                              grey_k, other, err, nullptr);
                     // A track cut short says nothing of the rig.
                     if (sinks.cancel && sinks.cancel->load()) break;
-                    if (tracked) fit = fit_camera_rig(other.trajectory, lidar, lidar_times(g, k));
+                    if (tracked) fit = fit_camera_rig(other.trajectory, lidar.slam.track, lidar_times(g, k));
                     stats.track += other.seconds * 1000.0;
                     lidar_fits[gi][k] = fit;
                     if (!fit.turns_agree) {
@@ -886,8 +1103,11 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
                     say_fused(k, fit, fu.posed, fu.frames);
                 }
             };
-            if (!plan_from_track(gj, keep_given, sinks, follow, track_files[gi], plan, stats, error,
-                                 has_lidar ? fuse : RestateTrack()))
+            const bool rode = rig && rig->leads((int)gi);
+            // A track made while another group's was on the panel has no picture of its own there.
+            if (own_tracks[gi][0] && layout.groups.size() != 1) apart.tracking = nullptr;
+            if (!plan_from_track(gj, keep_given, rode ? sinks : apart, rode ? ridden : follow, track_files[gi], plan,
+                                 stats, error, has_lidar && !rode ? fuse : RestateTrack()))
                 return false;
 #else
             (void)keep_given;

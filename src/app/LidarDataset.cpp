@@ -14,6 +14,7 @@
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 #include "data/PointCloudFile.h"
+#include "data/SparseEdit.h"
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
 #include "i18n/Message.h"
@@ -50,7 +51,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 // Part of the signature: raised with a fix that changes the result, so a
 // dataset aligned before it is done again rather than reused.
-constexpr int kAlignVersion = 2;
+constexpr int kAlignVersion = 3;
 constexpr const char* kUnalignedDir = "sparse_unaligned";
 
 // The one draw of the scan everything else is taken from: the depth maps'
@@ -1062,9 +1063,12 @@ void resolve_rig_anchors(std::vector<Anchor>& anchors, const std::vector<ModelGe
 
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,
-                                  const std::atomic<bool>* cancel) {
+                                  const std::atomic<bool>* cancel, const DatasetProgress& progress) {
     DatasetResult res;
     auto cancelled = [&] { return cancel && cancel->load(); };
+    auto at = [&](DatasetPhase phase, double f) {
+        if (progress) progress(phase, std::min(1.0, std::max(0.0, f)));
+    };
     const fs::path ds(opt.dataset);
     std::error_code ec;
 
@@ -1222,6 +1226,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                     draw_xyz.insert(draw_xyz.end(), p[i].xyz, p[i].xyz + 3);
                     draw_rgb.insert(draw_rgb.end(), p[i].rgb, p[i].rgb + 3);
                 }
+                at(DatasetPhase::Reading, (double)serial / (double)std::max<int64_t>(1, total));
             }, cancel);
             if (!whole) { res.cancelled = true; return res; }
         }
@@ -1250,6 +1255,9 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     // ---- every frame moved into the first's ----
     // The models fitted to frame 0 alone place each other frame, rigidly,
     // through its anchors in them; a frame none of them sees is left out.
+    at(DatasetPhase::Placing, 0.0);
+    // Half of placing is the scans against each other, where there are several.
+    const double scans_share = groups.count > 1 ? 0.5 : 0.0;
     if (groups.count > 1) {
         std::vector<char> first(n_clouds, 0);
         for (size_t k = 0; k < n_clouds; k++) first[k] = groups.frame[k] == 0;
@@ -1417,6 +1425,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     bool shape_missed = false;
     for (size_t mi = 0; mi < models.size(); mi++) {
         if (cancelled()) { res.cancelled = true; return res; }
+        at(DatasetPhase::Placing, scans_share + (1.0 - scans_share) * (double)mi / (double)models.size());
         const ModelGeometry& g = geoms[mi];
         if (g.views.empty()) continue;
         log(format(lmsg::model_head, {(long long)mi, (long long)g.views.size(),
@@ -1706,6 +1715,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                 std::lock_guard<std::mutex> lk(mu);
                 off_scan.insert(f.image);
                 log(format(lmsg::progress_maps, {(long long)++done, (long long)nf}));
+                at(DatasetPhase::Maps, (double)done / (double)nf);
                 continue;
             }
             const std::string stem = stem_of(f.rel);
@@ -1768,6 +1778,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
             for (auto& [id, has] : votes) (has ? gap_votes[id].second : gap_votes[id].first)++;
             res.depth_maps += opt.depth_maps;
             log(format(lmsg::progress_maps, {(long long)++done, (long long)nf}));
+            at(DatasetPhase::Maps, (double)done / (double)nf);
         } catch (...) {
             std::lock_guard<std::mutex> lk(mu);
             if (!failure) failure = std::current_exception();
@@ -1781,6 +1792,16 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         remove_images(out, stems);
         res.images = (int64_t)out.images.size();
         log(format(lmsg::images_off_scan, {(long long)off_scan.size()}));
+    }
+
+    // The reconstruction's points as they are before the scan's replace them.
+    const fs::path sfm_points = ds / kSfmPoints;
+    fs::remove(sfm_points, ec);
+    if (n_seed > 0 && !out.points.empty()) {
+        fs::create_directories(sfm_points.parent_path(), ec);
+        spirula::PointCloudWriter w(sfm_points.string(), spirula::PlyCoordinates::Float64);
+        for (const auto& [id, p] : out.points) w.append(p.xyz, p.rgb);
+        w.finish();
     }
 
     // ---- the final model: the reconstruction's points where the scan has
@@ -1900,6 +1921,170 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     fs::remove_all(tmp, ec);
     log(format(lmsg::done, {ds.string(), (long long)res.images,
                             (long long)out.points.size()}));
+    return res;
+}
+
+MergeResult merge_scans(const MergeOptions& opt, const std::function<void(const std::string&)>& log,
+                        const std::function<void(double)>& progress, const std::atomic<bool>* cancel) {
+    MergeResult res;
+    auto cancelled = [&] { return cancel && cancel->load(); };
+    auto told = [&](double share) {
+        if (progress) progress(share);
+    };
+    const size_t n = opt.clouds.size();
+    if (n == 0) throw std::runtime_error(lmsg::err_no_points.get());
+    std::error_code ec;
+    const fs::path out(opt.out), note = fs::path(opt.out).replace_extension(".json");
+    std::string sig = "merge 1 " + std::to_string((int)opt.frames);
+    for (const std::string& c : opt.clouds) sig += "\n" + c + " " + spirula::size_time_stamp(c);
+    if (!opt.overwrite && fs::exists(out, ec) && fs::exists(note, ec)) {
+        try {
+            const JsonValue last = json_parse_file(note.string());
+            const JsonValue* was = last.find("signature");
+            if (was && was->as_string() == sig) {
+                res.reused = true;
+                if (const JsonValue* v = last.find("points")) res.points = v->as_int();
+                if (const JsonValue* v = last.find("placed")) res.placed = (int)v->as_int();
+                res.left_out = (int)n - res.placed;
+                log(format(lmsg::merge_reused, {out.string()}));
+                return res;
+            }
+        } catch (const std::exception&) {
+        }
+    }
+
+    // ---- a draw of each, to place them by ----
+    constexpr int64_t kSample = 400000;
+    std::vector<std::vector<Vec3>> sample(n);
+    std::vector<int64_t> count(n, 0);
+    int64_t total = 0, seen = 0;
+    double reach = 0;
+    for (size_t k = 0; k < n; k++) {
+        count[k] = spirula::cloud::Reader(opt.clouds[k]).info().points;
+        total += count[k];
+    }
+    for (size_t k = 0; k < n; k++) {
+        log(format(lmsg::reading_cloud, {opt.clouds[k]}));
+        spirula::cloud::Reader r(opt.clouds[k]);
+        const uint64_t below = draw_threshold(kSample, count[k]);
+        uint64_t serial = 0;
+        const bool whole = r.read([&](const spirula::e57::Point* p, size_t m) {
+            for (size_t i = 0; i < m; i++) {
+                if (splitmix64(serial++) > below) continue;
+                sample[k].push_back({p[i].xyz[0], p[i].xyz[1], p[i].xyz[2]});
+                for (int c = 0; c < 3; c++) reach = std::max(reach, std::fabs(p[i].xyz[c]));
+            }
+            seen += (int64_t)m;
+            told(0.4 * (double)seen / (double)std::max<int64_t>(1, total));
+        }, cancel);
+        if (!whole) { res.cancelled = true; return res; }
+    }
+
+    // ---- each put in the first's frame ----
+    const bool shared = n <= 1 || opt.frames == ScanFrameMode::Shared ||
+                        (opt.frames == ScanFrameMode::Auto && scans_share_frame(opt.clouds));
+    std::vector<std::optional<sfm::Sim3>> placed(n);
+    placed[0] = sfm::Sim3{};
+    std::vector<Vec3> surface = sample[0];
+    const std::string first = fs::path(opt.clouds[0]).filename().string();
+    if (n > 1) log(format(lmsg::frame_reference, {first}));
+    for (size_t k = 1; k < n && shared; k++) placed[k] = sfm::Sim3{};
+#ifdef SS_TOOL_SFM
+    // One that shares nothing with the first may still share with another
+    // already placed: round again while that places any.
+    for (bool more = !shared; more;) {
+        more = false;
+        for (size_t k = 1; k < n; k++) {
+            if (placed[k] || sample[k].empty()) continue;
+            if (cancelled()) { res.cancelled = true; return res; }
+            sfm::lidar::ShapeOptions so;
+            so.scale_lo = so.scale_hi = 1.0;
+            so.cancel = cancel;
+            const sfm::lidar::ShapeFit fit = sfm::lidar::fitShape(sample[k], surface, so);
+            if (!fit.ok) continue;
+            sfm::Sim3 T = fit.T;
+            T.scale = 1.0;
+            sfm::lidar::settleRigid(sample[k], surface, 0.3, 0.15, T);
+            placed[k] = T;
+            more = true;
+            for (const Vec3& x : sample[k]) surface.push_back(sfm::transformPoint(T, x));
+            const double ang = std::acos(std::clamp((T.R[0] + T.R[4] + T.R[8] - 1.0) / 2.0, -1.0, 1.0));
+            log(format(lmsg::frame_placed_cloud, {fs::path(opt.clouds[k]).filename().string(),
+                                                  fixed(ang * 180.0 / kPi, 2), fixed(T.t.norm(), 3)}));
+            told(0.4 + 0.2 * (double)k / (double)n);
+        }
+    }
+#endif
+    for (size_t k = 0; k < n; k++) {
+        if (placed[k]) {
+            res.placed++;
+            continue;
+        }
+        res.left_out++;
+        log(format(lmsg::merge_left_out, {fs::path(opt.clouds[k]).filename().string()}));
+    }
+
+    // ---- every point of the placed ones, written ----
+    fs::create_directories(out.parent_path(), ec);
+    const fs::path part = fs::path(opt.out + ".part");
+    {
+        // Survey coordinates do not fit a float.
+        spirula::PointCloudWriter w(part.string(), reach > 5000.0 ? spirula::PlyCoordinates::Float64
+                                                                  : spirula::PlyCoordinates::Float32);
+        int64_t done = 0, of = 0;
+        for (size_t k = 0; k < n; k++) of += placed[k] ? count[k] : 0;
+        for (size_t k = 0; k < n; k++) {
+            if (!placed[k]) continue;
+            const sfm::Sim3 T = *placed[k];
+            spirula::cloud::Reader r(opt.clouds[k]);
+            const bool whole = r.read([&](const spirula::e57::Point* p, size_t m) {
+                for (size_t i = 0; i < m; i++) {
+                    const Vec3 x = sfm::transformPoint(T, {p[i].xyz[0], p[i].xyz[1], p[i].xyz[2]});
+                    const double xyz[3] = {x.x, x.y, x.z};
+                    w.append(xyz, p[i].rgb);
+                }
+                done += (int64_t)m;
+                told(0.6 + 0.4 * (double)done / (double)std::max<int64_t>(1, of));
+            }, cancel);
+            if (!whole) {
+                res.cancelled = true;
+                break;
+            }
+        }
+        w.finish();
+        res.points = (int64_t)w.count();
+    }
+    if (res.cancelled) {
+        fs::remove(part, ec);
+        return res;
+    }
+    fs::rename(part, out, ec);
+    if (ec) throw std::runtime_error("cannot write " + out.string() + ": " + ec.message());
+    JsonWriter w;
+    w.object();
+    w.field("signature", sig);
+    w.field("points", (long long)res.points);
+    w.field("placed", res.placed);
+    w.key("scans").array();
+    for (size_t k = 0; k < n; k++) {
+        w.object();
+        w.field("path", opt.clouds[k]);
+        w.field("placed", (bool)placed[k]);
+        if (placed[k]) {
+            w.key("R").array();
+            for (double v : placed[k]->R) w.value(v);
+            w.end();
+            w.key("t").array();
+            for (double v : {placed[k]->t.x, placed[k]->t.y, placed[k]->t.z}) w.value(v);
+            w.end();
+        }
+        w.end();
+    }
+    w.end();
+    w.end();
+    std::ofstream f(note, std::ios::trunc);
+    f << w.str();
+    log(format(lmsg::merge_wrote, {out.string(), (long long)res.placed, (long long)res.points}));
     return res;
 }
 

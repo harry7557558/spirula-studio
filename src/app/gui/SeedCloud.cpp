@@ -2,6 +2,7 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/LidarDataset.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
 #include "data/ImageDiscovery.h"
@@ -174,8 +175,12 @@ const std::vector<GuiApp::SeedFile>& GuiApp::dataset_seed_files() {
         const auto label = i18n::format(msg::seed_choice_dense_file, {v.relative});
         _seed_files.push_back({label, "dense/" + v.relative, true});
     }
-    // The model the dataset itself loads is "Sparse points" already.
+    // The model the dataset itself loads is "Sparse points" already: a scan's
+    // once aligned to one, with the reconstruction's own kept beside it.
     const std::string loaded = find_colmap_model(_cfg.data, _cfg.colmap_recon_dir);
+    _seed_scan_points = !loaded.empty() && fs::is_regular_file(fs::path(loaded) / app::lidar::kAlignedMarker, ec);
+    if (_seed_scan_points && fs::is_regular_file(root / app::lidar::kSfmPoints, ec))
+        _seed_files.push_back({msg::seed_choice_sfm.get(), app::lidar::kSfmPoints, false});
     for (const fs::path& m : entries(root / "sparse", true)) {
         const bool points = fs::is_regular_file(m / "points3D.bin", ec) ||
                             fs::is_regular_file(m / "points3D.txt", ec);
@@ -200,7 +205,7 @@ void GuiApp::draw_seed_cloud() {
     };
     if (dense) add(Dense, msg::seed_choice_dense.get());
     add_files(true);
-    add(Sparse, msg::seed_choice_sparse.get());
+    add(Sparse, _seed_scan_points ? msg::seed_choice_lidar.get() : msg::seed_choice_sparse.get());
     add_files(false);
     add(Other, msg::seed_choice_other.get());
     const std::string& seed = _cfg.seed_pointcloud;
@@ -225,7 +230,7 @@ void GuiApp::draw_seed_cloud() {
         else if (ids[at] == Dense || choice != Other) _cfg.seed_pointcloud.clear();
         _cfg_ui.touched.insert("seed_pointcloud");
     }
-    ui::help_on_hover_disabled(msg::seed_choice_help);
+    ui::help_on_hover_disabled(_seed_scan_points ? msg::seed_choice_help_lidar : msg::seed_choice_help);
     if (ids[at] == Other) {
         ImGui::Indent();
         ImGui::SetNextItemWidth(px(-70.0f));

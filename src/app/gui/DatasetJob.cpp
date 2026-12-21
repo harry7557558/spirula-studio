@@ -317,6 +317,7 @@ void GuiApp::advance_dataset_training() {
     const bool done = builtin ? _sfm.state() == SfmRunner::State::Done
                               : _colmap.state() == ColmapRunner::State::Done;
     if (!done || _batch_active || native_work_busy()) return;
+    if (builtin && !_sfm.made_cloud().empty()) return;
 
     TrainPreset& preset = _dataset_training.preset;
     TrainConfig& cfg = preset.cfg;

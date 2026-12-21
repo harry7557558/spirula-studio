@@ -1,7 +1,9 @@
 # LiDAR SLAM: following a bag's raw scans
 
-Written 2026-12-18. Status: **implemented** for ROS bags (`spirula sam extract
-<bag>`, `spirula lidar <dataset> --cloud <bag>`, the dataset screen). This note
+Written 2026-12-18, the camera and IMU placement, the levelling pass and the
+loop registration 2026-12-20. Status:
+**implemented** for ROS bags (`spirula sam extract <bag>`, `spirula lidar
+<dataset> --cloud <bag>`, the dataset screen). This note
 is the design, what each part measured, and what is still open. Using the
 scans in training beyond the depth and normal maps the alignment step already
 writes is not part of it.
@@ -25,11 +27,16 @@ knows how to use:
 bag ──► sweeps (points with their own times) ─┐
         IMU (raw gyro and accelerometer) ─────┤
                                               ▼
-              how the IMU is turned (only when nothing says)
+     the start, followed first: where the IMU sits on the LiDAR and how
+     it is turned (unless the bag says), and each camera's place and lens
                                               ▼
-        follow: un-skew, thin by range, fit to the map, IMU prior
+        follow: un-skew, thin by range, fit to the map, IMU prior,
+        and what the placed cameras see of the mapped surface
                                               ▼
-                 level (+Z up), close loops if the track needs it
+       the cameras' places again over the whole pass; if one did not
+       hold, the LiDAR is followed again without them
+                                              ▼
+         level (+Z up, and upright all along), close its loops
                                               ▼
         second read: every return placed by the final track ──► cloud
                                               │
@@ -42,6 +49,7 @@ bag ──► sweeps (points with their own times) ─┐
 
 Code: `src/data/rosbag/RosLidar.*` (decoding), `src/sfm/lidar/` (everything
 geometric), `src/app/BagLidar.*` (a bag's pass and its files),
+`src/app/BagRig.*` (the cameras that ride along),
 `src/app/FrameExtract.cpp` (the pass during extraction),
 `src/app/LidarDataset.cpp` (placement by shape). Test:
 `src/sfm/tests/sfm_lidar_test.cpp`.
@@ -130,14 +138,26 @@ passer-by) is dropped.
 
 ## 5. How the IMU is mounted
 
-A Livox's built-in IMU is square to it and is left alone. Anywhere else
-nothing in the bag may say how the IMU is turned (no `tf` between the two
-frames). Then the first stretch is followed by the LiDAR alone, and
-`fitImuMount` finds the rotation that makes the gyro's turns the LiDAR's and
-the clocks' offset. A rig that turned about one axis only leaves the angle
-about it open; the accelerometer against the LiDAR's own changes of speed
-closes it. On Oxford Spires (a Hesai with an Alphasense IMU) it finds 90.98
-degrees in 9.6 s.
+Nothing is assumed of where the IMU sits or how it is turned, a Livox's
+built-in one included. A `tf` between the two frames is used when the bag
+has one. Otherwise the recording's start is followed twice before the pass
+(`followStart`, `sfm/lidar/LidarSlam.*`): at least 20 s, on until the rig has
+turned a full circle's worth, two minutes at most.
+
+1. By the LiDAR alone. `fitImuMount` then finds the rotation that makes the
+   gyro's turns the LiDAR's, and the clocks' offset. A rig that turned about
+   one axis only leaves the angle about it open; the accelerometer against
+   the LiDAR's own changes of speed closes it.
+2. With the IMU, starting from that rotation. The filter carries the
+   rotation, the offset (lever arm) and the lag as states; what they settle
+   at, and twice how unsure the filter still is, start the whole pass, which
+   goes on refining them.
+
+On Oxford Spires (a Hesai with an Alphasense IMU) step 1 finds 90.98
+degrees. On three Livox Mid-360 bags the offset comes out at 0.6-1.5, 2.0-4.3
+and -4.6 to -8.2 cm against the data sheet's 1.1, 2.3, -4.4 cm: a walk
+shows the lever arm only through how sharply the rig is turned, so a few
+centimetres is what it gives.
 
 ## 6. Clock lag, drift, and what is left of the skew
 
@@ -180,70 +200,136 @@ poses is two sheets.
 ## 7. Level, and loops
 
 **Level.** +Z is up. Rather than taking gravity as the filter ended with it,
-`upOver` solves for gravity and a constant accelerometer bias over the whole
+`pullOver` solves for gravity and a constant accelerometer bias over the whole
 track: between three sweeps a second apart, the IMU's change of speed is what
 it read, less the bias, plus gravity's pull. A synthetic recording that
 starts while accelerating (no still second to read up from) came out 0.6-0.9
 degrees off level after 30 s by the filter's own gravity, and under 0.01
 degrees this way.
 
-**Loops.** Because sweeps are fitted to the whole map (section 3), the track
-usually comes back already closed. `closeLoops` (`sfm/lidar/Loops.*`) checks
-that, and corrects the track when it is not:
+That is one up for the whole recording. Sweeps are fitted to the map, and
+down a corridor the map says nothing of which way is down: it leans a little
+more with every metre, and the filter's gravity follows it. On the corridor
+bag the floor came back 2.5 m above itself after 500 m. `leanOver` reads the
+same rows again with gravity's direction free at knots some seconds apart (a
+walk of 0.2 degrees a root second, one bias throughout): how far the track's
+up leans from the accelerometer's, along the recording. `levelTrack` turns
+each submap upright where that lean is surer than it is small (four sigma,
+0.3 degrees) and chains them again through the pose graph below, before the
+loops are looked for: places come back level, which is what the bird's-eye
+search assumes. `SS_LIDAR_NO_LEVEL=1` leaves it out.
+
+**Loops.** `closeLoops` (`sfm/lidar/Loops.*`) registers the places the track
+came back to and corrects it where they disagree:
 
 1. Keyframes (a thinned sweep every 0.5 m, 20 degrees or 2 s) make a small
    cloud per submap, with normals.
 2. Candidates are submaps at least 20 m of path apart whose keyframes pass
-   within 5 m plus 1.5% of the path between.
-3. Each is registered: a bird's-eye search over yaw and shift when the
-   drift allowed for exceeds the ICP's reach, then a point-to-plane ICP over
-   all six freedoms.
+   within 5 m plus 1.5% of the path between, where the loops closed so far
+   have moved them.
+3. Each is registered from where the track has it first (a point-to-plane
+   ICP over all six freedoms). Only when that does not hold is it looked for:
+   a bird's-eye search by the upright surfaces over yaw and shift, as far
+   as the drift allowed for, with floors and ceilings saying how high one
+   lies over the other.
 4. A registration is believed only if enough is shared, it is as tight as
-   the track's own fits, it is pinned in every horizontal direction (a
-   corridor is not: it slides), and restarts from either side of the weak
-   direction land in the same place.
+   the track's own fits, and restarts from either side of the weak direction
+   land in the same place. Where the walls all run one way (a corridor) it
+   is kept for the five freedoms it pins, and says nothing along them.
 5. A pose graph over the submaps (a rotation and a shift each; the path's
    own steps, the loops, and gravity holding tilt) spreads the correction,
-   and each sweep takes its submap's.
+   and each sweep takes its submap's. It is solved again after every loop
+   that moves the track, so the next place is looked for from where the
+   last one left it; then every other two that now lie over each other are
+   registered once more, as they are.
 
 **The track is left alone when the loops only confirm it**: when no believed
 registration is out by more than the sweeps' own fit, applying it would add
 the registrations' noise to a track that is already consistent.
 
-| bag | path | loops believed | most out by | applied |
-|---|---|---|---|---|
-| church walk, Livox | 415 m | 21 of 41 | 4.6 cm | no |
-| office floor, Livox | 153 m | 3 of 11 | 3.3 cm | no |
-| outdoors, Livox | 355 m | 18 of 56 | 3.7 cm | no |
-| corridors, Livox | 505 m | 0 of 16 | | no |
-| dome interior, Livox | 667 m | 51 of 99 | 8.9 cm | yes, 8.2 cm |
-| Oxford Spires new-college-01 | 226 m | 5 of 7 | 3.3 cm | no |
+| bag | path | levelled by | loops believed | most out by | moved by |
+|---|---|---|---|---|---|
+| church walk, Livox | 415 m | 0.3 deg | 43 of 85 | 13.8 cm | 0.32 m |
+| office floor, Livox | 152 m | 0.6 deg | 13 of 27 | 9.3 cm | 0.10 m |
+| outdoors, Livox | 354 m | | 82 of 113 | 6.6 cm | 0.06 m |
+| corridors, Livox | 498 m | 2.8 deg | 19 of 57 | 6.3 m | 8.5 m |
+| dome interior, Livox | 667 m | | 133 of 218 | 14.8 cm | 0.10 m |
+| Oxford Spires new-college-01 | 226 m | 0.8 deg | 13 of 16 | 9.4 cm | 0.11 m |
 
-The corridors are the case to get right: an earlier, looser check accepted
-six false loops there, one 2.9 m out, between look-alike stretches.
+The corridors are the case to get right. Look-alike stretches there once
+gave six false loops, one 2.9 m out; refusing every corridor registration
+gave none, and left the 2.5 m. Levelled first and registered as above, 19
+hold, the largest correction is 8.5 m, and the sensor passes a place again
+0.10 m from the height it had there (median; 2.54 m before), which is how
+it was carried: the floor is one layer.
 
 To see it correct a real drift, the fit was restricted to the last 30 m of
 path (`SS_LIDAR_WINDOW=30`). On Oxford Spires the end of the loop then comes
 back 0.67 m out; closing brings the error against the dataset's reference
-trajectory from 0.203 m RMS to 0.092 m (the whole-map fit alone: 0.105 m).
-On R3LIVE's hku_park the same restriction lets tilt drift by about 2 degrees;
-two mid loops close and the big one is not found, because the bird's-eye
-start assumes both ends are level. That limit stands; with the whole-map fit
-it has not been reached.
+trajectory from 0.203 m RMS to 0.092 m (measured before the levelling pass).
 
 ## 8. With a camera
 
-**One rig.** When the camera is tracked too (`--slam`, "Track the camera" on
-the dataset screen), `fitRig` (`sfm/lidar/RigFit.*`) compares the camera's
-track with the LiDAR's: the turns of the two give the camera's rotation on
-the LiDAR (hand-eye) and the clocks' offset, their paths the offset and each
-chunk's size. The bag is taken as rigid and synchronized, with an offset to
-find. When the two agree (a quarter of the views or more held, turns to 2
-degrees), every frame the LiDAR covers is posed by it, in one chunk, in
-metres, and those poses start the reconstruction
-([slam-pass.md](slam-pass.md), "Staying in metres"). When only the turns
-agree, the rotation is used and the positions are the LiDAR's. When they do
-not agree at all, a warning says so and each is followed on its own.
+When the camera is tracked too (`--slam`, "Track the camera" on the dataset
+screen) the bag is taken as one rigid, synchronized rig, with each camera's
+place and clock offset to find. Nothing is assumed of how a camera is
+mounted except that it is near the LiDAR.
+
+**Placing a camera, from the start** (`place_bag_camera`, `app/BagRig.*`).
+The visual tracker follows the camera over the start stretch only: that
+gives a lens where the bag has none, and a track. `fitRig`
+(`sfm/lidar/RigFit.*`) compares that track's turns with the LiDAR's for the
+rotation and the clock offset (hand-eye). `fitEye` (`sfm/lidar/EyeFit.*`)
+then finds all of it: corners are followed through the frames
+(`sfm/lidar/Sight.*`), each given its place where its ray meets the surface
+the LiDAR mapped, and where it shows in other frames says where the camera
+must be. Ten unknowns: three of rotation, three of offset, the lag, and,
+unless the bag or the person gave the lens, the focal and two radial terms.
+
+What the pictures leave open is held: the offset at none, the rest at the
+hand-eye answer and the tracker's lens, each weighing as a fiftieth of the
+sightings. A forward camera with a narrow view walked forward leaves a
+valley open (the camera further back with a longer focal fits as well), and
+the solve slides along it on whatever the stretch happens to hold. So the
+answer must also be the one either half of the stretch gives: 15 cm, 1.1
+degrees and 3% apart at most. Otherwise the camera is not placed.
+
+A second camera of the same picture size whose own lens search placed
+nothing is tried again with the first one's lens.
+
+**From the whole pass** (`place_bag_camera_late`). A camera the start could
+not place is followed on its own once the sweeps are, and placed the same
+way against the whole track and its map: 1200 frames in six stretches spread
+over the recording, where the rig has by then moved enough to say. When that
+holds, the pass is given up before its cloud is built and the LiDAR is
+followed again with the camera riding. `SS_LIDAR_LATE=1` skips the start's
+placing, to try this one.
+
+**A part of the bag** (`--start`, `--end`, the clip on the dataset screen).
+The LiDAR's sweeps are read from a second before the first frame kept to a
+second past the last. A camera that part cannot place is placed by the
+recording's own start, outside it: the rig is one throughout.
+
+**Riding along.** A placed camera's sightings join each sweep's fit
+(`Rider`, `sfm/lidar/Odometry.h`): a corner already on the map, seen again,
+is a residual of the sweep's pose and of the IMU's lag, beside the LiDAR's
+returns. After the last sweep every camera is placed again from all it saw
+(`solveEye` on the logged sightings). An answer within 3 degrees and 15 cm
+of the start's replaces it. One further off means the start's place was
+wrong and the sightings bent the track: the pass is given up before its
+cloud is built, a warning says so, and the LiDAR is followed again alone.
+
+The frames of a camera that rode are posed straight from the pass, in one
+chunk, in metres, with the fitted lens, and those poses start the
+reconstruction ([slam-pass.md](slam-pass.md), "Staying in metres").
+
+**Not placed.** The camera is followed on its own over the whole bag after
+the LiDAR, and `fitRig` compares the two tracks as before: when they agree
+(a quarter of the views or more held, turns to 2 degrees), every frame is
+posed by the LiDAR through the hand-eye rotation, with the offset only along
+the directions the motion resolved. When only the turns agree, the rotation
+is used and the positions are the LiDAR's. When they do not agree at all, a
+warning says so and each is followed on its own.
 
 A visual track's heading wanders, so whole chunks do not sit in one frame
 to a few degrees; the turns between views seconds apart do not carry that.
@@ -277,38 +363,119 @@ placed against each other the same way at scale 1
   ones keeps the file ("LiDAR cloud kept from an earlier run").
 - `lidar/<bag>.poses.txt`: the LiDAR's pose fifty times a second.
 - `lidar/<bag>.anchors.json`: the bag's own pictures as anchors.
+- `lidar/<bag>.track`, `.trackmap`: the pass as the dataset screen drew it,
+  when the LiDAR was followed alone (a camera that rode has its own under
+  `tracks/`).
 - `spirula sam extract <bag> [--slam] [--lidar-topic T|none]
   [--lidar-imu-topic T|none]`: frames and the pass together.
+- `lidar/merged.ply`, `merged.json`: scans and nothing that photographed
+  them, as one cloud: each placed on the first by shape at scale 1, and
+  where each was put.
+- `lidar/sfm_points.ply`: the reconstruction's own points in the scan's
+  frame. The aligned model holds the scan's instead, and a run may start
+  from either (`--seed-pointcloud lidar/sfm_points.ply`, "SfM points" under
+  Starting points in the trainer).
 - `spirula lidar <dataset> --cloud <bag> [--lidar-topic T] [--imu-topic
   T|none] [--from s --to s]`: follows the bag, then aligns as for any cloud.
-  Several `--cloud` mix bags and scan files.
+  Several `--cloud` mix bags and scan files; with no reconstruction in the
+  folder they are merged.
 - Dataset screen: a bag with cameras shows a LiDAR choice in its Details; a
   bag with a LiDAR and no camera moves to the scan list ("Raw LiDAR") and is
-  followed before the frames are extracted.
+  followed before the frames are extracted. The pass is drawn as it goes in
+  the run pane's track tab (`LidarLive`, `app/BagLidar.*`): the map coloured
+  by height, or by the first riding camera's pictures; the path sweep by
+  sweep, or frame by frame with the pictures. Once the loops are closed the
+  path and the points are moved to where the final track has them, and a
+  finished dataset shows the view again when reopened.
+- What a run shows of it, so that no stage is a still picture: the start as
+  it is followed; the pass, with squares on the path at the frames a run
+  would keep so far (a guess twice a second, then the plan); the cloud laid
+  sweep by sweep over the dimmed map; the alignment's reading, placing and
+  depth maps on the progress bar. A "Point cloud" tab holds the scans given,
+  each bag's cloud, the merged cloud, and the cameras in the scan once
+  aligned.
+- The input's preview plays a LiDAR's sweeps as it plays a video: each sweep
+  one picture, seen from above and all round by distance. In a bag with
+  cameras it is one more entry of the camera list, on the first camera's
+  clock; a bag of a LiDAR alone has a LiDAR tab with the same Play, Start
+  here and End here. The part kept is the cameras' and the LiDAR's alike.
 
 Dev switches (environment): `SS_LIDAR_SWEEP_LOG=<file>` (the filter sweep by
 sweep, and timings to stderr), `SS_LIDAR_LOOP_LOG=1` (each registration and
 why it was not believed), `SS_LIDAR_SHAPE_LOG=1`, `SS_LIDAR_RIG_LOG=1`,
-`SS_LIDAR_WINDOW=<metres>`, `SS_LIDAR_NO_LOOPS=1`,
+`SS_LIDAR_WINDOW=<metres>`, `SS_LIDAR_NO_LOOPS=1`, `SS_LIDAR_NO_LEVEL=1`,
+`SS_LIDAR_LEVEL_LOG=1` (the lean knot by knot), `SS_LIDAR_LATE=1`,
 `SS_LIDAR_IMU_SHIFT_MS=<ms>`, `SS_LIDAR_IMU_DRIFT_PPM=<ppm>`,
-`SS_LIDAR_RIG_SHIFT_S=<s>`.
+`SS_LIDAR_RIG_SHIFT_S=<s>`, `SS_LIDAR_NO_TF=1` (the bag's transforms are not
+read), `SS_LIDAR_NO_SIGHT=1` (cameras are placed and decoded and add nothing
+to the fits).
 
-## 10. Measured (2026-12-18, 8 cores)
+## 10. Measured (2026-12-20, 8 cores)
 
 | bag | sweeps | follow | cloud | points | thickness |
 |---|---|---|---|---|---|
 | church walk, 480 s | 4798 | 14 s | 31 s | 7.1 M | 33 mm |
-| dome interior, 552 s | 5519 | 20 s | 42 s | 8.0 M | 24 mm |
-| corridors, 500 s | 5002 | 16 s | 41 s | 8.8 M | 10 mm |
-| Oxford Spires new-college-01, 208 s | 2083 | 68 s | 90 s | 7.2 M | 16 mm |
+| dome interior, 552 s | 5519 | 20 s | 42 s | 8.1 M | 24 mm |
+| corridors, 500 s | 5002 | 16 s | 41 s | 9.3 M | 16 mm |
+| Oxford Spires new-college-01, 208 s | 2083 | 69 s | 90 s | 7.4 M | 18 mm |
 
-Oxford Spires against the dataset's reference trajectory: 0.105 m RMS over
-223 m (median 0.094, worst 0.227).
+Levelling and the loops take under 3 s on any of them. The corridors'
+patches were 12 mm thick while the map was in two layers; one layer of
+walls seen from both ends of a 500 m walk is 16 mm.
 
-One rig (a bag with a camera, a LiDAR and an IMU, 809 frames kept): all 809
-registered, mapping 23 s from the LiDAR's poses; the camera placed on the
-LiDAR to 0.19 degrees and 3.8 cm; the reconstruction came out at scale 1.005
-of the LiDAR's metres, 0.025 m (median) from the cloud's surface.
+Oxford Spires against the dataset's reference trajectory: 0.062 m RMS over
+223 m (median 0.050, worst 0.158); 0.105 m before the levelling pass and
+the loops as they are now.
+
+One rig (a walk round a church, two fisheye cameras at 2 Hz, a Mid-360
+and its IMU; 2026-12-20). The start is 80 s and takes 5 s to follow twice;
+placing the two cameras takes about 12 s; the pass with both riding 19 s
+(14 s alone), 129,000 sightings in its fits; 69 s in all against 48 s for
+the LiDAR alone. The joint track is within 0.8 cm (median; 5.4 cm at most)
+of the LiDAR's own.
+
+| | left camera | right camera |
+|---|---|---|
+| offset on the LiDAR | 2.7, 3.4, -8.6 cm | 3.2, -4.9, -9.7 cm |
+| against the maker's file: centre | 1.7 cm | 2.6 cm |
+| ... rotation, its principal point allowed for | 0.01 deg | 0.24 deg |
+| focal at 1920 px (maker: 637.0, 638.1) | 634.4 | 637.0 |
+| clock offset | 0.6 ms | 0.6 ms |
+| fit over the whole pass | 1.22 px | 1.32 px |
+
+The maker's file is only checked against: nothing reads it. All 956 frames
+are posed in one chunk; 527 are kept, all register (mapping 10 s, 0.73 px),
+and the alignment step finds the reconstruction at scale 1.001 of the
+LiDAR's metres, its cameras 0.25 degrees and 5.3 cm (median) from where the
+pass had them, its points 0.026 m from the cloud's surface. Before, with the
+camera tracked on its own and placed by hand-eye, the camera sat about 15 cm
+off and the visual track's own scale was 0.89.
+
+A camera the start cannot place (R3LIVE `hku_park_00`: one forward camera,
+73 degrees wide, a Livox Avia; published offset 5, 4.7, -3.1 cm). The visual
+tracker's focal over the 40 s start is 31% long, and the halves of the
+stretch answer 7 degrees, 0.5 m and 14% apart, so the start does not place
+it. Left to ride on the answer the whole stretch gives, 1.2 m out, it
+lengthened the LiDAR's path from 211.6 to 224.6 m: that is what the two
+checks are for. The whole pass then places it: 3.9, 9.2, 3.6 cm, focal 865.5
+px (published 863), the halves 0.4 degrees and 9 cm apart, 1.51 px over the
+pass. The LiDAR is followed again with it (path 210.6 m), all 3428 frames
+are posed in one chunk, the 309 kept register at 0.38 px, and the alignment
+finds the model at scale 1.002, 0.039 m from the cloud, its cameras 0.45
+degrees and 24 cm from where the pass had them. 90 s for the frames and
+the pass, against about 65 s with the hand-eye placing it replaces (rotation to 1.1 degrees, the offset
+22 cm out).
+
+A part of the bag (the church walk from 60 s to 120 s). The visual tracker
+poses none of that minute's 2 Hz frames, so nothing in it places a camera.
+Both are placed by the recording's first 80 s instead and ride the minute:
+123 frames posed, 72 kept and all registered, the cameras 0.13 degrees and
+2.9 cm from where the pass had them. 27 s for the frames and the pass.
+
+Two bags of one office floor and no pictures (224 s and 82 s, another day):
+the second is placed on the first by shape, turned 127 degrees and moved
+10.4 m, and the merged cloud is 5.5 M points; where both saw a surface the
+two lie 2.6 cm apart (median). 40 s in all.
 
 By shape, no shared picture:
 
@@ -324,13 +491,21 @@ By shape, no shared picture:
 
 ## 11. Not done yet
 
+- **A camera the visual tracker cannot follow anywhere** is not placed:
+  both placings start from the tracker's lens and turns. A 2 Hz camera
+  walked past trees loses it for minutes at a time; the start, or the
+  recording's start for a part of the bag, has so far been enough.
+- **Scans given to a run are not in the dataset's record**, so neither is
+  the part kept of a LiDAR-only bag: a reopened dataset asks for them again.
+- **The reconstruction's own gauge** wanders in its first bundle adjustment
+  when two lenses are a rig with a short baseline (a seeded model came out
+  1.22 times the track's size; 1.000 without the rig). The orient step puts
+  it back in the track's metres, so nothing downstream sees it.
+
 - **A residual field for the skew** (section 6): not needed by anything
   measured.
-- **Tilt that drifts along a long corridor.** Floors come out slightly
-  sloped where nothing but the accelerometer says which way is down; the
-  loop graph holds tilt but nothing corrects it.
-- **Big loops after large drift** (section 7): the bird's-eye start assumes
-  level ends.
+- **Yaw and distance along a long corridor** drift as before where no place
+  is come back to: the levelling pass corrects tilt only.
 - **No IMU** on a spinning LiDAR turned quickly.
 - **The cloud is averaged, not cleaned**: no outlier pass, and moving things
   seen twice stay.

@@ -50,6 +50,7 @@
 #include "app/gui/LensTable.h"
 #include "app/gui/TelemetryProbe.h"
 #include "app/gui/Toasts.h"
+#include "app/gui/CloudView.h"
 #include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
@@ -618,6 +619,7 @@ private:
     // Points the run's views at the output folder: at the run making it, or
     // else at what is on disk there.
     void sync_run_views();
+    void sync_cloud_view();
     void load_stored_views();
     void show_model(LiveModel m, const std::string& key);
     // The files the match map and its pair view read.
@@ -1067,11 +1069,14 @@ private:
         // A bag of a LiDAR alone: its sweeps are the scan, once followed.
         bool bag = false;
         app::BagSelect select;
+        double clip_start = 0.0, clip_end = 0.0;   // seconds of its sweeps kept; end 0 = all
         // Drawn areas for its photographs, apart from every input's (issue #99).
         app::FrameStencil stencil;
         std::map<std::string, StencilFollow> stencil_follow;
     };
     bool read_lidar_input(const std::string& path, LidarInput& in);
+    // Scans and nothing that photographed them: a run makes one cloud of them.
+    bool scans_only() const;
     // The sources that turned out to be such bags, moved among the scans.
     void move_scan_bags();
     std::vector<LidarInput> _lidar;
@@ -1113,6 +1118,8 @@ private:
     PickSheet _picks;
     PickSheetView _picks_view;
     TrackViews _track_views;   // each video's camera-tracking pass, as it runs
+    CloudView _cloud_view;     // the run's point clouds: scans, a bag's, merged, aligned
+    double _cloud_listed_at = -1.0;
     // All of these again from what runs left on disk. Below the reels and the
     // tracks its worker writes to, so that it is destroyed first.
     StoredViews _stored;
@@ -1369,6 +1376,7 @@ private:
     struct SeedFile { std::string label, seed; bool dense = false; };
     const std::vector<SeedFile>& dataset_seed_files();
     std::vector<SeedFile> _seed_files;
+    bool _seed_scan_points = false;   // the dataset's points are a laser scan's (app/LidarDataset.h)
     std::string _seed_files_data;
     double _seed_files_time = -1.0;
     void draw_dataset_aux(float width);

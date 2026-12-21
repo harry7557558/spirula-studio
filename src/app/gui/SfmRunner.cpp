@@ -240,6 +240,7 @@ void SfmRunner::start(const SfmJob& job, RunFilms films, MaskRecordDraft mask_dr
         std::lock_guard<std::mutex> lk(_mu);
         _error.clear();
         _dataset_dir.clear();
+        _made_cloud.clear();
         _image_dir.clear();
         _mask_dir.clear();
         _progress_dir.clear();
@@ -343,6 +344,10 @@ std::string SfmRunner::error() {
 std::string SfmRunner::dataset_dir() {
     std::lock_guard<std::mutex> lk(_mu);
     return _dataset_dir;
+}
+std::string SfmRunner::made_cloud() {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _made_cloud;
 }
 std::string SfmRunner::image_dir() {
     std::lock_guard<std::mutex> lk(_mu);
@@ -1029,6 +1034,26 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         if (std::string why = availability(); !why.empty()) return fail(why);
         workspace_lock.emplace(job.prep.workspace);
 
+        // Scans and nothing that photographed them: the scans, each bag's
+        // LiDAR followed and all of them in one frame, are what the run makes.
+        const bool scan_photos = job.lidar.scan_photos && !job.lidar.in_frame && !job.lidar.with_photos.empty();
+        if (job.prep.inputs.empty() && !scan_photos &&
+            (job.lidar.clouds.size() > 1 || !job.lidar.followed.empty())) {
+            std::string cloud, err;
+            if (!follow_scan_bags(job.lidar, _prog, _cancel, err, _films.tracks)) return fail(err);
+            if (!merge_scan_clouds(job.lidar, ws.string(), _prog, _cancel, cloud, err)) return fail(err);
+            workspace_lock.reset();
+            set_stage(Stage::Finishing, lmsg::stage_done.get());
+            _prog.finish(StageStatus::Done);
+            {
+                std::lock_guard<std::mutex> lk(_mu);
+                _dataset_dir = ws.string();
+                _made_cloud = cloud;
+            }
+            _state = State::Done;
+            return;
+        }
+
         // What was there before this run touched anything. Not a reason to
         // refuse: neither an existing model nor the input's own images, which
         // the dataset is deliberately written next to.
@@ -1075,7 +1100,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         LidarPrep lidar;
         {
             std::string err;
-            if (!follow_scan_bags(job.lidar, _prog, _cancel, err)) return fail(err);
+            if (!follow_scan_bags(job.lidar, _prog, _cancel, err, _films.tracks)) return fail(err);
             if (!add_scan_photo_inputs(job.lidar, ws.string(), job.prep.scan_stencils,
                                        job.prep.inputs, lidar, err))
                 return fail(err);

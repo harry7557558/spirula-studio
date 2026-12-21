@@ -145,6 +145,8 @@ void GuiApp::move_scan_bags() {
         in.path = in.edit = s.path;
         in.bag = true;
         in.select = s.bag;
+        in.clip_start = s.clip_start;
+        in.clip_end = s.clip_end;
         const bool selected = _source_sel == s.path && !_source_sel_scan;
         if (std::none_of(_lidar.begin(), _lidar.end(), [&](const LidarInput& l) { return l.path == in.path; }))
             _lidar.push_back(std::move(in));
@@ -209,6 +211,16 @@ bool GuiApp::scanner_poses_offered() const {
     return photos && app::lidar::scans_share_frame(stations);
 }
 
+bool GuiApp::scans_only() const {
+    if (!_sources.empty()) return false;
+    bool bag = false;
+    for (const LidarInput& l : _lidar) {
+        if (l.photos > 0) return false;
+        bag = bag || (l.bag && l.select.lidar != "none");
+    }
+    return bag || _lidar.size() > 1;
+}
+
 LidarJob GuiApp::lidar_job() const {
     LidarJob j;
     for (const LidarInput& l : _lidar) {
@@ -220,6 +232,8 @@ LidarJob GuiApp::lidar_job() const {
             b.cloud = app::bag_cloud_path(l.path, (fs::path(_workspace) / "lidar").string());
             b.lidar = l.select.lidar;
             b.imu = l.select.lidar_imu;
+            b.from = l.clip_start;
+            b.to = l.clip_end;
             j.clouds.push_back(b.cloud);
             j.followed.push_back(b.cloud);
             j.bags.push_back(std::move(b));

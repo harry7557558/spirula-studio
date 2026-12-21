@@ -55,15 +55,24 @@ struct DatasetResult {
     bool cancelled = false;
 };
 
+// Which part write_lidar_dataset is in, and how far through it, 0..1.
+enum class DatasetPhase { Reading, Placing, Maps };
+using DatasetProgress = std::function<void(DatasetPhase, double)>;
+
 // In place: the reconstruction it starts from is kept at sparse_unaligned/,
 // which a second run reads again; nothing changes until the result is ready.
 // Throws on what it cannot read.
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,
-                                  const std::atomic<bool>* cancel = nullptr);
+                                  const std::atomic<bool>* cancel = nullptr,
+                                  const DatasetProgress& progress = nullptr);
 
 // Beside sparse/0's model once write_lidar_dataset aligned it.
 inline constexpr const char* kAlignedMarker = "lidar_alignment.json";
+
+// The reconstruction's own points in the scan's frame, under the dataset: the
+// aligned model holds the scan's instead, and a run may start from either.
+inline constexpr const char* kSfmPoints = "lidar/sfm_points.ply";
 
 inline const char* align_mode_name(AlignMode m) {
     return m == AlignMode::Keep      ? "keep"
@@ -119,6 +128,27 @@ int64_t render_anchor_views(const std::vector<std::string>& clouds, bool each_sc
 
 // scans_share_frame() of the files' own stations.
 bool scans_share_frame(const std::vector<std::string>& clouds);
+
+// Scans with no picture among them, as one cloud: each in a frame of its own
+// is put in the first's by the shape they share, and all are written to `out`
+// (x y z and colour, or the intensity as grey). The same scans again keep it.
+struct MergeOptions {
+    std::vector<std::string> clouds;     // .e57 / .las / .ply
+    std::string out;                     // the merged .ply
+    ScanFrameMode frames = ScanFrameMode::Auto;
+    bool overwrite = false;
+};
+struct MergeResult {
+    int placed = 0, left_out = 0;        // scans; the first counts as placed
+    int64_t points = 0;
+    bool reused = false, cancelled = false;
+};
+// `progress` is told the share done, 0 to 1. Throws on what it cannot read.
+MergeResult merge_scans(const MergeOptions& opt, const std::function<void(const std::string&)>& log,
+                        const std::function<void(double)>& progress = nullptr,
+                        const std::atomic<bool>* cancel = nullptr);
+// Where a run with scans alone leaves them merged, under the dataset folder.
+inline constexpr const char* kMergedCloud = "lidar/merged.ply";
 
 std::vector<Anchor> read_anchors(const std::string& path);
 void write_anchors(const std::string& path, const std::vector<Anchor>& anchors);

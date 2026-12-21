@@ -8,6 +8,7 @@
 
 #include "app/gui/Layout.h"
 #include "app/gui/Picture.h"
+#include "app/gui/SweepPicture.h"
 #include "app/gui/Ui.h"
 #include "data/rosbag/BagScan.h"
 #include "data/rosbag/RosImage.h"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <numeric>
 
 namespace rb = spirula::rosbag;
 namespace rmsg = spirula::i18n::msg::rosbag;
@@ -106,10 +108,17 @@ void SourcePreview::bag_tick() {
                                 t = rb::bag_telemetry(*scan, c.topics[0], c.imu, c.gps);
                                 return true;
                             });
-    const std::vector<int> cams = scan->cameras();
+    // What Frames plays: a camera, or a LiDAR's sweeps.
+    std::vector<int> cams = scan->cameras();
+    const std::vector<int> lidars = scan->lidars();
+    cams.insert(cams.end(), lidars.begin(), lidars.end());
     if (cams.empty()) return;
     if (std::find(cams.begin(), cams.end(), _bag_camera) == cams.end())
         _bag_camera = first >= 0 ? first : cams[0];
+    if (std::find(lidars.begin(), lidars.end(), _bag_camera) != lidars.end()) {
+        bag_sweeps(_bag_camera, first);
+        return;
+    }
     // The camera and those triggered with it, side by side on the first one's
     // clock, which is the one extraction clips by (app::bag_layout).
     std::vector<int> group{_bag_camera};
@@ -149,6 +158,82 @@ void SourcePreview::bag_tick() {
         out.w = rgb.width;
         out.h = rgb.height;
         out.rgb = std::move(rgb.rgb);
+        return true;
+    };
+    PreviewSource src;
+    src.input = _in.path;
+    src.is_video = true;
+    src.builtin_decode = false;
+    src.reader = std::move(reader);
+    _video.set(frames, src, {}, {});
+}
+
+void SourcePreview::bag_sweeps(int lidar, int clock) {
+    const std::shared_ptr<const rb::BagScan> scan = _in.bag_scan;
+    const std::shared_ptr<const rb::Bag> bag = _in.bag;
+    _bag_on_sensor_clock = clock >= 0;
+    const std::string frames = _key + "\nsweeps " + std::to_string(lidar) + ' ' + std::to_string(clock);
+    if (frames == _bag_frames_key || !bag) return;
+    _bag_frames_key = frames;
+    const rb::TopicScan& lt = scan->topics[(size_t)lidar];
+    // The sweeps in the order they were taken, decoded one at a time.
+    struct Sweeps {
+        std::mutex mu;
+        std::vector<uint32_t> order;
+        std::vector<int64_t> stamps;
+        rb::LidarLayout layout;
+        rb::LidarSweep sweep;
+        long long held = -1;
+        SweepFraming framing;
+    };
+    auto sweeps = std::make_shared<Sweeps>();
+    sweeps->order.resize(lt.stamps.size());
+    std::iota(sweeps->order.begin(), sweeps->order.end(), 0u);
+    std::stable_sort(sweeps->order.begin(), sweeps->order.end(),
+                     [&](uint32_t a, uint32_t b) { return lt.stamps[a] < lt.stamps[b]; });
+    for (uint32_t k : sweeps->order) sweeps->stamps.push_back(lt.stamps[k]);
+    const double period = lt.timing.rate_hz > 0 ? 1.0 / lt.timing.rate_hz : 0.1;
+    auto fetch = [bag, scan, lidar, sweeps, period](long long j, std::string& err) {
+        if (j == sweeps->held) return true;
+        const rb::TopicScan& t = scan->topics[(size_t)lidar];
+        std::vector<uint8_t> bytes;
+        if (j < 0 || (size_t)j >= sweeps->order.size() || !bag->fetch(t.refs[sweeps->order[(size_t)j]], bytes, err))
+            return false;
+        sweeps->held = -1;
+        if (!rb::decode_lidar(bag->connections()[t.conn], bytes.data(), bytes.size(), period, sweeps->layout,
+                              sweeps->sweep))
+            return false;
+        sweeps->held = j;
+        return true;
+    };
+    // Framed by a sweep a second in: the first is often a partial one.
+    std::string unused;
+    if (fetch(std::min<long long>(10, (long long)sweeps->order.size() - 1), unused))
+        sweeps->framing = frame_sweep(sweeps->sweep);
+    const rb::TopicScan& ref = scan->topics[(size_t)(clock >= 0 ? clock : lidar)];
+    auto reader = std::make_shared<PreviewReader>();
+    reader->frames = (long long)ref.stamps.size();
+    reader->fps = clock >= 0 ? ref.frame_rate_hz() : 1.0 / period;
+    reader->seconds = (double)reader->frames / reader->fps;
+    constexpr int kWide = 1080;
+    reader->sizes = {{kWide, sweeps->framing.height(kWide)}};
+    char ring[32];
+    std::snprintf(ring, sizeof ring, "%g", sweeps->framing.ring);
+    reader->labels = {format(rmsg::gui_sweep_picture, {ring})};
+    reader->read = [scan, clock, sweeps, fetch](long long i, int, PreviewPixels& out, std::string& err) {
+        std::lock_guard<std::mutex> lk(sweeps->mu);
+        long long j = i;
+        if (clock >= 0) {
+            // The sweep nearest the camera's frame in time.
+            const std::vector<int64_t>& at = scan->topics[(size_t)clock].stamps;
+            if (i < 0 || (size_t)i >= at.size() || sweeps->stamps.empty()) return false;
+            const std::vector<int64_t>& st = sweeps->stamps;
+            j = (long long)(std::lower_bound(st.begin(), st.end(), at[(size_t)i]) - st.begin());
+            if (j == (long long)st.size() || (j > 0 && at[(size_t)i] - st[(size_t)j - 1] < st[(size_t)j] - at[(size_t)i]))
+                j--;
+        }
+        if (!fetch(j, err)) return false;
+        draw_sweep(sweeps->sweep, sweeps->framing, kWide, out);
         return true;
     };
     PreviewSource src;
@@ -314,7 +399,10 @@ VideoBrowser::Result SourcePreview::draw_bag_frames(float height, double* clip_s
     std::vector<std::vector<int>> entries = _bag_groups;
     for (int c : s->cameras())
         if (std::find(_bag_chosen.begin(), _bag_chosen.end(), c) == _bag_chosen.end()) entries.push_back({c});
+    for (int l : s->lidars()) entries.push_back({l});
     auto name = [&](const std::vector<int>& g) {
+        if (s->topics[(size_t)g[0]].role == rb::Role::Lidar)
+            return format(rmsg::gui_sweeps_of, {s->topics[(size_t)g[0]].topic});
         if (g.size() == 1) return s->topics[(size_t)g[0]].topic;
         std::string out;
         for (int t : g) out += (out.empty() ? "" : " + ") + bag_folder_of(t);
@@ -323,8 +411,11 @@ VideoBrowser::Result SourcePreview::draw_bag_frames(float height, double* clip_s
     std::string current;
     for (const std::vector<int>& g : entries)
         if (std::find(g.begin(), g.end(), _bag_camera) != g.end()) current = name(g);
-    ImGui::SetNextItemWidth(px(kFormFieldMaxW));
-    if (ui::BeginCombo(rmsg::gui_camera, current.c_str())) {
+    // A bag of one LiDAR and no camera has nothing to choose between.
+    const bool sweeps_only = s->cameras().empty();
+    if (!(sweeps_only && entries.size() == 1)) ImGui::SetNextItemWidth(px(kFormFieldMaxW));
+    if (!(sweeps_only && entries.size() == 1) &&
+        ui::BeginCombo(sweeps_only ? rmsg::gui_lidar : rmsg::gui_camera, current.c_str())) {
         for (size_t i = 0; i < entries.size(); i++) {
             const std::vector<int>& g = entries[i];
             const bool on = std::find(g.begin(), g.end(), _bag_camera) != g.end();

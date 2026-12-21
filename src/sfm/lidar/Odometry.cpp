@@ -351,11 +351,44 @@ void Odometry::propagate(double t_end) {
     }
 }
 
+bool mapPlane(const OdometryMap& map, const float q[3], float reach, const std::vector<uint8_t>* eligible,
+              float n[3], float& d, float& nearest2) {
+    Nearest best(5, reach * reach);
+    if (eligible && !eligible->empty())
+        map.forest.nearest(q, best, [&](uint32_t id) { return (*eligible)[map.submap[id]] != 0; });
+    else
+        map.forest.nearest(q, best);
+    nearest2 = best.count ? best.d2[0] : -1.0f;
+    if (best.count < 5) return false;
+    double c[3] = {0, 0, 0};
+    for (int k = 0; k < 5; k++)
+        for (int a = 0; a < 3; a++) c[a] += map.xyz[(size_t)best.id[k] * 3 + a];
+    for (double& v : c) v /= 5.0;
+    double C[9] = {};
+    for (int k = 0; k < 5; k++) {
+        double e[3];
+        for (int a = 0; a < 3; a++) e[a] = map.xyz[(size_t)best.id[k] * 3 + a] - c[a];
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++) C[a * 3 + b] += e[a] * e[b] / 5.0;
+    }
+    double w[3], V[9];
+    jacobiEigenSymmetric(C, 3, w, V);
+    int o[3] = {0, 1, 2};
+    std::sort(o, o + 3, [&](int a, int b) { return w[a] < w[b]; });
+    const double thick = std::sqrt(std::max(0.0, w[o[0]]));
+    const double mid = std::sqrt(std::max(0.0, w[o[1]])), wide = std::sqrt(std::max(0.0, w[o[2]]));
+    // A surface: thin against its extent, and not five points in a row.
+    if (thick > 0.06 || thick > 0.3 * mid || mid < 0.15 * wide) return false;
+    for (int a = 0; a < 3; a++) n[a] = (float)V[a * 3 + o[0]];
+    d = -(float)(n[0] * c[0] + n[1] * c[1] + n[2] * c[2]);
+    return true;
+}
+
 void Odometry::findPlanes(const std::vector<float>& pts, const std::vector<float>& range,
                           const Mat3& R, const Vec3& p, std::vector<Plane>& planes) const {
     const int n = (int)range.size();
     planes.assign((size_t)n, Plane());
-    const bool all = eligible_.empty();
+    if (n == 0) return;
     const int grain = 64;
     bacpu::Pool::get().run((n + grain - 1) / grain, [&](int task, int) {
         const int lo = task * grain, hi = std::min(n, lo + grain);
@@ -363,33 +396,8 @@ void Odometry::findPlanes(const std::vector<float>& pts, const std::vector<float
             const Vec3 xw = mul(R, Vec3{pts[(size_t)i * 3], pts[(size_t)i * 3 + 1], pts[(size_t)i * 3 + 2]}) + p;
             const float q[3] = {(float)xw.x, (float)xw.y, (float)xw.z};
             const float reach = std::min(3.0f, std::max(1.0f, 4.0f * opt_.map.at(range[(size_t)i])));
-            Nearest best(5, reach * reach);
-            map_.forest.nearest(q, best, [&](uint32_t id) { return all || eligible_[map_.submap[id]] != 0; });
             Plane& pl = planes[(size_t)i];
-            pl.nearest2 = best.count ? best.d2[0] : -1.0f;
-            if (best.count < 5) continue;
-            double c[3] = {0, 0, 0};
-            for (int k = 0; k < 5; k++)
-                for (int a = 0; a < 3; a++) c[a] += map_.xyz[(size_t)best.id[k] * 3 + a];
-            for (double& v : c) v /= 5.0;
-            double C[9] = {};
-            for (int k = 0; k < 5; k++) {
-                double d[3];
-                for (int a = 0; a < 3; a++) d[a] = map_.xyz[(size_t)best.id[k] * 3 + a] - c[a];
-                for (int a = 0; a < 3; a++)
-                    for (int b = 0; b < 3; b++) C[a * 3 + b] += d[a] * d[b] / 5.0;
-            }
-            double w[3], V[9];
-            jacobiEigenSymmetric(C, 3, w, V);
-            int o[3] = {0, 1, 2};
-            std::sort(o, o + 3, [&](int a, int b) { return w[a] < w[b]; });
-            const double thick = std::sqrt(std::max(0.0, w[o[0]]));
-            const double mid = std::sqrt(std::max(0.0, w[o[1]])), wide = std::sqrt(std::max(0.0, w[o[2]]));
-            // A surface: thin against its extent, and not five points in a row.
-            if (thick > 0.06 || thick > 0.3 * mid || mid < 0.15 * wide) continue;
-            for (int a = 0; a < 3; a++) pl.n[a] = (float)V[a * 3 + o[0]];
-            pl.d = -(float)(pl.n[0] * c[0] + pl.n[1] * c[1] + pl.n[2] * c[2]);
-            pl.ok = true;
+            pl.ok = mapPlane(map_, q, reach, &eligible_, pl.n, pl.d, pl.nearest2);
         }
     });
 }
@@ -448,12 +456,15 @@ bool Odometry::fit(const std::vector<float>& pts, const std::vector<float>& rang
             sum2 += r * r;
             used++;
         }
-        if (used < 30) {
+        // What a camera riding along saw holds the same pose.
+        double Hs[36] = {}, gs[6] = {};
+        seen_rows_ = rider_ ? rider_->rows(R, p, Hs, gs) : 0;
+        if (used + seen_rows_ < 30) {
             x_ = prior;
             return false;
         }
         matched = used;
-        rms = (float)std::sqrt(sum2 / used);
+        rms = used ? (float)std::sqrt(sum2 / used) : 0.0f;
         double d[N];
         const Vec3 parts[8] = {so3Log(mul(transpose(prior.R), x_.R)), x_.p - prior.p, x_.v - prior.v,
                                x_.bg - prior.bg, x_.ba - prior.ba, x_.g - prior.g,
@@ -477,6 +488,25 @@ bool Odometry::fit(const std::vector<float>& pts, const std::vector<float>& rang
                 A[(size_t)(kSeenAt[a] * N + kSeenAt[b])] += H[a * kSeen + b] * inv_var;
                 if (b != a) A[(size_t)(kSeenAt[b] * N + kSeenAt[a])] += H[a * kSeen + b] * inv_var;
             }
+        }
+        for (int a = 0; a < 6; a++) {
+            rhs[a] -= gs[a];
+            for (int b = 0; b < 6; b++) A[(size_t)(a * N + b)] += Hs[a * 6 + b];
+        }
+        // ... and reads the lag off the turn as the returns do: left out, what
+        // the two disagree by on the turn would be taken for the clocks'.
+        if (has_imu_ && seen_rows_ > 0) {
+            const double w[3] = {rate.x, rate.y, rate.z};
+            double across = 0;
+            for (int a = 0; a < 6; a++) {
+                double h = 0;
+                for (int b = 0; b < 3; b++) h += Hs[a * 6 + b] * w[b];
+                A[(size_t)(a * N + kLag)] += h;
+                A[(size_t)(kLag * N + a)] += h;
+                if (a < 3) across += w[a] * h;
+            }
+            A[(size_t)(kLag * N + kLag)] += across;
+            for (int a = 0; a < 3; a++) rhs[kLag] -= w[a] * gs[a];
         }
         // Gravity is as strong as it is anywhere; only its direction is open.
         if (has_imu_ && x_.g.norm() > 1.0) {
@@ -561,6 +591,8 @@ bool Odometry::add(const Sweep& sweep) {
     const Vec3 rate = track_.motion.back().w;
     track_.sweeps.push_back(s);
     const int k = (int)track_.sweeps.size() - 1;
+    seen_rows_ = 0;
+    if (rider_) rider_->observe(track_, k);
 
     std::vector<float> all_xyz, all_range;
     deskew(sweep, track_, k, false, opt_.blind, all_xyz, all_range);
@@ -608,7 +640,7 @@ bool Odometry::add(const Sweep& sweep) {
         path_anchor_ = x_.p;
         insert(pts, range, planes, true);
         out.tracked = true;
-    } else if (range.size() >= 30) {
+    } else if (range.size() >= 30 || rider_) {
         if (opt_.window > 0) {
             eligible_.assign(map_.submaps.size(), 1);
             for (size_t i = 0; i + 1 < map_.submaps.size(); i++)
@@ -661,7 +693,24 @@ bool Odometry::add(const Sweep& sweep) {
         key_p_ = x_.p;
         key_t_ = t1;
     }
+    out.sighted = seen_rows_;
+    if (rider_) rider_->settle(track_, k, map_, opt_.map);
     return true;
+}
+
+void Odometry::mount(Mat3& R_imu, Vec3& p_imu, double& lag, double& turn_sigma, double& arm_sigma,
+                     double& lag_sigma) const {
+    R_imu = x_.R_imu;
+    p_imu = x_.p_imu;
+    lag = x_.lag;
+    double turn = 0, arm = 0;
+    for (int i = 0; i < 3; i++) {
+        turn = std::max(turn, x_.P[(kPhi + i) * N + kPhi + i]);
+        arm = std::max(arm, x_.P[(kArm + i) * N + kArm + i]);
+    }
+    turn_sigma = std::sqrt(turn);
+    arm_sigma = std::sqrt(arm);
+    lag_sigma = std::sqrt(std::max(0.0, x_.P[kLag * N + kLag]));
 }
 
 // The slope of the lag over the last while, when it is one a clock could have.

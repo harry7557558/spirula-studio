@@ -21,6 +21,7 @@ namespace gui {
 struct ScanBag {
     std::string bag, cloud;
     std::string lidar = "auto", imu = "auto";   // as app::BagSelect names them
+    double from = 0.0, to = 0.0;                // seconds of its sweeps followed; `to` 0 = all
 };
 
 struct LidarJob {
@@ -59,8 +60,14 @@ bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
 
 // Before the frames: each of `job.bags` followed into its cloud, or that cloud
 // kept when it came from the same bag the same way (app/BagLidar.h).
+// `tracks`, when given, has each pass as it goes, for the panel that draws it.
 bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
-                      std::string& error);
+                      std::string& error, app::TrackLiveSet* tracks = nullptr);
+
+// A run of scans and nothing else: `job.clouds` placed against each other and
+// written as one under <workspace>/lidar, or the one there is. `cloud` is it.
+bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
+                       const std::atomic<bool>& cancel, std::string& cloud, std::string& error);
 
 // One scan's photographs, where a run extracts them, to draw on before it:
 // `dir` is the folder. Anchors go to a file of their own, not the run's.

@@ -314,6 +314,9 @@ public:
     std::string stage();
     std::string error();
     std::string dataset_dir();
+    // The scans as one cloud, when they were all the run was given: there is
+    // no dataset to train on then. "" otherwise.
+    std::string made_cloud();
     std::string image_dir();
     // What the trainer's mask_dir should be, or "" when the dataset has no
     // masks. Usually "masks" (the parser default); an absolute path when the
@@ -399,7 +402,7 @@ private:
     RunProgress _prog;
     RunFilms _films;
     std::mutex _mu;
-    std::string _error, _dataset_dir, _image_dir, _mask_dir;
+    std::string _error, _dataset_dir, _image_dir, _mask_dir, _made_cloud;
     std::atomic<bool> _mask_flipped{false};
     // Absolute; what the screen polls while the run is going.
     std::string _progress_dir, _features_dir, _matches_path;

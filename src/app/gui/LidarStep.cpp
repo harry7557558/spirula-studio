@@ -3,6 +3,7 @@
 #include "app/LidarDataset.h"
 #ifdef SS_TOOL_SFM
 #include "app/BagLidar.h"
+#include "app/TrackFile.h"
 #endif
 #include "data/PointCloudFile.h"
 #include "i18n/Message.h"
@@ -161,21 +162,31 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
 }
 
 bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
-                      std::string& error) {
+                      std::string& error, app::TrackLiveSet* tracks) {
+    int order = 0;
     for (const ScanBag& b : job.bags) {
 #ifdef SS_TOOL_SFM
         prog.enter(Stage::Frames, format(ldmsg::stage_follow, {fs::path(b.bag).filename().string()}));
         app::BagLidarOptions bo;
         if (b.lidar != "auto") bo.lidar_topic = b.lidar;
         if (b.imu != "auto") bo.imu_topic = b.imu;
+        bo.begin_s = b.from;
+        bo.end_s = b.to;
         app::BagLidarSinks sinks;
         sinks.log = [&](const std::string& line) { prog.note(line, false); };
         sinks.cancel = &cancel;
         sinks.progress = [&](int pass, double done) {
             prog.fraction(Stage::Frames, (float)done);
-            prog.detail(Stage::Frames, format(pass == 0 ? ldmsg::slam_progress_follow : ldmsg::slam_progress_cloud,
+            prog.detail(Stage::Frames, format(pass == 0   ? ldmsg::slam_progress_follow
+                                              : pass == 1 ? ldmsg::slam_progress_cloud
+                                                          : ldmsg::slam_progress_start,
                                               {(long long)std::llround(done * 100.0)}));
         };
+        std::shared_ptr<app::TrackLiveSet::Pass> pass;
+        if (tracks) {
+            pass = tracks->begin(fs::path(b.bag).filename().string(), 1000 + order++, app::lidar_view_path(b.cloud));
+            sinks.live = &pass->live;
+        }
         std::string cloud;
         bool reused = false;
         if (!app::follow_bag_cloud(b.bag, fs::path(b.cloud).parent_path().string(), bo, sinks, false, cloud,
@@ -184,11 +195,42 @@ bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<
             return false;
         }
         prog.note(format(reused ? ldmsg::slam_reused : ldmsg::slam_wrote, {cloud}), false);
+        // A cloud kept was not followed: its pass is as the earlier run left it.
+        std::string unread;
+        if (reused && pass) app::read_track_live(pass->file, {}, pass->live, unread);
 #else
         error = ldmsg::slam_not_built.get();
         return false;
 #endif
     }
+    return true;
+}
+
+bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
+                       const std::atomic<bool>& cancel, std::string& cloud, std::string& error) {
+    if (job.clouds.size() == 1) {
+        cloud = job.clouds[0];
+        return true;
+    }
+    prog.enter(Stage::Align, ldmsg::stage_merge.get());
+    app::lidar::MergeOptions opt;
+    opt.clouds = job.clouds;
+    opt.out = (fs::path(workspace) / app::lidar::kMergedCloud).string();
+    opt.overwrite = job.overwrite;
+    app::lidar::MergeResult r;
+    try {
+        r = app::lidar::merge_scans(opt, [&](const std::string& line) { prog.note(line, false); },
+                                    [&](double f) { prog.fraction(Stage::Align, (float)f); }, &cancel);
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    if (r.cancelled || cancel.load()) {
+        error = lmsg::err_cancelled.get();
+        return false;
+    }
+    prog.mark(Stage::Align, StageStatus::Done);
+    cloud = opt.out;
     return true;
 }
 
@@ -220,10 +262,21 @@ bool run_lidar_step(const LidarJob& job, const std::string& dataset,
         }
         watch.poll();
     };
+    // Each part has a bar of its own: a new label starts the step's clock over.
+    int part = -1;
+    auto progress = [&](app::lidar::DatasetPhase phase, double f) {
+        if ((int)phase != part) {
+            part = (int)phase;
+            if (phase == app::lidar::DatasetPhase::Reading) prog.enter(Stage::Align, ldmsg::stage_reading.get());
+            if (phase == app::lidar::DatasetPhase::Placing) prog.enter(Stage::Align, ldmsg::stage_placing.get());
+            if (phase == app::lidar::DatasetPhase::Maps) prog.enter(Stage::Align, ldmsg::stage_maps.get());
+        }
+        if (phase != app::lidar::DatasetPhase::Maps) prog.fraction(Stage::Align, (float)f);
+    };
     app::lidar::DatasetResult r;
     bool threw = false;
     try {
-        r = app::lidar::write_lidar_dataset(opt, log, &cancel);
+        r = app::lidar::write_lidar_dataset(opt, log, &cancel, progress);
     } catch (const std::exception& e) {
         error = e.what();
         threw = true;

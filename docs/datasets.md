@@ -308,8 +308,11 @@ The CLI flag is `--seed-pointcloud lidar.ply`. Left empty, it picks the
 dataset's newest dense cloud (any point-cloud PLY under `dense/`, [dense.md](dense.md)) when
 there is one; `sparse` always keeps the format's own cloud. In the GUI, Basic
 Options shows a **Starting points** choice only when the dataset has a dense
-cloud or a seed is already set: **Dense cloud**, **Sparse points** or **Other
-PLY file** with a file picker. Otherwise the flag is under All Options. Switching built-in training presets preserves
+cloud, was aligned to a laser scan, or a seed is already set: **Dense cloud**,
+**Sparse points** or **Other PLY file** with a file picker. A dataset aligned
+to a scan shows **LiDAR points** (the scan's, which its model holds) and
+**SfM points** (the reconstruction's own, kept as `lidar/sfm_points.ply`)
+instead of Sparse points. Otherwise the flag is under All Options. Switching built-in training presets preserves
 this selection, and the GUI warns when resume, a Gaussian PLY or random
 initialization bypasses it.
 
@@ -1562,7 +1565,9 @@ does.
 A bag's raw LiDAR is followed into `lidar/<bag>.ply` and its track
 (`--lidar-topic`, `--lidar-imu-topic`; `none` leaves it out), and with `--slam`
 the camera is posed by it; a bag with a LiDAR and no camera is a scan of its
-own ([notes/lidar-slam.md](notes/lidar-slam.md)). Masking during extraction is not
+own, and several such bags with no pictures are merged into one cloud,
+`lidar/merged.ply` ([notes/lidar-slam.md](notes/lidar-slam.md)). `--start` and
+`--end` keep the same part of the LiDAR as of the cameras. Masking during extraction is not
 offered for a bag; mask the extracted frames. The timing rules, the rig test
 and the calibration conversion are in docs/notes/rosbag.md.
 

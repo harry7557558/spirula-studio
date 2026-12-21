@@ -28,6 +28,8 @@ struct StoredViewsJob {
     // The views to fill; null and false for one that has its content already.
     FilmReel *frames = nullptr, *masks = nullptr, *features = nullptr, *geometry = nullptr;
     app::TrackLiveSet* tracks = nullptr;
+    // ... and where a LiDAR followed on its own is shown (lidar/*.track).
+    app::TrackLiveSet* scans = nullptr;
     bool matrix = false, model = false;
     // The videos the frames were cut from, which name the tracks.
     std::vector<PrepCapture> captures;
@@ -54,6 +56,7 @@ public:
 private:
     void run(const StoredViewsJob& job);
     void list_tracks(const StoredViewsJob& job);
+    void list_scans(const StoredViewsJob& job);
 
     std::thread _worker;
     std::atomic<bool> _stop{false}, _has_model{false};

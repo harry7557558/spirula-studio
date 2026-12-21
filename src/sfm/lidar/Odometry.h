@@ -46,6 +46,7 @@ struct SweepState {
     Vec3 fix_r, fix_p;           // what the fit moved the prediction by at t1
     uint32_t motion = 0, motions = 0;   // its samples in Track::motion, t1 of the last sweep to t1
     int points = 0, matched = 0; // thinned, and of them on a plane
+    int sighted = 0;             // residuals a camera riding along added to the fit
     float rms = 0;               // metres, of the matched
     float depth = 0, near_depth = 0;   // the returns' median range and lower quartile
     bool tracked = false;
@@ -127,6 +128,26 @@ struct OdometryMap {
     size_t size() const { return submap.size(); }
 };
 
+// A surface of the map near `q`: the plane through its five nearest points
+// within `reach`, where those lie on one. `nearest2` is the nearest's squared
+// distance, -1 for none. `eligible`, when given, is indexed by submap.
+bool mapPlane(const OdometryMap& map, const float q[3], float reach, const std::vector<uint8_t>* eligible,
+              float n[3], float& d, float& nearest2);
+
+// What else rides the LiDAR and sees the world (Sight.h): what it saw joins
+// each sweep's fit as residuals of the same pose.
+class Rider {
+public:
+    virtual ~Rider() = default;
+    // Sweep `k` is predicted and about to be fitted.
+    virtual void observe(const Track& track, int k) = 0;
+    // Its residuals about the LiDAR at the sweep's end: J'WJ onto `H` (6 x 6,
+    // the turn then the place) and J'Wr onto `g`. Returns how many were used.
+    virtual int rows(const Mat3& R, const Vec3& p, double* H, double* g) = 0;
+    // The sweep is fitted, or was not, and its points are in the map.
+    virtual void settle(const Track& track, int k, const OdometryMap& map, const Spacing& spacing) = 0;
+};
+
 class Odometry {
 public:
     // `imu` is time-sorted on the sweeps' clock, specific force in m/s^2; empty
@@ -149,6 +170,11 @@ public:
     void setEligible(std::vector<uint8_t> eligible) { eligible_ = std::move(eligible); }
     // The filter's state moved rigidly: x' = R x + t (after a loop closed).
     void moveState(const Mat3& R, const Vec3& t);
+    // Must outlive the sweeps added after it.
+    void setRider(Rider* rider) { rider_ = rider; }
+    // The IMU against the LiDAR and the clocks' lag as the filter has them
+    // now, and how sure it is of each (radians, metres, seconds).
+    void mount(Mat3& R_imu, Vec3& p_imu, double& lag, double& turn_sigma, double& arm_sigma, double& lag_sigma) const;
 
     // The points of `sweep` in the LiDAR's frame at its last instant, by the
     // track's poses: predicted ones while it is fitted, final ones afterwards.
@@ -198,6 +224,8 @@ private:
     Track track_;
     OdometryMap map_;
     std::vector<uint8_t> eligible_;
+    Rider* rider_ = nullptr;
+    int seen_rows_ = 0;           // the rider's residuals in the last fit
     Spacing thin_{0.06f, 0.1f, 2.0f};
     KdTree scratch_;
     double gate_boost_ = 1.0;     // widens the residual gate while predictions are poor

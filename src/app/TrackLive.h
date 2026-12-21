@@ -43,6 +43,10 @@ struct TrackLiveStatus {
     float rig[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};   // world <- rig rows, then centre
     int lenses = 0;
     bool calibrated = false, imu = false;
+    // 1 a LiDAR's sweeps followed alone, 2 the cameras that ride one.
+    int lidar = 0;
+    // The LiDAR's cloud being built: sweeps laid of how many; -1 outside it.
+    int64_t laid = -1, sweeps = 0;
     bool done = false;
 };
 

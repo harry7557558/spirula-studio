@@ -201,6 +201,7 @@ void StoredViews::run(const StoredViewsJob& job) {
     if (job.features && !features.empty()) list(job.features, &features, true, true);
     if (job.masks && !masks.empty()) list(job.masks, &masks, false, true);
     if (job.tracks) list_tracks(job);
+    if (job.scans) list_scans(job);
     if (job.frames) list(job.frames, nullptr, false, false);
     if (job.geometry && !_stop.load()) {
         const bool normals = fs::is_directory(ws / "normals", ec);
@@ -278,6 +279,31 @@ void StoredViews::list_tracks(const StoredViewsJob& job) {
                                  pass->live, error) &&
             !_stop.load())
             job.tracks->add(pass);
+    }
+#else
+    (void)job;
+#endif
+}
+
+// A LiDAR's own pass has no picture: its path and its map alone.
+void StoredViews::list_scans(const StoredViewsJob& job) {
+#ifdef SS_TOOL_SFM
+    const fs::path root = fs::path(job.workspace) / "lidar";
+    std::error_code ec;
+    int order = 1000;
+    for (const fs::path& f :
+         walk(root, {}, _stop, [](const fs::path& p) { return p.extension() == ".track"; })) {
+        if (_stop.load()) return;
+        const auto here = job.scans->passes();
+        if (std::any_of(here.begin(), here.end(),
+                        [&](const auto& p) { return fs::equivalent(p->file, f, ec); }))
+            continue;
+        auto pass = std::make_shared<app::TrackLiveSet::Pass>();
+        pass->file = f.string();
+        pass->name = f.stem().string();
+        pass->order = order++;
+        std::string error;
+        if (app::read_track_live(pass->file, {}, pass->live, error) && !_stop.load()) job.scans->add(pass);
     }
 #else
     (void)job;

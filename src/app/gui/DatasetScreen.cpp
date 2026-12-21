@@ -212,7 +212,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         const bool need_geom_model = geometry_model_missing();
         const bool need_dense_model = dense_model_missing();
         const bool need_model = need_mask_model || need_feat_model || need_geom_model || need_dense_model;
-        if (ready) draw_dataset_plan(dataset_plan());
+        if (ready && !scans_only()) draw_dataset_plan(dataset_plan());
         // The button names what pressing it does: a folder that already holds
         // a reconstruction is added to, not built.
         const bool adding = workspace_state().model && !_redo_model;
@@ -316,7 +316,11 @@ void GuiApp::draw_dataset_form(float height, bool running) {
             ui::TextColoredWrapped(kWarn, dmsg::partial_reconstruction);
         if (effective_engine() == Engine::BuiltIn && _sfm.not_metric())
             ui::TextColoredWrapped(kWarn, dmsg::not_metric_reconstruction);
-        ui::TextColoredWrapped(kOk, dmsg::done_at, {st.dir});
+        const std::string cloud = effective_engine() == Engine::BuiltIn ? _sfm.made_cloud() : std::string();
+        if (cloud.empty())
+            ui::TextColoredWrapped(kOk, dmsg::done_at, {st.dir});
+        else
+            ui::TextColoredWrapped(kOk, dmsg::cloud_done_at, {cloud});
     } else if (st.failed) {
         ui::TextColoredWrapped(kErr, dmsg::failed, {st.err});
     } else if (st.cancelled) {
@@ -334,6 +338,8 @@ unsigned GuiApp::dataset_screen_links(DatasetFolders& f) {
                               : _colmap.state() == ColmapRunner::State::Done;
     bool model = true;
     std::error_code ec;
+    // A cloud of scans is not a dataset: nothing to train on or to edit.
+    if (done && builtin && !_sfm.made_cloud().empty()) return 0;
     if (done) {
         f = builtin ? DatasetFolders{_sfm.dataset_dir(), _sfm.image_dir(), _sfm.mask_dir(),
                                      _sfm.mask_flipped()}

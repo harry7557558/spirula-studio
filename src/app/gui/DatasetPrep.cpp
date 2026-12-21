@@ -8,6 +8,9 @@
 #include "app/CubeLut.h"
 #include "app/FfmpegVideo.h"
 #include "app/LidarDataset.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "data/rosbag/BagScan.h"
 #include "app/gui/DatasetRecord.h"
 #include "dense/Artifact.h"
@@ -2748,14 +2751,28 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     // A bag's LiDAR is followed first, on the same bar.
     sinks.ranging = [this](int pass, double done) {
         _prog->fraction(Stage::Frames, (float)done);
-        _prog->detail(Stage::Frames,
-                      format(pass == 0 ? spirula::i18n::msg::lidar::slam_progress_follow
-                                       : spirula::i18n::msg::lidar::slam_progress_cloud,
-                             {(long long)std::llround(done * 100.0)}));
+        namespace ldmsg = spirula::i18n::msg::lidar;
+        _prog->detail(Stage::Frames, format(pass == 0   ? ldmsg::slam_progress_follow
+                                            : pass == 1 ? ldmsg::slam_progress_cloud
+                                                        : ldmsg::slam_progress_start,
+                                            {(long long)std::llround(done * 100.0)}));
     };
     std::shared_ptr<app::TrackLiveSet::Pass> pass;
-    if (fx.slam && fx.plan.empty() && _films.tracks) {
-        pass = _films.tracks->begin(leaf_name(in.path), (int)row, fx.track_file);
+    const bool follows = fx.slam && fx.plan.empty();
+    // A bag's LiDAR is shown as it is followed, with or without the camera.
+    bool ranged = false;
+#ifdef SS_TOOL_SFM
+    ranged = in.is_bag && in.bag_scan && in.bag.lidar != "none" &&
+             (in.bag.lidar != "auto" || spirula::rosbag::default_lidar(*in.bag_scan) >= 0);
+#endif
+    if ((follows || ranged) && _films.tracks) {
+        std::string file = fx.track_file;
+#ifdef SS_TOOL_SFM
+        if (!follows)
+            file = app::lidar_view_path(
+                app::bag_cloud_path(in.path, (fs::path(job.workspace) / "lidar").string()));
+#endif
+        pass = _films.tracks->begin(leaf_name(in.path), (int)row, file);
         sinks.tracking = &pass->live;
     }
     sinks.measured = [this, row](int64_t at, int64_t of, float c) {

@@ -112,6 +112,8 @@ private:
     // A bag's (SourcePreviewBag.cpp): its topics to pick from, its frames by
     // camera, its sensors and its report.
     void bag_tick();
+    // A LiDAR's sweeps as the frames, on `clock`'s frames where a camera is written.
+    void bag_sweeps(int lidar, int clock);
     bool draw_topics(app::BagSelect* bag);
     VideoBrowser::Result draw_bag_frames(float height, double* clip_start, double* clip_end);
     void draw_bag_details();

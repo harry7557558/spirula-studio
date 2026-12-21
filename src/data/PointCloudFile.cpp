@@ -397,7 +397,7 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
             }
             continue;
         }
-        int px = -1, py = -1, pz = -1, pr = -1, pg = -1, pb = -1;
+        int px = -1, py = -1, pz = -1, pr = -1, pg = -1, pb = -1, pi = -1;
         std::vector<int> offs(e.props.size());
         int off = 0;
         for (size_t k = 0; k < e.props.size(); k++) {
@@ -410,8 +410,14 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
             else if (n == "red" || n == "r" || n == "diffuse_red") pr = (int)k;
             else if (n == "green" || n == "g" || n == "diffuse_green") pg = (int)k;
             else if (n == "blue" || n == "b" || n == "diffuse_blue") pb = (int)k;
+            else if (n == "intensity" || n == "scalar_Intensity" || n == "reflectance") pi = (int)k;
         }
         const bool color = pr >= 0 && pg >= 0 && pb >= 0;
+        // A cloud with no colour is grey by how strongly each point returned,
+        // against what the strongest of the first batch did.
+        const bool by_return = !color && pi >= 0;
+        std::vector<double> strength;
+        double white = 0;
         if (P.enc != Ply::Enc::Ascii && e.stride < 0)
             fail(_path, "PLY vertices with list properties are not read");
         const size_t rows = P.enc == Ply::Enc::Ascii ? kBatch :
@@ -422,6 +428,7 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
             if (cancel && cancel->load()) return false;
             const int64_t n = std::min<int64_t>(left, (int64_t)rows);
             batch.clear();
+            strength.clear();
             if (P.enc == Ply::Enc::Ascii) {
                 std::string line;
                 std::vector<double> v(e.props.size());
@@ -437,6 +444,7 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
                             o.rgb[c] = ply_color(v[(size_t)ch[c]], e.props[(size_t)ch[c]].type);
                     } else {
                         o.rgb[0] = o.rgb[1] = o.rgb[2] = 200;
+                        if (by_return) strength.push_back(v[(size_t)pi]);
                     }
                 }
             } else {
@@ -456,7 +464,20 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
                             o.rgb[c] = ply_color(val(ch[c]), e.props[(size_t)ch[c]].type);
                     } else {
                         o.rgb[0] = o.rgb[1] = o.rgb[2] = 200;
+                        if (by_return) strength.push_back(val(pi));
                     }
+                }
+            }
+            if (by_return && !strength.empty()) {
+                if (!(white > 0)) {
+                    std::vector<double> sorted = strength;
+                    const size_t k = sorted.size() - 1 - sorted.size() / 50;
+                    std::nth_element(sorted.begin(), sorted.begin() + (std::ptrdiff_t)k, sorted.end());
+                    white = sorted[k];
+                }
+                for (size_t i = 0; i < batch.size(); i++) {
+                    const double f = white > 0 ? std::clamp(strength[i] / white, 0.0, 1.0) : 0.6;
+                    batch[i].rgb[0] = batch[i].rgb[1] = batch[i].rgb[2] = (uint8_t)std::lround(40.0 + 215.0 * std::sqrt(f));
                 }
             }
             // Non-finite and origin-only records are what writers use for

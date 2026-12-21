@@ -26,6 +26,16 @@ struct LoopStats {
     double moved = 0;            // metres, the furthest a sweep ended from where it was
 };
 
+// How far the track's up leans from the accelerometer's, at instants along
+// the recording: the true up's x and y in the track's world, in radians.
+struct Lean {
+    std::vector<double> t, x, y, sigma;
+};
+
+// Submaps turned upright by `lean` where it is surer than it is small, and
+// chained again: track.closed_R / closed_p. The most taken out, radians.
+double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps, const Lean& lean);
+
 // Fills track.closed_R / closed_p when a place come back to was out by more
 // than the sweeps' own fit; the track is otherwise left as it is.
 LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& submaps,
