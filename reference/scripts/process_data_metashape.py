@@ -123,7 +123,7 @@ class ProcessMetashape():
             if self.psx.suffix.lower() != ".psx":
                 raise ValueError(f"psx file {self.psx} must have a .psx extension")
             root = ET.parse(self.psx).getroot()
-            metashape_dir = self.psx.parent / root.get("path").replace("{projectname}", self.psx.name.rstrip(".psx"))
+            metashape_dir = self.psx.parent / root.get("path").replace("{projectname}", self.psx.stem)
             camera_dict = find_metashape_cameras_dict(metashape_dir.parent)
 
         image_dir = self.work_dir / self.images
