@@ -155,13 +155,13 @@ void parallel_extract(const fs::path& video, const fs::path& root, bool blur = f
 }
 
 void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& root) {
-    auto run_mode = [&](const char* name, bool adaptive) {
+    auto run_mode = [&](const char* name, bool adaptive, int sharp_window, double follower_end = 0.0) {
         gui::PrepJob job;
         job.workspace = (root / name).string();
         job.resume = false;
         job.force_external_decode = true;
         job.video_fps = 10;
-        job.sharp_window = 3;
+        job.sharp_window = sharp_window;
         job.adaptive_fps = adaptive;
         job.sync_tracks = true;
         for (size_t k = 0; k < 2; k++) {
@@ -173,6 +173,7 @@ void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& ro
             in.rig = gui::kRigFirstShared;
             in.rig_dual_fisheye = true;
             in.lut = gui::kLutNone;
+            if (k == 1) in.clip_end = follower_end;
             job.inputs.push_back(in);
         }
         gui::RunProgress progress;
@@ -180,8 +181,18 @@ void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& ro
         gui::DatasetPrep prep(&progress, {}, cancel);
         gui::PrepResult out;
         std::string error;
-        const bool ok = prep.run(job, out, error);
-        check(ok, std::string(name) + ": " + error);
+        bool frames_done = false;
+        const bool ok = prep.run(job, out, error, {},
+            [&](gui::Stage stage, const gui::PrepJob&) {
+                if (stage == gui::Stage::Frames) frames_done = true;
+            });
+        if (follower_end > 0.0) {
+            check(!ok && !frames_done &&
+                      error == spirula::i18n::format(spirula::i18n::msg::log::err_rig_frame_sets, {"A"}),
+                  std::string(name) + ": unequal frame sets fail before completion: " + error);
+            return;
+        }
+        check(ok && frames_done, std::string(name) + ": " + error);
         if (!ok) return;
         auto stems = [&](const char* dir) {
             std::vector<std::string> names;
@@ -194,8 +205,11 @@ void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& ro
         check(!s0.empty() && s0 == s1,
               std::string(name) + ": synced rig videos keep matching frame filenames");
     };
-    run_mode("fixed_window", false);
-    run_mode("adaptive_window", true);
+    run_mode("fixed_window", false, 3);
+    run_mode("adaptive_window", true, 3);
+    run_mode("short_companion_fixed", false, 3, 0.8);
+    run_mode("short_companion_adaptive", true, 3, 0.8);
+    run_mode("short_companion_no_window", false, 1, 0.8);
 }
 
 void shared_rig_timing(const fs::path& video, const fs::path& root) {

@@ -532,6 +532,18 @@ static void split_insv_rigs_guessed() {
              sources[0].rig_dual_fisheye && sources[1].rig_dual_fisheye);
     SS_CHECK(sources[2].rig == gui::kRigNone && !sources[2].rig_dual_fisheye);
     SS_CHECK(sources[3].rig == gui::kRigOwn);
+
+    sources[3].rig = gui::kRigFirstShared + 1;
+    push("/sd/VID_20261201_120600_00_001.insv", 1);
+    push("/sd/VID_20261201_120600_10_001.insv", 1);
+    gui::guess_source_rigs(sources, false);
+    SS_CHECK(sources[0].rig == gui::kRigFirstShared &&
+             sources[1].rig == gui::kRigFirstShared &&
+             sources[0].rig_dual_fisheye && sources[1].rig_dual_fisheye);
+    SS_CHECK(sources[3].rig == gui::kRigFirstShared + 1 && !sources[3].rig_dual_fisheye);
+    SS_CHECK(sources[4].rig == gui::kRigFirstShared + 2 &&
+             sources[5].rig == gui::kRigFirstShared + 2 &&
+             sources[4].rig_dual_fisheye && sources[5].rig_dual_fisheye);
 }
 
 static void packed_insv_detected() {

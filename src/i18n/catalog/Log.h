@@ -4883,6 +4883,21 @@ SS_MSG(err_rig_video_timing,
     RU("Риг {0}: время кадров различается. Используйте синхронные видео с одной частотой и настройками или разделите риг."),
     TR("Düzenek {0}: kare zamanları farklı. Kaynak fps ve çıkarma ayarları aynı eşzamanlı videolar kullanın ya da düzeneği bölün."));
 
+SS_MSG(err_rig_frame_sets,
+    EN("Rig {0}: lenses kept different frames. Match the video trims and extract again."),
+    JA("リグ {0} のレンズでフレームが一致しません。動画の切り出し範囲を揃えて再抽出してください。"),
+    ZH_HANS("相机组 {0} 的镜头保留了不同的帧。请统一视频裁剪范围后重新提取。"),
+    ZH_HANT("相機組 {0} 的鏡頭保留了不同的影格。請統一影片裁剪範圍後重新擷取。"),
+    KO("리그 {0}의 렌즈별 프레임이 다릅니다. 영상 구간을 맞추고 다시 추출하세요."),
+    DE("Rig {0}: Bilder je Objektiv weichen ab. Videozuschnitte angleichen und erneut extrahieren."),
+    FR("Rig {0} : images différentes par objectif. Alignez les coupes vidéo et relancez l’extraction."),
+    ES("Rig {0}: los fotogramas difieren. Iguala los recortes de video y vuelve a extraer."),
+    PT("Rig {0}: os quadros diferem. Alinhe os cortes dos vídeos e extraia novamente."),
+    IT("Rig {0}: i fotogrammi differiscono. Allinea i tagli video ed estrai di nuovo."),
+    NL("Rig {0}: verschillende beelden per lens. Lijn de videocoupes uit en extraheer opnieuw."),
+    RU("Риг {0}: наборы кадров различаются. Выровняйте обрезку видео и извлеките кадры снова."),
+    TR("Düzenek {0}: lenslerin kareleri farklı. Video kesimlerini eşitleyip tekrar çıkarın."));
+
 }  // namespace log
 }  // namespace msg
 }  // namespace i18n

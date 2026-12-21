@@ -1464,6 +1464,19 @@ static std::vector<int64_t> kept_source_indices(const PrepJob& job, const PrepIn
     return out;
 }
 
+static bool match_rig_frame_stems(const PrepJob& job, size_t row, const std::string& images,
+                                  const std::string& masks, std::vector<std::string>& expected) {
+    std::map<fs::path, std::vector<std::string>> cameras;
+    for (const fs::path& image : own_images(job, job.inputs[row], images, masks))
+        cameras[image.parent_path()].push_back(image.stem().string());
+    for (auto& [dir, stems] : cameras) {
+        std::sort(stems.begin(), stems.end());
+        if (expected.empty()) expected = std::move(stems);
+        else if (stems != expected) return false;
+    }
+    return !cameras.empty();
+}
+
 static void merge_synced_rig_motion(const PrepJob& job, const std::vector<size_t>& rows,
                                     std::vector<app::MotionPlanInput>& measured) {
     if (!job.sync_tracks) return;
@@ -2113,6 +2126,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
         }
     if (wants_frame_device && !sam::freeze_device(job.device, error))
         return false;
+    const auto synced_rigs = job.sync_tracks ? synced_video_rigs(job) : std::vector<SyncedVideoRig>{};
 #endif
 
     out.frames_rebuilt = job.redo_frames;
@@ -2231,25 +2245,22 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
 #ifdef SS_BUILD_SAM
         std::vector<int> rig_lead_of(job.inputs.size(), -1);
         std::vector<std::vector<size_t>> rig_followers_of(job.inputs.size());
-        if (job.sync_tracks) {
-            for (const SyncedVideoRig& rig : synced_video_rigs(job)) {
-                const size_t lead = rig.inputs[0];
-                const bool lead_kept =
-                    job.resume && !job.redo_frames &&
-                    !own_images(job, job.inputs[lead], per[lead].images, per[lead].masks).empty();
-                const bool need_sync = needs_rig_lead_plan(job, job.inputs[lead]);
-                for (size_t m = 0; m < rig.inputs.size(); m++)
-                    _synced_rig_member[rig.inputs[m]] = true;
-                for (size_t m = 1; m < rig.inputs.size(); m++) {
-                    const size_t f = rig.inputs[m];
-                    if (need_sync || lead_kept) {
-                        rig_lead_of[f] = (int)lead;
-                        rig_followers_of[lead].push_back(f);
-                    }
-                    if (need_sync &&
-                        (lead_kept || fps_group(job.inputs, f) != fps_group(job.inputs, lead)))
-                        _planned[f] = true;
+        for (const SyncedVideoRig& rig : synced_rigs) {
+            const size_t lead = rig.inputs[0];
+            const bool lead_kept =
+                job.resume && !job.redo_frames &&
+                !own_images(job, job.inputs[lead], per[lead].images, per[lead].masks).empty();
+            const bool need_sync = needs_rig_lead_plan(job, job.inputs[lead]);
+            for (size_t row : rig.inputs) _synced_rig_member[row] = true;
+            for (size_t m = 1; m < rig.inputs.size(); m++) {
+                const size_t f = rig.inputs[m];
+                if (need_sync || lead_kept) {
+                    rig_lead_of[f] = (int)lead;
+                    rig_followers_of[lead].push_back(f);
                 }
+                if (need_sync &&
+                    (lead_kept || fps_group(job.inputs, f) != fps_group(job.inputs, lead)))
+                    _planned[f] = true;
             }
         }
 #endif
@@ -2537,6 +2548,18 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                 !split_packed_frames(job.inputs[i], per[i].images, out, error))
                 return false;
     }
+
+#ifdef SS_BUILD_SAM
+    for (const SyncedVideoRig& rig : synced_rigs) {
+        std::vector<std::string> expected;
+        for (size_t row : rig.inputs) {
+            if (!match_rig_frame_stems(job, row, per[row].images, per[row].masks, expected)) {
+                error = fmt(lmsg::err_rig_frame_sets, {rig_letter(rig.rig_id - kRigFirstShared)});
+                return false;
+            }
+        }
+    }
+#endif
 
     // What the rule left out of the photographs, for the run that keeps them.
     if (job.make_frames || job.sort_frames) {

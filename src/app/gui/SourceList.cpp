@@ -8,6 +8,7 @@
 #include "app/gui/RigGuess.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -284,17 +285,42 @@ void guess_source_rigs(std::vector<PrepInput>& sources, bool force) {
                is_dual_fisheye_path(in.path);
     };
     for (size_t i = 0; i < groups.size(); i++) {
-        const PrepInput& in = sources[groups[i].input];
+        const CameraGroup& group = groups[i];
+        if (!force && group_rig(sources, group) != kRigNone) continue;
+        const PrepInput& in = sources[group.input];
         if (!in.is_video && in.packed_lenses < 2) {
-            if (!force && group_rig(sources, groups[i]) != kRigNone) return;
             rows.push_back(i);
-        } else if (groups[i].sub < 0 && is_split_video(in)) {
-            if (!force && in.rig != kRigNone) return;
-            video_inputs.push_back(groups[i].input);
+        } else if (group.sub < 0 && is_split_video(in)) {
+            video_inputs.push_back(i);
         }
     }
 
-    int next_rig = 0;
+    std::vector<bool> reassigned(groups.size(), false);
+    for (const auto* candidates : {&rows, &video_inputs})
+        if (candidates->size() >= 2)
+            for (size_t i : *candidates) reassigned[i] = true;
+    std::array<bool, kRigShared> used{};
+    for (size_t i = 0; i < groups.size(); i++) {
+        const int slot = group_rig(sources, groups[i]) - kRigFirstShared;
+        if (!reassigned[i] && slot >= 0 && slot < kRigShared) used[(size_t)slot] = true;
+    }
+    int next_slot = 0;
+    auto assign = [&](const std::vector<size_t>& candidates, const std::vector<int>& guesses) {
+        std::vector<int> ids(guesses.size(), kRigNone);
+        for (int guess : guesses) {
+            if (guess < 0 || ids[(size_t)guess] != kRigNone) continue;
+            while (next_slot < kRigShared && used[(size_t)next_slot]) ++next_slot;
+            if (next_slot == kRigShared) break;
+            ids[(size_t)guess] = kRigFirstShared + next_slot++;
+        }
+        for (size_t k = 0; k < candidates.size(); k++) {
+            const CameraGroup& group = groups[candidates[k]];
+            const int rig = guesses[k] < 0 ? kRigNone : ids[(size_t)guesses[k]];
+            if (rig != kRigNone || (force && group_rig(sources, group) >= kRigFirstShared))
+                set_camera_group_rig(sources, groups, group, rig);
+        }
+    };
+
     if (rows.size() >= 2) {
         std::vector<RigCandidate> folders;
         for (size_t i : rows) {
@@ -322,33 +348,17 @@ void guess_source_rigs(std::vector<PrepInput>& sources, bool force) {
             folders.push_back(std::move(c));
         }
 
-        const std::vector<int> rig = guess_rigs(folders);
-        for (size_t k = 0; k < rows.size(); k++) {
-            const CameraGroup& group = groups[rows[k]];
-            if (rig[k] >= 0 && rig[k] < kRigShared) {
-                set_camera_group_rig(sources, groups, group, kRigFirstShared + rig[k]);
-                next_rig = std::max(next_rig, rig[k] + 1);
-            } else if (force && group_rig(sources, group) >= kRigFirstShared) {
-                set_camera_group_rig(sources, groups, group, kRigNone);
-            }
-        }
+        assign(rows, guess_rigs(folders));
     }
 
     if (video_inputs.size() >= 2) {
         std::vector<std::string> paths;
         paths.reserve(video_inputs.size());
-        for (size_t i : video_inputs) paths.push_back(sources[i].path);
-        const std::vector<int> vrig = guess_video_rigs(paths);
-        for (size_t k = 0; k < video_inputs.size(); k++) {
-            PrepInput& in = sources[video_inputs[k]];
-            if (vrig[k] >= 0 && next_rig + vrig[k] < kRigShared) {
-                in.rig = kRigFirstShared + next_rig + vrig[k];
-                in.rig_dual_fisheye = true;
-            } else if (force && in.rig >= kRigFirstShared) {
-                in.rig = kRigNone;
-                in.rig_dual_fisheye = false;
-            }
-        }
+        for (size_t i : video_inputs) paths.push_back(sources[groups[i].input].path);
+        assign(video_inputs, guess_video_rigs(paths));
+        for (size_t i : video_inputs)
+            if (group_rig(sources, groups[i]) >= kRigFirstShared)
+                group_rig_dual_fisheye(sources, groups[i]) = true;
     }
 }
 
