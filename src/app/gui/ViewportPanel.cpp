@@ -1635,13 +1635,11 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
     const float margin = px(6.0f);
     const float row_w = std::max(px(120.0f), avail.x - 2.0f * margin - px(kGizmoW));
     const float panel_w = std::min(px(kOptionsW), avail.x - 2.0f * margin);
-    // Beside a wide image the panel stays until its button closes it; over a
-    // narrow one it covers too much to stay, and closes like a menu.
-    const bool pinned = panel_w <= avail.x * 0.4f;
+    // The options panel closes like a menu: on a click anywhere else.
     const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
                          ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
                          ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
-    if (_options_open && !pinned && clicked && !_options_hovered && !_options_button_hovered &&
+    if (_options_open && clicked && !_options_hovered && !_options_button_hovered &&
         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
         _options_open = false;
 

@@ -483,7 +483,7 @@ private:
     int _nav_edits = 0;
     bool _show_counts = true;
     // The Options panel, and whether the pointer was on it or its button on
-    // the last frame: a click anywhere else closes a panel that is not pinned.
+    // the last frame: a click anywhere else closes the panel.
     bool _options_open = false, _options_hovered = false, _options_button_hovered = false;
     float _image_w = 0.0f;
 
