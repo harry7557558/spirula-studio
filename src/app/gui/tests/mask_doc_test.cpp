@@ -6135,6 +6135,28 @@ void test_add_stencil_veto_beats_margin() {
           "veto margin: every vetoed pixel stays clear of the grown outline");
 }
 
+// An exception phrase that found the same object clears all of it: the margin
+// may not leave a ring round it, and the "exceptions cleared it" note can show.
+void test_add_stencil_veto_same_object() {
+    const int W = 64, H = 48;
+    const mk::AddRegion pos = disc_region(W, H, 20.0f, 24.0f, 10.0f);
+    const mk::AddRegion veto = disc_region(W, H, 20.0f, 24.0f, 9.5f);
+    const mk::AddRegion other = disc_region(W, H, 48.0f, 24.0f, 6.0f);
+    const float ratio = 0.4f;
+    gui::Stencil st, want;
+    mk::Rect b, want_b;
+    int64_t set = -1, want_set = -1;
+    std::vector<mk::AddRegion> r{pos};
+    check(!mk::build_add_stencil(r, W, H, st, b, set, ratio, {veto}),
+          "veto same object: nothing lands, not even its margin");
+    r = {pos, other};
+    std::vector<mk::AddRegion> alone{other};
+    check(mk::build_add_stencil(r, W, H, st, b, set, ratio, {veto}) &&
+              mk::build_add_stencil(alone, W, H, want, want_b, want_set, ratio, {veto}),
+          "veto same object: another region still builds");
+    check(st.in == want.in && set == want_set, "veto same object: and is unchanged by it");
+}
+
 void test_add_stencil_component_sizes_margin() {
     const int W = 96, H = 64;
     mk::AddRegion g = disc_region(W, H, 48.0f, 32.0f, 6.0f);
@@ -8944,6 +8966,7 @@ int main() {
     test_session_sam_margin_after_prompt();
     test_veto_regions();
     test_add_stencil_veto_beats_margin();
+    test_add_stencil_veto_same_object();
     test_add_stencil_component_sizes_margin();
     test_session_sam_click_mode();
     test_session_sam_redo_then_refine();
