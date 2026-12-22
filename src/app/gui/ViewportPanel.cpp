@@ -534,6 +534,14 @@ void ViewportPanel::set_level_cameras(bool on) {
     _dirty = true;
 }
 
+void ViewportPanel::levelling_undone(float out[12]) const {
+    const bool undone = !_level_cameras && !_align_identity;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) out[r*4+c] = undone ? _align[c*3+r] : r == c ? 1.0f : 0.0f;
+        out[r*4+3] = 0.0f;
+    }
+}
+
 void ViewportPanel::adopt_gauge(const ParsedDataset& ds, bool first) {
     for (int k = 0; k < 9; k++) _align[k] = ds.normalized_rotation[k];
     _align_identity = true;
