@@ -768,6 +768,20 @@ tag from, so it reads it back off the image files (`sfm/map/Orient.h`,
 `fillExifOrientations`); without `--image-dir` it falls back to the image's
 own up.
 
+## HEIC, JPEG XL and AVIF photos
+
+Only the GUI's import reads these. It writes them into the dataset as upright
+JPEGs whatever the import mode, and leaves the originals where they are.
+
+JPEG XL and AVIF go through the external ffmpeg, which needs a decoder for
+them: full builds have both, smaller ones often lack JPEG XL. ffmpeg 8.1 or
+newer also passes the EXIF on; an older one does not, the log says so, and SfM
+starts with no focal-length prior. Alpha becomes a mask file, unless the input
+came with masks of its own.
+
+HEIC uses the [in-process decoder](build.md#ss_enable_patented) in a build that
+has it, and ffmpeg 7.0 or newer otherwise.
+
 ## Train/eval split
 
 `eval_mode` selects the strategy:

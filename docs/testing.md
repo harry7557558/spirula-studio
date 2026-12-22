@@ -291,6 +291,7 @@ as GPU image caching. It runs without a GPU on either backend.
 | how a mesh loop over the cameras splits its points (`camera_loop_points`), or the steps bisection takes in one | a mesh made with `--num-threads 1` (threaded runs of one build differ) has the same hash with `SS_MESH_LOOP_MB=100` as without it, and as before the change; `mesh_stages` for bisection's point lists ([mesh field](notes/mesh-field.md)) |
 | a preset field | `preset_roundtrip_test` |
 | a `spirula sfm` detector, matcher or pair-selection option, or a quality preset value | `sfm_options_test` — every such row needs an owner the dataset panel draws, and the panel's boxes read their defaults from the same table |
+| how a HEIC, JPEG XL or AVIF folder is imported | `dataset_prep_test` — an ffmpeg with libjxl and libaom makes its photos; without them that part prints `SKIP` |
 | what a dataset run reuses or redoes | `dataset_plan_test` ([dataset reruns](notes/dataset-rerun.md)) |
 | a batch row's shape or training overrides | `batch_process_test` |
 | what a typed-in command line becomes, or what a message may carry into it | `command_argv_test` — the message stays one argument and stays JSON-safe |
