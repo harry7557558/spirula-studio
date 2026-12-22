@@ -4,6 +4,7 @@
 
 #include "core/SceneAlign.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
