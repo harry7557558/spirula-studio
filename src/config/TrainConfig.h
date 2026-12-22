@@ -526,6 +526,8 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.depth_distortion_reg = 0.01f;
         // c.rgb_distortion_reg = 0.01f;
         c.erank_reg = 0.05f;
+        c.projective_depth_lr = 0.0f;
+        c.projective_depth_lr_final = 0.0f;
         return true;
     }
     if (name == "hdr") {
