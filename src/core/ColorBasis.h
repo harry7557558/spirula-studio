@@ -36,11 +36,17 @@ struct ColorBasis {
 };
 
 // The lobes of a features_sh row for the per-cell optimizers: every row's
-// cells from `first_cell` on step at `lr`, with no regularizer and no colour
-// trust region. first_cell < 0: the rows have none.
+// cells from `first_cell` on step at `lr`, with no colour trust region and
+// `reg` (--sb-reg) on the amplitudes only. first_cell < 0: the rows have none.
 struct SbOptimCells {
     int32_t first_cell = -1;
     float lr = 0.0f;
+    float reg = 0.0f;
+
+    // sb_reg_grad's weight, per RGB amplitude as --sh-reg's.
+    float reg_weight(int64_t num_splats) const {
+        return first_cell < 0 ? 0.0f : 2.0f * reg / (float)(3 * num_splats);
+    }
 
     // The first lobe cell of rows `stride` cells wide; UINT32_MAX, which no
     // cell reaches, when they hold none.
