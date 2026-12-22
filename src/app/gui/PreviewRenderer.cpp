@@ -28,6 +28,7 @@ namespace {
 const char* kProj = R"(
 uniform int u_model;
 uniform vec2 u_s;
+uniform vec2 u_shift;
 uniform int u_tier;
 uniform float u_dist[8];
 // The engine's lens tiers (shaders/projection_utils.slang), in its CV
@@ -71,7 +72,7 @@ vec2 project_ndc(vec3 v, out bool clipped) {
         if (v.z > -1e-6) clipped = true;
         vec2 q = v.xy / -v.z;
         if (!lens_valid(q)) clipped = true;
-        return u_s * lens(q);
+        return u_s * lens(q) + u_shift;
     } else if (u_model == 3) {              // equirectangular
         float lon = atan(v.x, -v.z);
         float lat = asin(clamp(v.y / dist, -1.0, 1.0));
@@ -271,7 +272,7 @@ void main() {
         // The projected triangle IS the triangle of projected vertices under
         // perspective, so past the clip there is nothing to discard.
         float w = -v.z;
-        gl_Position = vec4(u_s * v.xy, z * w, w);
+        gl_Position = vec4(u_s * v.xy + u_shift * w, z * w, w);
     } else {
         // The curved models have no linear clip space; NDC goes out directly
         // and the fragment shader rejects what wrapped (see kMeshFrag).
@@ -454,7 +455,7 @@ bool PreviewRenderer::ensure_program() {
 void PreviewRenderer::style_locations(int program, unsigned prog) {
     StyleLoc& l = _sloc[program];
     auto at = [&](const char* name) { return glx::GetUniformLocation(prog, name); };
-    l = {at("u_tier"), at("u_dist"), at("u_clip_on"), at("u_clip"), at("u_glow"),
+    l = {at("u_tier"), at("u_dist"), at("u_shift"), at("u_clip_on"), at("u_clip"), at("u_glow"),
          at("u_glow_col"), at("u_fx"), at("u_fx_in"), at("u_fx_t"), at("u_fx_p"), at("u_fx_c"),
          at("u_fx_up"), at("u_fx_e1"), at("u_fx_e2"), at("u_fx_radius"), at("u_fx_qh"),
          at("u_fx_qa"), at("u_fx_qr")};
@@ -464,6 +465,7 @@ void PreviewRenderer::set_style_uniforms(int program, const PreviewStyle& st) {
     const StyleLoc& l = _sloc[program];
     glx::Uniform1i(l.tier, st.tier);
     glx::Uniform1fv(l.dist, 8, st.dist);
+    glx::Uniform2f(l.shift, st.shift[0], st.shift[1]);
     glx::Uniform1i(l.clip_on, st.clip ? 1 : 0);
     glx::Uniform4f(l.clip, st.plane[0], st.plane[1], st.plane[2], st.plane[3]);
     glx::Uniform1f(l.glow, st.glow);

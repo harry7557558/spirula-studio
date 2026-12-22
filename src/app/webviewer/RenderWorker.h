@@ -146,6 +146,7 @@ struct ViewRequest {
     // No overlays and no display transform: ViewResult::rgba8 comes back as
     // the render premultiplied over nothing, alpha = 1 - transmittance.
     bool raw = false;
+    bool depth = false;       // raw only: fill ViewResult::depth
     // The lens distortion tier by name ("NONE" / "OPENCV" / "THIN_PRISM")
     // and its coefficients in that tier's order.
     std::string distortion = "NONE";
@@ -160,6 +161,8 @@ struct ViewResult {
     int W = 0, H = 0;
     std::vector<uint8_t> rgb8;   // [H, W, 3]
     std::vector<uint8_t> rgba8;  // [H, W, 4], ViewRequest::raw only
+    // [H, W] ray depth, client's normalized frame; 0 where less than half covered.
+    std::vector<float> depth;
     std::string error;           // non-empty on failure
     // Pick result (ViewRequest::pick_px/py): point under the pixel in the
     // client's normalized frame; pick_hit false = background / invalid ray.

@@ -201,6 +201,24 @@ struct Motion {
     double tension = 0.0;               // Catmull-Rom: 0 loose .. 1 a stop at every key
 };
 
+// What the lens is focused on: whatever the camera points at, or one point.
+enum class FocusMode { Auto = 0, Point };
+constexpr int kNumFocusModes = 2;
+
+// A thin lens in place of a pinhole (ThinLens.h).
+struct DepthOfField {
+    bool on = false;
+    double fstop = 2.8;                 // world units count as metres
+    int samples = 32;                   // views averaged into a frame
+    FocusMode mode = FocusMode::Auto;
+    double point[3] = {0, 0, 0};        // Point: world frame
+    double smooth = 1.0;                // Auto: seconds a change of focus takes
+
+    bool operator==(const DepthOfField& o) const;
+    bool operator!=(const DepthOfField& o) const { return !(*this == o); }
+};
+constexpr int kMaxDofSamples = 256;
+
 enum class FadeColour { None = 0, Black, White };
 struct Fade {
     FadeColour colour = FadeColour::None;
@@ -217,6 +235,7 @@ struct RenderProject {
     std::vector<Keyframe> keys;         // kept sorted by time
     Output output;
     Motion motion;
+    DepthOfField dof;
     Fade fade_in, fade_out;
     float background[3] = {0, 0, 0};
     int backdrop = (int)Backdrop::Sky;

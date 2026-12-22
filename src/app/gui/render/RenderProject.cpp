@@ -38,6 +38,7 @@ const char* const kAxesNames[kNumPanoramaAxes] = {"y_up_to_z_up", "z_up_to_y_up"
 const char* const kImageFormatNames[kNumImageFormats] = {"png", "png_alpha", "jpeg"};
 const char* const kCodecNames[kNumCodecs] = {"h264", "h265", "av1", "gif", "av1_webm"};
 const char* const kCurveNames[kNumCurves] = {"spline", "catmull_rom", "linear"};
+const char* const kFocusModeNames[kNumFocusModes] = {"auto", "point"};
 
 template <int N>
 int name_index(const char* const (&names)[N], const std::string& s, int def) {
@@ -175,6 +176,11 @@ SourceStyle read_style(const JsonValue& o) {
 // ===========================================================================
 // Lens
 // ===========================================================================
+
+bool DepthOfField::operator==(const DepthOfField& o) const {
+    return on == o.on && fstop == o.fstop && samples == o.samples && mode == o.mode &&
+           std::equal(point, point + 3, o.point) && smooth == o.smooth;
+}
 
 bool Lens::operator==(const Lens& o) const {
     if (projection != o.projection || focal != o.focal || ortho_distance != o.ortho_distance || tier != o.tier)
@@ -524,6 +530,8 @@ void transform_project(RenderProject& p, const spirula::Sim3& s) {
         k.rot[3] = a0*b3 + a1*b2 - a2*b1 + a3*b0;
     }
     double u[3];
+    s.apply(p.dof.point, u);
+    for (int i = 0; i < 3; i++) p.dof.point[i] = u[i];
     s.rotate(p.up, u);
     for (int i = 0; i < 3; i++) p.up[i] = u[i];
 }
@@ -592,6 +600,15 @@ std::string project_to_json(const RenderProject& p) {
     w.field("constant_speed", p.motion.constant_speed);
     w.field("loop", p.motion.loop);
     w.key("tension").raw(json_number_exact(p.motion.tension));
+    w.end();
+
+    w.key("depth_of_field").object();
+    w.field("on", p.dof.on);
+    w.key("fstop").raw(json_number_exact(p.dof.fstop));
+    w.field("samples", p.dof.samples);
+    w.field("mode", kFocusModeNames[(int)p.dof.mode]);
+    write_vec(w, "point", p.dof.point, 3);
+    w.key("smooth").raw(json_number_exact(p.dof.smooth));
     w.end();
 
     auto fade = [&](const char* key, const Fade& f) {
@@ -725,6 +742,15 @@ RenderProject project_from_json(const std::string& text) {
         p.motion.constant_speed = get_bool(*o, "constant_speed", false);
         p.motion.loop = get_bool(*o, "loop", false);
         p.motion.tension = std::clamp(get_num(*o, "tension", 0.0), 0.0, 1.0);
+    }
+    if (const JsonValue* o = root.find("depth_of_field"); o && o->is_object()) {
+        DepthOfField& d = p.dof;
+        d.on = get_bool(*o, "on", false);
+        d.fstop = std::clamp(get_num(*o, "fstop", d.fstop), 0.01, 1000.0);
+        d.samples = std::clamp((int)get_num(*o, "samples", d.samples), 1, kMaxDofSamples);
+        d.mode = (FocusMode)name_index(kFocusModeNames, get_str(*o, "mode"), 0);
+        read_vec(*o, "point", d.point, 3);
+        d.smooth = std::clamp(get_num(*o, "smooth", d.smooth), 0.0, 60.0);
     }
     auto fade = [&](const char* key, Fade& f) {
         const JsonValue* o = root.find(key);

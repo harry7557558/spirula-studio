@@ -3,6 +3,7 @@
 #include "data/CameraMath.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace gui::render {
@@ -377,8 +378,30 @@ FrameSpec Builder::build(double t, int W, int H, bool photo) {
 }  // namespace
 
 FrameSpec frame_spec(const RenderProject& p, const Trajectory& tr, FrameRenderer& fr,
-                     const std::vector<int>& rt, double t, int W, int H, bool photo) {
-    return Builder{p, tr, fr, rt}.build(t, W, H, photo);
+                     const std::vector<int>& rt, FocusTrack& track, double t, int W, int H,
+                     bool photo) {
+    FrameSpec f = Builder{p, tr, fr, rt}.build(t, W, H, photo);
+    if (p.dof.on)
+        f.views = lens_views(f.cam, aperture_radius(p.dof, f.cam.lens),
+                             focus_at(p, f.cam, t, track), p.dof.samples);
+    return f;
+}
+
+bool measure_focus(FocusTrack& track, FrameRenderer& fr, double wait) {
+    using clock = std::chrono::steady_clock;
+    const auto end = clock::now() + std::chrono::duration<double>(wait);
+    auto left = [&] { return std::chrono::duration<double>(end - clock::now()).count(); };
+    do {
+        FocusRay r;
+        if (!fr.depth_pending()) {
+            if (!track.next(r)) return true;
+            fr.request_depth(r);
+        }
+        double depth = 0.0;
+        if (!fr.poll_depth(std::max(left(), 0.0), depth)) return false;
+        track.answer(depth);
+    } while (left() > 0.0);
+    return track.done();
 }
 
 }  // namespace gui::render

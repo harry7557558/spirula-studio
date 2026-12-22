@@ -34,6 +34,8 @@ struct PreviewStyle {
     // Lens distortion: CameraDistortionType and its coefficients.
     int tier = 0;
     float dist[8] = {};
+    // Pinhole: where the axis meets the picture, NDC off its middle.
+    float shift[2] = {0.0f, 0.0f};
     // Nothing past the plane n.p = d (normalized frame) is drawn, and the
     // `glow` before it lights up: the sweep reveal.
     bool clip = false;
@@ -132,7 +134,7 @@ private:
     int _u_model = -1, _u_s = -1, _u_zrange = -1, _u_vp = -1;
     // Style uniforms, one set per program: [0] lines and points, [1] mesh.
     struct StyleLoc {
-        int tier = -1, dist = -1, clip_on = -1, clip = -1, glow = -1, glow_col = -1;
+        int tier = -1, dist = -1, shift = -1, clip_on = -1, clip = -1, glow = -1, glow_col = -1;
         int fx = -1, fx_in = -1, fx_t = -1, fx_p = -1, fx_c = -1, fx_up = -1, fx_e1 = -1,
             fx_e2 = -1, fx_radius = -1, fx_qh = -1, fx_qa = -1, fx_qr = -1;
     } _sloc[2];

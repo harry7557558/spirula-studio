@@ -174,6 +174,13 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
     int W = 0, H = 0;
     output_size(o, W, H);
     const Trajectory tr(p);
+    FocusTrack track;
+    if (autofocus(p)) {
+        std::printf("%s\n", msg::cli_measuring_focus.get());
+        track.plan(p, tr, rt);
+        while (!measure_focus(track, fr, 0.25))
+            if (g_stop) return kStopped;
+    }
     std::unique_ptr<FrameSink> sink = open_output_sink(p, e, frames);
     const double first = p.keys.front().time;
     auto time_of = [&](int i) {
@@ -186,7 +193,7 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
     };
     // Each frame goes to the renderers before the one before it is read
     // back and written, so the two overlap as in the mode's export.
-    fr.request(frame_spec(p, tr, fr, rt, time_of(0), W, H, photo));
+    fr.request(frame_spec(p, tr, fr, rt, track, time_of(0), W, H, photo));
     double said = now_s();
     for (int i = 0; i < frames; i++) {
         while (!fr.poll(0.25))
@@ -198,7 +205,8 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
             err = format(msg::render_error, {err});
             return give_up(kRenderFailed);
         }
-        if (i + 1 < frames) fr.request(frame_spec(p, tr, fr, rt, time_of(i + 1), W, H, photo));
+        if (i + 1 < frames)
+            fr.request(frame_spec(p, tr, fr, rt, track, time_of(i + 1), W, H, photo));
         std::vector<uint8_t> px;
         fr.read(px, sink->channels() == 4);
         if (!sink->push(std::move(px))) {
