@@ -696,7 +696,9 @@ static std::map<std::string, float> _engine_loss(
         robust_edge_aware_quantile,
         nms_falloff,
         pixel_grads,
-        segment_and_ignore_mask
+        // The warped mask's 0 off the photo's edge is no label. A cut-out's
+        // background is class 2 or 3 (DataManager), so 0 is free to mean ignore.
+        segment_and_ignore_mask || engine().calib_warp.enabled
     );
 
     // The one place the error map is conditioned, so the preview copy below
