@@ -193,6 +193,9 @@ public:
     bool has_levelling() const { return !_align_identity; }
     bool level_cameras() const { return _level_cameras; }
     void set_level_cameras(bool on);
+    // What the model is turned by, inside the owner's placement, while that
+    // guess is switched off. Identity otherwise.
+    void levelling_undone(float out[12]) const;
     // The scene's up, shared frame, for navigating only: the model, the grid
     // and the axes stay in the frame the data is in. +Z until set.
     void set_nav_up(const float up[3]);

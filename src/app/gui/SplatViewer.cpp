@@ -9,6 +9,7 @@
 #include "checkpoint/Resume.h"
 #include "checkpoint/SplatFormats.h"
 #include "config/TrainConfig.h"
+#include "data/CloudRegistration.h"
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
 #include "dense/Clouds.h"
@@ -35,6 +36,8 @@ BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
 }
 
 constexpr int64_t kAlignSampleCap = 80000;
+// Fewer solid splats than this and the model is taken whole.
+constexpr int64_t kMinSolidSplats = 2000;
 // Logit of opacity 0.3, matching EditDoc::solidity.
 constexpr float kSolidOpacityLogit = -0.84729786f;
 
@@ -240,7 +243,7 @@ void SplatViewer::run(std::string path) {
             const float inv = unit > 1e-20f ? 1.0f / unit : 1.0f;
             const int64_t nv = (int64_t)m.V.size();
             const int64_t nf = (int64_t)m.F.size();
-            std::vector<float> align_pts = subsample_xyz(xyz.data(), nv, kAlignSampleCap);
+            std::vector<float> align_pts = spirula::surface_samples(m.V, m.F, kAlignSampleCap);
             set_frame(center, unit);
             {
                 std::lock_guard<std::mutex> lk(_mu);
@@ -386,7 +389,7 @@ void SplatViewer::run(std::string path) {
                     step = std::max<int64_t>(1, total / (1 << 20));
                     solid_step = std::max<int64_t>(1, total / (kAlignSampleCap * 4));
                     sampled.reserve((size_t)(total / step + 1) * 3);
-                    solid_sampled.reserve((size_t)std::min<int64_t>(total, kAlignSampleCap) * 3);
+                    solid_sampled.reserve((size_t)(total / solid_step + 1) * 3);
                     // Claimed before the upload, not after: an upload that
                     // throws part way still leaves buffers for close() to free.
                     if (!_hardware) _scene_slot = _pending_slot;
@@ -513,7 +516,7 @@ void SplatViewer::run(std::string path) {
         _num_splats = num;
         _sh_degree = sh_degree;
         _sb_lobes = sb_lobes;
-        std::vector<float> align_pts = (solid_sampled.size() >= 6000)
+        std::vector<float> align_pts = ((int64_t)solid_sampled.size() >= kMinSolidSplats * 3)
             ? subsample_xyz(solid_sampled.data(), (int64_t)solid_sampled.size() / 3, kAlignSampleCap)
             : subsample_xyz(sampled.data(), (int64_t)sampled.size() / 3, kAlignSampleCap);
         {
