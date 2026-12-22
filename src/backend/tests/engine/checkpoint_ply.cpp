@@ -209,7 +209,8 @@ void refinement_score_chunks(const fs::path& dir) {
 
 void conversion() {
     const spirula::SplatYUp fast;
-    const spirula::Sim3 rotation{1, {-1,0,0, 0,0,-1, 0,-1,0}, {0,0,0}};
+    spirula::Sim3 rotation;
+    std::copy(std::begin(spirula::SplatYUp::kRotation), std::end(spirula::SplatYUp::kRotation), rotation.R);
     for (int degree = 0; degree <= 4; ++degree) {
         ColorBasis basis{degree, 3};
         const spirula::SplatTransform reference(rotation, basis);

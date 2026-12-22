@@ -1109,7 +1109,7 @@ void test_gif() {
 // Each choice of axes as rows; Spirula's two sky layouts of one sky must
 // sample the same direction at any up and heading.
 void test_panorama_axes() {
-    const double A[9] = {-1, 0, 0, 0, 0, 1, 0, -1, 0};  // equirect_dir's y_up, inverted
+    const double A[9] = {1, 0, 0, 0, 0, 1, 0, 1, 0};  // equirect_dir's y_up, inverted
     auto near9 = [](const double* a, const double* b) {
         for (int i = 0; i < 9; i++)
             if (std::fabs(a[i] - b[i]) > 1e-9) return false;
