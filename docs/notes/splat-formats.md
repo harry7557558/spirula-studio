@@ -1,7 +1,8 @@
 # Splat file formats
 
 Besides its own PLY, Spirula reads and writes the four formats that
-PlayCanvas's `splat-transform` both reads and writes:
+PlayCanvas's `splat-transform` both reads and writes, plus OpenUSD
+`ParticleField3DGaussianSplat` (`.usdc`, `.usd`, `.usdz`):
 
 | format | written as | 1M splats, SH 3 | write time | reads |
 |---|---|---|---|---|
@@ -10,6 +11,7 @@ PlayCanvas's `splat-transform` both reads and writes:
 | SPZ v4 (v2, v3 too) | `.spz` | 20 MB | 0.9 s | most web viewers |
 | GLB, `KHR_gaussian_splatting` | `.glb` | 239 MB | 1.0 s | glTF engines |
 | SOG v2 (v3 too) | `.sog`, or loose files beside a `meta.json` | 19 MB | 5.2 s | SuperSplat, PlayCanvas |
+| USD (`ParticleField3DGaussianSplat`) | `.usdc`, `.usd`, or uncompressed `.usdz` | ~247 MB | - | OpenUSD v26.03+ |
 
 (8 threads, warm cache.) The code is `src/checkpoint/SplatFormats.h` (sniffing, row loop,
 `write_splat`), one file per format behind `SplatCodecs.h`, and
@@ -44,11 +46,11 @@ A model whose primitive a format cannot tag is written as the nearest one it
 can, with a warning (`export_primitive`):
 
 - 3DGUT: PLY keeps it; every other format gets mip;
-- 2DGS: PLY, compressed PLY and SOG keep it; SPZ and GLB get 3D splats whose
-  every axis is at least `--disc-thickness` (default 0.01) × the median disc
-  axis, since a 2DGS disc's normal axis is near zero (log scale −20) and would
+- 2DGS: PLY, compressed PLY and SOG keep it; SPZ, GLB and USD get 3D splats whose
+  every axis is at least `--disc-thickness` (default 0.01) x the median disc
+  axis, since a 2DGS disc's normal axis is near zero (log scale -20) and would
   vanish as a 3D Gaussian;
-- mip: GLB has no tag for it, so GLB gets plain 3DGS (and so do 3DGUT and 2DGS).
+- mip: GLB and USD have no tag for it, so they get plain 3DGS (and so do 3DGUT and 2DGS).
 
 What would lose more than that is an error:
 
@@ -57,7 +59,7 @@ What would lose more than that is an error:
   Rec.709 also to GLB (`KHR_gaussian_splatting`'s `colorSpace` says so); a PLY
   of a linear or HDR model is written with a warning, since a PLY reader
   outside Spirula takes it for sRGB;
-- SH degree 4: PLY, SPZ and SOG v3; compressed PLY, GLB and SOG v2 (the
+- SH degree 4: PLY, SPZ, SOG v3 and USD; compressed PLY, GLB and SOG v2 (the
   default) stop at 3;
 - SPZ positions must stay within ±2048 units (24-bit fixed point, 12
   fractional bits).
@@ -103,6 +105,23 @@ Against splat-transform 3.13.1 on a 1M-splat SH 3 model: 5.0 s here versus
 splat-transform's reading of the same file to float rounding in both
 directions, and the SPZ and GLB bytes are identical to its output for the same
 rows.
+
+## USD
+
+`src/checkpoint/SplatUsd.cpp` writes and reads OpenUSD
+`ParticleField3DGaussianSplat` in binary Crate (`.usdc`, v0.8.0) and
+uncompressed, 64-byte-aligned `.usdz` packages without external USD libraries.
+Scales are stored linear (`exp`), opacities linear (`sigmoid`), orientations as
+`GfQuatf` (`(x, y, z, w)`), and SH coefficients per particle (`[dc, rest...]`,
+degree 0..4). Readers also accept half-precision (`positionsh`, `orientationsh`,
+`scalesh`, `opacitiesh`, `radiance:sphericalHarmonicsCoefficientsh`).
+Compressed float arrays and non-Crate layers (`.usda`) are refused. Prim
+transforms are ignored on read.
+
+`upAxis` is set to `Y` for Y-up exports and `Z` otherwise, without a private
+Spirula rotation tag, so a Y-up USD opens turned in Spirula (the export
+warns, as with SPZ). Desktop viewer and CLI support USD; the standalone web
+viewer does not wire `SplatUsd.cpp` yet.
 
 ## Web viewer
 

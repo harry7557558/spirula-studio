@@ -119,8 +119,10 @@ ExportSource inspect_export_source(const std::string& input) {
 std::string export_primitive(const ExportSource& s, SplatFormat f) {
     std::string p = s.primitive;
     if (f == SplatFormat::Ply) return p;
-    if (p == "3dgut" || (p == "2dgs" && (f == SplatFormat::Spz || f == SplatFormat::Glb))) p = "mip";
-    if (p == "mip" && f == SplatFormat::Glb) p.clear();
+    if (p == "3dgut" ||
+        (p == "2dgs" && (f == SplatFormat::Spz || f == SplatFormat::Glb || f == SplatFormat::Usd)))
+        p = "mip";
+    if (p == "mip" && (f == SplatFormat::Glb || f == SplatFormat::Usd)) p.clear();
     return p;
 }
 
@@ -149,6 +151,7 @@ std::vector<std::string> export_warnings(const ExportSource& s, SplatFormat f, c
     }
     if (s.has_skybox) out.push_back(format(M::warn_skybox, {name}));
     if (export_y_up(s, o) && f == SplatFormat::Spz) out.push_back(M::warn_spz_y_up.get());
+    if (export_y_up(s, o) && f == SplatFormat::Usd) out.push_back(M::warn_usd_y_up.get());
     if (f == SplatFormat::Ply && (s.linear || !s.color.empty()))
         out.push_back(format(M::warn_ply_color, {describe_color(s)}));
     return out;

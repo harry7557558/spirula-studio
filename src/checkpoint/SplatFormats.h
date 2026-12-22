@@ -2,9 +2,10 @@
 
 // Splat files other than the training PLY, read and written as
 // splat-transform does: compressed PLY, SPZ (read v1-4, write v3/v4), glTF
-// binary with KHR_gaussian_splatting, and SOG (read v2/v3, write v3). Every
-// format but GLB stores the PLY's own frame; GLB turns it 180 degrees about Z.
-// Readers undo a Y-up tag as read_splat_ply does. docs/notes/splat-formats.md.
+// binary with KHR_gaussian_splatting, SOG (read v2/v3, write v3), and OpenUSD
+// ParticleField3DGaussianSplat (.usdc/.usd/.usdz). Every format but GLB stores
+// the PLY's own frame; GLB turns it 180 degrees about Z. Readers undo a Y-up
+// tag as read_splat_ply does. docs/notes/splat-formats.md.
 
 #include "checkpoint/SplatPly.h"
 
@@ -15,7 +16,7 @@
 
 namespace spirula {
 
-enum class SplatFormat { Ply, CompressedPly, Spz, Glb, Sog };
+enum class SplatFormat { Ply, CompressedPly, Spz, Glb, Sog, Usd };
 
 const char* splat_format_name(SplatFormat format);
 

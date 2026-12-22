@@ -39,13 +39,16 @@ std::unique_ptr<Decoder> open_compressed_ply(const std::string& path);
 std::unique_ptr<Decoder> open_spz(const std::string& path);
 std::unique_ptr<Decoder> open_glb(const std::string& path);
 std::unique_ptr<Decoder> open_sog(const std::string& path);
+std::unique_ptr<Decoder> open_usd(const std::string& path);
 SplatFileInfo sog_file_info(const std::string& path);
 bool glb_has_gaussian_primitive(std::istream& file);
+bool usd_has_gaussian_splat(const std::string& path);
 
 void write_compressed_ply(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
 void write_spz(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
 void write_glb(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
 void write_sog(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
+void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
 
 std::vector<uint8_t> read_file(const std::string& path);
 void write_file(const std::string& path, const std::vector<uint8_t>& bytes);

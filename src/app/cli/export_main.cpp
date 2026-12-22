@@ -1,5 +1,5 @@
-// `spirula export` -- a trained model as PLY, compressed PLY, SPZ, GLB or SOG
-// (app/ModelExport.h).
+// `spirula export` -- a trained model as PLY, compressed PLY, SPZ, GLB, SOG
+// or USD (app/ModelExport.h).
 
 #include "app/ModelExport.h"
 #include "app/Tools.h"

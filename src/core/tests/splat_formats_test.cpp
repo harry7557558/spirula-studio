@@ -163,6 +163,8 @@ int main() {
         {"model.sog", SplatFormat::Sog, 0, &morton, sog},
         {"loose/meta.json", SplatFormat::Sog, 0, &morton, sog},
         {"loose_v2/meta.json", SplatFormat::Sog, 2, &morton, sog},
+        {"model.usdc", SplatFormat::Usd, 0, &none, exact},
+        {"model.usdz", SplatFormat::Usd, 0, &none, exact},
     };
     for (const Case& k : cases) {
         const fs::path path = dir / k.name;
@@ -406,10 +408,62 @@ int main() {
     };
     refused(make_cloud(10, 0, "2dgs", 1), SplatFormat::Spz, "2DGS");
     refused(make_cloud(10, 0, "2dgs", 1), SplatFormat::Glb, "2DGS");
+    refused(make_cloud(10, 0, "2dgs", 1), SplatFormat::Usd, "2DGS");
     refused(make_cloud(10, 0, "mip", 1), SplatFormat::Glb, "mip");
+    refused(make_cloud(10, 0, "mip", 1), SplatFormat::Usd, "mip");
     refused(make_cloud(10, 0, "3dgut", 1), SplatFormat::Sog, "3DGUT");
+    refused(make_cloud(10, 0, "3dgut", 1), SplatFormat::Usd, "3DGUT");
     refused(make_cloud(10, 4, "", 1), SplatFormat::CompressedPly, "SH degree 4");
     refused(make_cloud(10, 4, "", 1), SplatFormat::Glb, "SH degree 4");
+    {
+        const SplatCloud sh4 = make_cloud(12, 4, "", 19);
+        const fs::path path = dir / "sh4.usdz";
+        SplatWriteOptions o;
+        o.format = SplatFormat::Usd;
+        write_splat(sh4, path.string(), o);
+        check(splat_file_info(path.string()).sh_degree == 4, "USDZ keeps SH degree 4");
+        compare(sh4, read_splat(path.string()), none, exact, "USDZ SH degree 4");
+        // Verify USDZ entry is uncompressed and its payload is 64-byte aligned.
+        const auto bytes = codec::read_file(path.string());
+        uint16_t method = 0, name_len = 0, extra_len = 0;
+        std::memcpy(&method, bytes.data() + 8, 2);
+        std::memcpy(&name_len, bytes.data() + 26, 2);
+        std::memcpy(&extra_len, bytes.data() + 28, 2);
+        const size_t payload = 30 + size_t(name_len) + size_t(extra_len);
+        check(bytes.size() > payload + 8 && method == 0 && (payload % 64) == 0 &&
+                  std::memcmp(bytes.data() + payload, "PXR-USDC", 8) == 0,
+              "USDZ uses STORE and 64-byte-aligned PXR-USDC payload");
+    }
+    {
+        const SplatCloud sh0 = make_cloud(8, 0, "", 23);
+        const fs::path path = dir / "sh0.usdc";
+        SplatWriteOptions o;
+        o.format = SplatFormat::Usd;
+        write_splat(sh0, path.string(), o);
+        check(splat_file_info(path.string()).sh_degree == 0, "USDC keeps SH degree 0");
+        compare(sh0, read_splat(path.string()), none, exact, "USDC SH degree 0");
+        // Truncated USDC and non-splat USDZ must be refused cleanly.
+        auto trunc = codec::read_file(path.string());
+        trunc.resize(trunc.size() / 2);
+        const fs::path bad = dir / "trunc.usdc";
+        codec::write_file(bad.string(), trunc);
+        check(!sniff_splat_format(bad.string()) && throws([&] { read_splat(bad.string()); }),
+              "truncated USDC is refused");
+        mz_zip_archive zip{};
+        if (!mz_zip_writer_init_heap(&zip, 0, 0)) throw std::runtime_error("cannot create test zip");
+        const char msg[] = "not a usd layer";
+        void* zdata = nullptr;
+        size_t zsize = 0;
+        const bool zok = mz_zip_writer_add_mem(&zip, "scene.txt", msg, sizeof(msg) - 1, MZ_NO_COMPRESSION) &&
+                         mz_zip_writer_finalize_heap_archive(&zip, &zdata, &zsize);
+        mz_zip_writer_end(&zip);
+        const std::unique_ptr<void, decltype(&mz_free)> zbuf(zdata, mz_free);
+        if (!zok) throw std::runtime_error("cannot finalize test zip");
+        const fs::path not_usd = dir / "plain.usdz";
+        const auto* zfirst = static_cast<const uint8_t*>(zbuf.get());
+        codec::write_file(not_usd.string(), {zfirst, zfirst + zsize});
+        check(!sniff_splat_format(not_usd.string()), "non-USD zip archive is not sniffed as USD");
+    }
     {
         SplatCloud c = make_cloud(10, 0, "", 1);
         c.means[0] = 3000;

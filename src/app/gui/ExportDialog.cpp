@@ -26,14 +26,14 @@ namespace gui {
 namespace {
 
 constexpr SplatFormat kFormats[] = {SplatFormat::Ply, SplatFormat::CompressedPly, SplatFormat::Spz,
-                                    SplatFormat::Glb, SplatFormat::Sog};
-constexpr const char* kExtensions[] = {".ply", ".compressed.ply", ".spz", ".glb", ".sog"};
+                                    SplatFormat::Glb, SplatFormat::Sog, SplatFormat::Usd};
+constexpr const char* kExtensions[] = {".ply", ".compressed.ply", ".spz", ".glb", ".sog", ".usdz"};
 
 // A name without the splat extension it may carry.
 std::string bare_name(const fs::path& p) {
     std::string name = p.filename().string();
     if (name == "meta.json" || name == "splat.ply") return p.parent_path().filename().string();
-    for (const char* ext : {".compressed.ply", ".ply", ".spz", ".glb", ".sog"}) {
+    for (const char* ext : {".compressed.ply", ".ply", ".spz", ".glb", ".sog", ".usdz", ".usdc", ".usd"}) {
         const std::string e = ext;
         if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0)
             return name.substr(0, name.size() - e.size());
@@ -203,7 +203,8 @@ void ExportDialog::draw(bool picker_open, const Pick& pick) {
                                {M::fmt_compressed, M::fmt_compressed_help},
                                {M::fmt_spz, M::fmt_spz_help},
                                {M::fmt_glb, M::fmt_glb_help},
-                               {M::fmt_sog, M::fmt_sog_help}}))
+                               {M::fmt_sog, M::fmt_sog_help},
+                               {M::fmt_usd, M::fmt_usd_help}}))
             follow_format();
         ImGui::SetNextItemWidth(px(kFieldW));
         ui::ComboWithHelp(M::frame_label, &_frame, M::frame_help,
