@@ -137,13 +137,13 @@ static void view_dir(const Scene& s, int c, int64_t i, const double* mean,
     (void)i;
 }
 
-// Sum of splat i's lobes seen from camera c, with `lobes` overriding the row.
+// Sum of splat i's active lobes seen from camera c, with `lobes` overriding the row.
 static void lobes_color(const Scene& s, int c, int64_t i, const double* mean,
                         const float* lobes, double out[3]) {
     double dir[3];
     view_dir(s, c, i, mean, dir);
     out[0] = out[1] = out[2] = 0.0;
-    for (int l = 0; l < s.basis.sb_lobes; l++) {
+    for (int l = 0; l < std::min(s.basis.sb_lobes, s.basis.sb_active); l++) {
         double one[3];
         sb::lobe_color(lobes + sb::kLobeFloats * l, dir, one);
         for (int k = 0; k < 3; k++) out[k] += one[k];
@@ -349,6 +349,12 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
     // ---- forward: fp32, then both codec layouts ----
     const Fwd f = forward(d, basis, eval3d, cam);
     check_forward(s, s.rows, f, eval3d, cam, "forward fp32");
+    for (int active = 0; active < basis.sb_lobes; active++) {
+        Scene part = s;
+        part.basis.sb_active = active;
+        check_forward(part, s.rows, forward(d, part.basis, eval3d, cam), eval3d, cam,
+                      "forward fp32, lobes drawn: " + std::to_string(active));
+    }
     for (int fpbo = 0; fpbo < 2; fpbo++) {
         std::vector<uint8_t> packed;
         std::vector<float> bounds, decoded;

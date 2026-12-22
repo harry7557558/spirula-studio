@@ -76,11 +76,11 @@ public:
     // centering menu comes from cfg.centers.
     void attach_scene(const ViewerRenderConfig& cfg, const ViewerHooks& hooks,
                       const std::string& key, float radius = 1.0f);
-    // The render-option controls a VIEWER gets, on top of attach_scene. The
-    // two callbacks are the owner's because both are engine calls; only it
-    // holds the engine lock. `sh_degree_max` caps the SH slider.
+    // The render options a VIEWER gets on top of attach_scene. The callbacks
+    // make engine calls, and only the owner holds the engine lock. The two
+    // maxima top the SH and SB sliders; 0 hides one.
     void enable_scene_options(
-        const std::string& primitive, int sh_degree_max,
+        const std::string& primitive, int sh_degree_max, int sb_lobes_max,
         const std::string& gamut, int transfer, bool linear,
         std::function<void(const char* gamut, int transfer, bool linear)>
             apply_color_space,
@@ -494,6 +494,8 @@ private:
     int _primitive_idx = 0;       // index into kViewerPrimitives
     int _sh_degree = -1;          // < 0 = every band the file carries
     int _sh_degree_max = 0;       // what the file carries (the slider's top)
+    int _sb_lobes = -1;           // likewise for the spherical-beta lobes
+    int _sb_lobes_max = 0;
     int _gamut_idx = 0;           // index into kViewerGamuts
     int _transfer_idx = 0;        // colorspace::Transfer
     bool _linear_color = false;

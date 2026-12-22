@@ -269,7 +269,7 @@ void CompareView::attach(Model& m) {
             // trained; a training session cannot, so only this path offers the
             // controls.
             m.panel.enable_scene_options(
-                m.src.render_config().primitive, m.src.sh_degree(),
+                m.src.render_config().primitive, m.src.sh_degree(), m.src.sb_lobes(),
                 m.src.gamut(), m.src.transfer(), m.src.linear_color(),
                 [&m](const char* g, int t, bool lin) {
                     m.src.set_color_space(g, t, lin);

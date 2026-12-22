@@ -301,7 +301,7 @@ struct RenderWorker::Impl {
                               tvp(vm, 4, {1, 4, 4}),
                               tvp(intr, 4, {1, 4}),
                               tvp(dist, 4, {1, 8}));
-            forward_3dgs(primitive, sh_deg, cfg.packed, false, 0);
+            forward_3dgs(primitive, sh_deg, cfg.packed, false, 0, false, q.sb_lobes);
             engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}), {},
                                        tvp(Ts.data(), 4, {1, H, W, 1}), {}, {});
         }
@@ -685,6 +685,7 @@ struct RenderWorker::Impl {
                 mix(vm, sizeof vm);
                 mix(intr, sizeof intr);
                 mix(&sh_deg, sizeof sh_deg);
+                mix(&q.sb_lobes, sizeof q.sb_lobes);
                 mix(&step, sizeof step);
                 engine_arm_stochastic(cfg.scene_slot + 1, key);
             }
@@ -692,7 +693,7 @@ struct RenderWorker::Impl {
                                 cfg.background_base_view);
             forward_3dgs(primitive, sh_deg, cfg.packed,
                          want_median, want_dist ? 2 : 0,
-                         q.key == "render_normal");
+                         q.key == "render_normal", q.sb_lobes);
             if (!draw_on_device()) draw_on_host();
             if (stochastic)
                 res.refining = engine_stochastic_frames() < engine_stochastic_frame_target();

@@ -6983,6 +6983,49 @@ SS_MSG(viewport_sh_degree_help,
     TR("Kaç küresel harmonik bandının kullanılacağı. 0 düz taban rengidir; "
        "üst bantlar modelin öğrendiği, bakış açısına bağlı parlaklığı ekler."));
 
+SS_MSG(viewport_sb_lobes,
+    EN("SB"),
+    JA("SB"),
+    ZH_HANS("SB"),
+    ZH_HANT("SB"),
+    KO("SB"),
+    DE("SB"),
+    FR("SB"),
+    ES("SB"),
+    PT("SB"),
+    IT("SB"),
+    NL("SB"),
+    RU("SB"),
+    TR("SB"));
+
+SS_MSG(viewport_sb_lobes_help,
+    EN("Spherical-beta lobes to use. 0 turns them off; each lobe adds a sharp "
+       "highlight the model learned."),
+    JA("使う球面ベータのローブの数です。0で無効になり、1つ増やすごとに学習した"
+       "鋭いハイライトが加わります。"),
+    ZH_HANS("用到几个球面 Beta 波瓣。0 为关闭；每个波瓣加上一处模型学到的锐利"
+            "高光。"),
+    ZH_HANT("用到幾個球面 Beta 波瓣。0 為關閉；每個波瓣加上一處模型學到的銳利"
+            "高光。"),
+    KO("사용할 구면 베타 로브의 수입니다. 0이면 꺼지고, 로브마다 모델이 배운 "
+       "날카로운 하이라이트가 더해집니다."),
+    DE("Wie viele sphärische Beta-Keulen verwendet werden. 0 schaltet sie aus; "
+       "jede Keule fügt ein gelerntes scharfes Glanzlicht hinzu."),
+    FR("Nombre de lobes bêta sphériques utilisés. 0 les désactive ; chaque "
+       "lobe ajoute un reflet net que le modèle a appris."),
+    ES("Cuántos lóbulos beta esféricos se usan. 0 los desactiva; cada lóbulo "
+       "añade un brillo nítido que el modelo aprendió."),
+    PT("Quantos lóbulos beta esféricos usar. 0 os desativa; cada lóbulo "
+       "acrescenta um brilho nítido que o modelo aprendeu."),
+    IT("Quanti lobi beta sferici usare. 0 li disattiva; ogni lobo aggiunge un "
+       "riflesso netto appreso dal modello."),
+    NL("Hoeveel sferische bètalobben worden gebruikt. 0 schakelt ze uit; elke "
+       "lob voegt een aangeleerde scherpe glans toe."),
+    RU("Сколько сферических бета-лепестков использовать. 0 отключает их; "
+       "каждый лепесток добавляет выученный резкий блик."),
+    TR("Kaç küresel beta lobunun kullanılacağı. 0 bunları kapatır; her lob "
+       "modelin öğrendiği keskin bir parlama ekler."));
+
 SS_MSG(viewport_gamut,
     EN("Gamut"),
     JA("色域"),

@@ -48,6 +48,12 @@ What does know the split:
 | seeding, resume, merge | `TrainerCore.cpp`, `checkpoint/Adapt.cpp`, `checkpoint/SplatMerge.cpp` |
 | the standalone viewer | `viewer/src/viewer.cpp` activates lobes at load, `viewer/js/shaders.js` adds them |
 
+A viewer's **SB** slider draws only a row's first lobes. The row keeps its
+layout: `ColorBasis::sb_active` (`forward_3dgs`'s `sb_lobes`) caps what a launch
+evaluates, and in GLSL `uSbLobes` counts the lobes drawn while `uSbStored` is the
+stride. On Vulkan each count is a pipeline of its own, compiled the first time it
+is drawn.
+
 ## On CUDA
 
 Vulkan folds the lobe count into a specialization constant, as it does the
