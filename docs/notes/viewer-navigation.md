@@ -111,7 +111,11 @@ is in clear sight of the next. A run stopped before half its steps saves none.
 
 Either file is a line of JSON (format, version, grid shape, origin, axes,
 cell, step, up; dataset frame) then a signed byte of distance to the boundary
-per cell, negative inside.
+per cell, negative inside. The dataset frame is that of the poses and points
+as its files give them, before training centres, turns or scales them. The
+rows of `axes` are the grid's directions, the third up, and `origin` is
+measured along them: cell (i, j, k) is centred at axes^T * (origin + cell * (i
++ 0.5, j + 0.5, k + 0.5)), k fastest in the file.
 
 A splat model with a volume gets a **stay in view volume** checkbox in all
 three viewers: the app (under Navigation, from the run folder's file, else the
