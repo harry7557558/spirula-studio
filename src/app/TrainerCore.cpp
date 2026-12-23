@@ -1037,7 +1037,7 @@ void TrainerSession::write_run_record(const char* status, const std::string& err
         std::error_code ec;
         fs::path dir = fs::absolute(cfg.data, ec);
         if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
-        if (fs::is_regular_file(dir / dsparse::kInitGridFile, ec))
+        if (view_grid && fs::is_regular_file(dir / dsparse::kInitGridFile, ec))
             w.field("init_bubble_grid", (dir / dsparse::kInitGridFile).string());
     }
     w.field_raw("resume", str_or_null(cfg.resume));
@@ -1416,7 +1416,7 @@ void TrainerSession::seed_at_random() {
 // rescale. A read-only dataset just goes without, and a partition's part,
 // holding only some of it, leaves it to a whole run.
 void TrainerSession::build_bubble_grid() {
-    if (!cfg.partition.empty()) return;
+    if (!cfg.view_volume || preview_only || !cfg.partition.empty()) return;
     std::error_code ec;
     fs::path dir = fs::path(cfg.data);
     if (!fs::is_directory(dir, ec)) dir = dir.parent_path();

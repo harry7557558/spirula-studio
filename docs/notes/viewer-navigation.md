@@ -93,11 +93,12 @@ scores using the real parser without loading images.
 ## Staying in the view volume
 
 The view volume is the grid Bubble (`data/GridBubble.h`): where the photos
-support a view, smoothed, about the photographer's walk between them. Training
-builds it from the parsed cameras and SfM points and saves it once beside the
-dataset as `init_bubble_grid.bin`, reusing one already there; `run.json` names
-it under `init_bubble_grid`. It is cautious: sparse SfM points leave wall and
-doorway hard to tell apart, so separate pieces stay apart.
+support a view, smoothed, about the photographer's walk between them. With
+`view_volume` on (the default), a training run builds it from the parsed
+cameras and SfM points and saves it once beside the dataset as
+`init_bubble_grid.bin`, reusing one already there; `run.json` names it under
+`init_bubble_grid`. It is cautious: sparse SfM points leave wall and doorway
+hard to tell apart, so separate pieces stay apart.
 
 When training ends, it is fitted to the model (`refine_grid_bubble`) and saved
 in the run folder as `bubble_grid.bin`; the dataset's stays as built. Each

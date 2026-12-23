@@ -173,6 +173,7 @@ void TrainRunner::load_dataset(const TrainConfig& cfg, const std::string& preset
     _session.reset(new TrainerSession());
     _session->cfg = cfg;
     _session->preset = preset;
+    _session->preview_only = true;
     _session->log_fn = [this](const std::string& s) { push_log(s); };
     _phase = Phase::Loading;
     TrainerSession* s = _session.get();
