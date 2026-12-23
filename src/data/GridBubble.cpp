@@ -1357,7 +1357,7 @@ bool brake_in_grid(const GridBubble& g, const double from[3], double x[3], doubl
     const double len = std::sqrt(dot3(m, m));
     if (len < 1e-12 || grid_distance(g, from) > 0) return false;
     const double ahead = std::clamp(len / dt * 0.4, 3 * g.cell, 80 * g.cell), h = 0.5 * g.cell;
-    double s0 = 0, d0 = grid_distance(g, from), clear = -1, hit[3];
+    double s0 = 0, d0 = grid_distance(g, from), clear = -1, hit[3] = {};
     for (double s = h; s <= ahead + 1e-9 && clear < 0; s += h) {
         double q[3];
         for (int k = 0; k < 3; k++) q[k] = from[k] + m[k] / len * s;
