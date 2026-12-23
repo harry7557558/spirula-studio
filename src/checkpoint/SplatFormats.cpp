@@ -89,6 +89,7 @@ std::unique_ptr<codec::Decoder> open_decoder(const std::string& path, SplatForma
 
 SplatFileInfo decoder_info(const std::string& path, SplatFormat format) {
     if (format == SplatFormat::Sog) return codec::sog_file_info(path);
+    if (format == SplatFormat::Usd) return codec::usd_file_info(path);
     SplatFileInfo info = open_decoder(path, format)->info;
     info.format = format;
     return info;

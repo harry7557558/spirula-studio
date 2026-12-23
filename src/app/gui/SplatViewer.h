@@ -49,6 +49,7 @@ public:
     Kind kind() const { return _kind.load(); }
 
     std::string error();
+    std::string warning();       // what the file says that loading left out; "" for nothing
     std::string path();          // what was asked for
     std::string file();          // the .ply actually opened
     int64_t num_splats() const { return _num_splats.load(); }
@@ -128,7 +129,7 @@ private:
     std::mutex* _engine_mutex = nullptr;
 
     std::mutex _mu;                    // guards everything below
-    std::string _error, _path, _file;
+    std::string _error, _warning, _path, _file;
     std::string _dataset_dir;          // "" unless a dataset folder was opened
     std::string _gamut;                // "" = Rec.709
     int _transfer = 0;                 // colorspace::Transfer

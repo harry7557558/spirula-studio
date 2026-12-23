@@ -11,7 +11,7 @@ PlayCanvas's `splat-transform` both reads and writes, plus OpenUSD
 | SPZ v4 (v2, v3 too) | `.spz` | 20 MB | 0.9 s | most web viewers |
 | GLB, `KHR_gaussian_splatting` | `.glb` | 239 MB | 1.0 s | glTF engines |
 | SOG v2 (v3 too) | `.sog`, or loose files beside a `meta.json` | 19 MB | 5.2 s | SuperSplat, PlayCanvas |
-| USD (`ParticleField3DGaussianSplat`) | `.usdc`, `.usd`, or uncompressed `.usdz` | ~247 MB | - | OpenUSD v26.03+ |
+| USD (`ParticleField3DGaussianSplat`) | `.usdc`, `.usd`, or uncompressed `.usdz` | ~236 MB | 1.1 s | OpenUSD v26.03+ |
 
 (8 threads, warm cache.) The code is `src/checkpoint/SplatFormats.h` (sniffing, row loop,
 `write_splat`), one file per format behind `SplatCodecs.h`, and
@@ -47,8 +47,8 @@ can, with a warning (`export_primitive`):
 
 - 3DGUT: PLY keeps it; every other format gets mip;
 - 2DGS: PLY, compressed PLY and SOG keep it; SPZ, GLB and USD get 3D splats whose
-  every axis is at least `--disc-thickness` (default 0.01) x the median disc
-  axis, since a 2DGS disc's normal axis is near zero (log scale -20) and would
+  every axis is at least `--disc-thickness` (default 0.01) × the median disc
+  axis, since a 2DGS disc's normal axis is near zero (log scale −20) and would
   vanish as a 3D Gaussian;
 - mip: GLB and USD have no tag for it, so they get plain 3DGS (and so do 3DGUT and 2DGS).
 
@@ -115,12 +115,25 @@ Scales are stored linear (`exp`), opacities linear (`sigmoid`), orientations as
 `GfQuatf` (`(x, y, z, w)`), and SH coefficients per particle (`[dc, rest...]`,
 degree 0..4). Readers also accept half-precision (`positionsh`, `orientationsh`,
 `scalesh`, `opacitiesh`, `radiance:sphericalHarmonicsCoefficientsh`).
-Compressed float arrays and non-Crate layers (`.usda`) are refused. Prim
-transforms are ignored on read.
+OpenUSD packs a scalar array with few distinct values, such as 8-bit
+opacities, as integers or table indexes; the reader takes both. A file without
+an SH degree has the schema's 3. Non-Crate layers (`.usda`) are refused.
 
-`upAxis` is set to `Y` for Y-up exports and `Z` otherwise, without a private
-Spirula rotation tag, so a Y-up USD opens turned in Spirula (the export
-warns, as with SPZ). Desktop viewer and CLI support USD; the standalone web
+The reader takes one splat prim, the default one or else the first by path, and
+leaves out other splat prims, transforms on the prim or its parents, `upAxis`
+and `metersPerUnit`. Each that matters is a warning in the viewer and in
+`spirula export` (`UsdIgnored`, `splat_read_warnings`); an identity transform is
+not. A file without `upAxis` counts as Y-up, OpenUSD's fallback. Only the layer
+that holds the splats is read, so a transform in a USDZ's `.usda` root goes
+unnoticed.
+
+A `.usdz` has to stay under 4 GiB (18.2M splats at SH 3), since OpenUSD reads no
+Zip64; past that the export asks for a `.usdc`, which has no limit.
+
+`upAxis` is `Y` for Y-up exports and `Z` otherwise. SuperSplat's frame has Y
+down until its viewer turns it, so a Y-up USD gets GLB's half turn about Z as
+well. It carries no Spirula tag and opens turned in Spirula (the export warns,
+as with SPZ). Desktop viewer and CLI support USD; the standalone web
 viewer does not wire `SplatUsd.cpp` yet.
 
 ## Web viewer
@@ -139,7 +152,9 @@ file's tag in every format: mip, 2DGS, or 3DGS when there is none.
 `splat_formats_test` writes every format and reads it back through the
 generic reader with per-attribute tolerances derived from each format's
 quantization (SOG v2 among them), plus Y-up and primitive tags, chunked
-reads, sniffing, and the codec-level refusals. `webp_reader_test` covers the
+reads, sniffing, and the codec-level refusals. It also reads `.usdc` files that
+OpenUSD wrote (`usd_fixtures.h`, from `tools/gen_usd_fixtures.py`).
+`webp_reader_test` covers the
 lossless WebP decoder SOG needs. The primitive fallbacks live in
 `ModelExport.cpp`; check them with `spirula export` on a 2DGS PLY (scale_2 at
 −20) and read the output back.

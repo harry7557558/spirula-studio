@@ -1146,6 +1146,11 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
     }
 
     if (!m.action_error.empty()) ui::TextDisabledRaw(m.action_error);
+    if (const std::string w = m.src.warning(); m.src.ready() && !w.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ui::TextColoredRaw(kWarn, w);
+        ImGui::PopTextWrapPos();
+    }
 
     // The pane's title row already counts its points or triangles.
     m.panel.show_counts(false);

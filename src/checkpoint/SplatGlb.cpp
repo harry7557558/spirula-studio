@@ -46,22 +46,6 @@ GaussianPrimitives find_gaussian_primitives(const JsonValue& gltf) {
     return found;
 }
 
-// The SH sign flips of a half turn about Z: every coefficient with odd |m|.
-bool odd_m(int coefficient) {
-    int l = 1;
-    while ((l + 1) * (l + 1) - 1 <= coefficient) ++l;
-    const int m = coefficient - (l * l - 1) - l;
-    return (m < 0 ? -m : m) % 2 == 1;
-}
-
-// (w, x, y, z) times the half turn about Z, on the left.
-void half_turn(float* mean, float* q) {
-    mean[0] = -mean[0];
-    mean[1] = -mean[1];
-    const float w = q[0], x = q[1], y = q[2], z = q[3];
-    q[0] = -z; q[1] = -y; q[2] = x; q[3] = w;
-}
-
 struct Accessor {
     const uint8_t* base = nullptr;
     size_t stride = 0;
@@ -269,7 +253,9 @@ public:
         q[0] = _rotation.get(i, 3);
         for (int a = 0; a < 3; ++a) q[a + 1] = _rotation.get(i, a);
         dst.opacities[o] = logit(_opacity.get(i, 0));
-        half_turn(mean, q);
+        mean[0] = -mean[0];
+        mean[1] = -mean[1];
+        half_turn(q);
         if (!want_sh) return;
         const size_t K = _sh.size();
         for (size_t k = 0; k < K; ++k)
@@ -347,7 +333,9 @@ void write_glb(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     for (size_t i = 0; i < n; ++i) {
         float mean[3] = {c.means[i * 3], c.means[i * 3 + 1], c.means[i * 3 + 2]}, q[4];
         normalize_quat(&c.quats[i * 4], q);
-        half_turn(mean, q);
+        mean[0] = -mean[0];
+        mean[1] = -mean[1];
+        half_turn(q);
         if (std::isfinite(mean[0]) && std::isfinite(mean[1]) && std::isfinite(mean[2])) {
             for (int a = 0; a < 3; ++a) {
                 lo[a] = any ? std::min(lo[a], mean[a]) : mean[a];

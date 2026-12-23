@@ -25,7 +25,8 @@
 
 namespace fs = std::filesystem;
 
-namespace spirula::codec {
+namespace spirula {
+namespace codec {
 namespace {
 
 constexpr uint8_t kCrateIdent[8] = {'P', 'X', 'R', '-', 'U', 'S', 'D', 'C'};
@@ -36,8 +37,10 @@ constexpr size_t kMaxLz4Chunk = 0x7e000000u;
 constexpr size_t kMaxMetaBytes = 256u << 20;
 constexpr size_t kStreamChunkRows = 65536;
 constexpr uint16_t kUsdzAlignExtraId = 0x1986u;
-constexpr uint16_t kZip64ExtraId = 0x0001u;
-constexpr uint32_t kZipU32Max = 0xffffffffu;
+constexpr uint64_t kUsdzLimit = 1ull << 32;
+constexpr uint64_t kUsdzOverhead = 1u << 16;  // more than the headers and metadata take
+constexpr size_t kMinCompressedArray = 16;
+constexpr int kFallbackShDegree = 3;
 
 constexpr uint64_t kRepArray = 1ull << 63;
 constexpr uint64_t kRepInlined = 1ull << 62;
@@ -50,8 +53,11 @@ constexpr uint8_t kTypeHalf = 7;
 constexpr uint8_t kTypeFloat = 8;
 constexpr uint8_t kTypeDouble = 9;
 constexpr uint8_t kTypeToken = 11;
+constexpr uint8_t kTypeMatrix4d = 15;
+constexpr uint8_t kTypeQuatd = 16;
 constexpr uint8_t kTypeQuatf = 17;
 constexpr uint8_t kTypeQuath = 18;
+constexpr uint8_t kTypeVec3d = 23;
 constexpr uint8_t kTypeVec3f = 24;
 constexpr uint8_t kTypeVec3h = 25;
 constexpr uint8_t kTypeTokenVector = 41;
@@ -289,9 +295,9 @@ std::vector<uint8_t> tf_fast_compress(const uint8_t* src, size_t size) {
 }
 
 std::vector<uint8_t> tf_fast_decompress(const uint8_t* src, size_t src_size, size_t dst_cap,
-                                        const std::string& path) {
+                                        const std::string& path, size_t limit = kMaxMetaBytes) {
     auto fail = [&] { return std::runtime_error(path + ": damaged USD compressed block"); };
-    if (dst_cap > kMaxMetaBytes) throw std::runtime_error(path + ": USD metadata block exceeds size limit");
+    if (dst_cap > limit) throw std::runtime_error(path + ": USD metadata block exceeds size limit");
     if (src_size == 0) {
         if (dst_cap == 0) return {};
         throw fail();
@@ -368,15 +374,16 @@ std::vector<uint8_t> encode_ints(const int32_t* values, size_t n) {
     return tf_fast_compress(raw.data(), raw.size());
 }
 
-std::vector<int32_t> decode_ints(const uint8_t* src, size_t src_size, size_t n, const std::string& path) {
+std::vector<int32_t> decode_ints(const uint8_t* src, size_t src_size, size_t n, const std::string& path,
+                                 size_t limit = kMaxMetaBytes) {
     if (n == 0) return {};
     const uint64_t code_bytes64 = (uint64_t(n) * 2 + 7) / 8;
     uint64_t max_raw = 0;
     uint64_t data_max = 0;
     if (!checked_mul(uint64_t(n), 4, data_max) || !checked_add(4 + code_bytes64, data_max, max_raw) ||
-        max_raw > kMaxMetaBytes)
+        max_raw > limit)
         throw std::runtime_error(path + ": USD integer array exceeds size limit");
-    const std::vector<uint8_t> raw = tf_fast_decompress(src, src_size, size_t(max_raw), path);
+    const std::vector<uint8_t> raw = tf_fast_decompress(src, src_size, size_t(max_raw), path, limit);
     const size_t code_bytes = size_t(code_bytes64);
     if (raw.size() < 4 + code_bytes) throw std::runtime_error(path + ": truncated USD integer array");
     const int32_t common = le32s(raw.data());
@@ -536,6 +543,9 @@ struct CrateMeta {
     std::map<std::string, std::map<std::string, std::map<std::string, uint64_t>>> prim_attrs;
     std::string default_prim;
     std::string splat_prim;
+    int splat_prims = 0;
+    std::string up_axis = "Y";  // OpenUSD's fallback
+    uint64_t meters_per_unit = 0;  // a rep; 0 when not authored
 };
 
 std::vector<uint8_t> read_section_bytes(std::ifstream& f, const UsdzSlice& slice, const CrateSection& sec,
@@ -755,6 +765,11 @@ CrateMeta parse_crate_meta(std::ifstream& f, const UsdzSlice& slice, const std::
                 const auto it = kv.find("defaultPrim");
                 if (it != kv.end() && rep_is_inlined(it->second) && rep_type(it->second) == kTypeToken)
                     meta.default_prim = token_at(int64_t(uint32_t(rep_payload(it->second))));
+                const auto up = kv.find("upAxis");
+                if (up != kv.end() && rep_is_inlined(up->second) && rep_type(up->second) == kTypeToken)
+                    meta.up_axis = token_at(int64_t(uint32_t(rep_payload(up->second))));
+                const auto unit = kv.find("metersPerUnit");
+                if (unit != kv.end()) meta.meters_per_unit = unit->second;
             } else if (st == kSpecPrim) {
                 meta.prim_fields[p] = std::move(kv);
             } else if (st == kSpecAttribute) {
@@ -775,13 +790,10 @@ CrateMeta parse_crate_meta(std::ifstream& f, const UsdzSlice& slice, const std::
         const auto it = meta.prim_fields.find(dp);
         if (it != meta.prim_fields.end() && is_splat_prim(it->second)) meta.splat_prim = dp;
     }
-    if (meta.splat_prim.empty()) {
-        for (const auto& [p, fields] : meta.prim_fields) {
-            if (is_splat_prim(fields)) {
-                meta.splat_prim = p;
-                break;
-            }
-        }
+    for (const auto& [p, fields] : meta.prim_fields) {
+        if (!is_splat_prim(fields)) continue;
+        ++meta.splat_prims;
+        if (meta.splat_prim.empty()) meta.splat_prim = p;
     }
     return meta;
 }
@@ -811,9 +823,71 @@ std::vector<uint8_t> read_array_bytes(std::ifstream& f, const UsdzSlice& slice, 
     return data;
 }
 
-std::vector<float> read_scalar_array(std::ifstream& f, const UsdzSlice& slice, uint64_t rep, uint64_t& count,
-                                     const std::string& path, const char* attr) {
+// OpenUSD packs a scalar array of 16 or more as integers ('i') or as indexes
+// into a table of its values ('t') when either is smaller.
+std::vector<float> read_packed_scalars(std::ifstream& f, const UsdzSlice& slice, uint64_t rep, uint64_t expected,
+                                       const std::string& path, const char* attr) {
+    auto fail = [&] { return std::runtime_error(path + ": damaged compressed USD array for " + attr); };
+    uint64_t at = rep_payload(rep);
+    auto take = [&](void* dst, uint64_t size) {
+        uint64_t end = 0;
+        if (!checked_add(at, size, end) || end > slice.size) throw fail();
+        read_exact(f, slice.offset + at, dst, size_t(size), path);
+        at = end;
+    };
+    uint64_t count = 0;
+    take(&count, 8);
+    // The packed size says little about the count, so nothing is sized from it alone.
+    if (count != expected) throw std::runtime_error(path + ": USD attribute counts do not match positions");
+    const bool half = rep_type(rep) == kTypeHalf;
+    const size_t elem = half ? 2 : 4;
+    auto unpack = [&](const std::vector<uint8_t>& raw) {
+        std::vector<float> out(raw.size() / elem);
+        if (half) for (size_t i = 0; i < out.size(); ++i) out[i] = half_to_float(le16(raw.data() + i * 2));
+        else if (!raw.empty()) std::memcpy(out.data(), raw.data(), raw.size());
+        return out;
+    };
+    if (count < kMinCompressedArray) {
+        std::vector<uint8_t> raw(size_t(count) * elem);
+        take(raw.data(), raw.size());
+        return unpack(raw);
+    }
+    char code = 0;
+    take(&code, 1);
+    if (code != 'i' && code != 't') throw fail();
+    std::vector<float> table;
+    if (code == 't') {
+        uint32_t entries = 0;
+        take(&entries, 4);
+        if (entries > count) throw fail();
+        std::vector<uint8_t> raw(size_t(entries) * elem);
+        take(raw.data(), raw.size());
+        table = unpack(raw);
+    }
+    uint64_t packed_size = 0;
+    take(&packed_size, 8);
+    if (packed_size > slice.size - at) throw fail();
+    std::vector<uint8_t> packed(static_cast<size_t>(packed_size));
+    take(packed.data(), packed_size);
+    const std::vector<int32_t> ints =
+        decode_ints(packed.data(), packed.size(), size_t(count), path, std::numeric_limits<size_t>::max());
+    std::vector<float> out(ints.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (code == 't' && uint32_t(ints[i]) >= table.size()) throw fail();
+        out[i] = code == 't' ? table[uint32_t(ints[i])] : float(ints[i]);
+    }
+    return out;
+}
+
+std::vector<float> read_scalar_array(std::ifstream& f, const UsdzSlice& slice, uint64_t rep, uint64_t expected,
+                                     uint64_t& count, const std::string& path, const char* attr) {
     const uint8_t type = rep_type(rep);
+    if ((type == kTypeFloat || type == kTypeHalf) && rep_is_array(rep) && !rep_is_inlined(rep) &&
+        rep_is_compressed(rep)) {
+        std::vector<float> out = read_packed_scalars(f, slice, rep, expected, path, attr);
+        count = out.size();
+        return out;
+    }
     if (type == kTypeFloat) {
         const std::vector<uint8_t> raw = read_array_bytes(f, slice, rep, 4, count, path, attr);
         std::vector<float> out(static_cast<size_t>(count));
@@ -865,11 +939,109 @@ std::vector<float> read_quat_array(std::ifstream& f, const UsdzSlice& slice, uin
     throw std::runtime_error(path + ": unsupported USD quat type for " + attr);
 }
 
-class UsdDecoder : public Decoder {
-public:
-    explicit UsdDecoder(const std::string& path) {
-        std::ifstream file;
-        UsdzSlice slice;
+// A numeric value as doubles, a quaternion's real part last; empty for a type
+// no transform op or stage unit uses.
+std::vector<double> read_value(std::ifstream& f, const UsdzSlice& slice, uint64_t rep, const std::string& path) {
+    if (rep_is_array(rep)) return {};
+    size_t n = 0, elem = 0;
+    switch (rep_type(rep)) {
+    case kTypeHalf: n = 1, elem = 2; break;
+    case kTypeFloat: n = 1, elem = 4; break;
+    case kTypeDouble: n = 1, elem = 8; break;
+    case kTypeVec3h: n = 3, elem = 2; break;
+    case kTypeVec3f: n = 3, elem = 4; break;
+    case kTypeVec3d: n = 3, elem = 8; break;
+    case kTypeQuath: n = 4, elem = 2; break;
+    case kTypeQuatf: n = 4, elem = 4; break;
+    case kTypeQuatd: n = 4, elem = 8; break;
+    case kTypeMatrix4d: n = 16, elem = 8; break;
+    default: return {};
+    }
+    std::vector<double> out(n, 0.0);
+    uint8_t raw[128];
+    if (rep_is_inlined(rep)) {
+        // Vectors and a matrix's diagonal inline as int8, a double as float.
+        for (int k = 0; k < 8; ++k) raw[k] = uint8_t(rep_payload(rep) >> (8 * k));
+        if (n == 4) return {};
+        if (n == 3) for (size_t k = 0; k < 3; ++k) out[k] = int8_t(raw[k]);
+        if (n == 16) for (size_t k = 0; k < 4; ++k) out[k * 5] = int8_t(raw[k]);
+        if (n != 1) return out;
+        elem = std::min<size_t>(elem, 4);
+    } else {
+        const uint64_t at = rep_payload(rep);
+        if (at > slice.size || n * elem > slice.size - at) throw std::runtime_error(path + ": USD value lies outside the file");
+        read_exact(f, slice.offset + at, raw, n * elem, path);
+    }
+    for (size_t k = 0; k < n; ++k) {
+        if (elem == 2) out[k] = half_to_float(le16(raw + k * 2));
+        if (elem == 8) std::memcpy(&out[k], raw + k * 8, 8);
+        if (elem == 4) {
+            float v;
+            std::memcpy(&v, raw + k * 4, 4);
+            out[k] = v;
+        }
+    }
+    return out;
+}
+
+// Whether a transform op moves nothing. One that cannot be evaluated does move.
+bool identity_op(std::ifstream& f, const UsdzSlice& slice, const std::string& op,
+                 const std::map<std::string, uint64_t>& fields, const std::string& path) {
+    const auto it = fields.find("default");
+    if (it == fields.end() || fields.count("timeSamples")) return false;
+    const std::vector<double> v = read_value(f, slice, it->second, path);
+    auto is = [&](const char* kind) { return op.rfind(std::string("xformOp:") + kind, 0) == 0; };
+    auto all = [&](double want) { return std::all_of(v.begin(), v.end(), [&](double x) { return x == want; }); };
+    if (v.empty()) return false;
+    if (is("translate") || is("rotate")) return all(0);
+    if (is("scale")) return all(1);
+    if (is("orient") && v.size() == 4) return v[0] == 0 && v[1] == 0 && v[2] == 0;
+    if (is("transform") && v.size() == 16) {
+        for (size_t k = 0; k < 16; ++k)
+            if (v[k] != (k % 5 == 0 ? 1.0 : 0.0)) return false;
+        return true;
+    }
+    return false;
+}
+
+// Whether the splat prim or a parent has a transform, which read_row leaves out.
+bool has_transform(std::ifstream& f, const UsdzSlice& slice, const CrateMeta& meta, const std::string& path) {
+    for (std::string prim = meta.splat_prim; !prim.empty(); prim.resize(prim.rfind('/'))) {
+        const auto attrs = meta.prim_attrs.find(prim);
+        if (attrs == meta.prim_attrs.end()) continue;
+        const auto order = attrs->second.find("xformOpOrder");
+        if (order == attrs->second.end()) continue;
+        const auto rep = order->second.find("default");
+        if (rep == order->second.end() || rep_payload(rep->second) == 0) continue;
+        if (rep_type(rep->second) != kTypeToken) return true;
+        uint64_t count = 0;
+        const std::vector<uint8_t> raw = read_array_bytes(f, slice, rep->second, 4, count, path, "xformOpOrder");
+        bool reset = false;
+        for (size_t k = 0; k < size_t(count); ++k) {
+            const uint32_t token = le32(raw.data() + k * 4);
+            if (token >= meta.tokens.size()) throw std::runtime_error(path + ": USD token index out of range");
+            std::string op = meta.tokens[token];
+            if (op == "!resetXformStack!") {
+                reset = true;
+                continue;
+            }
+            if (op.rfind("!invert!", 0) == 0) op.erase(0, 8);
+            const auto fields = attrs->second.find(op);
+            if (fields == attrs->second.end() || !identity_op(f, slice, op, fields->second, path)) return true;
+        }
+        if (reset) return false;
+    }
+    return false;
+}
+
+// The splat prim's attributes and what the file says of them, before any array is read.
+struct UsdSource {
+    std::ifstream file;
+    UsdzSlice slice;
+    AttrSource positions, orientations, scales, opacities, sh;
+    SplatFileInfo info;
+
+    explicit UsdSource(const std::string& path) {
         std::string err;
         if (!locate_crate_slice(path, file, slice, err)) throw std::runtime_error(path + ": " + err);
         const CrateMeta meta = parse_crate_meta(file, slice, path);
@@ -890,53 +1062,67 @@ public:
             }
             return {};
         };
-
-        const AttrSource pos_src = find_default("positions", "positionsh");
-        const AttrSource rot_src = find_default("orientations", "orientationsh");
-        const AttrSource scl_src = find_default("scales", "scalesh");
-        const AttrSource opa_src = find_default("opacities", "opacitiesh");
-        if (!pos_src.present || !rot_src.present || !scl_src.present || !opa_src.present)
+        positions = find_default("positions", "positionsh");
+        orientations = find_default("orientations", "orientationsh");
+        scales = find_default("scales", "scalesh");
+        opacities = find_default("opacities", "opacitiesh");
+        sh = find_default("radiance:sphericalHarmonicsCoefficients", "radiance:sphericalHarmonicsCoefficientsh");
+        if (!positions.present || !orientations.present || !scales.present || !opacities.present)
             throw std::runtime_error(path + ": USD splat prim is missing required attributes");
 
+        info.format = SplatFormat::Usd;
+        const uint64_t at = rep_payload(positions.rep);
+        if (!rep_is_array(positions.rep) || rep_is_inlined(positions.rep) || at > slice.size - 8)
+            throw std::runtime_error(path + ": USD attribute positions is not an array");
+        uint8_t count[8];
+        read_exact(file, slice.offset + at, count, 8, path);
+        // Twelve or six bytes each, so a count past the file's size is damage.
+        if (le64(count) > slice.size) throw std::runtime_error(path + ": USD attribute positions lies outside the file");
+        info.num = int64_t(le64(count));
+
+        const AttrSource degree = find_default("radiance:sphericalHarmonicsDegree", nullptr);
+        if (sh.present) info.sh_degree = kFallbackShDegree;
+        if (degree.present) {
+            if (!rep_is_inlined(degree.rep) || rep_type(degree.rep) != kTypeInt)
+                throw std::runtime_error(path + ": invalid USD spherical harmonics degree");
+            const int authored = int32_t(uint32_t(rep_payload(degree.rep)));
+            if (authored < 0 || authored > ColorBasis::kMaxShDegree)
+                throw std::runtime_error(path + ": unsupported USD SH degree " + std::to_string(authored));
+            if (sh.present) info.sh_degree = authored;
+        }
+
+        info.usd.splat_prims = meta.splat_prims;
+        info.usd.prim = meta.splat_prim;
+        info.usd.up_axis_y = meta.up_axis == "Y";
+        info.usd.transform = has_transform(file, slice, meta, path);
+        if (meta.meters_per_unit) {
+            const std::vector<double> unit = read_value(file, slice, meta.meters_per_unit, path);
+            if (unit.size() == 1) info.usd.meters_per_unit = unit[0];
+        }
+    }
+};
+
+class UsdDecoder : public Decoder {
+public:
+    explicit UsdDecoder(const std::string& path) {
+        UsdSource source(path);
+        info = source.info;
+        std::ifstream& file = source.file;
+        const UsdzSlice& slice = source.slice;
         uint64_t n_pos = 0, n_rot = 0, n_scl = 0, n_opa = 0;
-        _positions = read_vec3_array(file, slice, pos_src.rep, n_pos, path, "positions");
-        _orientations = read_quat_array(file, slice, rot_src.rep, n_rot, path, "orientations");
-        _scales = read_vec3_array(file, slice, scl_src.rep, n_scl, path, "scales");
-        _opacities = read_scalar_array(file, slice, opa_src.rep, n_opa, path, "opacities");
+        _positions = read_vec3_array(file, slice, source.positions.rep, n_pos, path, "positions");
+        _orientations = read_quat_array(file, slice, source.orientations.rep, n_rot, path, "orientations");
+        _scales = read_vec3_array(file, slice, source.scales.rep, n_scl, path, "scales");
+        _opacities = read_scalar_array(file, slice, source.opacities.rep, n_pos, n_opa, path, "opacities");
         if (n_pos == 0) throw std::runtime_error(path + ": USD splat prim has zero particles");
         if (n_rot != n_pos || n_scl != n_pos || n_opa != n_pos)
             throw std::runtime_error(path + ": USD attribute counts do not match positions");
-        if (n_pos > uint64_t(std::numeric_limits<int64_t>::max()))
-            throw std::runtime_error(path + ": USD particle count out of range");
-
-        int sh_degree = 0;
-        const AttrSource deg_src = find_default("radiance:sphericalHarmonicsDegree", nullptr);
-        if (deg_src.present) {
-            if (!rep_is_inlined(deg_src.rep) || rep_type(deg_src.rep) != kTypeInt)
-                throw std::runtime_error(path + ": invalid USD spherical harmonics degree");
-            sh_degree = int32_t(uint32_t(rep_payload(deg_src.rep)));
-            if (sh_degree < 0 || sh_degree > ColorBasis::kMaxShDegree)
-                throw std::runtime_error(path + ": unsupported USD SH degree " + std::to_string(sh_degree));
-        }
-
-        const AttrSource sh_src =
-            find_default("radiance:sphericalHarmonicsCoefficients", "radiance:sphericalHarmonicsCoefficientsh");
-        if (sh_src.present) {
-            uint64_t n_sh = 0;
-            _sh = read_vec3_array(file, slice, sh_src.rep, n_sh, path, "radiance:sphericalHarmonicsCoefficients");
-            const uint64_t stride = uint64_t(sh_degree + 1) * uint64_t(sh_degree + 1);
-            uint64_t expected = 0;
-            if (!checked_mul(n_pos, stride, expected) || n_sh != expected)
-                throw std::runtime_error(path + ": USD SH coefficient count does not match degree and positions");
-            _sh_stride = size_t(stride);
-        } else {
-            sh_degree = 0;
-            _sh_stride = 0;
-        }
-
-        info.format = SplatFormat::Usd;
-        info.num = int64_t(n_pos);
-        info.sh_degree = sh_degree;
+        if (!source.sh.present) return;
+        uint64_t n_sh = 0, expected = 0;
+        _sh = read_vec3_array(file, slice, source.sh.rep, n_sh, path, "radiance:sphericalHarmonicsCoefficients");
+        _sh_stride = size_t(info.sh_degree + 1) * size_t(info.sh_degree + 1);
+        if (!checked_mul(n_pos, _sh_stride, expected) || n_sh != expected)
+            throw std::runtime_error(path + ": USD SH coefficient count does not match degree and positions");
     }
 
     void read_row(int64_t i, SplatCloud& dst, int64_t at, bool want_sh) const override {
@@ -1081,107 +1267,66 @@ private:
 struct UsdzHeaderPlan {
     std::vector<uint8_t> lfh;
     std::string entry_name;
-    bool zip64 = false;
-    uint64_t payload_offset = 0;
 };
 
-UsdzHeaderPlan build_usdz_lfh(const std::string& path, uint64_t usdc_size) {
+UsdzHeaderPlan build_usdz_lfh(const std::string& path, uint32_t usdc_size) {
     UsdzHeaderPlan plan;
     plan.entry_name = usdz_entry_name(path);
-    plan.zip64 = usdc_size >= kZipU32Max;
     const size_t name_len = plan.entry_name.size();
-    const size_t zip64_len = plan.zip64 ? 20 : 0;
-    const size_t base = 30 + name_len + zip64_len;
-    const size_t rem = base % 64;
+    const size_t rem = (30 + name_len) % 64;
     size_t pad = rem ? (64 - rem) : 0;
     if (pad > 0 && pad < 4) pad += 64;
-    const size_t extra_len = zip64_len + pad;
 
     auto& h = plan.lfh;
     put32(h, 0x04034b50u);
-    put16(h, plan.zip64 ? 45 : 20);
+    put16(h, 20);
     put16(h, 0);
     put16(h, 0);
     put16(h, 0);
     put16(h, 0);
     put32(h, 0);  // CRC-32 patched once the stream finishes
-    put32(h, plan.zip64 ? kZipU32Max : uint32_t(usdc_size));
-    put32(h, plan.zip64 ? kZipU32Max : uint32_t(usdc_size));
+    put32(h, usdc_size);
+    put32(h, usdc_size);
     put16(h, uint16_t(name_len));
-    put16(h, uint16_t(extra_len));
+    put16(h, uint16_t(pad));
     h.insert(h.end(), plan.entry_name.begin(), plan.entry_name.end());
-    if (plan.zip64) {
-        put16(h, kZip64ExtraId);
-        put16(h, 16);
-        put64(h, usdc_size);
-        put64(h, usdc_size);
-    }
     if (pad >= 4) {
         put16(h, kUsdzAlignExtraId);
         put16(h, uint16_t(pad - 4));
         h.resize(h.size() + (pad - 4), 0);
     }
-    plan.payload_offset = h.size();
     return plan;
 }
 
-std::vector<uint8_t> build_usdz_tail(const UsdzHeaderPlan& plan, uint64_t usdc_size, uint32_t crc) {
-    const uint64_t cd_offset = plan.payload_offset + usdc_size;
-    const bool zip64 = plan.zip64 || cd_offset >= kZipU32Max;
+std::vector<uint8_t> build_usdz_tail(const UsdzHeaderPlan& plan, uint32_t usdc_size, uint32_t crc) {
     std::vector<uint8_t> tail;
-    std::vector<uint8_t> extra;
-    if (plan.zip64) {
-        put16(extra, kZip64ExtraId);
-        put16(extra, 16);
-        put64(extra, usdc_size);
-        put64(extra, usdc_size);
-    }
     put32(tail, 0x02014b50u);
-    put16(tail, zip64 ? 45 : 20);
-    put16(tail, zip64 ? 45 : 20);
+    put16(tail, 20);
+    put16(tail, 20);
     put16(tail, 0);
     put16(tail, 0);
     put16(tail, 0);
     put16(tail, 0);
     put32(tail, crc);
-    put32(tail, plan.zip64 ? kZipU32Max : uint32_t(usdc_size));
-    put32(tail, plan.zip64 ? kZipU32Max : uint32_t(usdc_size));
+    put32(tail, usdc_size);
+    put32(tail, usdc_size);
     put16(tail, uint16_t(plan.entry_name.size()));
-    put16(tail, uint16_t(extra.size()));
+    put16(tail, 0);
     put16(tail, 0);
     put16(tail, 0);
     put16(tail, 0);
     put32(tail, 0);
     put32(tail, 0);
     tail.insert(tail.end(), plan.entry_name.begin(), plan.entry_name.end());
-    tail.insert(tail.end(), extra.begin(), extra.end());
 
-    const uint64_t cd_size = tail.size();
-    if (zip64) {
-        const uint64_t eocd64_off = cd_offset + cd_size;
-        put32(tail, 0x06064b50u);
-        put64(tail, 44);
-        put16(tail, 45);
-        put16(tail, 45);
-        put32(tail, 0);
-        put32(tail, 0);
-        put64(tail, 1);
-        put64(tail, 1);
-        put64(tail, cd_size);
-        put64(tail, cd_offset);
-
-        put32(tail, 0x07064b50u);
-        put32(tail, 0);
-        put64(tail, eocd64_off);
-        put32(tail, 1);
-    }
+    const uint32_t cd_size = uint32_t(tail.size());
     put32(tail, 0x06054b50u);
     put16(tail, 0);
     put16(tail, 0);
     put16(tail, 1);
     put16(tail, 1);
-    put32(tail, zip64 ? kZipU32Max : uint32_t(cd_size));
-    put32(tail, zip64 ? kZipU32Max : uint32_t(cd_offset));
+    put32(tail, cd_size);
+    put32(tail, uint32_t(plan.lfh.size()) + usdc_size);
     put16(tail, 0);
     return tail;
 }
@@ -1226,6 +1371,8 @@ bool usd_has_gaussian_splat(const std::string& path) {
 
 std::unique_ptr<Decoder> open_usd(const std::string& path) { return std::make_unique<UsdDecoder>(path); }
 
+SplatFileInfo usd_file_info(const std::string& path) { return UsdSource(path).info; }
+
 void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o) {
     if (c.num <= 0) throw std::runtime_error("a USD file cannot hold zero splats");
     if (c.sh_degree < 0 || c.sh_degree > ColorBasis::kMaxShDegree)
@@ -1236,6 +1383,8 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     const size_t sh_rest = sh_stride - 1;
     const size_t kc = size_t(c.coeffs());
     const bool is_usdz = ends_with(lower(path), ".usdz");
+    if (is_usdz && usdz_too_large(c.num, c.sh_degree))
+        throw std::runtime_error("a USDZ file cannot reach 4 GiB; write a .usdc instead");
 
     uint64_t cursor = kBootstrapSize;
     auto align8_val = [](uint64_t v) -> uint64_t {
@@ -1445,7 +1594,7 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     AtomicOutputFile file(path, kFileBufferBytes);
     UsdzHeaderPlan zip_plan;
     if (is_usdz) {
-        zip_plan = build_usdz_lfh(path, usdc_size);
+        zip_plan = build_usdz_lfh(path, uint32_t(usdc_size));
         file.stream().write(reinterpret_cast<const char*>(zip_plan.lfh.data()),
                             std::streamsize(zip_plan.lfh.size()));
     }
@@ -1461,8 +1610,11 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
     bool any = false;
     sink.write_u64(n);
+    // SplatYUp's frame has Y down until GLB's half turn; upAxis promises Y up.
+    const float turn = o.y_up ? -1.0f : 1.0f;
     for (uint64_t i = 0; i < n; ++i) {
-        const float* m = &c.means[size_t(i) * 3];
+        const float* at = &c.means[size_t(i) * 3];
+        const float m[3] = {turn * at[0], turn * at[1], at[2]};
         if (std::isfinite(m[0]) && std::isfinite(m[1]) && std::isfinite(m[2])) {
             for (int a = 0; a < 3; ++a) {
                 lo[a] = any ? std::min(lo[a], m[a]) : m[a];
@@ -1471,15 +1623,21 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
             any = true;
         }
     }
+    std::vector<float> buf(std::min<size_t>(size_t(n), kStreamChunkRows) * 3);
     for (uint64_t first = 0; first < n; first += kStreamChunkRows) {
         const size_t rows = size_t(std::min<uint64_t>(kStreamChunkRows, n - first));
-        sink.write(&c.means[size_t(first) * 3], rows * 3 * sizeof(float));
+        for (size_t j = 0; j < rows; ++j) {
+            const float* at = &c.means[(size_t(first) + j) * 3];
+            buf[j * 3 + 0] = turn * at[0];
+            buf[j * 3 + 1] = turn * at[1];
+            buf[j * 3 + 2] = at[2];
+        }
+        sink.write(buf.data(), rows * 3 * sizeof(float));
         check_cancel(o);
     }
     report(o, 0.15);
 
     sink.align8();
-    std::vector<float> buf;
     sink.write_u64(n);
     buf.resize(std::min<size_t>(size_t(n), kStreamChunkRows) * 4);
     for (uint64_t first = 0; first < n; first += kStreamChunkRows) {
@@ -1487,6 +1645,7 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
         for (size_t j = 0; j < rows; ++j) {
             float q[4];
             normalize_quat(&c.quats[(size_t(first) + j) * 4], q);
+            if (o.y_up) half_turn(q);
             buf[j * 4 + 0] = q[1];
             buf[j * 4 + 1] = q[2];
             buf[j * 4 + 2] = q[3];
@@ -1536,6 +1695,9 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
             buf[dst + 2] = c.features_dc[src_i * 3 + 2];
             if (sh_rest > 0)
                 std::memcpy(&buf[dst + 3], &c.features_sh[src_i * kc * 3], sh_rest * 3 * sizeof(float));
+            for (size_t k = 0; o.y_up && k < sh_rest; ++k)
+                if (odd_m(int(k)))
+                    for (size_t ch = 0; ch < 3; ++ch) buf[dst + 3 + k * 3 + ch] *= -1.0f;
         }
         sink.write(buf.data(), rows * sh_stride * 3 * sizeof(float));
         check_cancel(o);
@@ -1561,7 +1723,7 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
 
     if (sink.written() != usdc_size) throw std::logic_error("USD Crate byte count mismatch");
     if (is_usdz) {
-        const std::vector<uint8_t> tail = build_usdz_tail(zip_plan, usdc_size, sink.crc());
+        const std::vector<uint8_t> tail = build_usdz_tail(zip_plan, uint32_t(usdc_size), sink.crc());
         file.stream().write(reinterpret_cast<const char*>(tail.data()), std::streamsize(tail.size()));
         uint8_t crc_bytes[4];
         for (int k = 0; k < 4; ++k) crc_bytes[k] = uint8_t(sink.crc() >> (8 * k));
@@ -1574,4 +1736,12 @@ void write_usd(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     report(o, 1.0);
 }
 
-}  // namespace spirula::codec
+}  // namespace codec
+
+bool usdz_too_large(int64_t num, int sh_degree) {
+    const uint64_t row = 44 + 12 * uint64_t(sh_degree + 1) * uint64_t(sh_degree + 1);
+    const uint64_t rows = (codec::kUsdzLimit - codec::kUsdzOverhead) / row;
+    return num > 0 && uint64_t(num) > rows;
+}
+
+}  // namespace spirula

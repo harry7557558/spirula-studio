@@ -11,6 +11,7 @@
 #include "i18n/catalog/ModelExport.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -134,13 +135,26 @@ std::string export_refusal(const ExportSource& s, SplatFormat f, const ExportOpt
     const int degree = o.sh_degree < 0 ? s.info.sh_degree : std::min(o.sh_degree, s.info.sh_degree);
     if (degree > max_sh_degree(f, o))
         return f == SplatFormat::Sog ? M::err_sog_v2_sh.get() : format(M::err_sh_degree, {name, max_sh_degree(f, o)});
+    std::string ext = fs::u8path(o.output).extension().string();
+    for (char& ch : ext) ch = char(std::tolower((unsigned char)ch));
+    if (ext == ".usdz" && spirula::usdz_too_large(s.info.num, degree)) return M::err_usdz_size.get();
     return {};
+}
+
+std::vector<std::string> splat_read_warnings(const spirula::SplatFileInfo& info) {
+    std::vector<std::string> out;
+    const spirula::UsdIgnored& usd = info.usd;
+    if (usd.splat_prims > 1) out.push_back(format(M::warn_usd_prims, {usd.splat_prims, usd.prim}));
+    if (usd.transform) out.push_back(M::warn_usd_transform.get());
+    if (usd.up_axis_y) out.push_back(M::warn_usd_up_axis.get());
+    if (usd.meters_per_unit != 1) out.push_back(format(M::warn_usd_units, {number(float(usd.meters_per_unit))}));
+    return out;
 }
 
 bool export_y_up(const ExportSource& s, const ExportOptions& o) { return o.y_up < 0 ? s.info.y_up : o.y_up != 0; }
 
 std::vector<std::string> export_warnings(const ExportSource& s, SplatFormat f, const ExportOptions& o) {
-    std::vector<std::string> out;
+    std::vector<std::string> out = splat_read_warnings(s.info);
     const std::string name = format_label(f, o);
     const std::string written = export_primitive(s, f);
     if (written != s.primitive) {

@@ -26,6 +26,20 @@ inline float logit(float a) {
     return std::fmax(-kMaxLogit, std::fmin(kMaxLogit, std::log(a / (1.0f - a))));
 }
 
+// The SH sign flips of a half turn about Z: every coefficient with odd |m|.
+inline bool odd_m(int coefficient) {
+    int l = 1;
+    while ((l + 1) * (l + 1) - 1 <= coefficient) ++l;
+    const int m = coefficient - (l * l - 1) - l;
+    return (m < 0 ? -m : m) % 2 == 1;
+}
+
+// (w, x, y, z) times the half turn about Z, on the left.
+inline void half_turn(float* q) {
+    const float w = q[0], x = q[1], y = q[2], z = q[3];
+    q[0] = -z; q[1] = -y; q[2] = x; q[3] = w;
+}
+
 class Decoder {
 public:
     virtual ~Decoder() = default;
@@ -41,6 +55,7 @@ std::unique_ptr<Decoder> open_glb(const std::string& path);
 std::unique_ptr<Decoder> open_sog(const std::string& path);
 std::unique_ptr<Decoder> open_usd(const std::string& path);
 SplatFileInfo sog_file_info(const std::string& path);
+SplatFileInfo usd_file_info(const std::string& path);
 bool glb_has_gaussian_primitive(std::istream& file);
 bool usd_has_gaussian_splat(const std::string& path);
 
