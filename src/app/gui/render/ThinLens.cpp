@@ -88,6 +88,21 @@ bool FocusRay::operator==(const FocusRay& o) const {
     return source == o.source && same3(pos, o.pos) && same3(dir, o.dir);
 }
 
+double surface_depth(std::vector<float> picture, bool gaps) {
+    const size_t eighth = picture.size() / 8;
+    picture.erase(std::remove_if(picture.begin(), picture.end(), [](float d) { return !(d > 0.0f); }),
+                  picture.end());
+    if (picture.empty() || (!gaps && picture.size() < eighth)) return 0.0;
+    std::sort(picture.begin(), picture.end());
+    size_t end = picture.size();
+    if (gaps) {
+        // The middle of what starts there, or a slanted surface reads near.
+        const float front = picture[std::min(eighth, end / 2)];
+        end = (size_t)(std::upper_bound(picture.begin(), picture.end(), 1.2f * front) - picture.begin());
+    }
+    return picture[end / 2];
+}
+
 FocusRay ray_ahead(const RenderProject& p, const Trajectory& tr, const std::vector<int>& rt,
                    double t) {
     FocusRay r;
@@ -131,6 +146,12 @@ void FocusTrack::plan(const RenderProject& p, const Trajectory& tr, const std::v
         _left += m.known ? 0 : 1;
     }
     if (_asked >= n) _asked = -1;
+}
+
+void FocusTrack::remeasure() {
+    for (Moment& m : _moments) m.known = false;
+    _left = (int)_moments.size();
+    _asked = -1;
 }
 
 bool FocusTrack::next(FocusRay& r) {

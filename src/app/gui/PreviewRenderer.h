@@ -118,12 +118,16 @@ public:
     // port of the web viewer's ssv_ds_pick_point + datasetPointHit.
     bool pick_point(const float ro[3], const float rd[3],
                     float out[3]) const;
+    // A small depth picture along such a ray, distances with 0 for nothing: a
+    // mesh by its triangles, a cloud as discs (render::surface_depth reads it).
+    std::vector<float> look_along(const float ro[3], const float rd[3]);
 
     void destroy_gl();
 
 private:
     bool ensure_program();
     bool ensure_mesh_program();
+    bool ensure_probe();
     bool ensure_fbo(int W, int H);
     void destroy_mesh_gl();
 
@@ -201,6 +205,9 @@ private:
 
     unsigned _fbo = 0, _color_tex = 0, _depth_rb = 0;
     int _fbo_w = 0, _fbo_h = 0;
+    // look_along's picture.
+    unsigned _probe_prog = 0, _probe_fbo = 0, _probe_tex = 0, _probe_rb = 0;
+    int _pu_view = -1, _pu_s = -1;
 };
 
 }  // namespace gui

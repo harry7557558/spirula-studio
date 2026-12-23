@@ -170,9 +170,9 @@ public:
     }
     float view_fov() const { return _fov_deg[_cam_model]; }
     void set_view_lens(int model, float fov_deg);
-    // The point under a fraction of the image (0..1 each way), found on the
-    // next render the way a double-click finds one. take_pick() hands it
-    // over once: true with `hit` false means the ray found nothing.
+    // The surface under a fraction of the image (0..1 each way), found on the
+    // next render. take_pick() hands it over once: true with `hit` false
+    // means the ray found nothing.
     void request_pick(float u, float v);
     bool take_pick(float out[3], bool& hit);
     // The placement under edit alone (see set_edit_transform), and the whole

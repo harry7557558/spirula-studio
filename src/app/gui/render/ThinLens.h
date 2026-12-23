@@ -34,6 +34,10 @@ struct FocusRay {
     double pos[3] = {0, 0, 0}, dir[3] = {0, 0, -1};
     bool operator==(const FocusRay& o) const;
 };
+// How far away a small depth picture along a ray says things are: its median,
+// 0 with less than an eighth of it hit. `gaps`: a cloud, whose far side shows
+// between its points, so the nearest surface that fills an eighth.
+double surface_depth(std::vector<float> picture, bool gaps);
 // Straight ahead of the camera at `t`, into the layer of `rt` (frame_spec)
 // shown then.
 FocusRay ray_ahead(const RenderProject& p, const Trajectory& tr, const std::vector<int>& rt,
@@ -47,6 +51,9 @@ public:
     // again, and keep their old answer until they are.
     void plan(const RenderProject& p, const Trajectory& tr, const std::vector<int>& rt);
     void reset() { *this = FocusTrack(); }
+    // The models changed under the same rays: all measured again, the old
+    // answers standing until then.
+    void remeasure();
     // The next ray to measure, coarse to fine over the move; false when none
     // is left. answer() is for the last one handed out, 0 when it hit nothing.
     bool next(FocusRay& r);

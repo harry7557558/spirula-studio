@@ -172,8 +172,8 @@ public:
     int height() const { return _out_h; }
     void read(std::vector<uint8_t>& out, bool alpha);
 
-    // How far along `r` the first surface is, by a small render of its own that
-    // holds up no frame; a new one replaces the one asked before.
+    // How far along `r` the first surface is, by a small picture of its own; a
+    // new one replaces the one asked before. A splat one holds up no frame.
     void request_depth(const FocusRay& r);
     bool depth_pending() const { return _probe.asked; }
     // True once it is known: `out` in world units, 0 with nothing there.

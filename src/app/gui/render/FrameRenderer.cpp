@@ -819,16 +819,14 @@ void FrameRenderer::request_depth(const FocusRay& r) {
     Slot& s = *_slots[(size_t)r.source];
     const spirula::Sim3& to_world = s.view.norm_to_world;
     if (s.view.kind != SourceView::Splats) {
-        // The point or vertex nearest the ray, as a double-click finds it.
         const spirula::Sim3 inv = to_world.inverse();
         double o[3], d[3];
         inv.apply(r.pos, o);
         inv.rotate(r.dir, d);
         const float ro[3] = {(float)o[0], (float)o[1], (float)o[2]};
         const float rd[3] = {(float)d[0], (float)d[1], (float)d[2]};
-        float at[3];
-        if (ensure_gl(s) && s.gl->pick_point(ro, rd, at))
-            _probe.depth = to_world.s * std::hypot(at[0] - o[0], at[1] - o[1], at[2] - o[2]);
+        if (ensure_gl(s))
+            _probe.depth = to_world.s * surface_depth(s.gl->look_along(ro, rd), !s.gl->has_mesh());
         return;
     }
     if (!s.view.hooks.engine_mutex) return;
@@ -860,14 +858,7 @@ bool FrameRenderer::poll_depth(double wait, double& out) {
         const Slot& s = *_slots[(size_t)_probe.ray.source];
         ViewResult res;
         if (!s.probe->take_result(_probe.id, res, wait)) return false;
-        std::vector<float> hit;
-        for (float d : res.depth)
-            if (d > 0.0f) hit.push_back(d);
-        if (hit.size() * 8 >= (size_t)kProbePx * kProbePx) {
-            const auto mid = hit.begin() + (ptrdiff_t)(hit.size() / 2);
-            std::nth_element(hit.begin(), mid, hit.end());
-            _probe.depth = *mid * s.view.norm_to_world.s;
-        }
+        _probe.depth = surface_depth(std::move(res.depth), false) * s.view.norm_to_world.s;
     }
     out = _probe.depth;
     _probe = Probe();
@@ -980,7 +971,12 @@ bool FrameRenderer::poll(double wait) {
             composite();
             _shown = true;
         }
-        if (done < views) continue;
+        if (done < views) {
+            // Drawing is only queued until here; `wait` is the GPU's time too.
+            glFinish();
+            if (now_s() >= until) return false;
+            continue;
+        }
         _stage = Stage::Idle;
         _done++;
         return true;

@@ -313,17 +313,25 @@ The points lie on a golden-angle spiral, the same in every frame, so a video
 does not shimmer. Each next one taken is the farthest from those before, so
 any first few already spread over the aperture: the preview shows a frame once
 8 are in, refines it in place while nothing changes, and starts on the next
-one if something does.
+one if something does. Points and meshes draw on the window's own thread, which
+waits for the GPU after each view to keep to its share of a window frame.
 
 **Focus** is either one point (`focus_distance`: its depth, or for a fisheye
 its distance), picked on the model or in the camera's own picture, or an
 autofocus on what the camera points at. The autofocus is known all along the
-move before it is needed (`FocusTrack`): ten moments a second, each the median
-depth of a 32-pixel, 3-degree picture straight ahead, or the point or vertex
-nearest that line. The probes have a `RenderWorker` of their own
-(`FrameRenderer::request_depth`), so no preview frame waits for them. They run
-coarse to fine, and an edit measures again only the moments whose view it
-changed. Smoothing is applied afterwards, so its slider costs nothing: a
+move before it is needed (`FocusTrack`): ten moments a second, each from a
+32-pixel depth picture straight ahead (`surface_depth`). That is its median over
+3 degrees of a splat model or 1 of a mesh. A cloud is seen through between its
+points, so its points draw as 8-pixel discs over 3 degrees and the nearest
+surface filling an eighth of the picture counts. Splat probes have a
+`RenderWorker` of their own (`FrameRenderer::request_depth`), so no preview
+frame waits for them; OpenGL draws the others (`PreviewRenderer::look_along`).
+A click to focus takes the same probe, except on splats in the 3D view, which
+read the pixel clicked.
+
+The probes run coarse to fine, and an edit measures again only the moments
+whose view it changed. A model moved, edited or read again has the whole move
+measured again, the old focus standing until each answer is in. Smoothing is applied afterwards, so its slider costs nothing: a
 median drops what crosses the view for less than half the smoothing time,
 then a Gaussian of that width eases the rest, in dioptres, starting before the
 change as a focus puller would. An export and `spirula render` wait until the
@@ -738,7 +746,7 @@ first shot arriving from nothing, leaving early, overlapping, cutting out,
 the last shot's way out at the end), older fades becoming the shots', which
 lenses want 3DGUT, the aperture's views agreeing over the focus plane and
 spreading by the lens's blur disc off it, the autofocus's order, smoothing and
-what an edit measures again,
+what an edit or a changed model measures again, the surface a probe settles on,
 the flight fit (still ends trimmed, a stop kept as flown and dropped between,
 the path followed within the tolerance, more detail keeping more keys), and a
 GIF read back through a decoder of its own. The rest was

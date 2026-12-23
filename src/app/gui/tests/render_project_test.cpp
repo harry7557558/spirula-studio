@@ -1293,6 +1293,29 @@ void test_autofocus() {
     track.plan(p, Trajectory(p), {0, -1});
     const int again = measure(depth_of);
     check(again == 126, "and only the moments that look at something else are");
+    track.remeasure();
+    track.next(first);
+    track.remeasure();
+    track.answer(9.0);
+    check(!track.done() && std::fabs(track.at(5.0, 1.0) - 3.0) < 1e-9,
+          "a model that changed is measured again, its old focus standing until then");
+    check(measure(depth_of) == 251 && track.done(), "all along the move");
+}
+
+void test_surface_depth() {
+    auto picture = [](std::vector<std::pair<int, float>> parts) {
+        std::vector<float> d;
+        for (const auto& [n, z] : parts) d.insert(d.end(), (size_t)n, z);
+        d.resize(1024, 0.0f);
+        return d;
+    };
+    check(surface_depth(picture({{600, 4.0f}, {300, 2.0f}}), false) == 4.0, "a surface is what most of the picture shows");
+    check(surface_depth(picture({{100, 2.0f}}), false) == 0.0, "and nothing is there with too little of one");
+    check(surface_depth(picture({{700, 4.0f}, {200, 2.0f}}), true) == 2.0,
+          "a cloud's near side counts, though more of its far side shows");
+    check(surface_depth(picture({{50, 0.5f}, {700, 4.0f}, {200, 2.0f}}), true) == 2.0, "a stray point before it does not");
+    check(surface_depth(picture({{50, 3.0f}}), true) == 3.0, "a point on its own is found");
+    check(surface_depth({}, true) == 0.0 && surface_depth({}, false) == 0.0, "no picture is no distance");
 }
 
 void test_depth_of_field_json() {
@@ -1320,6 +1343,7 @@ int main() {
     test_panorama_axes();
     test_lens_views();
     test_autofocus();
+    test_surface_depth();
     test_depth_of_field_json();
     test_keys_are_hit();
     test_constant_speed();

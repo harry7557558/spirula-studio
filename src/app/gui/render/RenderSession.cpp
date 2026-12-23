@@ -149,6 +149,13 @@ bool RenderSession::dirty() const {
 // ===========================================================================
 
 void RenderSession::set_sources(std::vector<SourceInfo> sources) {
+    // Same models, but moved, edited or read again: what was seen of them is old.
+    bool changed = false;
+    for (size_t i = 0; i < std::min(sources.size(), _sources.size()); i++) {
+        const SourceInfo &a = sources[i], &b = _sources[i];
+        changed = changed || a.load_id != b.load_id || a.view.alive != b.view.alive ||
+                  std::memcmp(&a.view.norm_to_world, &b.view.norm_to_world, sizeof(Sim3)) != 0;
+    }
     _sources = std::move(sources);
     std::vector<SourceView> views;
     views.reserve(_sources.size());
@@ -163,6 +170,9 @@ void RenderSession::set_sources(std::vector<SourceInfo> sources) {
         _preview_key.clear();
         _track.reset();
         _track_rev = 0;
+    } else if (changed) {
+        _preview_key.clear();
+        _track.remeasure();
     }
     if (!_have_project) return;
 
