@@ -6,9 +6,11 @@
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatFormats.h"
 #include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatTransform.h"
 #include "checkpoint/SplatYUp.h"
 #include "core/WebpReader.h"
 #include "core/WebpWriter.h"
+#include "core/tests/usd_fixtures.h"
 #include "data/JsonWrite.h"
 #include "mesh/MeshImport.h"
 #include "external/miniz.h"
@@ -117,6 +119,32 @@ static bool throws(const std::function<void()>& fn) {
     return false;
 }
 
+// The rows tools/gen_usd_fixtures.py writes.
+static SplatCloud fixture_cloud(int sh_degree, const std::function<float(int)>& opacity) {
+    SplatCloud c;
+    c.num = 32;
+    c.sh_degree = sh_degree;
+    for (int i = 0; i < 32; ++i) {
+        const float x = float(i);
+        c.means.insert(c.means.end(), {x / 8, x / 4, -x / 8});
+        c.quats.insert(c.quats.end(), {0.5f, 0.5f, -0.5f, 0.5f});
+        c.scales.insert(c.scales.end(), {float(i % 4) * std::log(0.5f), std::log(0.25f), std::log(0.125f)});
+        c.opacities.push_back(codec::logit(opacity(i)));
+        c.features_dc.insert(c.features_dc.end(), {x / 32, 0.0f, -0.5f});
+        for (int k = 1; k <= int(c.coeffs()); ++k)
+            c.features_sh.insert(c.features_sh.end(), {x / 32, float(k) / 16, -0.5f});
+    }
+    return c;
+}
+
+static std::vector<uint8_t> inflate_fixture(const UsdFixture& f) {
+    std::vector<uint8_t> out(f.size);
+    mz_ulong size = mz_ulong(f.size);
+    if (mz_uncompress(out.data(), &size, f.packed, mz_ulong(f.packed_size)) != MZ_OK || size != f.size)
+        throw std::runtime_error("damaged USD fixture");
+    return out;
+}
+
 static void add_glb_description(const std::string& path, const std::string& description) {
     auto bytes = codec::read_file(path);
     uint32_t json_size;
@@ -163,6 +191,8 @@ int main() {
         {"model.sog", SplatFormat::Sog, 0, &morton, sog},
         {"loose/meta.json", SplatFormat::Sog, 0, &morton, sog},
         {"loose_v2/meta.json", SplatFormat::Sog, 2, &morton, sog},
+        {"model.usdc", SplatFormat::Usd, 0, &none, exact},
+        {"model.usdz", SplatFormat::Usd, 0, &none, exact},
     };
     for (const Case& k : cases) {
         const fs::path path = dir / k.name;
@@ -181,6 +211,7 @@ int main() {
         try {
             const SplatFileInfo info = splat_file_info(path.string());
             check(info.num == cloud.num && info.sh_degree == 3 && !info.y_up, k.name + ": info");
+            check(app::splat_read_warnings(info).empty(), k.name + ": nothing left out");
             compare(cloud, read_splat(path.string()), *k.order, k.tol, k.name);
 
             SplatCloud joined;
@@ -406,10 +437,134 @@ int main() {
     };
     refused(make_cloud(10, 0, "2dgs", 1), SplatFormat::Spz, "2DGS");
     refused(make_cloud(10, 0, "2dgs", 1), SplatFormat::Glb, "2DGS");
+    refused(make_cloud(10, 0, "2dgs", 1), SplatFormat::Usd, "2DGS");
     refused(make_cloud(10, 0, "mip", 1), SplatFormat::Glb, "mip");
+    refused(make_cloud(10, 0, "mip", 1), SplatFormat::Usd, "mip");
     refused(make_cloud(10, 0, "3dgut", 1), SplatFormat::Sog, "3DGUT");
+    refused(make_cloud(10, 0, "3dgut", 1), SplatFormat::Usd, "3DGUT");
     refused(make_cloud(10, 4, "", 1), SplatFormat::CompressedPly, "SH degree 4");
     refused(make_cloud(10, 4, "", 1), SplatFormat::Glb, "SH degree 4");
+    {
+        const SplatCloud sh4 = make_cloud(12, 4, "", 19);
+        const fs::path path = dir / "sh4.usdz";
+        SplatWriteOptions o;
+        o.format = SplatFormat::Usd;
+        write_splat(sh4, path.string(), o);
+        check(splat_file_info(path.string()).sh_degree == 4, "USDZ keeps SH degree 4");
+        compare(sh4, read_splat(path.string()), none, exact, "USDZ SH degree 4");
+        // Verify USDZ entry is uncompressed and its payload is 64-byte aligned.
+        const auto bytes = codec::read_file(path.string());
+        uint16_t method = 0, name_len = 0, extra_len = 0;
+        std::memcpy(&method, bytes.data() + 8, 2);
+        std::memcpy(&name_len, bytes.data() + 26, 2);
+        std::memcpy(&extra_len, bytes.data() + 28, 2);
+        const size_t payload = 30 + size_t(name_len) + size_t(extra_len);
+        check(bytes.size() > payload + 8 && method == 0 && (payload % 64) == 0 &&
+                  std::memcmp(bytes.data() + payload, "PXR-USDC", 8) == 0,
+              "USDZ uses STORE and 64-byte-aligned PXR-USDC payload");
+    }
+    {
+        // upAxis = Y has to mean Y up: +Z of the training frame lands on +Y.
+        SplatCloud turned = cloud, upright = cloud;
+        const SplatYUp to_file;
+        const size_t rest = size_t(cloud.coeffs()) * 3;
+        for (size_t i = 0; i < size_t(turned.num); ++i)
+            to_file.apply(&turned.means[i * 3], &turned.quats[i * 4], &turned.features_sh[i * rest], turned.basis());
+        Sim3 z_to_y;
+        const double r[9] = {1, 0, 0, 0, 0, 1, 0, -1, 0};
+        std::copy(r, r + 9, z_to_y.R);
+        transform_splats(upright, z_to_y);
+        const std::string path = (dir / "y_up.usdc").string();
+        SplatWriteOptions o;
+        o.format = SplatFormat::Usd;
+        o.y_up = true;
+        write_splat(turned, path, o);
+        check(splat_file_info(path).usd.up_axis_y, "a Y-up USD says so");
+        compare(upright, read_splat(path), none, exact, "a Y-up USD is upright");
+    }
+    {
+        // Only the count is looked at, so the rows need not exist.
+        SplatCloud big;
+        big.num = 20'000'000;
+        big.sh_degree = 3;
+        SplatWriteOptions o;
+        o.format = SplatFormat::Usd;
+        const fs::path path = dir / "big.usdz";
+        check(throws([&] { write_splat(big, path.string(), o); }) && !fs::exists(path), "USDZ refuses 4 GiB");
+        check(usdz_too_large(18'200'000, 3) && !usdz_too_large(18'190'000, 3), "USDZ limit is at 4 GiB");
+        app::ExportSource source;
+        source.info.num = big.num;
+        source.info.sh_degree = 3;
+        app::ExportOptions e;
+        auto refusal = [&](const char* name, int degree) {
+            e.output = name;
+            e.sh_degree = degree;
+            return !app::export_refusal(source, SplatFormat::Usd, e).empty();
+        };
+        check(refusal("big.USDZ", -1) && !refusal("big.usdc", -1) && !refusal("big.usdz", 1),
+              "export refuses only a USDZ past 4 GiB");
+    }
+    {
+        const std::string packed = (dir / "openusd_packed.usdc").string();
+        codec::write_file(packed, inflate_fixture(kUsdPacked));
+        const SplatFileInfo info = splat_file_info(packed);
+        check(info.num == 32 && info.sh_degree == 3, "OpenUSD file without an SH degree takes 3");
+        check(app::splat_read_warnings(info).empty(), "OpenUSD file with an identity transform warns of nothing");
+        compare(fixture_cloud(3, [](int i) { return float(i % 5 + 1) / 10; }), read_splat(packed), none, exact,
+                "OpenUSD table-coded opacities");
+
+        const std::string ignored = (dir / "openusd_ignored.usdc").string();
+        const std::vector<uint8_t> bytes = inflate_fixture(kUsdIgnored);
+        codec::write_file(ignored, bytes);
+        const UsdIgnored usd = splat_file_info(ignored).usd;
+        check(usd.splat_prims == 2 && usd.prim == "/World/A" && usd.transform && usd.up_axis_y &&
+                  std::fabs(usd.meters_per_unit - 0.01) < 1e-9,
+              "OpenUSD file reports what is left out");
+        check(app::splat_read_warnings(splat_file_info(ignored)).size() == 4, "each gets a warning");
+        compare(fixture_cloud(0, [](int) { return 1.0f; }), read_splat(ignored), none, exact,
+                "OpenUSD integer-coded half opacities");
+
+        // Damage anywhere in the file is an error or other values, never a crash.
+        std::mt19937 rng(5);
+        const std::string bad = (dir / "damaged.usdc").string();
+        for (int k = 0; k < 300; ++k) {
+            auto damaged = bytes;
+            for (int j = 0; j < 3; ++j) damaged[rng() % damaged.size()] = uint8_t(rng());
+            codec::write_file(bad, damaged);
+            throws([&] { read_splat(bad); });
+        }
+        check(true, "damaged OpenUSD files are survived");
+    }
+    {
+        const SplatCloud sh0 = make_cloud(8, 0, "", 23);
+        const fs::path path = dir / "sh0.usdc";
+        SplatWriteOptions o;
+        o.format = SplatFormat::Usd;
+        write_splat(sh0, path.string(), o);
+        check(splat_file_info(path.string()).sh_degree == 0, "USDC keeps SH degree 0");
+        compare(sh0, read_splat(path.string()), none, exact, "USDC SH degree 0");
+        // Truncated USDC and non-splat USDZ must be refused cleanly.
+        auto trunc = codec::read_file(path.string());
+        trunc.resize(trunc.size() / 2);
+        const fs::path bad = dir / "trunc.usdc";
+        codec::write_file(bad.string(), trunc);
+        check(!sniff_splat_format(bad.string()) && throws([&] { read_splat(bad.string()); }),
+              "truncated USDC is refused");
+        mz_zip_archive zip{};
+        if (!mz_zip_writer_init_heap(&zip, 0, 0)) throw std::runtime_error("cannot create test zip");
+        const char msg[] = "not a usd layer";
+        void* zdata = nullptr;
+        size_t zsize = 0;
+        const bool zok = mz_zip_writer_add_mem(&zip, "scene.txt", msg, sizeof(msg) - 1, MZ_NO_COMPRESSION) &&
+                         mz_zip_writer_finalize_heap_archive(&zip, &zdata, &zsize);
+        mz_zip_writer_end(&zip);
+        const std::unique_ptr<void, decltype(&mz_free)> zbuf(zdata, mz_free);
+        if (!zok) throw std::runtime_error("cannot finalize test zip");
+        const fs::path not_usd = dir / "plain.usdz";
+        const auto* zfirst = static_cast<const uint8_t*>(zbuf.get());
+        codec::write_file(not_usd.string(), {zfirst, zfirst + zsize});
+        check(!sniff_splat_format(not_usd.string()), "non-USD zip archive is not sniffed as USD");
+    }
     {
         SplatCloud c = make_cloud(10, 0, "", 1);
         c.means[0] = 3000;

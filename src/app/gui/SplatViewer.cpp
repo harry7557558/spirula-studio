@@ -15,6 +15,7 @@
 #include "dense/Clouds.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Gui.h"
+#include "app/ModelExport.h"
 #include "app/TrainerCore.h"
 #include "mesh/MeshImport.h"
 
@@ -97,6 +98,7 @@ void SplatViewer::close() {
     std::lock_guard<std::mutex> lk(_mu);
     _path.clear();
     _file.clear();
+    _warning.clear();
     // A baked 4096^2 atlas is 48 MB; do not hold it until the next open.
     _mesh = meshing::MeshData();
     _points = ParsedDataset();
@@ -107,6 +109,10 @@ void SplatViewer::close() {
 std::string SplatViewer::error() {
     std::lock_guard<std::mutex> lk(_mu);
     return _error;
+}
+std::string SplatViewer::warning() {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _warning;
 }
 std::string SplatViewer::path() {
     std::lock_guard<std::mutex> lk(_mu);
@@ -513,6 +519,12 @@ void SplatViewer::run(std::string path) {
             }
         }
 
+        std::string warning;
+        if (file_format == spirula::SplatFormat::Usd)
+            for (const std::string& w : app::splat_read_warnings(spirula::splat_file_info(ply))) {
+                log(w);
+                warning += (warning.empty() ? "" : "\n") + w;
+            }
         _num_splats = num;
         _sh_degree = sh_degree;
         _sb_lobes = sb_lobes;
@@ -522,6 +534,7 @@ void SplatViewer::run(std::string path) {
         {
             std::lock_guard<std::mutex> lk(_mu);
             _cfg = vc;
+            _warning = warning;
             _align_pts = std::move(align_pts);
         }
         if (sb_lobes > 0)
