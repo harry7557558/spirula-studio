@@ -762,13 +762,19 @@ async function load(input) {
   clearTimeout(toastTimer);
   $('toast').style.display = 'none';
   const entries = toEntries(input);
-  try {
-    // A grid file alone is the loaded splat model's view volume.
-    if (entries.length && entries.every(e => isGrid(e.path))) {
+  // A grid file alone is the loaded splat model's view volume; one that can't
+  // be read leaves the model as it was.
+  if (entries.length && entries.every(e => isGrid(e.path))) {
+    try {
       if (model?.type !== 'splat') throw new Error('load a splat model first, then drop its bubble_grid.bin');
       await attachGrid(await bestGrid(entries).getFile());
-      return;
+    } catch (e) {
+      console.error(e);
+      showToast('View volume: ' + e.message);
     }
+    return;
+  }
+  try {
     if (looksLikeDataset(entries)) { await loadDataset(entries); return; }
     try {
       await loadSingleModel(entries);
