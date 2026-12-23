@@ -4995,6 +4995,141 @@ SS_MSG(compare_reset_placement,
     RU("Вернуть на место"),
     TR("Yerine geri koy"));
 
+SS_MSG(compare_auto_align,
+    EN("Auto-align"),
+    JA("自動位置合わせ"),
+    ZH_HANS("自动对齐"),
+    ZH_HANT("自動對齊"),
+    KO("자동 정렬"),
+    DE("Automatisch ausrichten"),
+    FR("Aligner automatiquement"),
+    ES("Alinear automáticamente"),
+    PT("Alinhar automaticamente"),
+    IT("Allinea automaticamente"),
+    NL("Automatisch uitlijnen"),
+    RU("Автовыравнивание"),
+    TR("Otomatik hizala"));
+
+SS_MSG(compare_auto_align_help,
+    EN("Align the other open models onto the first model's coordinates using their 3D geometry."),
+    JA("3D形状を使って他のモデルを最初のモデルの座標に自動で合わせます。"),
+    ZH_HANS("根据 3D 几何自动将其他已打开模型对齐到第一个模型的坐标。"),
+    ZH_HANT("根據 3D 幾何自動將其他已開啟模型對齊到第一個模型的座標。"),
+    KO("3D 형상을 사용해 다른 열린 모델을 첫 모델의 좌표에 자동으로 맞춥니다."),
+    DE("Richtet die anderen geöffneten Modelle anhand ihrer 3D-Geometrie am ersten Modell aus."),
+    FR("Aligne les autres modèles ouverts sur le repère du premier à partir de leur géométrie 3D."),
+    ES("Alinea los demás modelos abiertos con el primero usando su geometría 3D."),
+    PT("Alinha os outros modelos abertos às coordenadas do primeiro usando a geometria 3D."),
+    IT("Allinea gli altri modelli aperti al sistema del primo usando la geometria 3D."),
+    NL("Lijnt de andere geopende modellen automatisch uit op het eerste model via 3D-geometrie."),
+    RU("Выравнивает остальные открытые модели по координатам первой на основе 3D-геометрии."),
+    TR("Diğer açık modelleri 3B geometrilerini kullanarak ilk modelin koordinatlarına hizalar."));
+
+SS_MSG(compare_auto_align_pane,
+    EN("Auto-align to first"),
+    JA("最初のモデルに自動合わせ"),
+    ZH_HANS("自动对齐到第一个"),
+    ZH_HANT("自動對齊到第一個"),
+    KO("첫 모델에 자동 정렬"),
+    DE("Am ersten ausrichten"),
+    FR("Aligner sur le premier"),
+    ES("Alinear con el primero"),
+    PT("Alinhar ao primeiro"),
+    IT("Allinea al primo"),
+    NL("Uitlijnen op eerste"),
+    RU("Выровнять по первой"),
+    TR("İlk modele hizala"));
+
+SS_MSG(compare_auto_align_pane_help,
+    EN("Estimate the 3D rotation, translation and optional scale that line this model up with the first."),
+    JA("最初のモデルに一致する3D回転・移動および任意のスケールを自動推定します。"),
+    ZH_HANS("自动求解使当前模型与第一个模型重合的 3D 旋转、平移与可选尺度。"),
+    ZH_HANT("自動求解使目前模型與第一個模型重合的 3D 旋轉、平移與可選尺度。"),
+    KO("이 모델을 첫 모델과 겹치게 하는 3D 회전, 이동 및 선택적 스케일을 추정합니다."),
+    DE("Schätzt 3D-Drehung, Verschiebung und optionale Skalierung zur Ausrichtung am ersten Modell."),
+    FR("Estime la rotation 3D, la translation et l'échelle optionnelle pour aligner ce modèle sur le premier."),
+    ES("Estima la rotación 3D, traslación y escala opcional para alinear este modelo con el primero."),
+    PT("Estima a rotação 3D, translação e escala opcional para alinhar este modelo ao primeiro."),
+    IT("Stima rotazione 3D, traslazione e scala opzionale per allineare questo modello al primo."),
+    NL("Schat de 3D-rotatie, translatie en optionele schaal om dit model op het eerste uit te lijnen."),
+    RU("Оценивает 3D-поворот, сдвиг и при необходимости масштаб для совмещения с первой моделью."),
+    TR("Bu modeli ilkiyle çakıştıracak 3B döndürme, öteleme ve isteğe bağlı ölçeği hesaplar."));
+
+SS_MSG(compare_match_scale,
+    EN("Match scale"),
+    JA("スケールを合わせる"),
+    ZH_HANS("匹配尺度"),
+    ZH_HANT("匹配尺度"),
+    KO("스케일 맞추기"),
+    DE("Skalierung anpassen"),
+    FR("Adapter l'échelle"),
+    ES("Ajustar escala"),
+    PT("Ajustar escala"),
+    IT("Adatta scala"),
+    NL("Schaal aanpassen"),
+    RU("Подбирать масштаб"),
+    TR("Ölçeği eşleştir"));
+
+SS_MSG(compare_match_scale_help,
+    EN("Allow uniform scaling during auto-align. Turn off when both models share the same scale."),
+    JA("自動位置合わせ時に均一スケールを許可します。同じ尺度のモデルではオフにしてください。"),
+    ZH_HANS("自动对齐时允许统一缩放；若两模型尺度一致，关闭以仅做刚体对齐。"),
+    ZH_HANT("自動對齊時允許統一縮放；若兩模型尺度一致，關閉以僅做剛體對齊。"),
+    KO("자동 정렬 시 균일 스케일을 허용합니다. 두 모델의 축척이 같으면 끄세요."),
+    DE("Erlaubt gleichmäßige Skalierung beim Ausrichten. Bei gleichem Maßstab ausschalten."),
+    FR("Autorise une mise à l'échelle uniforme lors de l'alignement. Désactivez si l'échelle est identique."),
+    ES("Permite escala uniforme al alinear. Desactívelo si ambos modelos tienen la misma escala."),
+    PT("Permite escala uniforme ao alinhar. Desligue se ambos os modelos tiverem a mesma escala."),
+    IT("Consente una scala uniforme durante l'allineamento. Disattiva se la scala è già uguale."),
+    NL("Sta uniforme schaling toe bij uitlijnen. Zet uit als beide modellen dezelfde schaal hebben."),
+    RU("Разрешить равномерное масштабирование. Выключите, если масштаб моделей уже совпадает."),
+    TR("Hizalamada düzgün ölçeklemeye izin verir. Ölçekler zaten aynıysa kapatın."));
+
+SS_MSG(compare_aligning,
+    EN("Aligning..."),
+    JA("位置合わせ中..."),
+    ZH_HANS("对齐中..."),
+    ZH_HANT("對齊中..."),
+    KO("정렬 중..."),
+    DE("Ausrichten..."),
+    FR("Alignement..."),
+    ES("Alineando..."),
+    PT("Alinhando..."),
+    IT("Allineamento..."),
+    NL("Uitlijnen..."),
+    RU("Выравнивание..."),
+    TR("Hizalanıyor..."));
+
+SS_MSG(compare_align_result,
+    EN("Aligned: scale {0}, overlap {1}%"),
+    JA("位置合わせ完了: スケール {0}, 重なり {1}%"),
+    ZH_HANS("已对齐：尺度 {0}，重叠 {1}%"),
+    ZH_HANT("已對齊：尺度 {0}，重疊 {1}%"),
+    KO("정렬 완료: 스케일 {0}, 겹침 {1}%"),
+    DE("Ausgerichtet: Maßstab {0}, Überlappung {1} %"),
+    FR("Aligné : échelle {0}, chevauchement {1} %"),
+    ES("Alineado: escala {0}, superposición {1} %"),
+    PT("Alinhado: escala {0}, sobreposição {1}%"),
+    IT("Allineato: scala {0}, sovrapposizione {1}%"),
+    NL("Uitgelijnd: schaal {0}, overlap {1}%"),
+    RU("Выровнено: масштаб {0}, перекрытие {1} %"),
+    TR("Hizalandı: ölçek {0}, örtüşme %{1}"));
+
+SS_MSG(compare_align_failed,
+    EN("No clear match with the first model."),
+    JA("最初のモデルと一致する位置を特定できませんでした。"),
+    ZH_HANS("未找到与第一个模型的明确匹配。"),
+    ZH_HANT("找不到與第一個模型的明確匹配。"),
+    KO("첫 모델과 확실히 일치하는 위치를 찾지 못했습니다."),
+    DE("Keine eindeutige Übereinstimmung mit dem ersten Modell."),
+    FR("Aucune correspondance nette avec le premier modèle."),
+    ES("Sin coincidencia clara con el primer modelo."),
+    PT("Sem correspondência clara com o primeiro modelo."),
+    IT("Nessuna corrispondenza chiara con il primo modello."),
+    NL("Geen duidelijke overeenkomst met het eerste model."),
+    RU("Нет однозначного совпадения с первой моделью."),
+    TR("İlk modelle net bir eşleşme bulunamadı."));
+
 SS_MSG(compare_move_left,
     EN("Move left"),
     JA("左へ"),
@@ -6982,6 +7117,49 @@ SS_MSG(viewport_sh_degree_help,
        "обзора."),
     TR("Kaç küresel harmonik bandının kullanılacağı. 0 düz taban rengidir; "
        "üst bantlar modelin öğrendiği, bakış açısına bağlı parlaklığı ekler."));
+
+SS_MSG(viewport_sb_lobes,
+    EN("SB"),
+    JA("SB"),
+    ZH_HANS("SB"),
+    ZH_HANT("SB"),
+    KO("SB"),
+    DE("SB"),
+    FR("SB"),
+    ES("SB"),
+    PT("SB"),
+    IT("SB"),
+    NL("SB"),
+    RU("SB"),
+    TR("SB"));
+
+SS_MSG(viewport_sb_lobes_help,
+    EN("Spherical-beta lobes to use. 0 turns them off; each lobe adds a sharp "
+       "highlight the model learned."),
+    JA("使う球面ベータのローブの数です。0で無効になり、1つ増やすごとに学習した"
+       "鋭いハイライトが加わります。"),
+    ZH_HANS("用到几个球面 Beta 波瓣。0 为关闭；每个波瓣加上一处模型学到的锐利"
+            "高光。"),
+    ZH_HANT("用到幾個球面 Beta 波瓣。0 為關閉；每個波瓣加上一處模型學到的銳利"
+            "高光。"),
+    KO("사용할 구면 베타 로브의 수입니다. 0이면 꺼지고, 로브마다 모델이 배운 "
+       "날카로운 하이라이트가 더해집니다."),
+    DE("Wie viele sphärische Beta-Keulen verwendet werden. 0 schaltet sie aus; "
+       "jede Keule fügt ein gelerntes scharfes Glanzlicht hinzu."),
+    FR("Nombre de lobes bêta sphériques utilisés. 0 les désactive ; chaque "
+       "lobe ajoute un reflet net que le modèle a appris."),
+    ES("Cuántos lóbulos beta esféricos se usan. 0 los desactiva; cada lóbulo "
+       "añade un brillo nítido que el modelo aprendió."),
+    PT("Quantos lóbulos beta esféricos usar. 0 os desativa; cada lóbulo "
+       "acrescenta um brilho nítido que o modelo aprendeu."),
+    IT("Quanti lobi beta sferici usare. 0 li disattiva; ogni lobo aggiunge un "
+       "riflesso netto appreso dal modello."),
+    NL("Hoeveel sferische bètalobben worden gebruikt. 0 schakelt ze uit; elke "
+       "lob voegt een aangeleerde scherpe glans toe."),
+    RU("Сколько сферических бета-лепестков использовать. 0 отключает их; "
+       "каждый лепесток добавляет выученный резкий блик."),
+    TR("Kaç küresel beta lobunun kullanılacağı. 0 bunları kapatır; her lob "
+       "modelin öğrendiği keskin bir parlama ekler."));
 
 SS_MSG(viewport_gamut,
     EN("Gamut"),

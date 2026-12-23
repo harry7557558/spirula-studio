@@ -20,6 +20,8 @@ namespace SlangPixelWise {
 #include "generated/pixel_wise.cuh"
 }
 
+#include "kernels/optim/SbRegularizer.cuh"
+
 #include <cooperative_groups.h>
 #include "core/AabbQuant.cuh"
 namespace cg = cooperative_groups;
@@ -234,6 +236,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
@@ -780,10 +783,16 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
             g1_sh_ptr[i] = g1_feature_sh;
             g2_sh_ptr[i] = g2_feature_sh;
         }
-        // Lobes: their own rate, no regularizer, no trust region.
+        // Lobes: their own rate and regularizer, no trust region.
         if constexpr (dyn_color) {
-            for (int k = 3 * shape.sb_base; k < 3 * (int)num_sh_buffer; ++k) {
-                const float v = v_sh_ptr[k];
+            const int sb_c0 = 3 * shape.sb_base;
+            float3 reg = {0.0f, 0.0f, 0.0f};   // this lobe's, from before its step
+            for (int k = sb_c0; k < 3 * (int)num_sh_buffer; ++k) {
+                const int i = (k - sb_c0) % 6;
+                if (i == 0)
+                    reg = SlangPixelWise::sb_lobe_reg_grad(
+                        make_float3(sh_ptr[k], sh_ptr[k + 1], sh_ptr[k + 2]), sb_reg_weight);
+                const float v = v_sh_ptr[k] + (i < 3 ? (&reg.x)[i] : 0.0f);
                 const float g1 = beta1 * g1_sh_ptr[k] + (1.f - beta1) * v;
                 const float g2 = beta2 * g2_sh_ptr[k] + (1.f - beta2) * v * v;
                 sh_ptr[k] -= lr_sb * g1 / (sqrtf(g2 * inv_bias_correction2) + eps);
@@ -920,17 +929,25 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
             mm.w = fmaxf(fmaxf(fmaxf(mm.w, us_x.y), us_y.y), us_z.y);
         }
         if constexpr (dyn_color) {
+            const auto raw = [&](int k) -> float {
+                const int64_t cell = sha.cell(sh_base, 3 * shape.sb_base + k);
+                if constexpr (VALUE_BITS == 32)
+                    return sh_ptr[3 * shape.sb_base + k];
+                else if constexpr (VALUE_BITS == 8)
+                    return SHValReader8::decode_v(sh_value_packed, cell, sh_value_old_mm);
+                else
+                    return SHValReader16::decode_v(sh_value_packed, cell, sh_value_old_mm);
+            };
+            float3 reg = {0.0f, 0.0f, 0.0f};   // this lobe's, from before its step
             for (int k = 0; k < sb_cells; ++k) {
                 const int64_t cell = sha.cell(sh_base, 3 * shape.sb_base + k);
                 const float2 g1g2 = SHQState::decode_g1g2(sh_packed, cell, quant_bounds);
-                float x;
-                if constexpr (VALUE_BITS == 32)
-                    x = sh_ptr[3 * shape.sb_base + k];
-                else if constexpr (VALUE_BITS == 8)
-                    x = SHValReader8::decode_v(sh_value_packed, cell, sh_value_old_mm);
-                else
-                    x = SHValReader16::decode_v(sh_value_packed, cell, sh_value_old_mm);
-                const float v = v_sh_ptr[3 * shape.sb_base + k];
+                const float x = raw(k);
+                const int i = k % 6;
+                if (i == 0)
+                    reg = SlangPixelWise::sb_lobe_reg_grad(
+                        make_float3(x, raw(k + 1), raw(k + 2)), sb_reg_weight);
+                const float v = v_sh_ptr[3 * shape.sb_base + k] + (i < 3 ? (&reg.x)[i] : 0.0f);
                 const float g1 = beta1 * g1g2.x + (1.f - beta1) * v;
                 const float g2 = beta2 * g1g2.y + (1.f - beta2) * v * v;
                 const float x_new = x - lr_sb * g1 / (sqrtf(g2 * inv_bias_correction2) + eps);
@@ -1144,6 +1161,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
@@ -1191,6 +1209,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
         surfel,
         2.0f * dc_reg_weight / 3.0f,
         2.0f * sh_reg_weight / (float)(3*N),
+        2.0f * sb_reg_weight / (float)(3*N),
         max_screen_size, max_screen_size_penalty,
         eps_tr, sh_relative_step,
         scalar_step, steps);

@@ -133,14 +133,11 @@ struct ViewRequest {
     float bg_rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 
     // ---- per-request overrides of the static config ----
-    // A viewer looking at a finished model can legitimately want to see it
-    // rendered a different way than it was trained (the web client offers
-    // exactly these), and both are cheap: the primitive selects which
-    // projection/raster pair runs, and the SH degree only bounds a loop.
-    // They ride on the REQUEST rather than mutating the shared config so a
-    // render in flight is never half-switched.
+    // Draw a finished model another way than it was trained. On the request,
+    // not the shared config, so a render in flight is never half-switched.
     std::string primitive;    // "" = ViewerRenderConfig::primitive
     int sh_degree = -1;       // < 0 = the warmup schedule
+    int sb_lobes = -1;        // < 0 = every lobe the model has
 
     // ---- a frame for a file rather than for the screen ----
     // No overlays and no display transform: ViewResult::rgba8 comes back as

@@ -592,11 +592,11 @@ bool HardwareSplatRenderer::refining() const {
 
 unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int camera,
         float fx, float fy, int primitive, int degree, const float gamut[9], int transfer, bool linear,
-        Buffer buffer) {
+        Buffer buffer, int lobes) {
     if (!_count) return 0;
     std::vector<float> state(view, view+16);
     state.insert(state.end(), gamut, gamut+9);
-    for (float v : {float(W),float(H),float(camera),fx,fy,float(primitive),float(degree),float(transfer),
+    for (float v : {float(W),float(H),float(camera),fx,fy,float(primitive),float(degree),float(lobes),float(transfer),
                     float(linear),float(buffer),float(_light)})
         state.push_back(v);
     const bool sh = buffer == Buffer::Sh;
@@ -616,7 +616,7 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
     if (!_colors) _colors = link_program("FULLSCREEN_VS", kColorFs);
     if (sh && !_colors_sh) _colors_sh = link_program("FULLSCREEN_VS", kColorFs, 0, 0, false, 1, 0,
                                                      "#define SPLAT_ZERO_DC 1\n");
-    if (output && !_buffers[camera]) _buffers[camera] = link_program("FULLSCREEN_VS", kBufferFs, kModels[camera]);
+    if (buffer != Buffer::Rgb && !_buffers[camera]) _buffers[camera] = link_program("FULLSCREEN_VS", kBufferFs, kModels[camera]);
     if (buffer == Buffer::Depth && !_min_max) _min_max = link_program("FULLSCREEN_VS", kMinMaxFs);
     if (!_fbo[0]) {
         glx::GenFramebuffers(7, _fbo); glGenTextures(3, _color); glGenTextures(2, _reduced);
@@ -678,7 +678,8 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
     auto bind_attributes = [&](unsigned program) {
         auto u = [program](const char* name) { return glx::GetUniformLocation(program, name); };
         for (int i = 0; i < 11; ++i) glx::Uniform1i(u(names[i]), i);
-        glx::Uniform1i(u("uSbLobes"), _lobes); glx::Uniform1i(u("uSbChunkLayers"), std::max(_sb_layers, 1));
+        glx::Uniform1i(u("uSbLobes"), lobes < 0 ? _lobes : std::min(lobes, _lobes));
+        glx::Uniform1i(u("uSbStored"), _lobes); glx::Uniform1i(u("uSbChunkLayers"), std::max(_sb_layers, 1));
         uniform2i(u("uSbDim"), 2048, 2048);
         glx::Uniform1i(u("uShRest"), _rest); glx::Uniform1i(u("uShChunkLayers"), _sh_layers);
         glx::Uniform1i(u("uShDegree"), degree < 0 ? _degree : std::min(degree, _degree));

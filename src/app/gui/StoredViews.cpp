@@ -61,6 +61,7 @@ std::unordered_set<std::string> stems(const fs::path& dir, const char* extension
     return out;
 }
 
+#ifdef SS_TOOL_SFM
 // The kept frames of one video by the source frame their names carry.
 std::vector<app::TrackLivePicture> kept_pictures(const fs::path& dir, const std::vector<fs::path>& skip,
                                                  const std::atomic<bool>& stop) {
@@ -82,6 +83,7 @@ std::vector<app::TrackLivePicture> kept_pictures(const fs::path& dir, const std:
     }
     return out;
 }
+#endif
 
 }  // namespace
 

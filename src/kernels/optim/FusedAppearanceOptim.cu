@@ -37,8 +37,8 @@ struct _ShColorTrust {
     }
 };
 
-// A cell of a row's lobes (SbOptimCells): its own rate, no regularizer, no
-// trust region. sb_first is UINT32_MAX for rows without.
+// A cell of a row's lobes (SbOptimCells): its own rate, no trust region, and
+// the regularizer on its amplitudes only. sb_first is UINT32_MAX for rows without.
 __device__ __forceinline__ bool _sb_lobe_cell(int64_t idx, int stride, uint32_t sb_first) {
     return sb_first != 0xffffffffu && (uint64_t)(idx % stride) >= sb_first;
 }
@@ -62,7 +62,8 @@ __global__ void fused_adam_with_steps_kernel(
     const int64_t numel,
     const int stride,
     const uint32_t sb_first,
-    const float sb_lr
+    const float sb_lr,
+    const float sb_reg
 ) {
     static constexpr float eps = 1e-15f;
     static constexpr float beta1 = 0.9f;
@@ -83,7 +84,12 @@ __global__ void fused_adam_with_steps_kernel(
     if constexpr (zero_grad)
         grad[idx] = 0.0f;
     v *= grad_scale;
-    if (!lobe)
+    // --sb-reg: a sibling cell may have taken this step already, which puts it
+    // one learning-rate step off.
+    if (lobe)
+        v += _sb_cell_reg_grad((uint32_t)(idx % stride) - sb_first, sb_reg,
+                               [&](int j) { return param[idx + j]; });
+    else
         v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
     float g1 = exp_avg[idx];
     float g2 = exp_avg_sq[idx];
@@ -142,7 +148,7 @@ void fused_adam_step(
         grad_scale,
         num_splats*stride,
         stride,
-        sb_first, sb.lr
+        sb_first, sb.lr, sb.reg_weight(num_splats)
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
@@ -212,7 +218,8 @@ __global__ void fused_adam_with_steps_8bit_kernel(
     const int64_t numel,
     const int stride,
     const uint32_t sb_first,
-    const float sb_lr
+    const float sb_lr,
+    const float sb_reg
 ) {
     using QState = QuantizedAdamState<QUANT_BITS, BLOCK_SIZE>;
     static constexpr float eps = 1e-15f;
@@ -235,8 +242,13 @@ __global__ void fused_adam_with_steps_8bit_kernel(
         if (inside) grad[idx] = 0.0f;
     }
     v *= grad_scale;
-    if (!lobe)
+    if (lobe) {
+        if (inside)
+            v += _sb_cell_reg_grad((uint32_t)(idx % stride) - sb_first, sb_reg,
+                                   [&](int j) { return param[idx + j]; });
+    } else {
         v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
+    }
 
     [[maybe_unused]] _ShColorTrust trust;
     if constexpr (color_trust_linear) {
@@ -333,7 +345,7 @@ void fused_adam_step_quantized(
         lr, step, per_splat_steps.data_ptr(), \
         2.0f*l2_reg/(float)(num_splats*3), l2_reg_offset, \
         grad_scale, color_trust, \
-        num_splats*stride, stride, sb_first, sb.lr
+        num_splats*stride, stride, sb_first, sb.lr, sb.reg_weight(num_splats)
 
     #define _PICK_Q(BITS) \
         (zero_grad \
@@ -399,7 +411,8 @@ __global__ void fused_adam_with_steps_qq_kernel(
     const int64_t numel,
     const int stride,
     const uint32_t sb_first,
-    const float sb_lr
+    const float sb_lr,
+    const float sb_reg
 ) {
     using QState     = QuantizedAdamState<OPTIM_BITS, BLOCK_SIZE>;
     using QValue     = QuantizedTensor<VALUE_BITS, BLOCK_SIZE>;
@@ -434,8 +447,15 @@ __global__ void fused_adam_with_steps_qq_kernel(
         if (inside && grad) grad[idx] = 0.0f;   // quantized grad is zeroed via _alloc_grad_buffers
     }
     v *= grad_scale;
-    if (!lobe)
+    if (lobe) {
+        if (inside)
+            v += _sb_cell_reg_grad((uint32_t)(idx % stride) - sb_first, sb_reg, [&](int j) {
+                return QValue::decode_v(value_packed, idx + j,
+                                        value_bounds[(idx + j) / BLOCK_SIZE]);
+            });
+    } else {
         v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
+    }
 
     [[maybe_unused]] _ShColorTrust trust;
     if constexpr (color_trust_linear) {
@@ -557,7 +577,7 @@ void fused_adam_step_quantized_value(
         lr, step, per_splat_steps.data_ptr(), \
         2.0f*l2_reg/(float)(num_splats*3), l2_reg_offset, \
         grad_scale, color_trust, \
-        num_splats*stride, stride, sb_first, sb.lr
+        num_splats*stride, stride, sb_first, sb.lr, sb.reg_weight(num_splats)
 
     // 16 instantiations: (optim_bits in {4, 8}) x (value_bits in {8, 16}) x
     // (zero_grad) x (color_trust_linear). Throw on any other combination.

@@ -13,6 +13,8 @@
 #include "app/gui/edit/EditSession.h"
 #include "app/gui/edit/MeshDoc.h"
 #include "app/gui/render/RenderSession.h"
+#include "core/Similarity.h"
+#include "data/CloudRegistration.h"
 #include "i18n/Message.h"
 
 #include <atomic>
@@ -123,7 +125,7 @@ public:
     Sidebar sidebar() const;
     // Playing back, exporting or refining a pane: the window keeps drawing.
     bool animating() const {
-        if (_render.animating()) return true;
+        if (_render.animating() || _align_busy.load()) return true;
         for (const auto& m : _models)
             if (m->panel.refining()) return true;
         return false;
@@ -175,6 +177,12 @@ private:
         // model's frame rather than in its own; the rest is the hand
         // adjustment on top of that.
         bool align = true;
+        // Its file's coordinates into the first model's: identity until
+        // auto-align finds that the two files do not share them.
+        spirula::Sim3 file_to_first;
+        bool align_scale = true;
+        bool align_failed = false;
+        std::string align_status;
         float offset[3] = {0, 0, 0};
         float euler[3] = {0, 0, 0};   // degrees, applied X then Y then Z
         float scale = 1.0f;
@@ -187,6 +195,8 @@ private:
     void remove(int index);
     void move(int index, int dir);
     int  claim_slot();
+    // Pane `index` is about to be the first: the others follow it.
+    void rebase_alignment(int index);
     void attach(Model& m);
     // Recompute every pane's model->shared similarity from the placements.
     void update_placements();
@@ -228,12 +238,19 @@ private:
     bool _synced = false;
     void sync_placements();
     spirula::Sim3 file_to_norm_of(Model& m);
+    static spirula::Sim3 file_to_first_of(const Model& m) {
+        return m.align ? m.file_to_first : spirula::Sim3();
+    }
     int _pending_move = 0;
     int _pending_move_index = -1;
 
     // Reading a model a second time is what editing costs: the viewer keeps
     // nothing host-side, and a hundred-megabyte PLY must not block a frame.
     void finish_edit_load();
+    bool can_auto_align(int index) const;
+    void start_auto_align(const std::vector<int>& indices);
+    void finish_auto_align();
+    void cancel_auto_align();
     // Apply one mesh edit's deletions to every OTHER mesh pane.
     void show_sibling_meshes(int except, const FaceCut& cut);
 
@@ -273,6 +290,21 @@ private:
     std::atomic<bool> _edit_loading{false};
     std::unique_ptr<EditDoc> _edit_pending;
     std::string _edit_error;
+
+    // Which reading of which file: a pane reloaded or replaced meanwhile has
+    // no use for the answer.
+    struct AlignJob {
+        uint64_t load_id = 0;
+        std::vector<float> points;
+        bool estimate_scale = true;
+        spirula::RegisterResult result;
+        bool done = false;
+    };
+    uint64_t _align_first_load = 0;
+    std::thread _align_worker;
+    std::atomic<bool> _align_busy{false};
+    std::atomic<bool> _align_cancel{false};
+    std::vector<AlignJob> _align_jobs;   // the worker's while _align_busy
 
     std::vector<std::string> _recents;
     std::vector<std::string> _log;

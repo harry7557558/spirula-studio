@@ -298,7 +298,8 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
     const float grad_scale,
     const int step,
     const uint32_t sb_first,
-    const float sb_lr
+    const float sb_lr,
+    const float sb_reg
 ) {
     const int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -314,10 +315,12 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
         float m_val = exp_avg[idx];
         float v_val = exp_avg_sq[idx];
 
-        // A lobe cell (SbOptimCells): its own rate, no regularizer, no
+        // A lobe cell (SbOptimCells): its own rate and regularizer, no
         // trust region.
         if (sb_first != 0xffffffffu && (uint64_t)(idx % (3 * num_sh)) >= sb_first) {
-            v *= grad_scale;
+            v = v * grad_scale +
+                _sb_cell_reg_grad((uint32_t)(idx % (3 * num_sh)) - sb_first, sb_reg,
+                                  [&](int j) { return param[idx + j]; });
             m_val = beta1 * m_val + (1.0f - beta1) * v;
             v_val = beta2 * v_val + (1.0f - beta2) * v * v;
             const float d = -(sb_lr / bias_correction1) * m_val /
@@ -417,7 +420,7 @@ void fused_adamtr_linear_rgb_sh_optim(
         2.0f * sh_reg_weight / (float)(3 * num_gs),
         grad_scale,
         step,
-        sb_first, sb.lr
+        sb_first, sb.lr, sb.reg_weight(num_gs)
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
@@ -472,7 +475,7 @@ void fused_adamtr_rgb_sh_optim(
         2.0f * sh_reg_weight / (float)(3 * num_gs),
         grad_scale,
         step,
-        sb_first, sb.lr
+        sb_first, sb.lr, sb.reg_weight(num_gs)
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

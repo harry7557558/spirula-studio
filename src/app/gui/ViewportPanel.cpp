@@ -534,6 +534,14 @@ void ViewportPanel::set_level_cameras(bool on) {
     _dirty = true;
 }
 
+void ViewportPanel::levelling_undone(float out[12]) const {
+    const bool undone = !_level_cameras && !_align_identity;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) out[r*4+c] = undone ? _align[c*3+r] : r == c ? 1.0f : 0.0f;
+        out[r*4+3] = 0.0f;
+    }
+}
+
 void ViewportPanel::adopt_gauge(const ParsedDataset& ds, bool first) {
     for (int k = 0; k < 9; k++) _align[k] = ds.normalized_rotation[k];
     _align_identity = true;
@@ -618,6 +626,7 @@ void ViewportPanel::build_request(ViewRequest& q, int W, int H) const {
     if (_scene_options) {
         q.primitive = kViewerPrimitives[_primitive_idx];
         q.sh_degree = _sh_degree;
+        q.sb_lobes = _sb_lobes;
     }
     model_c2w(q.c2w);
     compute_intrinsics(W, H, q.fx, q.fy);
@@ -884,7 +893,7 @@ void ViewportPanel::attach_preview_data(const ParsedDataset& ds,
 }
 
 void ViewportPanel::enable_scene_options(
-    const std::string& primitive, int sh_degree_max,
+    const std::string& primitive, int sh_degree_max, int sb_lobes_max,
     const std::string& gamut, int transfer, bool linear,
     std::function<void(const char*, int, bool)> apply_color_space,
     std::function<void()> on_primitive_changed) {
@@ -896,6 +905,8 @@ void ViewportPanel::enable_scene_options(
     // Every band the file carries, which for a slider capped at that same
     // number is simply its top end -- no separate "automatic" entry needed.
     _sh_degree = _sh_degree_max;
+    _sb_lobes_max = std::max(0, sb_lobes_max);
+    _sb_lobes = _sb_lobes_max;
     _gamut_idx = 0;
     for (int i = 0; i < kNumViewerGamuts; i++)
         if (gamut == kViewerGamuts[i]) _gamut_idx = i;
@@ -1635,13 +1646,11 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
     const float margin = px(6.0f);
     const float row_w = std::max(px(120.0f), avail.x - 2.0f * margin - px(kGizmoW));
     const float panel_w = std::min(px(kOptionsW), avail.x - 2.0f * margin);
-    // Beside a wide image the panel stays until its button closes it; over a
-    // narrow one it covers too much to stay, and closes like a menu.
-    const bool pinned = panel_w <= avail.x * 0.4f;
+    // The options panel closes like a menu: on a click anywhere else.
     const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
                          ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
                          ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
-    if (_options_open && !pinned && clicked && !_options_hovered && !_options_button_hovered &&
+    if (_options_open && clicked && !_options_hovered && !_options_button_hovered &&
         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
         _options_open = false;
 
@@ -2011,6 +2020,11 @@ void ViewportPanel::draw_scene_options() {
         if (ui::SliderInt(msg::viewport_sh_degree, &_sh_degree, 0, _sh_degree_max)) _dirty = true;
         ui::help_on_hover(msg::viewport_sh_degree_help);
     }
+    if (_sb_lobes_max > 0) {
+        field();
+        if (ui::SliderInt(msg::viewport_sb_lobes, &_sb_lobes, 0, _sb_lobes_max)) _dirty = true;
+        ui::help_on_hover(msg::viewport_sb_lobes_help);
+    }
     const char* gamuts[kNumViewerGamuts];
     gamuts[0] = msg::viewport_gamut_none.get();
     for (int i = 1; i < kNumViewerGamuts; i++) {
@@ -2112,7 +2126,8 @@ unsigned ViewportPanel::pump_hardware(int W, int H) {
     if (!_buffer_keys.empty()) HardwareSplatRenderer::buffer(_buffer_keys[_buffer_idx], buffer);
     _hardware.set_light(light_backdrop());
     _hardware_tex = _hardware.render(W, H, view, _cam_model, fx, fy,
-        _primitive_idx, _sh_degree, gamut.data(), _transfer_idx, _linear_color, buffer);
+        _primitive_idx, _sh_degree, gamut.data(), _transfer_idx, _linear_color, buffer,
+        _sb_lobes);
     _refining = _hardware.refining();
     return _hardware_tex;
 }

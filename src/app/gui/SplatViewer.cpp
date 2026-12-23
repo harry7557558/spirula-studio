@@ -9,11 +9,13 @@
 #include "checkpoint/Resume.h"
 #include "checkpoint/SplatFormats.h"
 #include "config/TrainConfig.h"
+#include "data/CloudRegistration.h"
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
 #include "dense/Clouds.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Gui.h"
+#include "app/ModelExport.h"
 #include "app/TrainerCore.h"
 #include "mesh/MeshImport.h"
 
@@ -32,6 +34,26 @@ namespace {
 template <size_t R>
 BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
     return BufferView<(int)R>(v.data(), 4, shape);
+}
+
+constexpr int64_t kAlignSampleCap = 80000;
+// Fewer solid splats than this and the model is taken whole.
+constexpr int64_t kMinSolidSplats = 2000;
+// Logit of opacity 0.3, matching EditDoc::solidity.
+constexpr float kSolidOpacityLogit = -0.84729786f;
+
+template <typename T>
+std::vector<float> subsample_xyz(const T* xyz, int64_t n, int64_t cap) {
+    std::vector<float> out;
+    if (!xyz || n <= 0) return out;
+    const int64_t step = std::max<int64_t>(1, n / cap);
+    out.reserve((size_t)(n / step + 1) * 3);
+    for (int64_t i = 0; i < n; i += step) {
+        const T* p = xyz + (size_t)i * 3;
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
+        out.push_back((float)p[0]); out.push_back((float)p[1]); out.push_back((float)p[2]);
+    }
+    return out;
 }
 
 }  // namespace
@@ -76,14 +98,21 @@ void SplatViewer::close() {
     std::lock_guard<std::mutex> lk(_mu);
     _path.clear();
     _file.clear();
+    _warning.clear();
     // A baked 4096^2 atlas is 48 MB; do not hold it until the next open.
     _mesh = meshing::MeshData();
     _points = ParsedDataset();
+    _align_pts.clear();
+    _align_pts.shrink_to_fit();
 }
 
 std::string SplatViewer::error() {
     std::lock_guard<std::mutex> lk(_mu);
     return _error;
+}
+std::string SplatViewer::warning() {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _warning;
 }
 std::string SplatViewer::path() {
     std::lock_guard<std::mutex> lk(_mu);
@@ -220,10 +249,12 @@ void SplatViewer::run(std::string path) {
             const float inv = unit > 1e-20f ? 1.0f / unit : 1.0f;
             const int64_t nv = (int64_t)m.V.size();
             const int64_t nf = (int64_t)m.F.size();
+            std::vector<float> align_pts = spirula::surface_samples(m.V, m.F, kAlignSampleCap);
             set_frame(center, unit);
             {
                 std::lock_guard<std::mutex> lk(_mu);
                 _mesh = std::move(m);
+                _align_pts = std::move(align_pts);
                 // model -> normalized: subtract the centre, divide by the
                 // unit (the inverse of the train_to_normalized similarity
                 // the splat path builds).
@@ -275,11 +306,13 @@ void SplatViewer::run(std::string path) {
                 unit = std::sqrt((float)(A[0]*A[0] + A[4]*A[4] + A[8]*A[8]));
                 if (!(unit > 1e-20f)) unit = 1.0f;
             }
+            std::vector<float> align_pts = subsample_xyz(ds.points.xyz.data(), n, kAlignSampleCap);
             set_frame(center, unit);
             {
                 std::lock_guard<std::mutex> lk(_mu);
                 _points = std::move(ds);
                 _post = std::move(post);
+                _align_pts = std::move(align_pts);
                 _dataset_dir = dataset;
                 _file = dataset;
             }
@@ -316,11 +349,13 @@ void SplatViewer::run(std::string path) {
                                       0, 0, unit, center[2],
                                       0, 0, 0, 1};
             const int64_t n = ds.points.num();
+            std::vector<float> align_pts = subsample_xyz(ds.points.xyz.data(), n, kAlignSampleCap);
             set_frame(center, unit);
             {
                 std::lock_guard<std::mutex> lk(_mu);
                 _points = std::move(ds);
                 _post = PostSplitCameras();
+                _align_pts = std::move(align_pts);
             }
             _kind = Kind::Points;
             _num_splats = n;
@@ -341,10 +376,10 @@ void SplatViewer::run(std::string path) {
 #endif
         // Streamed straight into the slot: a 60M-splat SH3 file is 14 GB as
         // floats. Of the means, only what scene_extent samples is kept.
-        int64_t num = 0, step = 1;
+        int64_t num = 0, step = 1, solid_step = 1;
         int sh_degree = 0, sb_lobes = 0;
         std::string file_primitive;
-        std::vector<float> sampled;
+        std::vector<float> sampled, solid_sampled;
         const auto shape = _hardware ? spirula::splat_shape(ply) : spirula::SplatCloud{};
         // Only a PLY leans on its run: the other formats carry their own tags.
         const auto file_format = spirula::sniff_splat_format(ply);
@@ -358,7 +393,9 @@ void SplatViewer::run(std::string path) {
                     sb_lobes = _hardware ? shape.sb_lobes : c.sb_lobes;
                     file_primitive = c.primitive;
                     step = std::max<int64_t>(1, total / (1 << 20));
+                    solid_step = std::max<int64_t>(1, total / (kAlignSampleCap * 4));
                     sampled.reserve((size_t)(total / step + 1) * 3);
+                    solid_sampled.reserve((size_t)(total / solid_step + 1) * 3);
                     // Claimed before the upload, not after: an upload that
                     // throws part way still leaves buffers for close() to free.
                     if (!_hardware) _scene_slot = _pending_slot;
@@ -368,6 +405,12 @@ void SplatViewer::run(std::string path) {
                 for (int64_t i = (step - first % step) % step; i < c.num; i += step)
                     sampled.insert(sampled.end(), c.means.begin() + i * 3,
                                    c.means.begin() + i * 3 + 3);
+                const bool has_op = (int64_t)c.opacities.size() >= c.num;
+                for (int64_t i = (solid_step - first % solid_step) % solid_step; i < c.num; i += solid_step) {
+                    if (has_op && c.opacities[(size_t)i] < kSolidOpacityLogit) continue;
+                    solid_sampled.insert(solid_sampled.end(), c.means.begin() + i * 3,
+                                         c.means.begin() + i * 3 + 3);
+                }
                 if (!_hardware) engine_scene_upload_3dgs(_pending_slot, first,
                                          tv(c.means, {c.num, 3}),
                                          tv(c.quats, {c.num, 4}),
@@ -476,12 +519,23 @@ void SplatViewer::run(std::string path) {
             }
         }
 
+        std::string warning;
+        if (file_format == spirula::SplatFormat::Usd)
+            for (const std::string& w : app::splat_read_warnings(spirula::splat_file_info(ply))) {
+                log(w);
+                warning += (warning.empty() ? "" : "\n") + w;
+            }
         _num_splats = num;
         _sh_degree = sh_degree;
         _sb_lobes = sb_lobes;
+        std::vector<float> align_pts = ((int64_t)solid_sampled.size() >= kMinSolidSplats * 3)
+            ? subsample_xyz(solid_sampled.data(), (int64_t)solid_sampled.size() / 3, kAlignSampleCap)
+            : subsample_xyz(sampled.data(), (int64_t)sampled.size() / 3, kAlignSampleCap);
         {
             std::lock_guard<std::mutex> lk(_mu);
             _cfg = vc;
+            _warning = warning;
+            _align_pts = std::move(align_pts);
         }
         if (sb_lobes > 0)
             log(format(msg::viewer_loaded_sb, {(long long)num, (long long)sh_degree,

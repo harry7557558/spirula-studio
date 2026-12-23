@@ -249,6 +249,43 @@ void test_negative_beats_the_margin() {
           "and the margin survives where no negative covers it");
 }
 
+// The same statue under a positive and a negative phrase, outlines a pixel apart.
+void test_negative_on_the_same_object() {
+    std::printf("\nNegative on the same object\n");
+    const int W = 300, H = 200;
+    const size_t n = (size_t)W * H;
+    sam::Result pos, neg, person;
+    neg.detections.push_back(detection(rect_mask(W, H, 41, 41, 118, 158), {}));
+    person.detections.push_back(detection(rect_mask(W, H, 125, 40, 180, 159), {}));
+    pos.detections.push_back(detection(rect_mask(W, H, 40, 40, 119, 159), {}));
+
+    std::vector<uint8_t> hit(n, 0);
+    sam::compose_hit(pos, neg, 0.15f, hit);
+    check(count_set(hit) == 0, "a kept object the positive also matched leaves no ring");
+
+    std::vector<uint8_t> alone(n, 0), both(n, 0);
+    sam::compose_hit(person, neg, 0.15f, alone);
+    pos.detections.push_back(person.detections.front());
+    sam::compose_hit(pos, neg, 0.15f, both);
+    check(both == alone && both[(size_t)100 * W + 122] && !both[(size_t)100 * W + 118],
+          "a person beside it keeps their margin, up to the kept object");
+
+    // One plane holding both, as a class model answers: components are judged apart.
+    sam::Mask joint = pos.detections[0].mask;
+    for (size_t i = 0; i < n; ++i) joint.data[i] |= person.detections[0].mask.data[i];
+    pos.detections = {detection(joint, {})};
+    hit.assign(n, 0);
+    sam::compose_hit(pos, neg, 0.15f, hit);
+    check(hit == alone, "and so does one that shares the kept object's mask");
+
+    // Half covered: a real object the negative cuts into, not the kept one.
+    neg.detections = {detection(rect_mask(W, H, 125, 40, 152, 159), {})};
+    hit.assign(n, 0);
+    sam::compose_hit(person, neg, 0.15f, hit);
+    check(hit[(size_t)100 * W + 184] && hit[(size_t)100 * W + 170] && !hit[(size_t)100 * W + 140],
+          "a half-covered object still grows where nothing keeps it");
+}
+
 void test_compose_matches_the_old_union() {
     std::printf("\nCompose at ratio 0\n");
     const int W = 120, H = 90;
@@ -485,6 +522,7 @@ int main() {
     test_zero_is_a_no_op();
     test_border_clips_and_does_not_wrap();
     test_negative_beats_the_margin();
+    test_negative_on_the_same_object();
     test_compose_matches_the_old_union();
 
     std::printf("\n%d failures\n", g_failures);

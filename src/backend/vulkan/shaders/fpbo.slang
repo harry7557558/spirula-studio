@@ -128,6 +128,7 @@ struct FpboParams {
     float quat_norm_reg_weight;
     float dc_reg_weight;
     float sh_reg_weight;
+    float sb_reg_weight;
     float max_screen_size;
     float max_screen_size_penalty;
     float eps_tr;
@@ -675,11 +676,15 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         const int sb_c0 = 3 * int(p.sb_base);
         // A lobe's six cells unrolled: 2-5% faster than one flat loop.
         for (int l = 0; l < kSbLobes; ++l) {
+            const int c = sb_c0 + 6 * l;
+            const float3 reg = sb_reg_grad(
+                float3(sh_v[c], sh_v[c + 1], sh_v[c + 2]), p.sb_reg_weight);
             [ForceUnroll]
             for (int i = 0; i < 6; i++) {
                 const int k = 6 * l + i;
                 const float x = sh_v[sb_c0 + k];
-                const float v = g.v_sb[k / 3][k % 3];
+                const float v =
+                    g.v_sb[k / 3][k % 3] + (i < 3 ? reg[i] : 0.0f);
                 float g1 =
                     kFpboBeta1 * sh_g1[sb_c0 + k] + (1.0f - kFpboBeta1) * v;
                 float g2 = kFpboBeta2 * sh_g2[sb_c0 + k] +
@@ -788,6 +793,14 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 }
             }
             for (int l = 0; l < kSbLobes; ++l) {
+                float3 amp;
+                [ForceUnroll]
+                for (int i = 0; i < 3; i++)
+                    amp[i] = qtensor_decode_v<16>(
+                        p.sh_value_packed,
+                        sh_cell_at_w(sh_base, sb_c0 + 6 * l + i, shq.pair_pitch),
+                        sh_value_old_mm);
+                const float3 reg = sb_reg_grad(amp, p.sb_reg_weight);
                 [ForceUnroll]
                 for (int i = 0; i < 6; i++) {
                     const int k = 6 * l + i;
@@ -797,7 +810,8 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                         qadam_decode_g1g2<8>(p.sh_packed, cell, quant_bounds);
                     const float x = qtensor_decode_v<16>(
                         p.sh_value_packed, cell, sh_value_old_mm);
-                    const float v = g.v_sb[k / 3][k % 3];
+                    const float v =
+                        g.v_sb[k / 3][k % 3] + (i < 3 ? reg[i] : 0.0f);
                     float g1 = kFpboBeta1 * ab.x + (1.0f - kFpboBeta1) * v;
                     float g2 = kFpboBeta2 * ab.y + (1.0f - kFpboBeta2) * v * v;
                     const float x_new = x - lr_sb * g1 /

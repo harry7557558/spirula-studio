@@ -149,7 +149,8 @@ uniform sampler2DArray uSb0;
 uniform sampler2DArray uSb1;
 uniform int   uSbChunkLayers;
 uniform ivec2 uSbDim;
-uniform int   uSbLobes;
+uniform int   uSbLobes;             // lobes drawn, of the uSbStored in a row
+uniform int   uSbStored;
 uniform vec3  uCamPos;
 
 vec4 fetch1(sampler2DArray tex, int i) { return texelFetch(tex, texCoord(i, uDim), 0); }
@@ -164,7 +165,7 @@ vec3 fetchSh(int i, int k) {
 }
 
 vec4 fetchSb(int i, int k) {
-  ivec3 c = texCoord(i*2*uSbLobes + k, uSbDim);
+  ivec3 c = texCoord(i*2*uSbStored + k, uSbDim);
   int ch = c.z / uSbChunkLayers;
   c.z -= ch * uSbChunkLayers;
   return (ch == 0) ? texelFetch(uSb0, c, 0) : texelFetch(uSb1, c, 0);
