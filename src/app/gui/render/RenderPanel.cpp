@@ -270,7 +270,7 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
         return;
     }
     if (t_k) {
-        _pick_target = true;
+        start_pick(false);
         return;
     }
     if (!letters) return;
@@ -390,6 +390,7 @@ void RenderSession::draw_panel() {
         draw_keys_section(full);
     if (ui::CollapsingHeader(msg::sec_lens, ImGuiTreeNodeFlags_DefaultOpen))
         draw_lens_section(full);
+    if (ui::CollapsingHeader(msg::sec_dof)) draw_dof_section(full);
     if (_project.output.kind != OutputKind::Photo && ui::CollapsingHeader(msg::sec_motion))
         draw_motion_section(full);
     if (ui::CollapsingHeader(msg::sec_effects)) draw_effects_section(full);
@@ -565,7 +566,7 @@ void RenderSession::draw_keys_section(float full) {
         ui::help_on_hover(msg::key_aim_help);
         if (kk.aim) {
             ImGui::SameLine();
-            if (ui::KeyButton(msg::key_pick_target, 0.0f, "T", _pick_target)) _pick_target = true;
+            if (ui::KeyButton(msg::key_pick_target, 0.0f, "T", _pick_target && !_pick_focus)) start_pick(false);
             ui::help_on_hover(msg::key_pick_target_help);
             ImGui::SetNextItemWidth(w);
             float roll = (float)kk.roll;
@@ -609,7 +610,7 @@ void RenderSession::draw_keys_section(float full) {
         }
         ui::help_on_hover(msg::keys_aim_many_help);
         ImGui::SameLine();
-        if (ui::KeyButton(msg::key_pick_target, 0.0f, "T", _pick_target)) _pick_target = true;
+        if (ui::KeyButton(msg::key_pick_target, 0.0f, "T", _pick_target && !_pick_focus)) start_pick(false);
         ui::help_on_hover(msg::keys_pick_many_help);
         const Msg* pivots[3] = {&xmsg::pivot_origin, &xmsg::pivot_median, &xmsg::pivot_mean};
         ImGui::SetNextItemWidth(full * 0.55f);
@@ -845,6 +846,80 @@ void RenderSession::draw_lens_section(float full) {
         }
     } else {
         ui::TextDisabled(msg::lens_equirect_note);
+    }
+}
+
+void RenderSession::draw_dof_section(float full) {
+    DepthOfField& d = _project.dof;
+    const float w = full * 0.62f;
+    if (ui::Checkbox(msg::dof_on, &d.on)) project_changed();
+    ui::help_on_hover(msg::dof_on_help);
+    if (!d.on || _project.keys.empty()) return;
+    const CameraState c = trajectory().at(_time);
+    if (!lens_has_aperture(c.lens)) {
+        ui::TextDisabledWrapped(msg::dof_no_aperture);
+        return;
+    }
+    float fstop = (float)d.fstop;
+    ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::dof_fstop.get());
+    if (ui::SliderFloatRaw("##fstop", &fstop, 0.7f, 32.0f, "f/%.1f", ImGuiSliderFlags_Logarithmic)) {
+        d.fstop = std::clamp((double)fstop, 0.01, 1000.0);
+        project_changed();
+    }
+    ui::help_on_hover(msg::dof_fstop_help);
+
+    const double focus = focus_at(_project, c, _time, _track);
+    int mode = (int)d.mode;
+    ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::dof_focus.get());
+    if (ui::ComboRaw("##focus", &mode, {&msg::dof_focus_auto, &msg::dof_focus_point})) {
+        // The point starts where the autofocus had it.
+        if (d.mode == FocusMode::Auto && focus > 0.0) {
+            double R[9];
+            quat_to_matrix3(c.rot, R);
+            for (int k = 0; k < 3; k++) d.point[k] = c.pos[k] - focus * R[k*3 + 2];
+        }
+        d.mode = (FocusMode)mode;
+        project_changed();
+    }
+    ui::help_on_hover(msg::dof_focus_help);
+    const bool picking = _pick_target && _pick_focus;
+    if (ui::KeyButton(msg::dof_pick, full, nullptr, picking)) {
+        if (picking) _pick_target = false;
+        else start_pick(true);
+    }
+    ui::help_on_hover(msg::dof_pick_help);
+    if (d.mode == FocusMode::Auto) {
+        float smooth = (float)d.smooth;
+        ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::dof_smooth.get());
+        if (ui::SliderFloatRaw("##smooth", &smooth, 0.0f, 5.0f, "%.1f s")) {
+            d.smooth = std::max(0.0, (double)smooth);
+            project_changed();
+        }
+        ui::help_on_hover(msg::dof_smooth_help);
+    }
+    ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::dof_samples.get());
+    if (ui::SliderIntRaw("##views", &d.samples, 8, 128, "%d")) {
+        d.samples = std::clamp(d.samples, 1, kMaxDofSamples);
+        project_changed();
+    }
+    ui::help_on_hover(msg::dof_samples_help);
+    ui::Checkbox(msg::dof_check, &_check_focus);
+    ui::help_on_hover(msg::dof_check_help);
+    if (focus > 0.0) {
+        const double off = sharp_dioptres(d, c.lens), at = 1.0 / focus;
+        auto text = [](double m) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.2f", m);
+            return std::string(b);
+        };
+        if (at > off)
+            ui::TextDisabledWrapped(msg::dof_range, {text(focus), text(1.0 / (at + off)), text(1.0 / (at - off))});
+        else
+            ui::TextDisabledWrapped(msg::dof_range_far, {text(focus), text(1.0 / (at + off))});
     }
 }
 

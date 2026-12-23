@@ -40,6 +40,7 @@ constexpr ImU32 kKeyCol = IM_COL32(235, 235, 235, 230);
 constexpr ImU32 kSelCol = IM_COL32(255, 150, 40, 255);
 constexpr ImU32 kHotCol = IM_COL32(255, 235, 90, 255);
 constexpr ImU32 kHeadCol = IM_COL32(90, 220, 255, 255);
+constexpr ImU32 kFocusCol = IM_COL32(190, 130, 255, 255);
 constexpr ImU32 kAxis[3] = {IM_COL32(250, 51, 79, 255), IM_COL32(140, 219, 0, 255),
                             IM_COL32(41, 140, 250, 255)};
 // Unscaled: the widest the hint over the view wraps at, and the least room
@@ -133,7 +134,8 @@ void RenderSession::close(bool switching) {
 }
 
 bool RenderSession::animating() const {
-    return _playing || _flying || _job.state != Job::Idle || _frames.busy() || _pick_waiting;
+    return _playing || _flying || _job.state != Job::Idle || _frames.busy() || _pick_waiting ||
+           (autofocus(_project) && !_track.done());
 }
 
 bool RenderSession::dirty() const {
@@ -147,6 +149,13 @@ bool RenderSession::dirty() const {
 // ===========================================================================
 
 void RenderSession::set_sources(std::vector<SourceInfo> sources) {
+    // Same models, but moved, edited or read again: what was seen of them is old.
+    bool changed = false;
+    for (size_t i = 0; i < std::min(sources.size(), _sources.size()); i++) {
+        const SourceInfo &a = sources[i], &b = _sources[i];
+        changed = changed || a.load_id != b.load_id || a.view.alive != b.view.alive ||
+                  std::memcmp(&a.view.norm_to_world, &b.view.norm_to_world, sizeof(Sim3)) != 0;
+    }
     _sources = std::move(sources);
     std::vector<SourceView> views;
     views.reserve(_sources.size());
@@ -159,6 +168,11 @@ void RenderSession::set_sources(std::vector<SourceInfo> sources) {
     if (sig != _sources_sig) {
         _sources_sig = sig;
         _preview_key.clear();
+        _track.reset();
+        _track_rev = 0;
+    } else if (changed) {
+        _preview_key.clear();
+        _track.remeasure();
     }
     if (!_have_project) return;
 
@@ -356,7 +370,7 @@ const Msg* RenderSession::change_label(const std::string& before, const std::str
     }
     if (pose) return &msg::hist_keys_move;
     if (time) return &msg::hist_keys_time;
-    if (lens) return &msg::hist_lens;
+    if (lens || a.dof != b.dof) return &msg::hist_lens;
     if (looks) return &msg::hist_looks;
     if (other) return &msg::hist_key_settings;
     const Motion& ma = a.motion;
@@ -1540,6 +1554,10 @@ bool RenderSession::on_viewport_input(const ViewportInput& in) {
             _pip_resizing = true;
             return true;
         }
+        if (inside && _pick_target && in.clicked) {
+            pick_in_picture((in.x - _pip_rect[0]) / _pip_rect[2], (in.y - _pip_rect[1]) / _pip_rect[3]);
+            return true;
+        }
         if (inside && in.double_clicked) {
             _preview_mode = PreviewMode::Through;
             _preview_key.clear();
@@ -1554,6 +1572,7 @@ bool RenderSession::on_viewport_input(const ViewportInput& in) {
         if (in.clicked) {
             _panel->request_pick(in.x / std::max(in.W, 1), in.y / std::max(in.H, 1));
             _pick_waiting = true;
+            _pick_by_ray = false;
             _pick_target = false;
         } else if (in.right_clicked ||
                    ImGui::Shortcut(ImGuiKey_Escape, ImGuiInputFlags_RouteFocused |
@@ -1845,8 +1864,11 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
         _key_lines[(size_t)i].clear();
         draw_camera(dl, vp, v.x, v.y, c, col, 1.0f, true, &_key_lines[(size_t)i]);
     }
-    if (!_project.keys.empty())
-        draw_camera(dl, vp, v.x, v.y, tr.at(_time), kHeadCol, 1.0f, false);
+    if (!_project.keys.empty()) {
+        const CameraState head = tr.at(_time);
+        draw_camera(dl, vp, v.x, v.y, head, kHeadCol, 1.0f, false);
+        draw_focus(v, vp, head);
+    }
 
     // An axis of each camera's own, for an operator that moves each in its own.
     if (_xform.active() && _xform.local()) {
@@ -1921,6 +1943,38 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
     draw_hint(v, _pip_rect[2] > 0.0f);
 }
 
+// A null, as animation packages draw one, on the line the camera looks along.
+void RenderSession::draw_focus(const ViewportOverlay& v, const ViewProjection& vp,
+                               const CameraState& c) {
+    if (!_project.dof.on || !lens_has_aperture(c.lens)) return;
+    const double focus = focus_at(_project, c, _time, _track);
+    if (!(focus > 0.0)) return;
+    double at[3], R[9];
+    quat_to_matrix3(c.rot, R);
+    for (int k = 0; k < 3; k++)
+        at[k] = _project.dof.mode == FocusMode::Point ? _project.dof.point[k]
+                                                      : c.pos[k] - focus * R[k*3 + 2];
+    auto line = [&](const double a[3], const double b[3], ImU32 col, float w) {
+        double s[2][3];
+        to_shared(a, s[0]);
+        to_shared(b, s[1]);
+        float x[2], y[2], d[2];
+        for (int i = 0; i < 2; i++) {
+            const float p[3] = {(float)s[i][0], (float)s[i][1], (float)s[i][2]};
+            if (!vp.project(p, x[i], y[i], d[i]) || d[i] <= 0.0f) return;
+        }
+        v.dl->AddLine(ImVec2(v.x + x[0], v.y + y[0]), ImVec2(v.x + x[1], v.y + y[1]), col, px(w));
+    };
+    line(c.pos, at, (kFocusCol & 0x00ffffffu) | 0x60000000u, 1.0f);
+    const double arm = 0.4 * camera_size();
+    for (int k = 0; k < 3; k++) {
+        double a[3] = {at[0], at[1], at[2]}, b[3] = {at[0], at[1], at[2]};
+        a[k] -= arm;
+        b[k] += arm;
+        line(a, b, kFocusCol, 2.0f);
+    }
+}
+
 void RenderSession::draw_hint(const ViewportOverlay& v, bool pip) {
     const Msg* m = &msg::hint_idle;
     if (_flying) {
@@ -1929,7 +1983,7 @@ void RenderSession::draw_hint(const ViewportOverlay& v, bool pip) {
         m = _xform.kind() == XformKind::Scale && single_selected() >= 0 ? &msg::hint_op_fov
                                                                         : &msg::hint_op;
     } else if (_pick_target || _pick_waiting) {
-        m = &msg::hint_pick;
+        m = _pick_focus ? &msg::hint_pick_focus : &msg::hint_pick;
     } else {
         for (uint8_t s : _sel)
             if (s) m = &msg::hint_selected;
@@ -1963,7 +2017,7 @@ void RenderSession::draw_hint(const ViewportOverlay& v, bool pip) {
 // ===========================================================================
 
 FrameSpec RenderSession::frame_spec(double t, int W, int H, bool photo) {
-    return render::frame_spec(_project, trajectory(), _frames, _rt, t, W, H, photo);
+    return render::frame_spec(_project, trajectory(), _frames, _rt, _track, t, W, H, photo);
 }
 
 
@@ -1979,23 +2033,78 @@ void RenderSession::preview_size(float box_w, float box_h, int& W, int& H) const
 }
 
 void RenderSession::request_preview() {
-    if (!_have_project || _project.keys.empty() || exporting() || _frames.busy()) return;
-    if (_frames.source_count() == 0) return;
+    if (!_have_project || _project.keys.empty() || exporting()) return;
+    if (_frames.source_count() == 0 || (_frames.busy() && !_frames.shown())) return;
     int W = _preview_w, H = _preview_h;
     if (W <= 0 || H <= 0) preview_size(px(420.0f), px(240.0f), W, H);
-    char key[96];
-    std::snprintf(key, sizeof key, "%llu|%.6f|%dx%d", (unsigned long long)_revision,
-                  _time, W, H);
+    // The focus as closely as the picture shows it: a track still being
+    // measured moves it, and the preview only starts over for a change.
+    const CameraState cam = trajectory().at(_time);
+    const double focus = _project.dof.on ? focus_at(_project, cam, _time, _track) : 0.0;
+    char key[128];
+    std::snprintf(key, sizeof key, "%llu|%.6f|%dx%d|%.3g|%d", (unsigned long long)_revision,
+                  _time, W, H, focus, _check_focus ? 1 : 0);
     if (key == _preview_key) return;
     _preview_key = key;
     const bool photo = _project.output.kind == OutputKind::Photo;
-    _frames.request(frame_spec(_time, W, H, photo));
+    FrameSpec f = frame_spec(_time, W, H, photo);
+    if (_check_focus && !f.views.empty()) {
+        f.views.clear();
+        f.focus = focus;
+        f.sharp = sharp_dioptres(_project.dof, cam.lens);
+    }
+    _frames.request(f);
 }
 
 
 // ===========================================================================
 // Once a frame
 // ===========================================================================
+
+void RenderSession::start_pick(bool focus) {
+    _pick_target = true;
+    _pick_focus = focus;
+}
+
+void RenderSession::pick_in_picture(float u, float v) {
+    const CameraState c = trajectory().at(_time);
+    const int W = std::max(_frames.width(), 1), H = std::max(_frames.height(), 1);
+    if (c.lens.projection == Projection::Orthographic) return;
+    float in[4];
+    lens_intrinsics(c.lens, W, H, in);
+    double ray[3], R[9];
+    if (!camhost::generate_ray((u * W - in[2]) / in[0], (v * H - in[3]) / in[1],
+                               (int)c.lens.projection, std::clamp(c.lens.tier, 0, 2), c.lens.dist, ray))
+        return;
+    quat_to_matrix3(c.rot, R);
+    _pick_ray = ray_ahead(_project, trajectory(), _rt, _time);
+    // CV axes (y down, z ahead) through the OpenGL camera's.
+    for (int k = 0; k < 3; k++)
+        _pick_ray.dir[k] = R[k*3] * ray[0] - R[k*3 + 1] * ray[1] - R[k*3 + 2] * ray[2];
+    _frames.request_depth(_pick_ray);
+    _pick_target = false;
+    _pick_waiting = _pick_by_ray = true;
+}
+
+void RenderSession::finish_pick(const double at[3]) {
+    if (_pick_focus) {
+        for (int d = 0; d < 3; d++) _project.dof.point[d] = at[d];
+        _project.dof.mode = FocusMode::Point;
+        project_changed();
+        return;
+    }
+    bool any = false;
+    for (uint8_t v : _sel) any = any || v;
+    for (int i = 0; i < (int)_project.keys.size(); i++) {
+        if (any && !selected(i)) continue;
+        Keyframe& k = _project.keys[(size_t)i];
+        k.aim = true;
+        for (int d = 0; d < 3; d++) k.target[d] = at[d];
+        k.roll = 0.0;
+        update_aim(k, _project.up);
+    }
+    project_changed();
+}
 
 void RenderSession::poll() {
     if (!_panel) return;
@@ -2038,34 +2147,35 @@ void RenderSession::poll() {
         if (view_pose(fs.pos, fs.rot, target)) _flight.push_back(fs);
     }
 
-    if (_pick_waiting) {
+    if (_pick_waiting && _pick_by_ray) {
+        double depth = 0.0, w[3];
+        if (_frames.poll_depth(0.0, depth)) {
+            _pick_waiting = false;
+            for (int d = 0; d < 3; d++) w[d] = _pick_ray.pos[d] + depth * _pick_ray.dir[d];
+            if (depth > 0.0) finish_pick(w);
+            else note(msg::pick_missed.get());
+        }
+    } else if (_pick_waiting) {
         float p[3];
         bool hit = false;
         if (_panel->take_pick(p, hit)) {
             _pick_waiting = false;
-            if (hit) {
-                double s[3] = {p[0], p[1], p[2]}, w[3];
-                _w2s.inverse().apply(s, w);
-                bool any = false;
-                for (uint8_t v : _sel) any = any || v;
-                for (int i = 0; i < (int)_project.keys.size(); i++) {
-                    if (any && !selected(i)) continue;
-                    Keyframe& k = _project.keys[(size_t)i];
-                    k.aim = true;
-                    for (int d = 0; d < 3; d++) k.target[d] = w[d];
-                    k.roll = 0.0;
-                    update_aim(k, _project.up);
-                }
-                project_changed();
-            } else {
-                note(msg::pick_missed.get());
-            }
+            double s[3] = {p[0], p[1], p[2]}, w[3];
+            _w2s.inverse().apply(s, w);
+            if (hit) finish_pick(w);
+            else note(msg::pick_missed.get());
         }
+    }
+    if (autofocus(_project) && _track_rev != _revision) {
+        _track.plan(_project, trajectory(), _rt);
+        _track_rev = _revision;
     }
 
     if (_job.state != Job::Idle) poll_export();
     else {
-        _frames.poll(0.0);
+        // The views of a blurred preview: a few a window frame.
+        _frames.poll(_project.dof.on ? 0.008 : 0.0);
+        if (autofocus(_project) && !_pick_waiting) measure_focus(_track, _frames, 0.002);
         request_preview();
     }
     const std::string err = _frames.take_error();
@@ -2189,6 +2299,7 @@ void RenderSession::poll_export() {
         // Effects that rewrite splats need them read first.
         bool ready = true;
         for (int i = 0; i < _frames.source_count(); i++) ready = _frames.effects_ready(i) && ready;
+        if (autofocus(_project)) ready = measure_focus(_track, _frames, 0.012) && ready;
         if (_frames.busy()) {
             _frames.poll(0.0);
             ready = false;

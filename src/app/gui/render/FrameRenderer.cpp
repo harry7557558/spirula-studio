@@ -29,6 +29,11 @@ constexpr float kDeadOpacity = -30.0f;
 // Pixels between the sky's ray samples; a sky is SH of degree <= 4.
 constexpr int kSkyGridPx = 8;
 constexpr int kSkyW = 1024, kSkyH = 512;
+// Views averaged before a frame is worth showing.
+constexpr int kFirstLook = 8;
+// A depth probe: a few degrees around its ray, enough for a steady median.
+constexpr int kProbePx = 32;
+constexpr double kProbeFov = 3.0 * 3.14159265358979323846 / 180.0;
 const char* const kModelNames[kNumProjections] = {"PINHOLE", "FISHEYE", "EQUISOLID",
                                                  "EQUIRECTANGULAR", "ORTHOGRAPHIC"};
 const char* const kTierNames[3] = {"NONE", "OPENCV", "THIN_PRISM"};
@@ -59,6 +64,39 @@ void camera_in(const CameraState& c, const spirula::Sim3& norm_to_world,
         }
         out[r*4+3] = (float)p[r];
     }
+}
+
+// lens_intrinsics with the camera's own shift of the picture.
+void view_intrinsics(const CameraState& c, int W, int H, float out[4], double scale = 1.0) {
+    lens_intrinsics(c.lens, W, H, out, scale);
+    out[2] += (float)(c.shift[0] * W);
+    out[3] += (float)(c.shift[1] * W);
+}
+
+// The focus check over a splat pass: no tint at the edge of what looks sharp,
+// full at ten times that. `depth` is along the rays, times `scale` in the world.
+void tint_unfocused(std::vector<uint8_t>& rgba, const std::vector<float>& depth, int W, int H,
+                    const CameraState& c, double scale, double focus, double sharp) {
+    static const float kNear[3] = {38.0f, 242.0f, 51.0f}, kFar[3] = {38.0f, 89.0f, 255.0f};
+    float intr[4];
+    view_intrinsics(c, W, H, intr);
+    const bool plane = c.lens.projection == Projection::Perspective;
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            const size_t i = (size_t)y * W + x;
+            if (depth[i] <= 0.0f) continue;
+            double ray[3] = {0.0, 0.0, 1.0};
+            if (plane)
+                camhost::generate_ray((x + 0.5 - intr[2]) / intr[0], (y + 0.5 - intr[3]) / intr[1],
+                                      0, std::clamp(c.lens.tier, 0, 2), c.lens.dist, ray);
+            const double off = 1.0 / std::max(depth[i] * scale * ray[2], 1e-9) - 1.0 / focus;
+            const float w = 0.75f * (float)std::clamp((std::fabs(off) / sharp - 1.0) / 9.0, 0.0, 1.0);
+            const float* tint = off > 0.0 ? kNear : kFar;
+            uint8_t* p = &rgba[i * 4];
+            for (int k = 0; k < 3; k++)
+                p[k] = (uint8_t)(p[k] * (1.0f - w) + tint[k] * (p[3] / 255.0f) * w + 0.5f);
+        }
 }
 
 // The camera's rays in a panorama's frame, rows as camera_in's: `to_world`
@@ -263,6 +301,23 @@ void main() {
 }
 )";
 
+// Premultiplied, display sRGB. A view on its way into the sum of them, or
+// with u_count > 0 the mean of that many on its way back out.
+const char* kMeanFrag = R"(#version 150
+uniform sampler2D u_t;
+uniform float u_count;
+out vec4 frag;
+void main() {
+    vec4 c = texelFetch(u_t, ivec2(gl_FragCoord.xy), 0) / max(u_count, 1.0);
+    // Light adds up; the curve is on the colour, not on its share of the pixel.
+    vec3 s = c.a > 0.0 ? c.rgb / c.a : vec3(0.0);
+    s = u_count > 0.0
+        ? mix(12.92 * s, 1.055 * pow(s, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, s))
+        : mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(0.04045, s));
+    frag = vec4(s * c.a, c.a);
+}
+)";
+
 // A transition's frame carried into one whose points reach the world
 // through `to_world`: a similarity, so the axes only turn and every length
 // scales alike.
@@ -311,6 +366,25 @@ GLuint compile_shader(GLenum type, const char* src) {
     return sh;
 }
 
+// `frag` run over the whole target; 0 when it does not build.
+GLuint make_pass(const char* frag) {
+    const GLuint vs = compile_shader(GL_VERTEX_SHADER, kCompVert);
+    const GLuint fs = compile_shader(GL_FRAGMENT_SHADER, frag);
+    GLuint prog = 0;
+    if (vs && fs) {
+        prog = glx::CreateProgram();
+        glx::AttachShader(prog, vs);
+        glx::AttachShader(prog, fs);
+        glx::LinkProgram(prog);
+        GLint ok = 0;
+        glx::GetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) { glx::DeleteProgram(prog); prog = 0; }
+    }
+    if (vs) glx::DeleteShader(vs);
+    if (fs) glx::DeleteShader(fs);
+    return prog;
+}
+
 }  // namespace
 
 
@@ -327,6 +401,7 @@ struct FrameRenderer::SplatHost {
 struct FrameRenderer::Slot {
     SourceView view;
     std::unique_ptr<RenderWorker> worker;
+    std::unique_ptr<RenderWorker> probe;    // depths, made when first asked for
     std::unique_ptr<PreviewRenderer> gl;
     bool gl_failed = false;
     std::shared_ptr<SplatHost> host;
@@ -349,6 +424,7 @@ struct FrameRenderer::Slot {
     ~Slot() {
         if (loader.joinable()) loader.join();
         if (worker) worker->stop();
+        if (probe) probe->stop();
     }
 };
 
@@ -378,6 +454,7 @@ void FrameRenderer::destroy_gl() {
     _pool_w = _pool_h = 0;
     if (_blend_fbo) { GLuint f = _blend_fbo; glx::DeleteFramebuffers(1, &f); _blend_fbo = 0; }
     if (_blend_prog) { glx::DeleteProgram(_blend_prog); _blend_prog = 0; }
+    if (_mean_prog) { glx::DeleteProgram(_mean_prog); _mean_prog = 0; }
     if (_fbo) { GLuint f = _fbo; glx::DeleteFramebuffers(1, &f); _fbo = 0; }
     if (_out_tex) { GLuint t = _out_tex; glDeleteTextures(1, &t); _out_tex = 0; }
     if (_vao) { GLuint v = _vao; glx::DeleteVertexArrays(1, &v); _vao = 0; }
@@ -400,6 +477,7 @@ void FrameRenderer::set_sources(const std::vector<SourceView>& sources) {
     }
     _stage = Stage::Idle;
     _passes.clear();
+    _probe = Probe();
     for (auto& s : _slots) {
         if (s->gl) s->gl->destroy_gl();
         drop_sky(s->sky_tex, s->sky_for);
@@ -597,11 +675,15 @@ std::string FrameRenderer::take_error() {
 void FrameRenderer::request(const FrameSpec& f) {
     _spec = f;
     _stage = Stage::Rendering;
+    _view = 0;
+    _shown = false;
+    start_view();
+}
+
+void FrameRenderer::start_view() {
     _passes.clear();
     for (int layer = 0; layer < 2; layer++) {
-        const LayerSpec& l = layer ? f.b : f.a;
-        _layer_tex[layer] = 0;
-        _layer_flip[layer] = false;
+        const LayerSpec& l = layer ? _spec.b : _spec.a;
         if (l.source < 0 || l.source >= (int)_slots.size()) continue;
         for (int v = 0; v < std::clamp(l.variants, 1, 2); v++) {
             Pass p;
@@ -624,11 +706,11 @@ void FrameRenderer::submit(Pass& p) {
         if (&o != &p && ol.source == l.source && o.id && !o.ready) return;   // its turn comes
     }
     const SourceStyle& style = l.style[std::clamp(p.variant, 0, 1)];
-    const CameraState& c = _spec.cam;
+    const CameraState& c = _spec.views.empty() ? _spec.cam : _spec.views[(size_t)_view];
     ViewRequest q;
     camera_in(c, s.view.norm_to_world, q.c2w);
     float intr[4];
-    lens_intrinsics(c.lens, _spec.width, _spec.height, intr, s.view.norm_to_world.s);
+    view_intrinsics(c, _spec.width, _spec.height, intr, s.view.norm_to_world.s);
     q.fx = intr[0]; q.fy = intr[1]; q.cx = intr[2]; q.cy = intr[3];
     q.W = _spec.width;
     q.H = _spec.height;
@@ -638,6 +720,7 @@ void FrameRenderer::submit(Pass& p) {
     q.distortion = kTierNames[tier];
     for (int k = 0; k < 8; k++) q.dist[k] = tier ? c.lens.dist[k] : 0.0f;
     q.raw = true;
+    q.depth = _spec.focus > 0.0 && _spec.sharp > 0.0;
     // The composite below puts this frame over its own backdrop, so the
     // engine draws no background: a sky here would be blended in twice.
     q.bg_mode = 3;
@@ -713,22 +796,78 @@ void FrameRenderer::submit(Pass& p) {
     p.sent = now_s();
 }
 
+bool FrameRenderer::ensure_gl(Slot& s) {
+    if (s.gl || s.gl_failed) return !s.gl_failed;
+    s.gl = std::make_unique<PreviewRenderer>();
+    bool ok = false;
+    if (s.view.kind == SourceView::Points && s.view.ds && s.view.post)
+        ok = s.gl->build(*s.view.ds, *s.view.post);
+    else if (s.view.kind == SourceView::Mesh && s.view.mesh)
+        ok = s.gl->build(*s.view.mesh, s.view.mesh_t2n);
+    if (!ok) {
+        s.gl_failed = true;
+        s.gl.reset();
+    }
+    return ok;
+}
+
+void FrameRenderer::request_depth(const FocusRay& r) {
+    _probe = Probe();
+    _probe.asked = true;
+    _probe.ray = r;
+    if (r.source < 0 || r.source >= (int)_slots.size()) return;
+    Slot& s = *_slots[(size_t)r.source];
+    const spirula::Sim3& to_world = s.view.norm_to_world;
+    if (s.view.kind != SourceView::Splats) {
+        const spirula::Sim3 inv = to_world.inverse();
+        double o[3], d[3];
+        inv.apply(r.pos, o);
+        inv.rotate(r.dir, d);
+        const float ro[3] = {(float)o[0], (float)o[1], (float)o[2]};
+        const float rd[3] = {(float)d[0], (float)d[1], (float)d[2]};
+        if (ensure_gl(s))
+            _probe.depth = to_world.s * surface_depth(s.gl->look_along(ro, rd), !s.gl->has_mesh());
+        return;
+    }
+    if (!s.view.hooks.engine_mutex) return;
+    if (!s.probe) {
+        s.probe = std::make_unique<RenderWorker>();
+        s.probe->start(s.view.cfg, s.view.hooks);
+    }
+    CameraState c;
+    double target[3];
+    for (int k = 0; k < 3; k++) {
+        c.pos[k] = r.pos[k];
+        target[k] = r.pos[k] + r.dir[k];
+    }
+    const double up[3] = {0, 0, 1};
+    aim_rotation(c.pos, target, up, 0.0, c.rot);
+    ViewRequest q;
+    camera_in(c, to_world, q.c2w);
+    q.W = q.H = kProbePx;
+    q.fx = q.fy = (float)(0.5 * kProbePx / std::tan(0.5 * kProbeFov));
+    q.cx = q.cy = 0.5f * kProbePx;
+    q.raw = q.depth = true;
+    q.bg_mode = 3;
+    q.sh_degree = 0;
+    _probe.id = s.probe->submit(q);
+}
+
+bool FrameRenderer::poll_depth(double wait, double& out) {
+    if (_probe.id) {
+        const Slot& s = *_slots[(size_t)_probe.ray.source];
+        ViewResult res;
+        if (!s.probe->take_result(_probe.id, res, wait)) return false;
+        _probe.depth = surface_depth(std::move(res.depth), false) * s.view.norm_to_world.s;
+    }
+    out = _probe.depth;
+    _probe = Probe();
+    return true;
+}
+
 unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
                                       const SourceStyle& style) {
-    if (s.gl_failed) return 0;
-    if (!s.gl) {
-        s.gl = std::make_unique<PreviewRenderer>();
-        bool ok = false;
-        if (s.view.kind == SourceView::Points && s.view.ds && s.view.post)
-            ok = s.gl->build(*s.view.ds, *s.view.post);
-        else if (s.view.kind == SourceView::Mesh && s.view.mesh)
-            ok = s.gl->build(*s.view.mesh, s.view.mesh_t2n);
-        if (!ok) {
-            s.gl_failed = true;
-            s.gl.reset();
-            return 0;
-        }
-    }
+    if (!ensure_gl(s)) return 0;
     const CameraState& c = _spec.cam;
     float c2w[12];
     camera_in(c, s.view.norm_to_world, c2w);
@@ -754,6 +893,8 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
     const int proj = std::clamp((int)c.lens.projection, 0, kNumProjections - 1);
     ps.tier = proj >= 3 ? 0 : std::clamp(c.lens.tier, 0, 2);
     for (int k = 0; k < 8; k++) ps.dist[k] = ps.tier ? c.lens.dist[k] : 0.0f;
+    ps.shift[0] = (float)(2.0 * c.shift[0]);
+    ps.shift[1] = (float)(-2.0 * c.shift[1] * W / H);
     if (l.clip) {
         double n[3], d;
         plane_in(s.view.norm_to_world, l.clip_n, l.level, n, d);
@@ -789,7 +930,7 @@ unsigned FrameRenderer::target(int index) {
         _pool_w = W;
         _pool_h = H;
     }
-    unsigned& t = _tex_pool[std::clamp(index, 0, 5)];
+    unsigned& t = _tex_pool[std::clamp(index, 0, (int)kPoolSize - 1)];
     if (!t) {
         GLuint g = 0;
         glGenTextures(1, &g);
@@ -799,15 +940,52 @@ unsigned FrameRenderer::target(int index) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        const bool sum = index == kSumTex;
+        glTexImage2D(GL_TEXTURE_2D, 0, sum ? GL_RGBA32F : GL_RGBA, W, H, 0, GL_RGBA,
+                     sum ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
     return t;
 }
 
 bool FrameRenderer::poll(double wait) {
-    if (_stage != Stage::Rendering) return false;
-    // Splat passes: collect what came back, and send the next of each worker.
+    const double until = now_s() + wait;
+    while (_stage == Stage::Rendering && collect(std::max(0.0, until - now_s()))) {
+        std::vector<Pass> passes;
+        passes.swap(_passes);
+        const int views = (int)_spec.views.size();
+        if (views) _spec.cam = _spec.views[(size_t)_view];
+        // The next view renders while this one is drawn.
+        const int done = ++_view;
+        if (done < views) start_view();
+        draw_layers(passes);
+        if (!ensure_compositor()) {
+            _error = "compositor unavailable (OpenGL 3.2 required)";
+        } else if (views) {
+            bind_target(target(kViewTex));
+            composite();
+            add_view(done, done >= std::min(kFirstLook, views));
+        } else {
+            ensure_output();
+            bind_target(_out_tex);
+            composite();
+            _shown = true;
+        }
+        if (done < views) {
+            // Drawing is only queued until here; `wait` is the GPU's time too.
+            glFinish();
+            if (now_s() >= until) return false;
+            continue;
+        }
+        _stage = Stage::Idle;
+        _done++;
+        return true;
+    }
+    return false;
+}
+
+// The splat passes: takes what came back, and sends the next of each worker.
+bool FrameRenderer::collect(double wait) {
     bool waiting = false;
     for (size_t i = 0; i < _passes.size(); i++) {
         Pass& p = _passes[i];
@@ -833,7 +1011,10 @@ bool FrameRenderer::poll(double wait) {
         if (!res.error.empty() || res.rgba8.empty()) {
             if (_error.empty()) _error = res.error;
         } else {
-            p.tex = target((int)i);
+            if (res.depth.size() * 4 == res.rgba8.size())
+                tint_unfocused(res.rgba8, res.depth, res.W, res.H, _spec.cam,
+                               s.view.norm_to_world.s, _spec.focus, _spec.sharp);
+            p.tex = target(kPassTex + (int)i);
             glBindTexture(GL_TEXTURE_2D, p.tex);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, res.W, res.H, 0, GL_RGBA,
@@ -844,30 +1025,34 @@ bool FrameRenderer::poll(double wait) {
         for (Pass& o : _passes)
             if (!o.id && !o.ready) submit(o);
     }
-    if (waiting) return false;
+    return !waiting;
+}
+
+void FrameRenderer::draw_layers(std::vector<Pass>& passes) {
     // Points and meshes, drawn now and kept, since the next draw of the same
     // model reuses its renderer's target.
-    for (size_t i = 0; i < _passes.size(); i++) {
-        Pass& p = _passes[i];
+    for (size_t i = 0; i < passes.size(); i++) {
+        Pass& p = passes[i];
         const LayerSpec& l = p.layer ? _spec.b : _spec.a;
         Slot& s = *_slots[(size_t)l.source];
         if (s.view.kind == SourceView::Splats) continue;
         const unsigned t = draw_gl_layer(s, l, l.style[std::clamp(p.variant, 0, 1)]);
         if (t) {
-            p.tex = target((int)i);
+            p.tex = target(kPassTex + (int)i);
             blend(t, false, 0, false, 0.0f, p.tex);
             p.flip = false;
         }
-        p.ready = true;
     }
     // Each layer: its one look, or its two mixed.
     for (int layer = 0; layer < 2; layer++) {
+        _layer_tex[layer] = 0;
+        _layer_flip[layer] = false;
         const Pass* v[2] = {nullptr, nullptr};
-        for (const Pass& p : _passes)
+        for (const Pass& p : passes)
             if (p.layer == layer && p.tex) v[std::clamp(p.variant, 0, 1)] = &p;
         const LayerSpec& l = layer ? _spec.b : _spec.a;
         if (v[0] && v[1]) {
-            _layer_tex[layer] = target(4 + layer);
+            _layer_tex[layer] = target(kLayerTex + layer);
             blend(v[0]->tex, v[0]->flip, v[1]->tex, v[1]->flip, l.style_mix, _layer_tex[layer]);
             _layer_flip[layer] = false;
         } else if (v[0] || v[1]) {
@@ -876,26 +1061,50 @@ bool FrameRenderer::poll(double wait) {
             _layer_flip[layer] = one->flip;
         }
     }
-    composite();
-    _stage = Stage::Idle;
-    _passes.clear();
-    _done++;
-    return true;
 }
 
-void FrameRenderer::blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w,
-                          unsigned dst) {
-    if (!ensure_compositor() || !_blend_prog) return;
+void FrameRenderer::bind_target(unsigned tex) {
     if (!_blend_fbo) {
         GLuint f = 0;
         glx::GenFramebuffers(1, &f);
         _blend_fbo = f;
     }
     glx::BindFramebuffer(GL_FRAMEBUFFER, _blend_fbo);
-    glx::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
+    glx::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     glViewport(0, 0, _spec.width, _spec.height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
+}
+
+void FrameRenderer::add_view(int done, bool show) {
+    if (show) ensure_output();
+    glx::UseProgram(_mean_prog);
+    glx::ActiveTexture(GL_TEXTURE0);
+    glx::Uniform1i(_mu[0], 0);
+    glx::BindVertexArray(_vao);
+    for (int out = 0; out < (show ? 2 : 1); out++) {
+        bind_target(out ? _out_tex : target(kSumTex));
+        // The first view replaces what the last frame left in the sum.
+        if (!out && done > 1) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE);
+        }
+        glBindTexture(GL_TEXTURE_2D, target(out ? kSumTex : kViewTex));
+        glx::Uniform1f(_mu[1], out ? (float)done : 0.0f);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glDisable(GL_BLEND);
+    glx::BindVertexArray(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glx::UseProgram(0);
+    glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    _shown = _shown || show;
+}
+
+void FrameRenderer::blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w,
+                          unsigned dst) {
+    if (!ensure_compositor() || !_blend_prog) return;
+    bind_target(dst);
     glx::UseProgram(_blend_prog);
     glx::ActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, a);
@@ -920,22 +1129,8 @@ void FrameRenderer::blend(unsigned a, bool flip_a, unsigned b, bool flip_b, floa
 bool FrameRenderer::ensure_compositor() {
     if (_prog) return true;
     if (!glx::init()) return false;
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, kCompVert);
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, kCompFrag);
-    if (!vs || !fs) return false;
-    _prog = glx::CreateProgram();
-    glx::AttachShader(_prog, vs);
-    glx::AttachShader(_prog, fs);
-    glx::LinkProgram(_prog);
-    glx::DeleteShader(vs);
-    glx::DeleteShader(fs);
-    GLint ok = 0;
-    glx::GetProgramiv(_prog, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        glx::DeleteProgram(_prog);
-        _prog = 0;
-        return false;
-    }
+    _prog = make_pass(kCompFrag);
+    if (!_prog) return false;
     const char* names[] = {"u_a", "u_b", "u_has_a", "u_has_b", "u_flip_a",
                            "u_flip_b", "u_mode", "u_mask", "u_mix", "u_dir",
                            "u_aspect", "u_bg", "u_tint0", "u_tint1", "u_soft", "u_zoom",
@@ -947,18 +1142,12 @@ bool FrameRenderer::ensure_compositor() {
     GLuint vao = 0;
     glx::GenVertexArrays(1, &vao);
     _vao = vao;
-    GLuint bvs = compile_shader(GL_VERTEX_SHADER, kCompVert);
-    GLuint bfs = compile_shader(GL_FRAGMENT_SHADER, kBlendFrag);
-    if (bvs && bfs) {
-        _blend_prog = glx::CreateProgram();
-        glx::AttachShader(_blend_prog, bvs);
-        glx::AttachShader(_blend_prog, bfs);
-        glx::LinkProgram(_blend_prog);
-        glx::GetProgramiv(_blend_prog, GL_LINK_STATUS, &ok);
-        if (!ok) { glx::DeleteProgram(_blend_prog); _blend_prog = 0; }
+    _blend_prog = make_pass(kBlendFrag);
+    _mean_prog = make_pass(kMeanFrag);
+    if (_mean_prog) {
+        _mu[0] = glx::GetUniformLocation(_mean_prog, "u_t");
+        _mu[1] = glx::GetUniformLocation(_mean_prog, "u_count");
     }
-    if (bvs) glx::DeleteShader(bvs);
-    if (bfs) glx::DeleteShader(bfs);
     const char* bnames[] = {"u_t0", "u_t1", "u_flip0", "u_flip1", "u_has1", "u_w"};
     for (int i = 0; _blend_prog && i < 6; i++) _bu[i] = glx::GetUniformLocation(_blend_prog, bnames[i]);
     return true;
@@ -1070,13 +1259,16 @@ std::string FrameRenderer::image_error(const std::string& path) const {
 }
 
 void FrameRenderer::ensure_sky_rays() {
-    const Lens& lens = _spec.cam.lens;
+    const CameraState& cam = _spec.cam;
+    const Lens& lens = cam.lens;
     const int W = _spec.width, H = _spec.height;
-    if (_ray_tex && lens == _ray_lens && W == _ray_w && H == _ray_h) return;
+    if (_ray_tex && lens == _ray_lens && W == _ray_w && H == _ray_h &&
+        cam.shift[0] == _ray_shift[0] && cam.shift[1] == _ray_shift[1])
+        return;
     const int gw = (W + kSkyGridPx - 1) / kSkyGridPx + 1;
     const int gh = (H + kSkyGridPx - 1) / kSkyGridPx + 1;
     float intr[4];
-    lens_intrinsics(lens, W, H, intr);
+    view_intrinsics(cam, W, H, intr);
     const int proj = std::clamp((int)lens.projection, 0, kNumProjections - 1);
     const int tier = proj >= 3 ? 0 : std::clamp(lens.tier, 0, 2);
     const bool ortho = lens.projection == Projection::Orthographic;
@@ -1113,41 +1305,38 @@ void FrameRenderer::ensure_sky_rays() {
     _ray_w = W;
     _ray_h = H;
     _ray_lens = lens;
+    _ray_shift[0] = cam.shift[0];
+    _ray_shift[1] = cam.shift[1];
+}
+
+void FrameRenderer::ensure_output() {
+    const int W = _spec.width, H = _spec.height;
+    if (_fbo && W == _out_w && H == _out_h) return;
+    if (!_fbo) {
+        GLuint f = 0, t = 0;
+        glx::GenFramebuffers(1, &f);
+        glGenTextures(1, &t);
+        _fbo = f;
+        _out_tex = t;
+    }
+    glBindTexture(GL_TEXTURE_2D, _out_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glx::BindFramebuffer(GL_FRAMEBUFFER, _fbo);
+    glx::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_TEXTURE_2D, _out_tex, 0);
+    glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    _out_w = W;
+    _out_h = H;
 }
 
 void FrameRenderer::composite() {
-    if (!ensure_compositor()) {
-        _error = "compositor unavailable (OpenGL 3.2 required)";
-        return;
-    }
     const int W = _spec.width, H = _spec.height;
-    if (!_fbo || W != _out_w || H != _out_h) {
-        if (!_fbo) {
-            GLuint f = 0, t = 0;
-            glx::GenFramebuffers(1, &f);
-            glGenTextures(1, &t);
-            _fbo = f;
-            _out_tex = t;
-        }
-        glBindTexture(GL_TEXTURE_2D, _out_tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA,
-                     GL_UNSIGNED_BYTE, nullptr);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glx::BindFramebuffer(GL_FRAMEBUFFER, _fbo);
-        glx::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                  GL_TEXTURE_2D, _out_tex, 0);
-        glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
-        _out_w = W;
-        _out_h = H;
-    }
-    glx::BindFramebuffer(GL_FRAMEBUFFER, _fbo);
-    glViewport(0, 0, W, H);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
     glx::UseProgram(_prog);
     // The backdrop: the project's panorama, upright in the world, else each
     // model's own sky; with neither, or a colour backdrop, the flat colour.

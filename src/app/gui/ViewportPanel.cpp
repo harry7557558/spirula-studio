@@ -16,6 +16,7 @@
 #include "i18n/catalog/TrainFields.h"
 #include "app/gui/GlLoader.h"   // GL types + 1.1 entry points
 #include "app/gui/render/Panorama.h"
+#include "app/gui/render/ThinLens.h"
 #include "checkpoint/BackgroundExport.h"
 
 #include "imgui.h"
@@ -2210,7 +2211,7 @@ void ViewportPanel::draw_preview(const ImVec2& avail) {
     if (_wipe_splits)
         draw_wipe(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
 
-    // A tool's pick is the same search, handed over instead of recentred on.
+    // A tool's pick is what is seen there, handed over instead of recentred on.
     if (_tool_pick) {
         _tool_pick = false;
         _tool_pick_done = true;
@@ -2225,7 +2226,9 @@ void ViewportPanel::draw_preview(const ImVec2& avail) {
                 rd[r] = m[r*4+0]*dcv[0] - m[r*4+1]*dcv[1] - m[r*4+2]*dcv[2];
             if (_ortho)
                 for (int r = 0; r < 3; r++) ro[r] += m[r*4]*u - m[r*4+1]*v;
-            if (_preview.pick_point(ro, rd, p)) {
+            const double at = render::surface_depth(_preview.look_along(ro, rd), !_preview.has_mesh());
+            if (at > 0.0) {
+                for (int r = 0; r < 3; r++) p[r] = ro[r] + (float)at * rd[r];
                 shared_point(p, _tool_pick_at);
                 _tool_pick_hit = true;
             }

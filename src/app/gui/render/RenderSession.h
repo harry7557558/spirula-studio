@@ -18,6 +18,7 @@
 #include "app/gui/render/FrameSink.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
 #include "i18n/Message.h"
@@ -248,6 +249,14 @@ private:
     // What the keys do now, over the view's bottom-left corner. `pip`: the
     // corner picture was drawn, which it keeps clear of.
     void draw_hint(const ViewportOverlay& v, bool pip);
+    // Where the camera at the playhead is focused.
+    void draw_focus(const ViewportOverlay& v, const ViewProjection& vp, const CameraState& c);
+    // The next click on the model, or on the camera's picture, says where the
+    // selected keys look, or with `focus` what stays sharp.
+    void start_pick(bool focus);
+    // That click on the picture, at fractions of it.
+    void pick_in_picture(float u, float v);
+    void finish_pick(const double at[3]);
 
     // ---- frames ----
     FrameSpec frame_spec(double t, int W, int H, bool photo);
@@ -297,6 +306,7 @@ private:
     void draw_output_section(float full);
     void draw_keys_section(float full);
     void draw_lens_section(float full);
+    void draw_dof_section(float full);
     void draw_motion_section(float full);
     void draw_effects_section(float full);
     void draw_transition_settings(Transition kind, float param[2], float colour[3],
@@ -377,6 +387,11 @@ private:
     std::string _preview_key;
     bool _preview_wanted = true;
     int _preview_w = 0, _preview_h = 0;
+    // An autofocus's track, planned for revision `_track_rev`; and whether the
+    // preview shows what is out of focus rather than blurring it.
+    FocusTrack _track;
+    uint64_t _track_rev = 0;
+    bool _check_focus = false;
     // Steering the camera from its own picture: 0 automatic, else NavCamera's
     // mode + 1; the navigation it steers with, whose pose is the key's each
     // time; the key in hand and the last frame it was steered.
@@ -401,6 +416,10 @@ private:
     std::vector<Keyframe> _xform_from;   // the keys as the operator found them
     bool _pick_target = false;
     bool _pick_waiting = false;
+    bool _pick_focus = false;
+    // The click went to the camera's picture, along this ray.
+    bool _pick_by_ray = false;
+    FocusRay _pick_ray;
     int _fly_block_key = 0;
     float _mouse[2] = {0, 0};
     bool _mouse_in = false;
