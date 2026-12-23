@@ -10,6 +10,7 @@
 #include "engine/Engine.h"
 #include "core/ColorSpace.h"
 #include "data/DatasetParser.h"
+#include "data/GridBubble.h"
 #include "data/Json.h"
 #include "data/Region.h"
 #include "data/ResolutionSchedule.h"
@@ -32,6 +33,8 @@
 #include <vector>
 
 namespace spirula {
+
+struct SplatCloud;   // checkpoint/SplatPly.h
 
 struct RegionCameras;
 
@@ -311,6 +314,7 @@ public:
 
     // Parse the dataset + bake POST-split cameras. No GPU work.
     void load_dataset();
+    bool preview_only = false;   // set before load_dataset() by one that will not train
     // --partition / --partition-part: keeps one part's frames and points of a
     // freshly parsed dataset. A no-op without the flag.
     void apply_partition_config(ParsedDataset& d);
@@ -319,6 +323,22 @@ public:
     // intersected. Null for all of space.
     std::shared_ptr<const Region> roi;
     std::shared_ptr<const RegionCameras> roi_cameras;
+    // The parsers' up guess, training frame, which the dataset turns nowhere.
+    float scene_up[3] = {0, 0, 1};
+    // Builds the dataset's init_bubble_grid.bin (data/GridBubble.h) beside it when
+    // there is none; one already there, built or by hand, is kept. Read back
+    // into view_grid, the dataset's frame. Not with view_volume off.
+    void build_bubble_grid();
+    // After training: fits view_grid to the trained splats, by their depth in
+    // each photo, into the run folder's bubble_grid.bin.
+    void refine_bubble_grid();
+    // view_grid fitted to the splats in the engine. `agreement`: how well their
+    // depth matches the dataset's points (dsparse::depth_agreement).
+    dsparse::GridBubble fit_bubble_grid(double* agreement = nullptr);
+    // In place of setup_engine(), to render a trained model's depth only: no
+    // colour, images or run folder. In the training frame, as a run saves them.
+    void load_splats(const spirula::SplatCloud& splats);
+    std::shared_ptr<const dsparse::GridBubble> view_grid;
     // The whole seed cloud (parsed frame) and which of it the part owns, kept
     // from before the partition cut it down: what the region masks project.
     std::vector<double> roi_cloud;

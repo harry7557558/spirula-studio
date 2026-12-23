@@ -62,7 +62,104 @@ and training validation outlines are overlays, so they remain visible through
 the scene. Evaluation images excluded by the dataset parser are not part of
 that camera table.
 
+## Up and speed
+
+A splat model is in its run's training frame, whose +Z is seldom up, so
+training records the parsers' up guess in the .ply header as
+`comment spirula_up x y z` (the frame the file reads back in, before any
+SuperSplat Y-up turn); the editor's moves and exports turn it with the model.
+Turntable and first person turn about it, E/Q move along it, and trackball and
+free fly turn about the view's own up, in all three viewers:
+
+- The app takes it from the header, else from the run's dataset (as the video
+  render does); a view still at home is re-framed about it.
+- The training web viewer (`src/app/webviewer/viewer.html`) gets it in the
+  normalized frame from `/scene`.
+- The standalone viewer (`viewer/`) turns the model so it is +Z, as its +Z
+  and +Y choices do, under Up: "As recorded", picked when the file has one.
+
+In first person and free fly the pivot turns with the view, staying ahead at
+its distance. Turning by mouse (or the app's navigation ball) scales with the
+square root of the speed; moving scales with the speed. A middle-button drag
+turns and a right-button or Shift drag pans everywhere. The standalone
+viewer's keys, stick and first-person wheel move a quarter of the fit radius
+a second at 1x, and its slider tops out at 4x.
+
 `navigation_hint_test` covers arcs, hemispheres, outliers, outward cameras,
 an inward ring that converges nowhere, scale/translation invariance, and
 degenerate captures. Optional dataset path arguments report the mode and both
 scores using the real parser without loading images.
+
+## Staying in the view volume
+
+The view volume is the grid Bubble (`data/GridBubble.h`): where the photos
+support a view, smoothed, about the photographer's walk between them. With
+`view_volume` on (the default), a training run builds it from the parsed
+cameras and SfM points and saves it once beside the dataset as
+`init_bubble_grid.bin`, reusing one already there; `run.json` names it under
+`init_bubble_grid`. It is cautious: sparse SfM points leave wall and doorway
+hard to tell apart, so separate pieces stay apart.
+
+When training ends, it is fitted to the model (`refine_grid_bubble`) and saved
+in the run folder as `bubble_grid.bin`; the dataset's stays as built. Each
+photo's depth is rendered 128 pixels across, to the front of the first steep
+rise in opacity, and its sightlines mark cells free or solid. The volume grows
+from the first one through free cells, a camera spacing clear of solid ones
+and of the floor (the lowest solid with free space over it, column by column),
+and is smoothed again. Photos taken in stations are joined where one station
+is in clear sight of the next. A run stopped before half its steps saves none.
+
+A model cut after training, in this app or another, gets a new fit from
+`spirula fit-volume <model> [--run <folder>]` or the viewer's File > **Refit
+View Volume** (`app/VolumeFit.h`), which runs it as a child process. It starts
+from the dataset's first volume, never from a fitted one, so dents left by
+deleted splats go. The dataset and settings come from the run folder the model
+is in, or the one named. The run's own model updates its `bubble_grid.bin`;
+any other gets `<name>_bubble_grid.bin` beside it, which viewers prefer for
+that model. Outside a run folder that file is in the model's own frame, as
+viewers find no `scene_transform.json` there.
+
+It refuses, writing nothing, in two cases:
+
+- most photos are outside the first volume, so it was built for another
+  alignment of the dataset;
+- the model was moved, turned or scaled. Splats are looked up in the run's own
+  model, within a hundredth of a camera spacing, and half must be there. The
+  rendered depth must also agree with the dataset's points
+  (`depth_agreement`), the only check when the run's model is gone. That one is
+  coarse: one outdoor scene scored 63% in place, 55% turned by 3 degrees, 31%
+  scaled by 1.2 and 4% turned by 90, against a limit of 35%.
+
+Either file is a line of JSON (format, version, grid shape, origin, axes,
+cell, step, up; dataset frame) then a signed byte of distance to the boundary
+per cell, negative inside. The dataset frame is that of the poses and points
+as its files give them, before training centres, turns or scales them. The
+rows of `axes` are the grid's directions, the third up, and `origin` is
+measured along them: cell (i, j, k) is centred at axes^T * (origin + cell * (i
++ 0.5, j + 0.5, k + 0.5)), k fastest in the file.
+
+A splat model with a volume gets a **stay in view volume** checkbox in all
+three viewers: the app (under Navigation, from the run folder's file, else the
+dataset's), the training web viewer (`/volume`, placed by `/scene`'s
+`volume_from`; always the first volume) and the standalone viewer (with a
+model's folder, the fitted one before the first; as `&bubbles=<url>`, or
+dropped on a loaded model, placed by the run's `scene_transform.json`; its up
+stands in for one the model lacks). Point clouds, meshes, dataset previews and
+the training viewport never offer it.
+
+With a volume, each viewer's Center menu gains **view volume center**, the
+mean of the inside cells, and picks it; a view still at home is framed about
+it.
+
+While it is on, travel by keys, stick, pan or wheel is checked along its
+whole path every half cell (`sweep_in_grid`): it stops where it would first
+leave and slides along the boundary, so no thin part is passed however fast
+the move. Within 0.4 s of the boundary at its speed, its approach slows
+gradually (`brake_in_grid`), so it stops rather than glances off; a
+first-person wheel step plays out over the next frames to brake the same
+way. A view set outright (home, a photo's view, a recentre) is only pushed
+back down the distance's gradient (`keep_in_grid`), or to the nearest inside
+cell where the stored distance has run out. In turntable and trackball the
+eye alone moves and turns back to the pivot, keeping its roll; in first
+person and free fly the pivot moves with it, so turning in place is never
+blocked. An orthographic view is left alone.

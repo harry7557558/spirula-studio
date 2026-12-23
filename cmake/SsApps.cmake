@@ -156,6 +156,10 @@ list(APPEND SS_TOOL_DEFS SS_TOOL_MARKER=1)
 list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/export_main.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_EXPORT=1)
 
+# ---- view volume of an edited model: both backends ----
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/volume_main.cpp)
+list(APPEND SS_TOOL_DEFS SS_TOOL_FIT_VOLUME=1)
+
 if(SS_BUILD_SFM)
     # ---- structure from motion ----
     # The SfM module carries its own Vulkan context and SPIR-V and shares

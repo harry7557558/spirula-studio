@@ -381,6 +381,8 @@ void GuiApp::draw_train_settings() {
                       FileDialog::Mode::Folder, {}, start.u8string());
         }
         ui::help_on_hover_disabled(msg::pick_photo_folder);
+        if (ui::Checkbox(fld::view_volume, &_cfg.view_volume)) _cfg_ui.touched.insert("view_volume");
+        ui::help_on_hover_disabled(fld::view_volume_help);
         ImGui::EndDisabled();
     }
     draw_engine_device_picker(busy);

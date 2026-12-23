@@ -3859,6 +3859,16 @@ SS_MSG(viewport_center,
     PT("centro"),        IT("centro"),       NL("centrum"),      RU("центр"),
     TR("merkez"));
 
+SS_MSG(viewport_center_volume,
+    EN("view volume center"),       JA("撮影範囲の中心"),
+    ZH_HANS("拍摄范围中心"),            ZH_HANT("拍攝範圍中心"),
+    KO("촬영 범위 중심"),               DE("Mitte des Aufnahmebereichs"),
+    FR("centre du volume de prise de vue"),
+    ES("centro del volumen de captura"),
+    PT("centro do volume de captura"), IT("centro del volume di ripresa"),
+    NL("midden van het opnamevolume"),
+    RU("центр объёма съёмки"),         TR("çekim hacminin merkezi"));
+
 SS_MSG(viewport_center_help,
     EN("The point the view orbits about and Reset view frames: a statistic of the cameras or of the points, or the model's own origin. This moves only the view, never the model."),
     JA("視点が回転する中心であり、ビューのリセットで画面に収める点です。カメラまたは点の統計値か、モデル自身の原点を選びます。動くのは視点だけで、モデルは動きません。"),
@@ -4066,6 +4076,44 @@ SS_MSG(viewport_nav_help,
     NL("Navigatiemodus (gelijk aan de webviewer):\n- {0} / {1} -- linkermuisknop draaien, rechter/midden of Shift verschuiven, wiel zoomen ({1}: E/Q rollen)\n- {2} / {3} -- linkermuisknop kijken, WASD/pijlen bewegen, E/Q omhoog-omlaag ({3}: E/Q rollen)\n- Gamepad: linkerstick bewegen, rechterstick kijken, triggers omhoog-omlaag/rollen."),
     RU("Навигация как в веб-просмотрщике.\n- {0} / {1}: левая кнопка вращает, правая/средняя/Shift сдвигает, колесо приближает ({1}: крен E/Q).\n- {2} / {3}: левая кнопка смотрит, WASD/стрелки перемещают, E/Q вверх/вниз ({3}: крен).\n- Геймпад: левый стик движет, правый поворачивает, триггеры меняют высоту или крен."),
     TR("Gezinme web görüntüleyicisindeki gibidir.\n- {0} / {1}: sol tuş döndürür, sağ/orta/Shift kaydırır, tekerlek yakınlaştırır ({1}: E/Q yalpa).\n- {2} / {3}: sol tuş bakar, WASD/oklar hareket eder, E/Q yukarı/aşağı ({3}: yalpa).\n- Oyun kolu: sol çubuk hareket, sağ çubuk bakış, tetikler yükseklik/yalpa."));
+
+SS_MSG(viewport_stay_inside,
+    EN("stay in view volume"),     JA("撮影範囲内に留まる"),
+    ZH_HANS("留在拍摄范围内"),          ZH_HANT("留在拍攝範圍內"),
+    KO("촬영 범위 안에 머물기"),         DE("im Aufnahmebereich bleiben"),
+    FR("rester dans le volume de prise de vue"),
+    ES("quedarse en el volumen de captura"),
+    PT("ficar no volume de captura"),  IT("restare nel volume di ripresa"),
+    NL("binnen het opnamevolume blijven"),
+    RU("оставаться в объёме съёмки"),  TR("çekim hacminde kal"));
+
+SS_MSG(viewport_stay_inside_help,
+    EN("Keep the eye where the photos were taken from, "
+       "where the model looks right. Off: go anywhere."),
+    JA("視点を写真の撮影位置の範囲に保ち、"
+       "モデルが正しく見える場所に留めます。オフ：どこへでも移動できます。"),
+    ZH_HANS("让视点留在照片的拍摄位置范围内，"
+            "模型在那里看起来正确。关闭：可去任何地方。"),
+    ZH_HANT("讓視點留在照片的拍攝位置範圍內，"
+            "模型在那裡看起來正確。關閉：可去任何地方。"),
+    KO("시점을 사진을 찍은 위치 범위 안에 두어 "
+       "모델이 제대로 보이게 합니다. 끄면 어디든 갈 수 있습니다."),
+    DE("Hält den Blickpunkt dort, wo die Fotos aufgenommen wurden, "
+       "wo das Modell stimmt. Aus: überallhin."),
+    FR("Garde l'œil là où les photos ont été prises, "
+       "où le modèle est juste. Désactivé : partout."),
+    ES("Mantiene el ojo donde se tomaron las fotos, "
+       "donde el modelo se ve bien. Desactivado: a cualquier parte."),
+    PT("Mantém o olho onde as fotos foram tiradas, "
+       "onde o modelo fica certo. Desligado: qualquer lugar."),
+    IT("Tiene l'occhio dove sono state scattate le foto, "
+       "dove il modello è corretto. Spento: ovunque."),
+    NL("Houdt het oogpunt waar de foto's zijn genomen, "
+       "waar het model klopt. Uit: overal heen."),
+    RU("Держит точку зрения там, откуда сняты фото, "
+       "где модель выглядит верно. Выкл.: куда угодно."),
+    TR("Bakış noktasını fotoğrafların çekildiği yerde tutar, "
+       "model orada doğru görünür. Kapalı: her yer."));
 
 SS_MSG(viewport_speed_help,
     EN("Move speed for pan / keyboard / gamepad (log scale; the web viewer's "

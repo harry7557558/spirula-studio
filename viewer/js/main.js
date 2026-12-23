@@ -20,6 +20,8 @@ const opts = {
   primitive: 0, gamut: toColMajor(GAMUTS['Rec.709']), transfer: 0, isLinear: false,
   shDegree: 0, exposure: 1.0, opacityScale: 1.0,
   cameraModel: 'perspective', upAxis: 'z', showGrid: true, gridRadius: 1,
+  // 'file': the up a Spirula .ply records (comment spirula_up), stored frame
+  fileUp: null, upMatrix: [1,0,0, 0,1,0, 0,0,1],
   // what the view orbits about (#center-mode; dsparse::CenterMode index)
   centerMode: 2,
   background: hexToRgb('0a0b0e'), shade: true, flatShade: false, meshColor: true,
@@ -96,6 +98,19 @@ async function boot() {
     if (bgUrl) await fetchBackground(bgUrl, bgFrame, 'user', false);
     else if (url && model) await fetchBackground(url.slice(0, url.lastIndexOf('/') + 1) + MODEL_SKY, null, 'model', true);
   } catch (e) { showToast('Background image: ' + e.message); }
+  // &bubbles=<url>: the model's view volume (a grid file), placed by the run's
+  // scene_transform.json beside the model.
+  const bubblesUrl = params.get('bubbles');
+  if (bubblesUrl && model?.type === 'splat') {
+    try {
+      // Small files a run or dataset may rewrite: revalidated, never stale.
+      const st = await fetch(url.slice(0, url.lastIndexOf('/') + 1) + 'scene_transform.json', { cache: 'no-cache' });
+      if (st.ok) volume.trainFromWorld = await readTrainFromWorld(new File([await st.blob()], 'scene_transform.json'));
+      const b = await fetch(bubblesUrl, { cache: 'no-cache' });
+      if (!b.ok) throw new Error(`${b.status} ${bubblesUrl}`);
+      await attachGrid(new File([await b.blob()], GRIDS[0]));
+    } catch (e) { showToast('View volume: ' + e.message); }
+  }
 }
 
 // Fetch a model URL plus any sibling files it references (so hosting a
@@ -157,7 +172,7 @@ window.__viewer = {
   sphereToEquirect: (w) => renderer.sphereToEquirect(w),
   get dataset() { return dataset; },
   // [cx, cy, cz, radius] of the loaded model about the chosen centering
-  get fit() { return model && model.type === 'dataset' ? dsFitSphere(opts.centerMode) : fitSphere(opts.centerMode); },
+  get fit() { return model && model.type === 'dataset' ? dsFitSphere(opts.centerMode) : splatFit(opts.centerMode); },
   viewFromCamera: (i) => viewFromCamera(i),
   pickCamera: (px, py) => pickCamera(px, py),
 };
@@ -176,6 +191,7 @@ function loop(now) {
   if (nav.gamepadTick(dt)) dirty = true;
 
   if (dirty) {
+    keepInVolume(dt);
     if (model && model.type === 'splat') maybeSort(false);
     renderer.render(camera, opts);
     dirty = false;
@@ -195,8 +211,382 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// The shortest turn taking unit `u` onto +Z (column-major):
+// R = c I + [v]x + v v^T / (1 + c), v = u x z, c = u . z.
+function levelTo(u) {
+  const c = u[2];
+  if (c < -0.9999) return [1,0,0, 0,-1,0, 0,0,-1];
+  const v = [u[1], -u[0], 0], k = 1 / (1 + c);
+  const K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
+  const R = new Array(9);
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++) R[j*3 + i] = (i === j ? c : 0) + K[i][j] + k * v[i] * v[j];
+  return R;
+}
 function upTransform() {
+  if (opts.upAxis === 'file' && opts.fileUp) return levelTo(opts.fileUp);
   return opts.upAxis === 'y' ? [1,0,0, 0,0,1, 0,-1,0] : [1,0,0, 0,1,0, 0,0,1];
+}
+// The dataset's view volume, a grid of signed distance to its boundary
+// (GRIDS, written by training, data/GridBubble.h): a line of JSON,
+// then one signed byte per cell in steps of `step`, negative inside, in the
+// dataset's frame. While "stay inside" is on, in first person and free fly, an
+// eye that leaves it is pushed back down the distance's gradient onto the
+// boundary, so it slides along it. It is on by default there.
+const volume = { grid: null, stay: true,
+  // The loaded splat model's: its training frame from the dataset's
+  // (scene_transform.json beside it) and whether it is stored Y-up.
+  trainFromWorld: null, yUp: false, center: null,
+  inside: null };   // the eye's last place inside, dataset frame
+const flipY = v => volume.yUp ? [-v[0], -v[2], -v[1]] : v;   // its own inverse
+// Dataset frame to the model's stored frame, and back.
+function toStored(x) {
+  const T = volume.trainFromWorld;
+  if (T) x = [0, 1, 2].map(k => T.s * (T.R[k][0] * x[0] + T.R[k][1] * x[1] + T.R[k][2] * x[2]) + T.t[k]);
+  return flipY(x);
+}
+function fromStored(p) {
+  const T = volume.trainFromWorld;
+  p = flipY(p);
+  if (!T) return p;
+  const q = [0, 1, 2].map(k => (p[k] - T.t[k]) / T.s);
+  return [0, 1, 2].map(k => T.R[0][k] * q[0] + T.R[1][k] * q[1] + T.R[2][k] * q[2]);
+}
+// Signed distance at x (dataset frame), trilinear; past the grid, the gap to it added.
+function gridDistance(G, x) {
+  const g = [0, 1, 2].map(k => (G.axes[k][0] * x[0] + G.axes[k][1] * x[1] + G.axes[k][2] * x[2] - G.origin[k]) / G.cell - 0.5);
+  let beyond = 0, d = 0;
+  const i0 = [], f = [];
+  for (let k = 0; k < 3; k++) {
+    const n = G.shape[k];
+    const c = Math.min(Math.max(g[k], 0), n - 1);
+    beyond += (g[k] - c) ** 2;
+    i0[k] = Math.min(Math.floor(c), n - 2);
+    f[k] = c - i0[k];
+  }
+  const [ny, nz] = [G.shape[1], G.shape[2]];
+  for (let c = 0; c < 8; c++) {
+    const o = [c >> 2 & 1, c >> 1 & 1, c & 1];
+    const w = o.reduce((m, b, k) => m * (b ? f[k] : 1 - f[k]), 1);
+    if (w) d += w * G.data[((i0[0] + o[0]) * ny + i0[1] + o[1]) * nz + i0[2] + o[2]];
+  }
+  return d * G.step + Math.sqrt(beyond) * G.cell;
+}
+// Staying inside is for moving among the photos' viewpoints, not orbiting.
+const staysInside = () => volume.stay && (nav.mode === 'fps' || nav.mode === 'fly');
+function syncVolumeRows() {
+  const row = $('stay-inside-row');
+  if (row) row.style.display = volume.grid && (nav.mode === 'fps' || nav.mode === 'fly') ? '' : 'none';
+  if ($('stay-inside')) $('stay-inside').checked = volume.stay;
+  const show = $('show-volume-row');
+  if (show) show.style.display = volume.grid ? '' : 'none';
+}
+function setNavMode(mode) {
+  nav.mode = mode;
+  nav._glide = 0;
+  if ($('nav-mode')) $('nav-mode').value = mode;
+  syncVolumeRows();
+  dirty = true;
+}
+// The surface as a polygon mesh (surface nets): a vertex in each cell the
+// boundary crosses, at the mean of its crossings, and a quad across each grid
+// edge the boundary cuts. Its triangles, shaded by facing and tinted by height,
+// and its edges as lines.
+function volumeSurface(G) {
+  const n = G.shape, m = [n[0] - 1, n[1] - 1, n[2] - 1];
+  if (m.some(x => x < 1)) return null;
+  const at = (i, j, k) => G.data[(i * n[1] + j) * n[2] + k];
+  const vid = new Int32Array(m[0] * m[1] * m[2]).fill(-1);
+  const vg = [];
+  const E = [[0,0,0,1,0,0],[0,1,0,1,1,0],[0,0,1,1,0,1],[0,1,1,1,1,1],
+             [0,0,0,0,1,0],[1,0,0,1,1,0],[0,0,1,0,1,1],[1,0,1,1,1,1],
+             [0,0,0,0,0,1],[1,0,0,1,0,1],[0,1,0,0,1,1],[1,1,0,1,1,1]];
+  for (let i = 0; i < m[0]; i++)
+    for (let j = 0; j < m[1]; j++)
+      for (let k = 0; k < m[2]; k++) {
+        let s = [0, 0, 0], c = 0;
+        for (const e of E) {
+          const d0 = at(i + e[0], j + e[1], k + e[2]), d1 = at(i + e[3], j + e[4], k + e[5]);
+          if ((d0 < 0) === (d1 < 0)) continue;
+          const t = d0 / (d0 - d1);
+          for (let a = 0; a < 3; a++) s[a] += e[a] + (e[a + 3] - e[a]) * t;
+          c++;
+        }
+        if (!c) continue;
+        vid[(i * m[1] + j) * m[2] + k] = vg.length;
+        vg.push([i + s[0] / c, j + s[1] / c, k + s[2] / c]);
+      }
+  const vw = vg.map(g => {
+    const q = [0, 1, 2].map(a => G.origin[a] + (g[a] + 0.5) * G.cell);
+    return toStored([0, 1, 2].map(k => G.axes[0][k] * q[0] + G.axes[1][k] * q[1] + G.axes[2][k] * q[2]));
+  });
+  const tint = (g) => {
+    const t = g[2] / Math.max(m[2], 1);
+    return [77 + 178 * t, 230 - 128 * t, 255 - 178 * t];
+  };
+  const tri = { pos: [], col: [], dlt: [] }, lines = { pos: [], col: [], dlt: [] };
+  const L = [0.36, 0.48, 0.8];
+  const face = (q) => {
+    const [a, b, c, d] = q.map(v => vw[v]);
+    const u = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], v = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+    const nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(...nn) || 1;
+    const shade = 0.45 + 0.55 * Math.abs((nn[0] * L[0] + nn[1] * L[1] + nn[2] * L[2]) / len);
+    for (const [x, y, z] of [[0, 1, 2], [0, 2, 3]])
+      for (const [p, o] of [[x, y], [y, z], [z, x]]) {
+        tri.pos.push(...vw[q[p]]);
+        tri.col.push(...tint(vg[q[p]]).map(c => Math.round(c * shade)));
+        tri.dlt.push(...[0, 1, 2].map(k => vw[q[p]][k] - vw[q[o]][k]));
+      }
+    for (let e = 0; e < 4; e++) {
+      const p = q[e], o = q[(e + 1) % 4];
+      if (p > o) continue;   // each shared edge once, from its lower vertex
+      const c = tint(vg[p]).map(Math.round);
+      const dd = [0, 1, 2].map(k => vw[p][k] - vw[o][k]);
+      lines.pos.push(...vw[p], ...vw[o]); lines.col.push(...c, ...c);
+      lines.dlt.push(...dd, ...dd.map(x => -x));
+    }
+  };
+  const cube = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= m[0] || j >= m[1] || k >= m[2])
+    ? -1 : vid[(i * m[1] + j) * m[2] + k];
+  for (let i = 0; i < n[0]; i++)
+    for (let j = 0; j < n[1]; j++)
+      for (let k = 0; k < n[2]; k++) {
+        const d0 = at(i, j, k);
+        const next = [[i + 1, j, k], [i, j + 1, k], [i, j, k + 1]];
+        for (let a = 0; a < 3; a++) {
+          const [x, y, z] = next[a];
+          if (x >= n[0] || y >= n[1] || z >= n[2] || (d0 < 0) === (at(x, y, z) < 0)) continue;
+          // the four cells about this edge, around it
+          const ring = a === 0 ? [[i, j - 1, k - 1], [i, j, k - 1], [i, j, k], [i, j - 1, k]]
+                     : a === 1 ? [[i - 1, j, k - 1], [i - 1, j, k], [i, j, k], [i, j, k - 1]]
+                     :           [[i - 1, j - 1, k], [i, j - 1, k], [i, j, k], [i - 1, j, k]];
+          const q = ring.map(c => cube(...c));
+          if (q.every(v => v >= 0)) face(q);
+        }
+      }
+  const pack = (b) => ({ pos: new Float32Array(b.pos), col: new Uint8Array(b.col), dlt: new Float32Array(b.dlt) });
+  return { tris: pack(tri), edges: pack(lines) };
+}
+function volumeShapes(G) {
+  const s = volumeSurface(G);
+  return { mesh: s?.edges, tinted: s?.tris };
+}
+function setVolume(grid) {
+  volume.grid = grid;
+  volume.inside = null;
+  volume.stay = true;
+  syncVolumeRows();
+  renderer?.setVolumeShapes(grid ? volumeShapes(grid) : null);
+  volume.center = grid ? toStored(grid.center) : null;
+  const option = $('center-mode')?.querySelector(`option[value="${VOLUME_CENTER}"]`);
+  if (option) option.disabled = !volume.center;
+  if (volume.center) opts.centerMode = VOLUME_CENTER;
+  else if (opts.centerMode === VOLUME_CENTER) opts.centerMode = 1;
+  if ($('center-mode')) $('center-mode').value = String(opts.centerMode);
+}
+// The distance's gradient at x, central differences half a cell apart.
+function gridGradient(G, x) {
+  const h = 0.5 * G.cell;
+  return [0, 1, 2].map(k => {
+    const a = [...x], b = [...x];
+    a[k] += h; b[k] -= h;
+    return (gridDistance(G, a) - gridDistance(G, b)) / (2 * h);
+  });
+}
+// An x outside goes down the gradient onto the boundary, else (where the stored
+// distance has run out and is flat) to the nearest inside cell's centre.
+function pushIn(G, x) {
+  let d = gridDistance(G, x);
+  for (let it = 0; it < 4 && d > 0; it++) {
+    const grad = gridGradient(G, x), n = Math.hypot(...grad);
+    if (n < 1e-9) break;
+    x = x.map((v, k) => v - grad[k] / n * (d + 1e-3 * G.cell));
+    d = gridDistance(G, x);
+  }
+  return d > 0 ? nearestInside(G, x) ?? x : x;
+}
+function nearestInside(G, x) {
+  const g = [0, 1, 2].map(k => (G.axes[k][0] * x[0] + G.axes[k][1] * x[1] + G.axes[k][2] * x[2] - G.origin[k]) / G.cell - 0.5);
+  const [nx, ny, nz] = G.shape;
+  let best = Infinity, c = null;
+  for (let i = 0, q = 0; i < nx; i++)
+    for (let j = 0; j < ny; j++)
+      for (let k = 0; k < nz; k++, q++) {
+        if (G.data[q] >= 0) continue;
+        const e = (i - g[0]) ** 2 + (j - g[1]) ** 2 + (k - g[2]) ** 2;
+        if (e < best) { best = e; c = [i, j, k]; }
+      }
+  if (!c) return null;
+  const p = c.map((v, k) => G.origin[k] + (v + 0.5) * G.cell);
+  return [0, 1, 2].map(t => G.axes[0][t] * p[0] + G.axes[1][t] * p[1] + G.axes[2][t] * p[2]);
+}
+// A move from inside to x, checked every half cell: stopped where it first leaves and
+// slid along the boundary there, so nothing thin is passed. For travel, not jumps.
+function sweepIn(G, from, x) {
+  const gap = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+  if (gridDistance(G, from) > 0) return gridDistance(G, x) > 0 ? pushIn(G, x) : x;
+  let a = from, b = x;
+  for (let pass = 0; pass < 2; pass++) {
+    const n = Math.min(Math.max(1, Math.ceil(gap(a, b) / (0.5 * G.cell))), 4000);
+    let last = a, out = null;
+    for (let s = 1; s <= n && !out; s++) {
+      const q = a.map((v, k) => v + (b[k] - v) * s / n);
+      if (gridDistance(G, q) > 0) out = q; else last = q;
+    }
+    if (!out) return b;
+    if (pass === 1) return last;
+    // The rest of the move, less its part into the boundary, from the last point inside.
+    const grad = gridGradient(G, out), len = Math.hypot(...grad);
+    const rest = b.map((v, k) => v - last[k]);
+    const into = len > 0 ? rest.reduce((s, v, k) => s + v * grad[k] / len, 0) : 0;
+    a = last;
+    b = last.map((v, k) => v + (into > 0 ? rest[k] - into * grad[k] / len : 0));
+  }
+  return a;
+}
+// A move from inside to x that heads for the boundary within BRAKE_TIME at its
+// speed loses part of its approach, more the nearer the boundary: it slows there
+// gradually, keeping its sideways part. Returns x itself when nothing is ahead.
+const BRAKE_TIME = 0.4;
+function brakeIn(G, from, x, dt) {
+  const m = x.map((v, k) => v - from[k]), len = Math.hypot(...m);
+  if (!(dt > 0) || len < 1e-12 || gridDistance(G, from) > 0) return x;
+  const ahead = Math.min(Math.max(len / dt * BRAKE_TIME, 3 * G.cell), 80 * G.cell);
+  const h = 0.5 * G.cell;
+  let s0 = 0, d0 = gridDistance(G, from), clear = -1, hit = null;
+  for (let s = h; s <= ahead + 1e-9 && !hit; s += h) {
+    const q = from.map((v, k) => v + m[k] / len * s), d = gridDistance(G, q);
+    if (d > 0) { clear = s0 + (s - s0) * -d0 / (d - d0); hit = q; }
+    s0 = s; d0 = d;
+  }
+  if (!hit) return x;
+  const grad = gridGradient(G, hit), n = Math.hypot(...grad);
+  const into = n > 0 ? m.reduce((t, v, k) => t + v * grad[k] / n, 0) : 0;
+  if (into <= 0) return x;
+  const keep = Math.max(0.05, clear / ahead);
+  return x.map((v, k) => v - (1 - keep) * into * grad[k] / n);
+}
+function keepInVolume(dt) {
+  const G = volume.grid;
+  if (!staysInside() || !G || camera.model === 'orthographic') { volume.inside = null; return; }
+  const U = upTransform();
+  const x0 = fromStored(mat3.mulVec(mat3.transpose(U), camera.pos));
+  // Travel is checked along its path; a view set outright is only pushed in.
+  const travel = nav.travelled;
+  nav.travelled = false;
+  const x = volume.inside && travel ? sweepIn(G, volume.inside, brakeIn(G, volume.inside, x0, dt))
+                                    : gridDistance(G, x0) > 0 ? pushIn(G, x0) : x0;
+  volume.inside = x;
+  if (x === x0) return;
+  const pos = mat3.mulVec(U, toStored(x));
+  if (nav.mode === 'turntable' || nav.mode === 'trackball')
+    camera.lookAt(pos, camera.target, camera.up());   // still facing the pivot, same roll
+  else {
+    camera.target = v3.add(camera.target, v3.sub(pos, camera.pos));
+    camera.pos = pos;
+  }
+}
+// Best first: the model's own (<name>_bubble_grid.bin, from fit-volume), the run's,
+// fitted to its model, then its dataset's from before training.
+const GRIDS = ['bubble_grid.bin', 'init_bubble_grid.bin'];
+const baseName = (path) => path.toLowerCase().split('/').pop();
+const isGrid = (path) => /(^|_)bubble_grid\.bin$/.test(baseName(path));
+function bestGrid(entries, modelPath = '') {
+  const own = baseName(modelPath).replace(/(\.compressed)?\.[^.]*$/, '') + '_' + GRIDS[0];
+  // Another model's own is not this one's; dropped alone, any will do.
+  const rank = (e) => [own, ...GRIDS].indexOf(baseName(e.path));
+  const grids = entries.filter(e => isGrid(e.path));
+  const known = grids.filter(e => !modelPath || rank(e) >= 0).sort((a, b) => rank(a) - rank(b));
+  return known[0];
+}
+
+// A grid file: its header, cells and the centre of the inside, and its up
+// in the model's stored frame.
+async function readGrid(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const nl = buf.indexOf(10);
+  if (nl < 0) throw new Error('not a bubble_grid.bin');
+  const h = JSON.parse(new TextDecoder().decode(buf.subarray(0, nl)));
+  if (h.format !== 'spirula-bubble-grid') throw new Error('not a bubble_grid.bin');
+  const n = h.shape[0] * h.shape[1] * h.shape[2];
+  const data = new Int8Array(buf.buffer, buf.byteOffset + nl + 1, n);
+  if (data.length !== n) throw new Error('bubble_grid.bin is cut short');
+  let cnt = 0;
+  const g = [0, 0, 0];
+  for (let i = 0, q = 0; i < h.shape[0]; i++)
+    for (let j = 0; j < h.shape[1]; j++)
+      for (let k = 0; k < h.shape[2]; k++, q++)
+        if (data[q] < 0) { g[0] += i; g[1] += j; g[2] += k; cnt++; }
+  if (!cnt) throw new Error('bubble_grid.bin holds no inside');
+  const gc = g.map((v, k) => h.origin[k] + (v / cnt + 0.5) * h.cell);
+  const center = [0, 1, 2].map(k => h.axes[0][k] * gc[0] + h.axes[1][k] * gc[1] + h.axes[2][k] * gc[2]);
+  const grid = { shape: h.shape, origin: h.origin, axes: h.axes, cell: h.cell, step: h.step, data, center };
+  let up = h.up || null;
+  const T = volume.trainFromWorld;
+  if (up && T) up = [0, 1, 2].map(k => T.R[k][0] * up[0] + T.R[k][1] * up[1] + T.R[k][2] * up[2]);
+  const un = up ? Math.hypot(...up) : 0;
+  return { grid, up: un > 1e-6 ? flipY(up.map(x => x / un)) : null };
+}
+
+// train_from_world of a run's scene_transform.json, or null.
+async function readTrainFromWorld(file) {
+  try {
+    const j = JSON.parse(await file.text()).train_from_world;
+    const R = j.rotation.matrix_3x3, s = Number(j.scale), t = j.translation.map(Number);
+    return R.length === 3 && isFinite(s) && t.length === 3 ? { R, s, t } : null;
+  } catch { return null; }
+}
+
+// A grid file dropped on a loaded splat model becomes its view volume.
+// Its up stands in for one the model does not record; either way the view is
+// framed again about the volume's centre.
+async function attachGrid(file) {
+  const { grid, up } = await readGrid(file);
+  if (up && !opts.fileUp) setRecordedUp(up);
+  setVolume(grid);
+  fitModel();
+  showToast(`View volume: ${grid.shape.join(' x ')} grid${volume.trainFromWorld ? '' : ' (no scene_transform.json: dataset frame)'}`, false);
+}
+
+// A model that records its up is shown that way up; one that does not falls
+// back from 'file' to +Z.
+function setRecordedUp(up) {
+  opts.fileUp = up;
+  const option = $('up-axis')?.querySelector('option[value=file]');
+  if (option) option.disabled = !up;
+  if (up) setUpAxis('file');
+  else if (opts.upAxis === 'file') setUpAxis('z');
+}
+// A hosted file's first 64 KiB, read off the stream (a server may ignore Range).
+async function urlHead(url) {
+  const reader = (await fetch(url, { headers: { Range: 'bytes=0-65535' } })).body.getReader();
+  const parts = [];
+  let n = 0;
+  while (n < 1 << 16) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); n += value.length;
+  }
+  reader.cancel().catch(() => {});
+  return new TextDecoder().decode(await new Blob(parts).arrayBuffer()).slice(0, 1 << 16);
+}
+// A Spirula .ply's recorded up, in the frame the splats are stored in; null
+// when it has none. The header is ASCII and ends well inside 64 KiB.
+async function plyRecordedUp(file, yUp) {
+  let head;
+  try {
+    head = file.urlStream ? await urlHead(file.urlStream) : await file.slice(0, 1 << 16).text();
+  } catch { return null; }
+  const end = head.indexOf('end_header');
+  const m = /^comment spirula_up (\S+) (\S+) (\S+)\s*$/m.exec(end < 0 ? head : head.slice(0, end));
+  if (!m) return null;
+  let u = [+m[1], +m[2], +m[3]];
+  const n = Math.hypot(u[0], u[1], u[2]);
+  if (!(n > 1e-6)) return null;
+  u = u.map(x => x / n);
+  // Recorded before the SuperSplat Y-up turn, which this viewer keeps.
+  return yUp ? [-u[0], -u[2], -u[1]] : u;
 }
 // Fit the camera to the current model using a robust (median-based) center
 // and radius — trained splats and generated meshes often contain far-away
@@ -204,7 +594,7 @@ function upTransform() {
 function fitModel() {
   if (!model) return;
   if (model.type === 'dataset') { if (dataset) fitDataset(dsFitSphere(opts.centerMode)); return; }
-  const fs = fitSphere(opts.centerMode);        // [cx,cy,cz, medianDist] (native frame)
+  const fs = splatFit(opts.centerMode);         // [cx,cy,cz, medianDist] (native frame)
   const c = mat3.mulVec(upTransform(), [fs[0], fs[1], fs[2]]);
   const r = 2.0 * fs[3] || 1;
   opts.gridRadius = r;
@@ -214,8 +604,10 @@ function fitModel() {
 // into the new canonical orientation; the camera stays put, so there is no
 // viewport reset and the toggle takes effect immediately.
 function setUpAxis(axis) {
-  if (axis === opts.upAxis) return;
+  if (axis === 'file' && !opts.fileUp) axis = 'z';
+  if ($('up-axis')) $('up-axis').value = axis;
   opts.upAxis = axis;
+  opts.upMatrix = upTransform();
   lastSortDir = [0,0,0];
   dirty = true;
 }
@@ -226,15 +618,23 @@ function setCenterMode(mode) {
   if (mode === opts.centerMode) return;
   opts.centerMode = mode;
   if (!model) return;
-  const fs = model.type === 'dataset' ? dsFitSphere(mode) : fitSphere(mode);
+  const fs = model.type === 'dataset' ? dsFitSphere(mode) : splatFit(mode);
   recenterAt(mat3.mulVec(upTransform(), [fs[0], fs[1], fs[2]]));
 }
 const CAMERA_CENTER_MODES = { 2: 1, 3: 4, 5: 4 };   // camera mode -> its point fallback
+const VOLUME_CENTER = 6;   // after the dataset's modes: the view volume's centre
+// The WASM fit, with the volume's centre as a seventh centre.
+function splatFit(mode) {
+  if (mode !== VOLUME_CENTER) return fitSphere(mode);
+  const fs = fitSphere(1);
+  return volume.center ? [...volume.center, fs[3]] : fs;
+}
 // Camera modes fall back to point statistics when no camera poses exist.
 function syncCenterMenu() {
   const sel = $('center-mode');
   const hasCameras = !!(model?.type === 'dataset' && dataset?.cameras.length);
-  for (const o of sel.options) o.disabled = !hasCameras && (+o.value in CAMERA_CENTER_MODES);
+  for (const o of sel.options)
+    o.disabled = +o.value === VOLUME_CENTER ? !volume.center : !hasCameras && (+o.value in CAMERA_CENTER_MODES);
   if (!hasCameras && opts.centerMode in CAMERA_CENTER_MODES) {
     opts.centerMode = CAMERA_CENTER_MODES[opts.centerMode];
     sel.value = String(opts.centerMode);
@@ -362,6 +762,18 @@ async function load(input) {
   clearTimeout(toastTimer);
   $('toast').style.display = 'none';
   const entries = toEntries(input);
+  // A grid file alone is the loaded splat model's view volume; one that can't
+  // be read leaves the model as it was.
+  if (entries.length && entries.every(e => isGrid(e.path))) {
+    try {
+      if (model?.type !== 'splat') throw new Error('load a splat model first, then drop its bubble_grid.bin');
+      await attachGrid(await bestGrid(entries).getFile());
+    } catch (e) {
+      console.error(e);
+      showToast('View volume: ' + e.message);
+    }
+    return;
+  }
   try {
     if (looksLikeDataset(entries)) { await loadDataset(entries); return; }
     try {
@@ -406,12 +818,22 @@ async function loadSingleModel(entries) {
   // never thousands of unrelated dataset images.
   const needsSiblings = entries.some(e => /\.(gltf|obj)$/i.test(e.path));
   const looseSog = entries.some(e => /(^|\/)meta\.json$/i.test(e.path));   // its images are WebPs
+  const grids = entries.filter(e => isGrid(e.path));
+  entries = entries.filter(e => !isGrid(e.path));
   let wanted = entries.filter(e => /\.(ply|obj|gltf|glb|stl|spz|sog)$/i.test(e.path) ||
     (looseSog && /(^|\/)meta\.json$|\.webp$/i.test(e.path)) ||
     (needsSiblings && /\.(bin|mtl|png|jpg|jpeg|webp)$/i.test(e.path)));
   if (!wanted.length) wanted = entries;
   const files = await Promise.all(wanted.map(e => e.getFile()));
   const res = await loadModel(files);
+  const ply = res.kind === 'splat' && files.find(f => /\.ply$/i.test(f.name));
+  setRecordedUp(ply ? await plyRecordedUp(ply, !!res.data.yUp) : null);
+  volume.yUp = res.kind === 'splat' && !!res.data.yUp;
+  const modelEntry = entries.find(e => /\.ply$/i.test(e.path));
+  const dir = modelEntry ? modelEntry.path.slice(0, modelEntry.path.lastIndexOf('/') + 1).toLowerCase() : null;
+  const st = dir !== null && entries.find(e => e.path.toLowerCase() === dir + 'scene_transform.json');
+  volume.trainFromWorld = st ? await readTrainFromWorld(await st.getFile()) : null;
+  setVolume(null);
   const firstModel = !model;
   if (dataset) { try { dsFree(); } catch {} }   // release the retained point cloud
   dataset = null;
@@ -445,7 +867,7 @@ async function loadSingleModel(entries) {
   // model (e.g. dropping the mesh of the same object after a splat) keeps
   // the current view. The scene scale (move/zoom speed) is still refreshed.
   if (firstModel) fitModel();
-  else { const fs = fitSphere(opts.centerMode); nav._sceneScale = 2.0 * fs[3] || 1; opts.gridRadius = nav._sceneScale; }
+  else { const fs = splatFit(opts.centerMode); nav._sceneScale = 2.0 * fs[3] || 1; opts.gridRadius = nav._sceneScale; }
   lastSortDir = [0,0,0]; lastSortMode = -1;
   if (model.type === 'splat') maybeSort(true);   // initial order, synchronous
   histCache.clear();
@@ -455,6 +877,10 @@ async function loadSingleModel(entries) {
   $('st-file').textContent = name.length>22 ? '…'+name.slice(-21) : name;
   setStatus(model.type==='splat' ? 'Splat model loaded' : 'Mesh loaded', 'ok');
   await modelBackground(entries);
+  const bubbles = bestGrid(grids, name || 'model');
+  if (bubbles && res.kind === 'splat') {
+    try { await attachGrid(await bubbles.getFile()); } catch (e) { showToast('View volume: ' + e.message); }
+  }
   dirty = true;
 }
 
@@ -479,6 +905,8 @@ async function loadDataset(entries, token) {
   const res = token
     ? { ...parseDatasetComponent(token), components: dataset.components, selectedToken: token }
     : await loadDatasetFiles(entries);
+  setRecordedUp(null);
+  setVolume(null);
 
   renderer.setDataset({ points: res.points, frustum: res.frustum });
   // Keep the wasm-side dataset resident so double-click point picking
@@ -499,8 +927,7 @@ async function loadDataset(entries, token) {
   opts.hoverCam = -1;
   showDatasetUI(res.summary);
   const navHint = dsNavigation();
-  nav.mode = navHint ? 'trackball' : 'fly';
-  $('nav-mode').value = nav.mode;
+  setNavMode(navHint ? 'trackball' : 'fly');
   opts.centerMode = res.cameras.length && navHint === 2 ? 3 : 2;
   $('center-mode').value = String(opts.centerMode);
   updateNavLegend();
@@ -655,7 +1082,8 @@ function wireInput() {
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (pointers.size === 1) {
-      const panning = e.shiftKey || p.button === 1 || p.button === 2;
+      // The middle button turns, as in the app.
+      const panning = e.shiftKey || p.button === 2;
       nav.drag(dx, dy, panning);
       dirty = true;
     } else if (pointers.size === 2) {
@@ -1137,7 +1565,7 @@ function wireControls() {
     if (!el) { console.warn('no control #' + id); return; }
     el.addEventListener(ev, fn);
   };
-  bind('nav-mode','change', e => nav.mode = e.target.value);
+  bind('nav-mode','change', e => setNavMode(e.target.value));
   bind('move-speed','input', e => { nav.speedExp = +e.target.value; $('v-speed').textContent = Math.pow(10,+e.target.value).toFixed(2)+'×'; });
   bind('btn-reset','click', () => { if (model) fitModel(); else nav.reset(); });
 
@@ -1180,7 +1608,9 @@ function wireControls() {
     dirty=true;
   });
   bind('fov','input', e => { camera.fov = +e.target.value*Math.PI/180; fovMemory[camera.model] = camera.fov; $('v-fov').textContent = e.target.value+'°'; dirty=true; });
-  bind('up-axis','change', e => setUpAxis(e.target.checked ? 'y' : 'z'));
+  bind('up-axis','change', e => setUpAxis(e.target.value));
+  bind('stay-inside','change', e => { volume.stay = e.target.checked; dirty = true; });
+  bind('volume-style','input', e => { opts.volumeStyle = ['off', 'mesh', 'tinted'][+e.target.value]; dirty = true; });
   bind('center-mode','change', e => setCenterMode(e.target.value));
   bind('flat-shade','change', e => { opts.flatShade = e.target.checked; dirty=true; });
   bind('mesh-color','change', e => { opts.meshColor = e.target.checked; dirty=true; });
@@ -1234,8 +1664,8 @@ function syncControls() {
 function updateNavLegend() {
   const m = $('nav-mode').value;
   const L = {
-    turntable: 'LMB Orbit · MMB/Shift Pan · Wheel Zoom · DblClick Center',
-    trackball: 'LMB Rotate · MMB/Shift Pan · Wheel Zoom · E/Q Roll · DblClick Center',
+    turntable: 'LMB/MMB Orbit · RMB/Shift Pan · Wheel Zoom · DblClick Center',
+    trackball: 'LMB/MMB Rotate · RMB/Shift Pan · Wheel Zoom · E/Q Roll · DblClick Center',
     fps: 'WASD Move · E/Q Up/Down · LMB Look · DblClick Center',
     fly: 'WASD Move · E/Q Roll · LMB Look · DblClick Center',
   };

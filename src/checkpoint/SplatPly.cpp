@@ -46,6 +46,8 @@ struct PlyHeader {
     bool binary_le = false;
     bool ascii = false;
     bool y_up = false;
+    bool has_up = false;
+    float up[3] = {0, 0, 1};
     int64_t num_vertex = 0;
     std::string primitive;
     std::string region_camera_hash;
@@ -105,6 +107,16 @@ PlyHeader read_header(std::istream& f) {
                 h.region_camera_hash = std::move(hash);
             }
             if (line == "comment spirula_coordinate_system supersplat_y_up") h.y_up = true;
+            if (tag == "spirula_up") {
+                float u[3];
+                if (ss >> u[0] >> u[1] >> u[2]) {
+                    const float n = std::sqrt(u[0]*u[0] + u[1]*u[1] + u[2]*u[2]);
+                    if (n > 1e-6f && std::isfinite(n)) {
+                        for (int k = 0; k < 3; k++) h.up[k] = u[k] / n;
+                        h.has_up = true;
+                    }
+                }
+            }
             if (const auto primitive = primitive_from_ply_comment(line))
                 h.primitive = *primitive;
         } else if (tok == "element") {
@@ -201,7 +213,7 @@ int sb_lobes_from_params(int n_params, const std::string& path) {
 
 std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
                              const std::string& primitive, bool y_up, const std::string& region_camera_hash,
-                             bool refinement_score) {
+                             bool refinement_score, const float* up) {
     std::ostringstream h;
     h << "ply\n";
     h << "format binary_little_endian 1.0\n";
@@ -211,6 +223,8 @@ std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
     }
     if (primitive == "mip" || primitive == "2dgs") h << "comment SplatRenderMode: " << primitive << "\n";
     if (y_up) h << "comment spirula_coordinate_system supersplat_y_up\n";
+    // In the frame read_splat_ply returns, which a Y-up file is turned back to.
+    if (up) h << "comment spirula_up " << up[0] << " " << up[1] << " " << up[2] << "\n";
     h << "element vertex " << std::setfill('0') << std::setw(20) << vertices << "\n";
     h << "property float x\nproperty float y\nproperty float z\n";
     h << "property float nx\nproperty float ny\nproperty float nz\n";
@@ -260,6 +274,15 @@ bool splat_ply_y_up(const std::string& path) {
     return f && read_header(f).y_up;
 }
 
+bool splat_ply_up(const std::string& path, float up[3]) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    const PlyHeader h = read_header(f);
+    if (!h.has_up) return false;
+    for (int k = 0; k < 3; k++) up[k] = h.up[k];
+    return true;
+}
+
 
 namespace {
 
@@ -302,6 +325,8 @@ public:
         }
         _shape.primitive = _h.primitive;
         _shape.region_camera_hash = _h.region_camera_hash;
+        _shape.has_up = _h.has_up;
+        for (int k = 0; k < 3; k++) _shape.up[k] = _h.up[k];
         _shape.sh_degree = sh_degree_from_rest((int)_crest.size(), path);
         _shape.sb_lobes = sb_lobes_from_params((int)_csb.size(), path);
         _shape.num = _h.num_vertex;
@@ -515,7 +540,9 @@ void write_splat_ply(const SplatCloud& c, const std::string& path,
     fs::create_directories(fs::path(path).parent_path(), ec);
     BufferedOutputFile ply(path, std::ios::binary);
     if (!ply) throw std::runtime_error("cannot open for writing: " + path);
-    ply << splat_ply_header(kept, c.basis(), c.primitive);
+    float up[3] = {c.up[0], c.up[1], c.up[2]};
+    if (moved) moved->turn(up);
+    ply << splat_ply_header(kept, c.basis(), c.primitive, false, "", false, c.has_up ? up : nullptr);
     std::vector<float> buffer;
     write_splat_ply_rows(c, ply, buffer, keep, moved);
     ply.close();
@@ -535,7 +562,10 @@ void transform_splat_ply(const std::string& source, const std::string& destinati
     BufferedOutputFile ply(destination, std::ios::binary);
     std::vector<float> buffer;
     if (!ply) throw std::runtime_error("cannot open for writing: " + destination);
-    ply << splat_ply_header(total, chunk.basis(), chunk.primitive);
+    float up[3] = {chunk.up[0], chunk.up[1], chunk.up[2]};
+    moved.turn(up);
+    ply << splat_ply_header(total, chunk.basis(), chunk.primitive, false, "", false,
+                            chunk.has_up ? up : nullptr);
     for (int64_t first = 0; first < total; first += chunk_rows) {
         chunk.num = std::min(chunk_rows, total - first);
         reader.size(chunk, chunk.num);

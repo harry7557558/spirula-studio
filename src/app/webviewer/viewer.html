@@ -453,6 +453,7 @@
         <div class="ctrl-label"><span>Center</span></div>
         <select id="center-mode" autocomplete="off" title="What the view orbits about and Reset Camera frames. Moves the view, never the model."></select>
       </div>
+      <div class="ctrl-label" id="stay-inside-row" style="display:none" title="Keep the eye where the photos were taken from, where the model looks right."><label for="stay-inside"><span>Stay in View Volume</span></label><label class="toggle"><input type="checkbox" id="stay-inside" autocomplete="off" /></label></div>
       <button class="btn" id="btn-reset-pose">Reset Camera</button>
     </div>
 
@@ -646,14 +647,196 @@ const cam = {
   up()      { return quat.rotVec(this.rot, [0,1,0]); },
   forward() { return quat.rotVec(this.rot, [0,0,-1]); },
 
+  // Above the centre looking down the scene's up, then tipped toward the
+  // horizon: the native viewer's reset_pose.
   reset() {
-    const c = Scene.center();
-    this.pos = [c[0], c[1], c[2] + 1];
-    this.rot = quat.identity();
+    const c = Scene.center(), u = Nav.worldUp;
+    this.pos = v3.add(c, u);
     this.target = c.slice();
+    // The shortest turn taking the camera's back axis, +Z, onto u.
+    if (u[2] < -0.9999) this.rot = [1, 0, 0, 0];
+    else {
+      const w = 1 + u[2], n = Math.hypot(u[0], u[1], w);
+      this.rot = [-u[1] / n, u[0] / n, 0, w / n];
+    }
     Nav.orbit(0, -250);
   },
 };
+
+// ═══════════════════════════════════════════════════════
+// View volume: the dataset's grid Bubble, from /volume, and its frame from
+// /scene. While "stay inside" is on, travel is checked along its path, slowed
+// near the boundary and stopped at it; a view set outright is pushed back in.
+// The app's data/GridBubble.h, ported.
+// ═══════════════════════════════════════════════════════
+const Volume = {
+  grid: null,         // shape, origin, axes, cell, step, data (dataset frame)
+  from: null,         // dataset frame from the normalized one, 3 x 4 row-major
+  on: false,
+  inside: null,       // the eye's last place inside, dataset frame
+  _t: 0,
+  toGrid(p) { const M = this.from; return [0, 1, 2].map(r => M[4*r] * p[0] + M[4*r+1] * p[1] + M[4*r+2] * p[2] + M[4*r+3]); },
+  fromGrid(x) {
+    const M = this.from, d = [0, 1, 2].map(r => x[r] - M[4*r+3]);
+    const a = [M[0], M[1], M[2], M[4], M[5], M[6], M[8], M[9], M[10]];
+    const det = a[0]*(a[4]*a[8]-a[5]*a[7]) - a[1]*(a[3]*a[8]-a[5]*a[6]) + a[2]*(a[3]*a[7]-a[4]*a[6]);
+    const inv = [a[4]*a[8]-a[5]*a[7], a[2]*a[7]-a[1]*a[8], a[1]*a[5]-a[2]*a[4],
+                 a[5]*a[6]-a[3]*a[8], a[0]*a[8]-a[2]*a[6], a[2]*a[3]-a[0]*a[5],
+                 a[3]*a[7]-a[4]*a[6], a[1]*a[6]-a[0]*a[7], a[0]*a[4]-a[1]*a[3]].map(v => v / det);
+    return [0, 1, 2].map(r => inv[3*r] * d[0] + inv[3*r+1] * d[1] + inv[3*r+2] * d[2]);
+  },
+  // Signed distance at x, trilinear; past the grid, the gap to it added.
+  distance(x) {
+    const G = this.grid, i0 = [], f = [];
+    let beyond = 0, d = 0;
+    for (let k = 0; k < 3; k++) {
+      const t = (G.axes[k][0] * x[0] + G.axes[k][1] * x[1] + G.axes[k][2] * x[2] - G.origin[k]) / G.cell - 0.5;
+      const c = Math.min(Math.max(t, 0), G.shape[k] - 1);
+      beyond += (t - c) ** 2;
+      i0[k] = Math.min(Math.floor(c), G.shape[k] - 2);
+      f[k] = c - i0[k];
+    }
+    const [ny, nz] = [G.shape[1], G.shape[2]];
+    for (let c = 0; c < 8; c++) {
+      const o = [c >> 2 & 1, c >> 1 & 1, c & 1];
+      const w = o.reduce((m, b, k) => m * (b ? f[k] : 1 - f[k]), 1);
+      if (w) d += w * G.data[((i0[0] + o[0]) * ny + i0[1] + o[1]) * nz + i0[2] + o[2]];
+    }
+    return d * G.step + Math.sqrt(beyond) * G.cell;
+  },
+  center() {
+    const G = this.grid, s = [0, 0, 0];
+    let cnt = 0;
+    for (let i = 0, q = 0; i < G.shape[0]; i++)
+      for (let j = 0; j < G.shape[1]; j++)
+        for (let k = 0; k < G.shape[2]; k++, q++)
+          if (G.data[q] < 0) { s[0] += i; s[1] += j; s[2] += k; cnt++; }
+    if (!cnt) return null;
+    const g = s.map((v, k) => G.origin[k] + (v / cnt + 0.5) * G.cell);
+    return this.fromGrid([0, 1, 2].map(k => G.axes[0][k] * g[0] + G.axes[1][k] * g[1] + G.axes[2][k] * g[2]));
+  },
+  gradient(x) {
+    const h = 0.5 * this.grid.cell;
+    return [0, 1, 2].map(k => {
+      const a = [...x], b = [...x];
+      a[k] += h; b[k] -= h;
+      return (this.distance(a) - this.distance(b)) / (2 * h);
+    });
+  },
+  // Down the gradient onto the boundary, else (where the stored distance has
+  // run out and is flat) to the nearest inside cell's centre.
+  pushIn(x) {
+    const G = this.grid;
+    let d = this.distance(x);
+    for (let it = 0; it < 4 && d > 0; it++) {
+      const g = this.gradient(x), n = Math.hypot(...g);
+      if (n < 1e-9) break;
+      x = x.map((v, k) => v - g[k] / n * (d + 1e-3 * G.cell));
+      d = this.distance(x);
+    }
+    if (d <= 0) return x;
+    const t = [0, 1, 2].map(k => (G.axes[k][0] * x[0] + G.axes[k][1] * x[1] + G.axes[k][2] * x[2] - G.origin[k]) / G.cell - 0.5);
+    let best = Infinity, c = null;
+    for (let i = 0, q = 0; i < G.shape[0]; i++)
+      for (let j = 0; j < G.shape[1]; j++)
+        for (let k = 0; k < G.shape[2]; k++, q++) {
+          if (G.data[q] >= 0) continue;
+          const e = (i - t[0]) ** 2 + (j - t[1]) ** 2 + (k - t[2]) ** 2;
+          if (e < best) { best = e; c = [i, j, k]; }
+        }
+    if (!c) return x;
+    const g = c.map((v, k) => G.origin[k] + (v + 0.5) * G.cell);
+    return [0, 1, 2].map(k => G.axes[0][k] * g[0] + G.axes[1][k] * g[1] + G.axes[2][k] * g[2]);
+  },
+  // A move heading for the boundary within 0.4 s loses part of its approach,
+  // more the nearer it is: it slows gradually, its sideways part kept.
+  brake(from, x, dt) {
+    const G = this.grid, m = x.map((v, k) => v - from[k]), len = Math.hypot(...m);
+    if (!(dt > 0) || len < 1e-12 || this.distance(from) > 0) return x;
+    const ahead = Math.min(Math.max(len / dt * 0.4, 3 * G.cell), 80 * G.cell), h = 0.5 * G.cell;
+    let s0 = 0, d0 = this.distance(from), clear = -1, hit = null;
+    for (let s = h; s <= ahead + 1e-9 && !hit; s += h) {
+      const q = from.map((v, k) => v + m[k] / len * s), d = this.distance(q);
+      if (d > 0) { clear = s0 + (s - s0) * -d0 / (d - d0); hit = q; }
+      s0 = s; d0 = d;
+    }
+    if (!hit) return x;
+    const g = this.gradient(hit), n = Math.hypot(...g);
+    const into = n > 0 ? m.reduce((t, v, k) => t + v * g[k] / n, 0) : 0;
+    if (into <= 0) return x;
+    const keep = Math.max(0.05, clear / ahead);
+    return x.map((v, k) => v - (1 - keep) * into * g[k] / n);
+  },
+  // A move from inside to x, checked every half cell: stopped where it first
+  // leaves and slid along the boundary there, so nothing thin is passed.
+  sweep(from, x) {
+    const G = this.grid, gap = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+    if (this.distance(from) > 0) return this.distance(x) > 0 ? this.pushIn(x) : x;
+    let a = from, b = x;
+    for (let pass = 0; pass < 2; pass++) {
+      const n = Math.min(Math.max(1, Math.ceil(gap(a, b) / (0.5 * G.cell))), 4000);
+      let last = a, out = null;
+      for (let s = 1; s <= n && !out; s++) {
+        const q = a.map((v, k) => v + (b[k] - v) * s / n);
+        if (this.distance(q) > 0) out = q; else last = q;
+      }
+      if (!out) return b;
+      if (pass === 1) return last;
+      const g = this.gradient(out), len = Math.hypot(...g);
+      const rest = b.map((v, k) => v - last[k]);
+      const into = len > 0 ? rest.reduce((s, v, k) => s + v * g[k] / len, 0) : 0;
+      a = last;
+      b = last.map((v, k) => v + (into > 0 ? rest[k] - into * g[k] / len : 0));
+    }
+    return a;
+  },
+  keep() {
+    const travel = Nav.travelled;
+    Nav.travelled = false;
+    if (!this.on || !this.grid) { this.inside = null; return false; }
+    const now = performance.now(), dt = Math.min((now - (this._t || now)) / 1000, 0.1);
+    this._t = now;
+    const p = cam.pos, x0 = this.toGrid(p);
+    const x = this.inside && travel ? this.sweep(this.inside, this.brake(this.inside, x0, dt))
+                                    : this.distance(x0) > 0 ? this.pushIn(x0) : x0;
+    this.inside = x;
+    if (x === x0) return false;
+    const q = this.fromGrid(x);
+    if (Nav.mode === "turntable" || Nav.mode === "trackball") {
+      // Still facing what it orbits, with the roll it had.
+      const back = v3.norm(v3.sub(q, cam.target));
+      let right = v3.cross(cam.up(), back);
+      if (v3.len(right) < 1e-6) right = cam.right();
+      right = v3.norm(right);
+      const up = v3.cross(back, right);
+      cam.rot = quat.norm(mat3ToQuat([...right, ...up, ...back]));
+    } else {
+      cam.target = v3.add(cam.target, v3.sub(q, p));
+    }
+    cam.pos = q;
+    return true;
+  },
+};
+
+async function fetchVolume(from) {
+  Volume.grid = null;
+  Volume.inside = null;
+  Volume.from = Array.isArray(from) && from.length === 12 && from.every(v => isFinite(+v)) ? from.map(Number) : null;
+  if (!Volume.from) return;
+  try {
+    const r = await fetch(`${CFG.serverUrl}/volume`);
+    if (!r.ok) return;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    const nl = buf.indexOf(10);
+    const h = JSON.parse(new TextDecoder().decode(buf.subarray(0, nl)));
+    const n = h.shape[0] * h.shape[1] * h.shape[2];
+    if (h.format !== "spirula-bubble-grid" || buf.length < nl + 1 + n) return;
+    Volume.grid = { shape: h.shape, origin: h.origin, axes: h.axes, cell: h.cell, step: h.step,
+                    data: new Int8Array(buf.buffer, buf.byteOffset + nl + 1, n) };
+  } catch (e) {
+    Volume.grid = null;
+  }
+}
 
 // ═══════════════════════════════════════════════════════
 // Resolution table
@@ -736,11 +919,17 @@ const Nav = {
 
   // Speed (1.0 base; multiplied by 10^moveSpeedExp)
   _speedExp: 0,
+  travelled: false,   // moved by input since the view volume last looked
+  _glide: 0,          // first-person wheel travel still to make, forward
+  // What turntable orbits about, first person turns about and E/Q move along:
+  // the scene's up from /scene, +Z until it says.
+  worldUp: [0, 0, 1],
 
   get speed() { return Math.pow(10, this._speedExp); },
 
   setMode(m) {
     this.mode = m;
+    this._glide = 0;
     showHint(hintFor(m));
   },
 
@@ -748,7 +937,7 @@ const Nav = {
     if (this.disabled) return;
     const sensitivity = 0.005;
     const right = cam.right();
-    const up = this.mode === "trackball" ? cam.up() : [0,0,1];
+    const up = this.mode === "trackball" ? cam.up() : this.worldUp;
     const qa = quat.fromAxisAngle(up, -dx * sensitivity);
     const qb = quat.fromAxisAngle(right, -dy * sensitivity);
     cam.rot = quat.norm(quat.mul(quat.mul(qa, qb), cam.rot));
@@ -761,18 +950,29 @@ const Nav = {
   look(dx, dy) {
     if (this.disabled) return;
     const s = 0.003;
+    const dist = v3.len(v3.sub(cam.target, cam.pos));
     if (this.mode === "fps") {
       // Yaw about world up, pitch about the camera's own right: neither tilts
       // the right axis, so circling the mouse cannot build up roll. Upside
       // down, the yaw flips so the view still turns the way the drag goes.
-      const sign = v3.dot(cam.up(), [0,0,1]) < 0 ? -1 : 1;
-      cam.rot = quat.mul(quat.fromAxisAngle([0,0,1], -dx * s * sign), cam.rot);
+      const sign = v3.dot(cam.up(), this.worldUp) < 0 ? -1 : 1;
+      cam.rot = quat.mul(quat.fromAxisAngle(this.worldUp, -dx * s * sign), cam.rot);
       cam.rot = quat.norm(quat.mul(cam.rot, quat.fromAxisAngle([1,0,0], -dy * s)));
     } else {
       const qa = quat.fromAxisAngle(cam.up(), -dx * s);
       const qb = quat.fromAxisAngle(cam.right(), -dy * s);
       cam.rot = quat.norm(quat.mul(quat.mul(qa, qb), cam.rot));
     }
+    // The pivot stays ahead at its distance, so a mode change orbits what
+    // the view points at.
+    cam.target = v3.add(cam.pos, v3.scale(cam.forward(), dist));
+  },
+
+  // A plain drag: orbit or look, slower with a slower speed by its square root.
+  turn(dx, dy) {
+    const k = Math.sqrt(this.speed);
+    if (this.mode === "trackball" || this.mode === "turntable") this.orbit(dx * k, dy * k);
+    else this.look(dx * k, dy * k);
   },
 
   pan(dx, dy) {
@@ -781,6 +981,7 @@ const Nav = {
     const right   = cam.right();
     const up      = cam.up();
     const delta   = v3.add(v3.scale(right, -dx*s), v3.scale(up, dy*s));
+    this.travelled = true;
     cam.pos    = v3.add(cam.pos, delta);
     cam.target = v3.add(cam.target, delta);
   },
@@ -793,10 +994,8 @@ const Nav = {
       const fwd = cam.forward();
       cam.pos = v3.add(v3.scale(v3.sub(cam.pos, cam.target), Math.exp(delta * 0.004 * s)), cam.target);
     } else {
-      // move forward
-      const fwd = cam.forward();
-      cam.pos = v3.add(cam.pos, v3.scale(fwd, -delta * 0.004 * s));
-      cam.target = v3.add(cam.target, v3.scale(fwd, -delta * 0.004 * s));
+      // Forward, over the next frames, so it brakes and stops as keys do.
+      this._glide += -delta * 0.004 * s;
     }
   },
 
@@ -815,7 +1014,7 @@ const Nav = {
     const k = this._keys;
     const fwd = cam.forward();
     const right = cam.right();
-    const up = [0,0,1];
+    const up = this.worldUp;
     let move = [0,0,0];
     let rotate = 0.0;
     if (k["w"]||k["arrowup"]) move = v3.add(move, v3.scale(fwd, s));
@@ -830,9 +1029,15 @@ const Nav = {
       if (k["e"]) move = v3.add(move, v3.scale(up, s));
       if (k["q"]) move = v3.add(move, v3.scale(up, -s));
     }
+    if (this._glide) {
+      const step = Math.abs(this._glide) < 1e-5 ? this._glide : this._glide * (1 - Math.exp(-dt / 0.08));
+      this._glide -= step;
+      move = v3.add(move, v3.scale(fwd, step));
+    }
     if (v3.len(move) > 1e-12) {
       cam.pos = v3.add(cam.pos, move);
       cam.target = v3.add(cam.target, move);
+      this.travelled = true;
       Viewer.requestRender();
     }
     if (rotate != 0.0) {
@@ -854,7 +1059,7 @@ const Nav = {
         const s = this.speed * dt * 1.0;
         const fwd = cam.forward();
         const right = cam.right();
-        const up = [0,0,1];
+        const up = this.worldUp;
         let move = v3.add(v3.scale(right, lx * s), v3.scale(fwd, -ly * s));
         // Triggers for up/down
         const lt = gp.buttons[6] ? gp.buttons[6].value : 0;
@@ -862,6 +1067,7 @@ const Nav = {
         move = v3.add(move, v3.scale(up, (rt - lt) * s));
         cam.pos = v3.add(cam.pos, move);
         cam.target = v3.add(cam.target, move);
+        this.travelled = true;
         Viewer.requestRender();
       }
       // Look
@@ -903,8 +1109,8 @@ function mat3ToQuat(m) {
 // Hint overlay
 // ═══════════════════════════════════════════════════════
 const HINTS = {
-  turntable: "LMB Drag: Orbit  |  MMB Drag: Pan  |  Scroll: Zoom",
-  trackball: "LMB Drag: Rotate  |  RMB/MMB Drag: Pan  |  Scroll: Zoom  |  E/Q: Roll",
+  turntable: "LMB/MMB Drag: Orbit  |  RMB Drag: Pan  |  Scroll: Zoom",
+  trackball: "LMB/MMB Drag: Rotate  |  RMB Drag: Pan  |  Scroll: Zoom  |  E/Q: Roll",
   fps: "WASD/Arrows: Move  |  E/Q: Up/Down  |  LMB Drag: Look",
   fly: "WASD/Arrows: Move  |  E/Q: Roll  |  LMB Drag: Look (free roll)",
 };
@@ -945,6 +1151,7 @@ const CENTER_LABELS = {
   "camera-focus": "Camera focus",
   "point-mean": "Point cloud mean",
   "camera-mean": "Camera position mean",
+  "volume": "View volume center",
 };
 
 async function fetchScene() {
@@ -954,10 +1161,22 @@ async function fetchScene() {
     const j = await response.json();
     Scene.modes = j.center_modes || [];
     Scene.hasCameras = !!j.has_cameras;
+    const u = Array.isArray(j.up) && j.up.length === 3 ? j.up.map(Number) : null;
+    const n = u ? Math.hypot(u[0], u[1], u[2]) : 0;
+    Nav.worldUp = n > 1e-6 ? u.map(x => x / n) : [0, 0, 1];
+    await fetchVolume(j.volume_from);
+    $("stay-inside-row").style.display = Volume.grid ? "" : "none";
     Nav.mode = j.orbit_navigation === false ? "fly" : "turntable";
     $("nav-mode").value = Nav.mode;
     showHint(hintFor(Nav.mode));
     Scene.mode = Scene.hasCameras && j.orbit_navigation && j.focus_pivot ? 3 : 2;
+    // The view volume's centre follows the dataset's, and is the default
+    // where there is one.
+    const c = Volume.grid ? Volume.center() : null;
+    if (c) {
+      Scene.modes.push({ name: "volume", center: c });
+      Scene.mode = Scene.modes.length - 1;
+    }
   } catch (e) {
     // A server without /scene (an older build) keeps the model origin.
     Scene.modes = [];
@@ -1159,6 +1378,7 @@ const Viewer = (() => {
     }
     _dirty = false;
     _lastRenderTime = now;
+    Volume.keep();
     updatePoseDisplay();
     sendRenderRequest();
   }
@@ -1302,17 +1522,14 @@ vp.addEventListener("pointermove", e => {
   Nav._lastY = e.clientY;
   if (dx===0 && dy===0) return;
 
-  const mode = Nav.mode;
   const isRMB = _button === 2;
-  const isMMB = _button === 1;
   const isShift = Nav._keys["shift"];
 
-  if (isMMB || isRMB || isShift) {
+  // The middle button turns, as in the native viewer.
+  if (isRMB || isShift) {
     Nav.pan(dx, dy);
-  } else if (mode === "trackball" || mode === "turntable") {
-    Nav.orbit(dx, dy);
   } else {
-    Nav.look(dx, dy);
+    Nav.turn(dx, dy);
   }
   Viewer.requestRender();
 });
@@ -1442,6 +1659,10 @@ $("update-rate-slider").addEventListener("input", e => {
 
 $("show-training-cameras").addEventListener("change", () => Viewer.requestRender());
 $("show-grid").addEventListener("change", () => Viewer.requestRender());
+$("stay-inside").addEventListener("change", e => {
+  Volume.on = e.target.checked;
+  Viewer.requestRender();
+});
 
 $("camera-size-slider").addEventListener("input", e => {
   $("camera-size-val").textContent = "x" + Math.pow(10, parseFloat(e.target.value)).toFixed(2);

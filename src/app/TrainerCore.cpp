@@ -6,12 +6,15 @@
 #include "checkpoint/RegionCameras.h"
 #include "app/ForecastTrace.h"
 #include "backend/api/BackendRuntime.h"
+#include "core/Camera.h"
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
+#include "core/Parallel.h"
 #include "core/SphericalBeta.h"
 #include "core/SphericalVoronoi.h"
 #include "core/Tensor.h"
 #include "data/SceneTransform.h"
+#include "data/GridBubble.h"
 #include "app/EvalMetrics.h"
 #include "checkpoint/Adapt.h"
 #include "checkpoint/Resume.h"
@@ -1032,6 +1035,13 @@ void TrainerSession::write_run_record(const char* status, const std::string& err
     w.field_raw("spirula_version", str_or_null(app_version));
     w.field("preset", preset);
     w.field("data", fs::absolute(cfg.data).string());
+    {
+        std::error_code ec;
+        fs::path dir = fs::absolute(cfg.data, ec);
+        if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
+        if (view_grid && fs::is_regular_file(dir / dsparse::kInitGridFile, ec))
+            w.field("init_bubble_grid", (dir / dsparse::kInitGridFile).string());
+    }
     w.field_raw("resume", str_or_null(cfg.resume));
     w.field_raw("log", str_or_null(run_log));
     if (!_earlier_runs.empty()) {
@@ -1404,6 +1414,102 @@ void TrainerSession::seed_at_random() {
              {(long long)rc.count, rc.distribution, rc.center, sigma, mode}));
 }
 
+// In the dataset's frame, from the parsed cameras and points, before any
+// rescale. A read-only dataset just goes without, and a partition's part,
+// holding only some of it, leaves it to a whole run.
+void TrainerSession::build_bubble_grid() {
+    if (!cfg.view_volume || preview_only || !cfg.partition.empty()) return;
+    std::error_code ec;
+    fs::path dir = fs::path(cfg.data);
+    if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
+    const fs::path path = dir / dsparse::kInitGridFile;
+    if (!fs::is_regular_file(path, ec) && ds.points.num() > 0) {
+        const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
+        dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
+                                                                    dsparse::bubble_points(ds), up));
+    }
+    auto g = std::make_shared<dsparse::GridBubble>(dsparse::read_grid_bubble(path));
+    if (!g->empty()) view_grid = std::move(g);
+}
+
+void TrainerSession::refine_bubble_grid() try {
+    if (!view_grid || out_dir.empty() || engine_get_cur_num_splats() <= 0) return;
+    // A run stopped early on has no surfaces to fit to yet.
+    if (!early_stopped.load() && std::max(cur_step.load(), start_step) < cfg.num_iterations / 2) return;
+    dsparse::write_grid_bubble(out_dir / dsparse::kFittedGridFile, fit_bubble_grid());
+} catch (const std::exception& e) {
+    log(std::string(dsparse::kFittedGridFile) + ": " + e.what());
+}
+
+dsparse::GridBubble TrainerSession::fit_bubble_grid(double* agreement) {
+    // The dataset's frame, `s` undoing --relative-scale.
+    const double s = (double)cfg.relative_scale.value_or(1.0f);
+    auto cams = dsparse::bubble_cameras(ds);
+    for (auto& c : cams)
+        for (size_t a = 0; a < 3; a++) c.c[a] = (c.c[a] - ds.center[a]) / s + ds.center[a];
+
+    std::vector<dsparse::BubbleDepth> depths(cams.size());
+    {
+        std::lock_guard<std::mutex> lk(engine_mutex);
+        const int64_t nmax = engine_get_max_num_splats();
+        std::vector<float> trained((size_t)nmax), front((size_t)nmax);
+        engine_copy_splats_to_host({}, {}, {}, BufferView<2>(trained.data(), 4, {nmax, 1}), {}, {});
+        // The median depth is then the front of the first steep rise in opacity:
+        // splats under 0.25 dropped, the rest strengthened to 1 - (1 - o)^3.
+        for (size_t i = 0; i < front.size(); i++) {
+            const double o = 1.0 / (1.0 + std::exp(-(double)trained[i]));
+            const double f = o < 0.25 ? 0.0 : std::min(1.0 - std::pow(1.0 - o, 3.0), 0.9999);
+            front[i] = f > 0 ? (float)std::log(f / (1.0 - f)) : -30.0f;
+        }
+        struct Restore {
+            const std::vector<float>& t;
+            ~Restore() { engine_set_opacities_from_host(BufferView<1>(t.data(), 4, {(int64_t)t.size()})); }
+        } restore{trained};
+        engine_set_opacities_from_host(BufferView<1>(front.data(), 4, {nmax}));
+        std::vector<float> med, Ts;
+        for (size_t i = 0; i < cams.size(); i++) {
+            const dsparse::BubbleCamera& c = cams[i];
+            const double k = 128.0 / std::max({c.width, c.height, 1});
+            const int W = std::max(1, (int)std::lround(c.width * k));
+            const int H = std::max(1, (int)std::lround(c.height * k));
+            float vm[16] = {}, dist[8] = {};
+            for (size_t r = 0; r < 3; r++) {
+                double t = 0;
+                for (size_t a = 0; a < 3; a++) {
+                    vm[r * 4 + a] = (float)c.r[r * 3 + a];
+                    t -= c.r[r * 3 + a] * s * (c.c[a] - ds.center[a]);
+                }
+                vm[r * 4 + 3] = (float)t;
+            }
+            vm[15] = 1;
+            const float intr[4] = {(float)(c.fx * W / c.width), (float)(c.fy * H / c.height),
+                                   (float)(c.cx * W / c.width), (float)(c.cy * H / c.height)};
+            set_camera_params(W, H, camera_model_to_string((CameraModelType)c.model), "NONE",
+                              BufferView<3>(vm, 4, {1, 4, 4}), BufferView<2>(intr, 4, {1, 4}),
+                              BufferView<2>(dist, 4, {1, 8}));
+            forward_3dgs(cfg.primitive, cfg.sh_degree, cfg.packed, true, 0);
+            med.assign((size_t)W * H, 0.0f), Ts.assign((size_t)W * H, 1.0f);
+            engine_copy_render_to_host({}, {}, BufferView<4>(Ts.data(), 4, {1, H, W, 1}), {},
+                                       BufferView<4>(med.data(), 4, {1, H, W, 1}));
+            dsparse::BubbleDepth& d = depths[i];
+            d.w = W, d.h = H, d.range.resize((size_t)W * H);
+            for (size_t p = 0; p < d.range.size(); p++)
+                d.range[p] = Ts[p] <= 0.5f && med[p] > 0 ? (float)(med[p] / s) : INFINITY;
+        }
+    }
+    if (agreement) {
+        std::vector<double> pts = dsparse::bubble_points(ds);
+        for (size_t i = 0; i < pts.size(); i++)
+            pts[i] = (pts[i] - ds.center[i % 3]) / s + ds.center[i % 3];
+        std::vector<dsparse::BubbleDepth> seen(cams.size());
+        spirula::parallel_for((int64_t)cams.size(), [&](int64_t lo, int64_t hi) {
+            for (int64_t i = lo; i < hi; i++) seen[(size_t)i] = dsparse::points_depth(cams[(size_t)i], pts);
+        }, spirula::hardware_threads(), 1);
+        *agreement = dsparse::depth_agreement(depths, seen);
+    }
+    return dsparse::refine_grid_bubble(*view_grid, cams, depths);
+}
+
 void TrainerSession::load_dataset() {
     cfg_as_set = cfg;
     // Written back into cfg, so config.json names the cloud this run used.
@@ -1487,6 +1593,10 @@ void TrainerSession::load_dataset() {
         if (cfg.point_color_transfer.empty() && ds.point_color_is_linear)
             cfg.point_color_transfer = "srgb";
     }
+
+    // Taken before a fixed scale resets the levelling below.
+    for (int k = 0; k < 3; k++) scene_up[k] = ds.normalized_rotation[6 + k];
+    build_bubble_grid();
 
     // Scale both cloud and cameras before baking view matrices.
     if (cfg.relative_scale.has_value()) {
@@ -1707,6 +1817,27 @@ static float estimate_views_per_point(const ParsedDataset& ds, float quantile) {
         std::max(0.0, (double)quantile * (double)counts.size()));
     std::nth_element(counts.begin(), counts.begin() + k, counts.end());
     return (float)counts[k];
+}
+
+void TrainerSession::load_splats(const spirula::SplatCloud& src) {
+#ifndef SS_BACKEND_VULKAN
+    check_cuda_runtime();
+#endif
+    engine_reset();
+    cfg.sh_degree = 0, cfg.sb_lobes = 0;
+    const int64_t n = src.num;
+    std::vector<float> means = src.means, quats = src.quats, scales = src.scales, op = src.opacities;
+    std::vector<float> dc((size_t)n * 3, 0.0f), sh;
+    for (size_t i = 0; i < (size_t)n; i++) {
+        float* q = &quats[i * 4];
+        const float len = std::max(std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]), 1e-12f);
+        for (int d = 0; d < 4; d++) q[d] /= len;
+        if (cfg.primitive == "2dgs") scales[i * 3 + 2] = kSurfelLogScaleZ;
+    }
+    auto view = [n](std::vector<float>& v, int64_t width) { return BufferView<2>(v.data(), 4, {n, width}); };
+    set_data_3dgs(n, view(means, 3), view(quats, 4), view(scales, 3), view(op, 1), view(dc, 3),
+                  BufferView<3>(sh.data(), 4, {n, 0, 3}), 0);
+    engine_set_bin_tile_size(cfg.bin_tile_size);
 }
 
 void TrainerSession::setup_engine() {
@@ -2134,7 +2265,7 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
     const CheckpointExport files{
         cfg.background_export_height, basename, cfg.export_y_up, cfg.background_export_y_up,
         roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : "",
-        cfg.export_refinement_score};
+        cfg.export_refinement_score, true, {scene_up[0], scene_up[1], scene_up[2]}};
     const std::string root = out_dir.string();
     if (periodic) {
         const auto vram = _forecast.vram(false);
@@ -2331,6 +2462,7 @@ void TrainerSession::train(const TrainerCallbacks& cb) {
     struct StopPrefetch { ~StopPrefetch() { engine_stop_train_prefetch(); } } stop_prefetch;
     try {
         train_steps(cb);
+        refine_bubble_grid();
     } catch (const std::exception& e) {
         write_run_record("failed", e.what());
         throw;
@@ -2950,6 +3082,40 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
     vc.focus_pivot = nav.pivot_focus;
     vc.train_frame_scale = ds.train_frame_scale;
     vc.train_to_normalized = ds.train_to_normalized;
+    {
+        // train_to_normalized maps the viewer's frame to training's, so the
+        // up takes its inverse, as does a dataset point less the centre.
+        double A[16];
+        dsparse::train_to_normalized_inverse(ds, A);
+        double u[3], n = 0.0;
+        for (int r = 0; r < 3; r++) {
+            u[r] = A[r*4] * scene_up[0] + A[r*4+1] * scene_up[1] + A[r*4+2] * scene_up[2];
+            n += u[r] * u[r];
+        }
+        n = std::sqrt(n);
+        if (n > 1e-12)
+            for (int r = 0; r < 3; r++) vc.up[r] = (float)(u[r] / n);
+        // So x = A3^-1 (p - a) + centre.
+        const double* m = A;
+        const double det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) +
+                           m[2] * (m[4] * m[9] - m[5] * m[8]);
+        if (view_grid && std::fabs(det) > 1e-300) {
+            const double inv[9] = {(m[5] * m[10] - m[6] * m[9]) / det, (m[2] * m[9] - m[1] * m[10]) / det,
+                                   (m[1] * m[6] - m[2] * m[5]) / det, (m[6] * m[8] - m[4] * m[10]) / det,
+                                   (m[0] * m[10] - m[2] * m[8]) / det, (m[2] * m[4] - m[0] * m[6]) / det,
+                                   (m[4] * m[9] - m[5] * m[8]) / det, (m[1] * m[8] - m[0] * m[9]) / det,
+                                   (m[0] * m[5] - m[1] * m[4]) / det};
+            for (int r = 0; r < 3; r++) {
+                double t = ds.center[r];
+                for (int c = 0; c < 3; c++) {
+                    vc.view_grid_from[r * 4 + c] = inv[r * 3 + c];
+                    t -= inv[r * 3 + c] * m[c * 4 + 3];
+                }
+                vc.view_grid_from[r * 4 + 3] = t;
+            }
+            vc.view_grid = view_grid;
+        }
+    }
     vc.base_camera_size = viewer_base_camera_size;
     vc.held_out_cameras = dsparse::camera_wire(ds, ds.val_indices);
     return vc;
