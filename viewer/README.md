@@ -84,8 +84,9 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
   gamepad — matched to the app and the training viewer;
   `docs/notes/viewer-navigation.md`), an Up menu of +Z, +Y or the up a Spirula
   .ply records (picked when it has one; switching keeps the current view), a
-  **stay in view volume** switch when the model's dataset has a view volume
-  (`bubble_grid.bin`), and camera models **perspective / orthographic / fisheye
+  **stay in view volume** switch when the model has a view volume
+  (its run's `bubble_grid.bin`, or its dataset's `init_bubble_grid.bin`), and
+  camera models **perspective / orthographic / fisheye
   (equidistant) / fisheye (equisolid) / equirectangular 360°** — all with
   analytic Jacobians / sigma-point projection; mesh triangles crossing a
   projection discontinuity (the equirect seam, the fisheye backward point) are

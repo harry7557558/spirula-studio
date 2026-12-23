@@ -239,6 +239,7 @@ FileHome file_home(const std::string& asked, const std::string& file) {
         const JsonValue cfg = read_json(run / "config.json");
         if (!cfg.is_object()) continue;
         h.run_dir = run.u8string();
+        h.file_to_world = train_from_world(run).inverse();
         const JsonValue* data = cfg.find("data");
         if (data && !data->as_string().empty()) {
             fs::path dir = fs::u8path(data->as_string());
@@ -250,7 +251,7 @@ FileHome file_home(const std::string& asked, const std::string& file) {
                 dir = run.parent_path().parent_path();
             if (fs::is_directory(dir, ec)) {
                 folder = dir;
-                h.file_to_dataset = train_from_world(run).inverse();
+                h.file_to_dataset = h.file_to_world;
             }
         }
         break;

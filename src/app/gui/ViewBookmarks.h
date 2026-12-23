@@ -53,6 +53,7 @@ void bind_session_views(ViewportPanel& panel, const spirula::TrainerSession& s);
 struct FileHome {
     std::string folder, run_dir;
     spirula::Sim3 file_to_dataset;
+    spirula::Sim3 file_to_world;    // the same, even where the dataset is not found
 };
 FileHome file_home(const std::string& asked, const std::string& file);
 // A viewer pane over `file` (opened as `asked`), at file_home's folder.

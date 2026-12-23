@@ -93,22 +93,33 @@ scores using the real parser without loading images.
 ## Staying in the view volume
 
 The view volume is the grid Bubble (`data/GridBubble.h`): where the photos
-support a view, smoothed, about the photographer's walk between them.
-Training builds it from the parsed cameras and SfM points and saves it once
-beside the dataset as `bubble_grid.bin`, reusing one already there, and
-copies it into the run folder; `run.json` names the dataset's under
-`bubble_grid`. It is cautious: sparse SfM points leave wall and doorway hard
-to tell apart, so separate pieces stay apart. The file is a line of JSON
-(format, version, grid shape, origin, axes, cell, step, up; dataset frame)
-then a signed byte of distance to the boundary per cell, negative inside.
+support a view, smoothed, about the photographer's walk between them. Training
+builds it from the parsed cameras and SfM points and saves it once beside the
+dataset as `init_bubble_grid.bin`, reusing one already there; `run.json` names
+it under `init_bubble_grid`. It is cautious: sparse SfM points leave wall and
+doorway hard to tell apart, so separate pieces stay apart.
+
+When training ends, it is fitted to the model (`refine_grid_bubble`) and saved
+in the run folder as `bubble_grid.bin`; the dataset's stays as built. Each
+photo's depth is rendered 128 pixels across, to the front of the first steep
+rise in opacity, and its sightlines mark cells free or solid. The volume grows
+from the first one through free cells, a camera spacing clear of solid ones
+and of the floor (the lowest solid with free space over it, column by column),
+and is smoothed again. Photos taken in stations are joined where one station
+is in clear sight of the next. A run stopped before half its steps saves none.
+
+Either file is a line of JSON (format, version, grid shape, origin, axes,
+cell, step, up; dataset frame) then a signed byte of distance to the boundary
+per cell, negative inside.
 
 A splat model with a volume gets a **stay in view volume** checkbox in all
-three viewers: the app (under Navigation, from the file `run.json` names,
-else the dataset folder's), the training web viewer (`/volume`, placed by
-`/scene`'s `volume_from`) and the standalone viewer (with a model's folder,
-as `&bubbles=<url>`, or dropped on a loaded model, placed by the run's
-`scene_transform.json`; its up stands in for one the model lacks). Point
-clouds, meshes, dataset previews and the training viewport never offer it.
+three viewers: the app (under Navigation, from the run folder's file, else the
+dataset's), the training web viewer (`/volume`, placed by `/scene`'s
+`volume_from`; always the first volume) and the standalone viewer (with a
+model's folder, the fitted one before the first; as `&bubbles=<url>`, or
+dropped on a loaded model, placed by the run's `scene_transform.json`; its up
+stands in for one the model lacks). Point clouds, meshes, dataset previews and
+the training viewport never offer it.
 
 With a volume, each viewer's Center menu gains **view volume center**, the
 mean of the inside cells, and picks it; a view still at home is framed about

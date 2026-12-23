@@ -6,6 +6,7 @@
 #include "checkpoint/RegionCameras.h"
 #include "app/ForecastTrace.h"
 #include "backend/api/BackendRuntime.h"
+#include "core/Camera.h"
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
@@ -1036,8 +1037,8 @@ void TrainerSession::write_run_record(const char* status, const std::string& err
         std::error_code ec;
         fs::path dir = fs::absolute(cfg.data, ec);
         if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
-        if (fs::is_regular_file(dir / "bubble_grid.bin", ec))
-            w.field("bubble_grid", (dir / "bubble_grid.bin").string());
+        if (fs::is_regular_file(dir / dsparse::kInitGridFile, ec))
+            w.field("init_bubble_grid", (dir / dsparse::kInitGridFile).string());
     }
     w.field_raw("resume", str_or_null(cfg.resume));
     w.field_raw("log", str_or_null(run_log));
@@ -1419,7 +1420,7 @@ void TrainerSession::build_bubble_grid() {
     std::error_code ec;
     fs::path dir = fs::path(cfg.data);
     if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
-    const fs::path path = dir / "bubble_grid.bin";
+    const fs::path path = dir / dsparse::kInitGridFile;
     if (!fs::is_regular_file(path, ec) && ds.points.num() > 0) {
         const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
         dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
@@ -1427,6 +1428,71 @@ void TrainerSession::build_bubble_grid() {
     }
     auto g = std::make_shared<dsparse::GridBubble>(dsparse::read_grid_bubble(path));
     if (!g->empty()) view_grid = std::move(g);
+}
+
+void TrainerSession::refine_bubble_grid() try {
+    if (!view_grid || out_dir.empty() || engine_get_cur_num_splats() <= 0) return;
+    // A run stopped early on has no surfaces to fit to yet.
+    if (!early_stopped.load() && std::max(cur_step.load(), start_step) < cfg.num_iterations / 2) return;
+    // The dataset's frame, `s` undoing --relative-scale.
+    const double s = (double)cfg.relative_scale.value_or(1.0f);
+    auto cams = dsparse::bubble_cameras(ds);
+    for (auto& c : cams)
+        for (size_t a = 0; a < 3; a++) c.c[a] = (c.c[a] - ds.center[a]) / s + ds.center[a];
+
+    std::vector<dsparse::BubbleDepth> depths(cams.size());
+    {
+        std::lock_guard<std::mutex> lk(engine_mutex);
+        const int64_t nmax = engine_get_max_num_splats();
+        std::vector<float> trained((size_t)nmax), front((size_t)nmax);
+        engine_copy_splats_to_host({}, {}, {}, BufferView<2>(trained.data(), 4, {nmax, 1}), {}, {});
+        // The median depth is then the front of the first steep rise in opacity:
+        // splats under 0.25 dropped, the rest strengthened to 1 - (1 - o)^3.
+        for (size_t i = 0; i < front.size(); i++) {
+            const double o = 1.0 / (1.0 + std::exp(-(double)trained[i]));
+            const double f = o < 0.25 ? 0.0 : std::min(1.0 - std::pow(1.0 - o, 3.0), 0.9999);
+            front[i] = f > 0 ? (float)std::log(f / (1.0 - f)) : -30.0f;
+        }
+        struct Restore {
+            const std::vector<float>& t;
+            ~Restore() { engine_set_opacities_from_host(BufferView<1>(t.data(), 4, {(int64_t)t.size()})); }
+        } restore{trained};
+        engine_set_opacities_from_host(BufferView<1>(front.data(), 4, {nmax}));
+        std::vector<float> med, Ts;
+        for (size_t i = 0; i < cams.size(); i++) {
+            const dsparse::BubbleCamera& c = cams[i];
+            const double k = 128.0 / std::max({c.width, c.height, 1});
+            const int W = std::max(1, (int)std::lround(c.width * k));
+            const int H = std::max(1, (int)std::lround(c.height * k));
+            float vm[16] = {}, dist[8] = {};
+            for (size_t r = 0; r < 3; r++) {
+                double t = 0;
+                for (size_t a = 0; a < 3; a++) {
+                    vm[r * 4 + a] = (float)c.r[r * 3 + a];
+                    t -= c.r[r * 3 + a] * s * (c.c[a] - ds.center[a]);
+                }
+                vm[r * 4 + 3] = (float)t;
+            }
+            vm[15] = 1;
+            const float intr[4] = {(float)(c.fx * W / c.width), (float)(c.fy * H / c.height),
+                                   (float)(c.cx * W / c.width), (float)(c.cy * H / c.height)};
+            set_camera_params(W, H, camera_model_to_string((CameraModelType)c.model), "NONE",
+                              BufferView<3>(vm, 4, {1, 4, 4}), BufferView<2>(intr, 4, {1, 4}),
+                              BufferView<2>(dist, 4, {1, 8}));
+            forward_3dgs(cfg.primitive, cfg.sh_degree, cfg.packed, true, 0);
+            med.assign((size_t)W * H, 0.0f), Ts.assign((size_t)W * H, 1.0f);
+            engine_copy_render_to_host({}, {}, BufferView<4>(Ts.data(), 4, {1, H, W, 1}), {},
+                                       BufferView<4>(med.data(), 4, {1, H, W, 1}));
+            dsparse::BubbleDepth& d = depths[i];
+            d.w = W, d.h = H, d.range.resize((size_t)W * H);
+            for (size_t p = 0; p < d.range.size(); p++)
+                d.range[p] = Ts[p] <= 0.5f && med[p] > 0 ? (float)(med[p] / s) : INFINITY;
+        }
+    }
+    dsparse::write_grid_bubble(out_dir / dsparse::kFittedGridFile,
+                               dsparse::refine_grid_bubble(*view_grid, cams, depths));
+} catch (const std::exception& e) {
+    log(std::string(dsparse::kFittedGridFile) + ": " + e.what());
 }
 
 void TrainerSession::load_dataset() {
@@ -1782,8 +1848,6 @@ void TrainerSession::setup_engine_steps() {
     if (write_config_json) {
         save_config_json(cfg, out_dir, preset);
         save_scene_transform_json(ds, cfg, out_dir);
-        // Beside the model, so a viewer given the run folder finds it.
-        if (view_grid) dsparse::write_grid_bubble(out_dir / "bubble_grid.bin", *view_grid);
         _run_started = std::chrono::system_clock::now();
         _device_name = backend::device_info(backend::device_current()).name;
         _final_saved = false;
@@ -2362,6 +2426,7 @@ void TrainerSession::train(const TrainerCallbacks& cb) {
     struct StopPrefetch { ~StopPrefetch() { engine_stop_train_prefetch(); } } stop_prefetch;
     try {
         train_steps(cb);
+        refine_bubble_grid();
     } catch (const std::exception& e) {
         write_run_record("failed", e.what());
         throw;

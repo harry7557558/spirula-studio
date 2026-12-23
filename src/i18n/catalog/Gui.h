@@ -4088,32 +4088,32 @@ SS_MSG(viewport_stay_inside,
     RU("оставаться в объёме съёмки"),  TR("çekim hacminde kal"));
 
 SS_MSG(viewport_stay_inside_help,
-    EN("Keep the eye where the photos were taken from (the dataset's "
-       "bubble_grid.bin), where the model looks right. Off: go anywhere."),
-    JA("視点を写真の撮影位置の範囲（データセットの bubble_grid.bin）に保ち、"
+    EN("Keep the eye where the photos were taken from, "
+       "where the model looks right. Off: go anywhere."),
+    JA("視点を写真の撮影位置の範囲に保ち、"
        "モデルが正しく見える場所に留めます。オフ：どこへでも移動できます。"),
-    ZH_HANS("让视点留在照片的拍摄位置范围内（数据集的 bubble_grid.bin），"
+    ZH_HANS("让视点留在照片的拍摄位置范围内，"
             "模型在那里看起来正确。关闭：可去任何地方。"),
-    ZH_HANT("讓視點留在照片的拍攝位置範圍內（資料集的 bubble_grid.bin），"
+    ZH_HANT("讓視點留在照片的拍攝位置範圍內，"
             "模型在那裡看起來正確。關閉：可去任何地方。"),
-    KO("시점을 사진을 찍은 위치 범위(데이터셋의 bubble_grid.bin) 안에 두어 "
+    KO("시점을 사진을 찍은 위치 범위 안에 두어 "
        "모델이 제대로 보이게 합니다. 끄면 어디든 갈 수 있습니다."),
-    DE("Hält den Blickpunkt dort, wo die Fotos aufgenommen wurden (bubble_grid.bin "
-       "des Datensatzes), wo das Modell stimmt. Aus: überallhin."),
-    FR("Garde l'œil là où les photos ont été prises (bubble_grid.bin du jeu de "
-       "données), où le modèle est juste. Désactivé : partout."),
-    ES("Mantiene el ojo donde se tomaron las fotos (bubble_grid.bin del conjunto "
-       "de datos), donde el modelo se ve bien. Desactivado: a cualquier parte."),
-    PT("Mantém o olho onde as fotos foram tiradas (bubble_grid.bin do conjunto "
-       "de dados), onde o modelo fica certo. Desligado: qualquer lugar."),
-    IT("Tiene l'occhio dove sono state scattate le foto (bubble_grid.bin del "
-       "dataset), dove il modello è corretto. Spento: ovunque."),
-    NL("Houdt het oogpunt waar de foto's zijn genomen (bubble_grid.bin van de "
-       "dataset), waar het model klopt. Uit: overal heen."),
-    RU("Держит точку зрения там, откуда сняты фото (bubble_grid.bin набора), "
+    DE("Hält den Blickpunkt dort, wo die Fotos aufgenommen wurden, "
+       "wo das Modell stimmt. Aus: überallhin."),
+    FR("Garde l'œil là où les photos ont été prises, "
+       "où le modèle est juste. Désactivé : partout."),
+    ES("Mantiene el ojo donde se tomaron las fotos, "
+       "donde el modelo se ve bien. Desactivado: a cualquier parte."),
+    PT("Mantém o olho onde as fotos foram tiradas, "
+       "onde o modelo fica certo. Desligado: qualquer lugar."),
+    IT("Tiene l'occhio dove sono state scattate le foto, "
+       "dove il modello è corretto. Spento: ovunque."),
+    NL("Houdt het oogpunt waar de foto's zijn genomen, "
+       "waar het model klopt. Uit: overal heen."),
+    RU("Держит точку зрения там, откуда сняты фото, "
        "где модель выглядит верно. Выкл.: куда угодно."),
-    TR("Bakış noktasını fotoğrafların çekildiği yerde tutar (veri kümesinin "
-       "bubble_grid.bin dosyası), model orada doğru görünür. Kapalı: her yer."));
+    TR("Bakış noktasını fotoğrafların çekildiği yerde tutar, "
+       "model orada doğru görünür. Kapalı: her yer."));
 
 SS_MSG(viewport_speed_help,
     EN("Move speed for pan / keyboard / gamepad (log scale; the web viewer's "

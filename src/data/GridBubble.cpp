@@ -15,7 +15,9 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <random>
 #include <sstream>
@@ -228,6 +230,30 @@ bool project(const BubbleCamera& c, const V3& x, double& u, double& v, double& r
         v = c.fy * cy / cz + c.cy;
     }
     return u >= 0 && u < c.width && v >= 0 && v < c.height;
+}
+
+// The unit direction, world frame, of pixel (u, v) of photo c.
+bool unproject(const BubbleCamera& c, double u, double v, V3& out) {
+    double d[3];
+    if (c.model == 3) {
+        const double lon = (u / c.width - 0.5) * 2 * kPi, lat = (v / c.height - 0.5) * kPi;
+        d[0] = std::cos(lat) * std::sin(lon), d[1] = std::sin(lat), d[2] = std::cos(lat) * std::cos(lon);
+    } else {
+        const double x = (u - c.cx) / c.fx, y = (v - c.cy) / c.fy;
+        if (c.model == 1 || c.model == 2) {
+            const double r = std::hypot(x, y);
+            const double th = c.model == 1 ? r : 2.0 * std::asin(std::min(0.5 * r, 1.0));
+            const double s = r > 1e-12 ? std::sin(th) / r : 1.0;
+            d[0] = x * s, d[1] = y * s, d[2] = std::cos(th);
+        } else {
+            d[0] = x, d[1] = y, d[2] = 1;
+        }
+    }
+    const double n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(n > 0)) return false;
+    // Rows of r are the camera's axes, so the world direction is r^T d.
+    for (int a = 0; a < 3; a++) out[a] = (c.r[a] * d[0] + c.r[3 + a] * d[1] + c.r[6 + a] * d[2]) / n;
+    return true;
 }
 
 double half_fov(const BubbleCamera& c) {
@@ -771,6 +797,341 @@ GridBubble build_grid_bubble(const std::vector<BubbleCamera>& cams, const std::v
         for (int b = 0; b < 3; b++) out.axes[a * 3 + b] = E[a][b];
     }
     out.cell = cell;
+    return out;
+}
+
+BubbleDepth points_depth(const BubbleCamera& c, const std::vector<double>& pts, int long_side) {
+    BubbleDepth d;
+    const double k = long_side / (double)std::max({c.width, c.height, 1});
+    d.w = std::max(1, (int)std::lround(c.width * k)), d.h = std::max(1, (int)std::lround(c.height * k));
+    d.range.assign((size_t)d.w * d.h, INFINITY);
+    double u, v, r;
+    for (size_t i = 0; i + 2 < pts.size(); i += 3)
+        if (project(c, {pts[i], pts[i + 1], pts[i + 2]}, u, v, r)) {
+            const int x = std::min((int)(u * k), d.w - 1), y = std::min((int)(v * k), d.h - 1);
+            float& s = d.range[(size_t)y * d.w + x];
+            s = std::min(s, (float)r);
+        }
+    return d;
+}
+
+GridBubble refine_grid_bubble(const GridBubble& pre, const std::vector<BubbleCamera>& cams,
+                              const std::vector<BubbleDepth>& depths, const GridRefineParams& p,
+                              std::vector<std::string>* log) {
+    const size_t nc = cams.size();
+    if (pre.empty() || nc < 2 || depths.size() != nc) return pre;
+    const Grid g{{pre.n[0], pre.n[1], pre.n[2]}};
+    const size_t N = (size_t)g.size();
+    const double cell = pre.cell;
+    auto to_g = [&](const V3& x) {
+        V3 r;
+        for (int a = 0; a < 3; a++) r[a] = (dot3(pre.axes + 3 * a, x.data()) - pre.origin[a]) / cell;
+        return r;
+    };
+    std::vector<V3> C(nc);
+    for (size_t i = 0; i < nc; i++) C[i] = {cams[i].c[0], cams[i].c[1], cams[i].c[2]};
+    double spread = 0;
+    for (const auto& c : C) spread = std::max(spread, norm(sub(c, C[0])));
+    const double same = 1e-6 * std::max(spread, 1e-12);
+    std::vector<double> nn(nc, INFINITY);
+    spirula::parallel_for((int64_t)nc, [&](int64_t lo, int64_t hi) {
+        for (int64_t i = lo; i < hi; i++)
+            for (size_t j = 0; j < nc; j++) {
+                const double d = norm(sub(C[(size_t)i], C[j]));
+                if (d > same) nn[(size_t)i] = std::min(nn[(size_t)i], d);
+            }
+    }, workers(), 16);
+    std::nth_element(nn.begin(), nn.begin() + (std::ptrdiff_t)(nc / 2), nn.end());
+    const double spacing = std::isfinite(nn[nc / 2]) ? nn[nc / 2] : cell;
+
+    // A sightline per pixel to the first surface: cells crossed are free, the
+    // last hit. Short ones, the surer, are also counted apart to decide alone.
+    std::vector<std::atomic<uint32_t>> ends(N), passes(N), close_ends(N), close_passes(N);
+    for (size_t c = 0; c < N; c++) ends[c] = 0, passes[c] = 0, close_ends[c] = 0, close_passes[c] = 0;
+    const double close_r = p.close * spacing / cell;   // in cells
+    std::atomic<int64_t> rays{0};
+    spirula::parallel_for((int64_t)nc, [&](int64_t klo, int64_t khi) {
+        for (int64_t k = klo; k < khi; k++) {
+            const BubbleCamera& cam = cams[(size_t)k];
+            const BubbleDepth& dm = depths[(size_t)k];
+            if (dm.w <= 0 || dm.range.size() != (size_t)dm.w * dm.h) continue;
+            const double sx = cam.width / (double)dm.w, sy = cam.height / (double)dm.h;
+            const V3 ag = to_g(C[(size_t)k]);
+            int64_t n = 0;
+            for (int y = 0; y < dm.h; y++)
+                for (int x = 0; x < dm.w; x++) {
+                    const float range = dm.range[(size_t)y * dm.w + x];
+                    V3 dir;
+                    if (!std::isfinite(range) || range <= 0 || !unproject(cam, (x + 0.5) * sx, (y + 0.5) * sy, dir))
+                        continue;
+                    n++;
+                    V3 end;
+                    for (int t = 0; t < 3; t++) end[t] = C[(size_t)k][t] + range * dir[t];
+                    const V3 bg = to_g(end);
+                    bool in = true;
+                    for (int t = 0; t < 3; t++) in &= bg[t] >= 0 && bg[t] < g.n[t];
+                    const V3 d = sub(bg, ag);
+                    const double L = norm(d);
+                    if (in) {
+                        const size_t e = (size_t)g.at((int)bg[0], (int)bg[1], (int)bg[2]);
+                        ends[e].fetch_add(1, std::memory_order_relaxed);
+                        if (L <= close_r) close_ends[e].fetch_add(1, std::memory_order_relaxed);
+                    }
+                    double t0 = 0, t1 = L - 1.5;
+                    for (int t = 0; t < 3 && t0 < t1; t++) {
+                        if (std::fabs(d[t]) < 1e-12) {
+                            if (ag[t] < 0 || ag[t] >= g.n[t]) t1 = -1;
+                            continue;
+                        }
+                        double s0 = (0 - ag[t]) / d[t] * L, s1 = (g.n[t] - ag[t]) / d[t] * L;
+                        if (s0 > s1) std::swap(s0, s1);
+                        t0 = std::max(t0, s0), t1 = std::min(t1, s1);
+                    }
+                    int64_t last = -1;
+                    for (double s = std::ceil(t0 / 0.5) * 0.5; s < t1; s += 0.5) {
+                        int ijk[3];
+                        bool ok = true;
+                        for (int t = 0; t < 3; t++) {
+                            ijk[t] = (int)std::floor(ag[t] + d[t] * s / L);
+                            ok &= ijk[t] >= 0 && ijk[t] < g.n[t];
+                        }
+                        if (!ok) continue;
+                        const int64_t c = g.at(ijk[0], ijk[1], ijk[2]);
+                        if (c != last) {
+                            passes[(size_t)c].fetch_add(1, std::memory_order_relaxed);
+                            if (s <= close_r) close_passes[(size_t)c].fetch_add(1, std::memory_order_relaxed);
+                        }
+                        last = c;
+                    }
+                }
+            rays += n;
+        }
+    }, workers());
+    say(log, "refine: %lld sightlines from %zu photos, spacing %.3g", (long long)rays.load(), nc, spacing);
+
+    Mask clear(N, 0), fill(N, 0), pre_in(N, 0), stood(N, 0);
+    for (const auto& c : C) {
+        const V3 a = to_g(c);
+        int ijk[3];
+        for (int t = 0; t < 3; t++) ijk[t] = std::clamp((int)a[t], 0, g.n[t] - 1);
+        stood[(size_t)g.at(ijk[0], ijk[1], ijk[2])] = 1;
+    }
+    // Room about each camera, even where a splat sits close, but not over the floor.
+    Mask by_cams = dilate(g, stood, std::max(0.5 * spacing / cell, 1.0));
+    Mask solid(N, 0);
+    for (size_t c = 0; c < N; c++) {
+        double e = ends[c], s = passes[c];
+        if (close_ends[c] + close_passes[c] >= p.close_count) e = close_ends[c], s = close_passes[c];
+        solid[c] = e >= p.seen && e > p.solid * (e + s);
+    }
+    // Photos taken in stations (groups linked within 6 spacings, 8 or more a
+    // group) are joined, each station to its nearest few in clear sight.
+    Mask links(N, 0);
+    double station_gap = 0;
+    {
+        std::vector<size_t> root(nc);
+        std::iota(root.begin(), root.end(), size_t{0});
+        std::function<size_t(size_t)> find = [&](size_t i) { return root[i] == i ? i : root[i] = find(root[i]); };
+        for (size_t i = 0; i < nc; i++)
+            for (size_t j = i + 1; j < nc; j++)
+                if (norm(sub(C[i], C[j])) <= 6 * spacing) root[find(i)] = find(j);
+        std::map<size_t, std::vector<size_t>> groups;
+        for (size_t i = 0; i < nc; i++) groups[find(i)].push_back(i);
+        std::vector<size_t> sizes;
+        std::vector<V3> centre;
+        for (const auto& [r, m] : groups) {
+            sizes.push_back(m.size());
+            V3 c{0, 0, 0};
+            for (size_t i : m)
+                for (int a = 0; a < 3; a++) c[a] += C[i][a] / m.size();
+            centre.push_back(c);
+        }
+        std::nth_element(sizes.begin(), sizes.begin() + (std::ptrdiff_t)(sizes.size() / 2), sizes.end());
+        const size_t ns = centre.size();
+        if (ns >= 2 && sizes[sizes.size() / 2] >= 8) {
+            std::vector<double> nearest(ns, INFINITY);
+            for (size_t i = 0; i < ns; i++)
+                for (size_t j = 0; j < ns; j++)
+                    if (j != i) nearest[i] = std::min(nearest[i], norm(sub(centre[i], centre[j])));
+            std::vector<double> sorted = nearest;
+            std::nth_element(sorted.begin(), sorted.begin() + (std::ptrdiff_t)(ns / 2), sorted.end());
+            station_gap = sorted[ns / 2];
+            for (size_t i = 0; i < ns; i++) {
+                std::vector<std::pair<double, size_t>> by;
+                for (size_t j = 0; j < ns; j++)
+                    if (j != i && norm(sub(centre[i], centre[j])) <= 2 * station_gap)
+                        by.push_back({norm(sub(centre[i], centre[j])), j});
+                std::sort(by.begin(), by.end());
+                for (size_t m = 0; m < std::min<size_t>(by.size(), 3); m++) {
+                    const V3 a = to_g(centre[i]), b = to_g(centre[by[m].second]);
+                    const V3 d = sub(b, a);
+                    const double L = norm(d);
+                    std::vector<int64_t> cells;
+                    bool ok = true;
+                    for (double t = 0; t <= L && ok; t += 0.5) {
+                        int ijk[3];
+                        for (int k = 0; k < 3; k++) ijk[k] = std::clamp((int)std::floor(a[k] + d[k] * t / L), 0, g.n[k] - 1);
+                        const int64_t c = g.at(ijk[0], ijk[1], ijk[2]);
+                        ok = !solid[(size_t)c];
+                        cells.push_back(c);
+                    }
+                    if (!ok) continue;
+                    for (int64_t c : cells) links[(size_t)c] = 1;
+                }
+            }
+            say(log, "refine: %zu stations, %.3g apart", ns, station_gap);
+        }
+    }
+    // The floor: in each column along up, the top of the lowest solid with free
+    // space over it, median-filtered. The Bubble keeps its clearance above it even
+    // where grass or the like leaves few solid cells.
+    std::vector<int> floor_k;
+    int ua = -1, us = 1;
+    {
+        const V3 up = unit({pre.up[0], pre.up[1], pre.up[2]});
+        double best = 0.95;
+        for (int a = 0; a < 3; a++) {
+            const double c = dot3(&pre.axes[a * 3], up.data());
+            if (std::fabs(c) > best) best = std::fabs(c), ua = a, us = c > 0 ? 1 : -1;
+        }
+    }
+    if (ua >= 0) {
+        const int a1 = (ua + 1) % 3, a2 = (ua + 2) % 3, nu = g.n[ua];
+        auto cell_at = [&](int i, int j, int h) {
+            int ijk[3];
+            ijk[a1] = i, ijk[a2] = j, ijk[ua] = us > 0 ? h : nu - 1 - h;
+            return (size_t)g.at(ijk[0], ijk[1], ijk[2]);
+        };
+        std::vector<int> raw((size_t)g.n[a1] * g.n[a2], -1);
+        for (int i = 0; i < g.n[a1]; i++)
+            for (int j = 0; j < g.n[a2]; j++)
+                for (int h = 0; h + 3 < nu; h++) {
+                    if (!solid[cell_at(i, j, h)]) continue;
+                    bool over = true;
+                    for (int d = 1; d <= 3; d++) {
+                        const size_t c = cell_at(i, j, h + d);
+                        over &= !solid[c] && passes[c] >= p.free;
+                    }
+                    if (over) {
+                        raw[(size_t)i * g.n[a2] + j] = h;
+                        break;
+                    }
+                }
+        floor_k.assign(raw.size(), -1);
+        const int r = std::max(2, (int)std::lround(p.smooth * spacing / cell));
+        for (int i = 0; i < g.n[a1]; i++)
+            for (int j = 0; j < g.n[a2]; j++) {
+                std::vector<int> v;
+                for (int di = -r; di <= r; di++)
+                    for (int dj = -r; dj <= r; dj++) {
+                        const int ii = i + di, jj = j + dj;
+                        if (ii >= 0 && jj >= 0 && ii < g.n[a1] && jj < g.n[a2] && raw[(size_t)ii * g.n[a2] + jj] >= 0)
+                            v.push_back(raw[(size_t)ii * g.n[a2] + jj]);
+                    }
+                if (v.size() * 4 < (size_t)(2 * r + 1) * (2 * r + 1)) continue;
+                std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
+                const int f = v[v.size() / 2];
+                floor_k[(size_t)i * g.n[a2] + j] = f;
+            }
+        // Small gaps in it, where little was seen, take their neighbours' floor.
+        for (int pass = 0; pass < 4 * r; pass++) {
+            std::vector<int> next = floor_k;
+            for (int i = 0; i < g.n[a1]; i++)
+                for (int j = 0; j < g.n[a2]; j++) {
+                    if (floor_k[(size_t)i * g.n[a2] + j] >= 0) continue;
+                    std::vector<int> v;
+                    for (int di = -1; di <= 1; di++)
+                        for (int dj = -1; dj <= 1; dj++) {
+                            const int ii = i + di, jj = j + dj;
+                            if (ii >= 0 && jj >= 0 && ii < g.n[a1] && jj < g.n[a2] && floor_k[(size_t)ii * g.n[a2] + jj] >= 0)
+                                v.push_back(floor_k[(size_t)ii * g.n[a2] + jj]);
+                        }
+                    if (v.size() < 3) continue;
+                    std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
+                    next[(size_t)i * g.n[a2] + j] = v[v.size() / 2];
+                }
+            floor_k.swap(next);
+        }
+        // A dip below the floor around, as a reflection makes, is raised to it.
+        {
+            const int R = 4 * r;
+            std::vector<int> raised = floor_k;
+            for (int i = 0; i < g.n[a1]; i++)
+                for (int j = 0; j < g.n[a2]; j++) {
+                    if (floor_k[(size_t)i * g.n[a2] + j] < 0) continue;
+                    std::vector<int> v;
+                    for (int di = -R; di <= R; di += 2)
+                        for (int dj = -R; dj <= R; dj += 2) {
+                            const int ii = i + di, jj = j + dj;
+                            if (ii >= 0 && jj >= 0 && ii < g.n[a1] && jj < g.n[a2] && floor_k[(size_t)ii * g.n[a2] + jj] >= 0)
+                                v.push_back(floor_k[(size_t)ii * g.n[a2] + jj]);
+                        }
+                    std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
+                    raised[(size_t)i * g.n[a2] + j] = std::max(floor_k[(size_t)i * g.n[a2] + j], v[v.size() / 2] - 1);
+                }
+            floor_k.swap(raised);
+        }
+        int found = 0;
+        for (int f : floor_k) found += f >= 0;
+        say(log, "refine: floor under %.0f%% of the columns", 100.0 * found / (double)floor_k.size());
+    }
+    const auto to_solid = sq_dist_to(g, solid);
+    Mask first(N);
+    for (size_t c = 0; c < N; c++) first[c] = pre.sdf[c] < 0;
+    // Grown near the first Bubble, and between stations along the links.
+    Mask within = dilate(g, first, p.grow * spacing / cell);
+    if (station_gap > 0) {
+        const Mask along = dilate(g, links, 0.25 * station_gap / cell);
+        for (size_t c = 0; c < N; c++) within[c] |= along[c];
+    }
+    const double margin = std::max(p.clearance * spacing / cell, 1.0);
+    for (size_t c = 0; c < N; c++) {
+        clear[c] = to_solid[c] >= margin * margin;
+        if (ua >= 0) {
+            int ijk[3];
+            g.ijk((int64_t)c, ijk[0], ijk[1], ijk[2]);
+            const int f = floor_k[(size_t)ijk[(ua + 1) % 3] * g.n[(ua + 2) % 3] + ijk[(ua + 2) % 3]];
+            const int h = us > 0 ? ijk[ua] : g.n[ua] - 1 - ijk[ua];
+            if (f >= 0 && h <= f + margin) clear[c] = by_cams[c] = 0;
+        }
+        fill[c] = passes[c] >= p.free && clear[c] && within[c];
+        // The first Bubble only where some sightline reached: never behind a
+        // floor or a wall the photos only saw from the front.
+        pre_in[c] = pre.sdf[c] < 0 && ((clear[c] && passes[c] > 0) || by_cams[c]);
+    }
+    say(log, "refine: solid %.2f%%, free and clear %.2f%%", 100.0 * std::count(solid.begin(), solid.end(), 1) / (double)N,
+        100.0 * std::count(fill.begin(), fill.end(), 1) / (double)N);
+    // Opened to drop thin threads of sightlines, joined to the first Bubble
+    // less what lies too near a splat, then closed: one smooth surface.
+    const double rs = p.smooth * spacing / cell;
+    if (rs >= 1) fill = dilate(g, erode(g, fill, rs), rs);
+    Mask inside(N);
+    for (size_t c = 0; c < N; c++) inside[c] = fill[c] | pre_in[c];
+    if (rs >= 1) inside = erode(g, dilate(g, inside, rs), rs);
+    for (size_t c = 0; c < N; c++) inside[c] &= (clear[c] && passes[c] > 0) | by_cams[c];
+    {
+        int count;
+        const auto lab = label(g, inside, count);
+        std::vector<uint8_t> has((size_t)count + 1, 0);
+        for (size_t c = 0; c < N; c++)
+            if (stood[c]) has[(size_t)lab[c]] = 1;
+        has[0] = 0;
+        for (size_t c = 0; c < N; c++) inside[c] = lab[c] && has[(size_t)lab[c]];
+    }
+
+    clear_border(g, inside);
+    GridBubble out = pre;
+    out.step = 0;
+    Mask outside(N);
+    int64_t vol = 0, was = 0;
+    for (size_t c = 0; c < N; c++) outside[c] = !inside[c], vol += inside[c], was += pre.sdf[c] < 0;
+    const auto to_in = sq_dist_to(g, inside), to_out = sq_dist_to(g, outside);
+    for (size_t c = 0; c < N; c++) {
+        const float a = std::isfinite(to_in[c]) ? std::sqrt(to_in[c]) : 0.0f;
+        const float b = std::isfinite(to_out[c]) ? std::sqrt(to_out[c]) : 0.0f;
+        out.sdf[c] = (float)((a - b) * cell);
+    }
+    say(log, "refine: volume %.4g, was %.4g", (double)vol * cell * cell * cell, (double)was * cell * cell * cell);
     return out;
 }
 

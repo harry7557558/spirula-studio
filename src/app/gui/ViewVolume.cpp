@@ -19,22 +19,25 @@ void bind_file_volume(ViewportPanel& panel, const std::string& asked,
     const FileHome h = file_home(asked, file);
     std::error_code ec;
     fs::path path;
-    // The run names its dataset's file; a run from before that, the folder.
-    if (!h.run_dir.empty() && fs::is_regular_file(fs::u8path(h.run_dir) / "run.json", ec)) {
+    // The run's own, fitted to its model; else its dataset's, which run.json
+    // names or the folder holds.
+    if (!h.run_dir.empty() && fs::is_regular_file(fs::u8path(h.run_dir) / dsparse::kFittedGridFile, ec))
+        path = fs::u8path(h.run_dir) / dsparse::kFittedGridFile;
+    else if (!h.run_dir.empty() && fs::is_regular_file(fs::u8path(h.run_dir) / "run.json", ec)) {
         try {
             const JsonValue run = json_parse_file((fs::u8path(h.run_dir) / "run.json").string());
-            const JsonValue* named = run.is_object() ? run.find("bubble_grid") : nullptr;
+            const JsonValue* named = run.is_object() ? run.find("init_bubble_grid") : nullptr;
             if (named && fs::is_regular_file(fs::u8path(named->as_string()), ec))
                 path = fs::u8path(named->as_string());
         } catch (const std::exception&) {
         }
     }
     if (path.empty() && !h.run_dir.empty() && !h.folder.empty())
-        path = fs::u8path(h.folder) / "bubble_grid.bin";
+        path = fs::u8path(h.folder) / dsparse::kInitGridFile;
     std::shared_ptr<const dsparse::GridBubble> grid;
     if (!path.empty() && fs::is_regular_file(path, ec))
         grid = std::make_shared<const dsparse::GridBubble>(dsparse::read_grid_bubble(path));
-    panel.set_viewing_volume(std::move(grid), h.file_to_dataset * file_to_model.inverse());
+    panel.set_viewing_volume(std::move(grid), h.file_to_world * file_to_model.inverse());
 }
 
 void ViewportPanel::set_viewing_volume(std::shared_ptr<const dsparse::GridBubble> grid,

@@ -98,7 +98,7 @@ async function boot() {
     if (bgUrl) await fetchBackground(bgUrl, bgFrame, 'user', false);
     else if (url && model) await fetchBackground(url.slice(0, url.lastIndexOf('/') + 1) + MODEL_SKY, null, 'model', true);
   } catch (e) { showToast('Background image: ' + e.message); }
-  // &bubbles=<url>: the dataset's view volume (bubble_grid.bin), placed by the run's
+  // &bubbles=<url>: the model's view volume (a grid file), placed by the run's
   // scene_transform.json beside the model.
   const bubblesUrl = params.get('bubbles');
   if (bubblesUrl && model?.type === 'splat') {
@@ -108,7 +108,7 @@ async function boot() {
       if (st.ok) volume.trainFromWorld = await readTrainFromWorld(new File([await st.blob()], 'scene_transform.json'));
       const b = await fetch(bubblesUrl, { cache: 'no-cache' });
       if (!b.ok) throw new Error(`${b.status} ${bubblesUrl}`);
-      await attachGrid(new File([await b.blob()], GRID));
+      await attachGrid(new File([await b.blob()], GRIDS[0]));
     } catch (e) { showToast('View volume: ' + e.message); }
   }
 }
@@ -228,7 +228,7 @@ function upTransform() {
   return opts.upAxis === 'y' ? [1,0,0, 0,0,1, 0,-1,0] : [1,0,0, 0,1,0, 0,0,1];
 }
 // The dataset's view volume, a grid of signed distance to its boundary
-// (bubble_grid.bin, written by training, data/GridBubble.h): a line of JSON,
+// (GRIDS, written by training, data/GridBubble.h): a line of JSON,
 // then one signed byte per cell in steps of `step`, negative inside, in the
 // dataset's frame. While "stay inside" is on, in first person and free fly, an
 // eye that leaves it is pushed back down the distance's gradient onto the
@@ -487,10 +487,13 @@ function keepInVolume(dt) {
     camera.pos = pos;
   }
 }
-const GRID = 'bubble_grid.bin';
-const isGrid = (path) => path.toLowerCase().split('/').pop() === GRID;
+// Best first: the run's, fitted to its model, then its dataset's from before training.
+const GRIDS = ['bubble_grid.bin', 'init_bubble_grid.bin'];
+const gridRank = (path) => GRIDS.indexOf(path.toLowerCase().split('/').pop());
+const isGrid = (path) => gridRank(path) >= 0;
+const bestGrid = (entries) => entries.filter(e => isGrid(e.path)).sort((a, b) => gridRank(a.path) - gridRank(b.path))[0];
 
-// A bubble_grid.bin: its header, cells and the centre of the inside, and its up
+// A grid file: its header, cells and the centre of the inside, and its up
 // in the model's stored frame.
 async function readGrid(file) {
   const buf = new Uint8Array(await file.arrayBuffer());
@@ -527,7 +530,7 @@ async function readTrainFromWorld(file) {
   } catch { return null; }
 }
 
-// A bubble_grid.bin dropped on a loaded splat model becomes its view volume.
+// A grid file dropped on a loaded splat model becomes its view volume.
 // Its up stands in for one the model does not record; either way the view is
 // framed again about the volume's centre.
 async function attachGrid(file) {
@@ -752,10 +755,10 @@ async function load(input) {
   $('toast').style.display = 'none';
   const entries = toEntries(input);
   try {
-    // A dataset's bubble_grid.bin alone is the loaded splat model's view volume.
+    // A grid file alone is the loaded splat model's view volume.
     if (entries.length && entries.every(e => isGrid(e.path))) {
-      if (model?.type !== 'splat') throw new Error('load a splat model first, then drop its dataset\'s bubble_grid.bin');
-      await attachGrid(await entries[0].getFile());
+      if (model?.type !== 'splat') throw new Error('load a splat model first, then drop its bubble_grid.bin');
+      await attachGrid(await bestGrid(entries).getFile());
       return;
     }
     if (looksLikeDataset(entries)) { await loadDataset(entries); return; }
@@ -801,7 +804,7 @@ async function loadSingleModel(entries) {
   // never thousands of unrelated dataset images.
   const needsSiblings = entries.some(e => /\.(gltf|obj)$/i.test(e.path));
   const looseSog = entries.some(e => /(^|\/)meta\.json$/i.test(e.path));   // its images are WebPs
-  const bubbles = entries.find(e => isGrid(e.path));
+  const bubbles = bestGrid(entries);
   entries = entries.filter(e => !isGrid(e.path));
   let wanted = entries.filter(e => /\.(ply|obj|gltf|glb|stl|spz|sog)$/i.test(e.path) ||
     (looseSog && /(^|\/)meta\.json$|\.webp$/i.test(e.path)) ||

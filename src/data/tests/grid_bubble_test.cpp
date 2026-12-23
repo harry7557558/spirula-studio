@@ -167,6 +167,24 @@ int main(int argc, char** argv) {
                   "and one far past the grid comes back");
             check(dsparse::read_grid_bubble("no such file.bin").empty(), "a missing file reads empty");
         }
+        {
+            // The room's own points stand in for trained splats; its photos
+            // stand far apart, so a smaller clearance.
+            dsparse::GridRefineParams rp;
+            rp.clearance = 0.3;
+            log.clear();
+            std::vector<dsparse::BubbleDepth> depths;
+            for (const auto& cam : cams) depths.push_back(dsparse::points_depth(cam, pts, 64));
+            const auto r = dsparse::refine_grid_bubble(g, cams, depths, rp, &log);
+            for (const auto& l : log) std::printf("  %s\n", l.c_str());
+            int64_t before = 0, after = 0;
+            for (size_t c = 0; c < g.sdf.size(); c++) before += g.sdf[c] < 0, after += r.sdf[c] < 0;
+            bool in = true;
+            for (const auto& c : cams) in &= sdf_at(r, c.c[0], c.c[1], c.c[2]) < 0;
+            check(after >= before && in, "refining keeps the cameras and grows");
+            check(!(sdf_at(r, 6.0, 2, 1.2) < 0) && !(sdf_at(r, 0.7, 0.7, 0.4) < 0), "and stays off the walls and box");
+            check(dsparse::refine_grid_bubble(g, cams, {}).sdf == g.sdf, "no depths keep the Bubble");
+        }
         check(dsparse::build_grid_bubble({}, pts, up).empty(), "no cameras builds nothing");
         thin_wall();
     } catch (const std::exception& e) {

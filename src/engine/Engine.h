@@ -648,6 +648,10 @@ void engine_copy_distortion_to_host(
     BufferView<4> out_depth_dist  // [C, H, W, 1] float32, CPU, optional
 );
 
+// Replaces the splats' opacity logits, [max_num_splats] float, from the host:
+// for renders that weigh them differently, the caller restoring them after.
+void engine_set_opacities_from_host(BufferView<1> opacities);
+
 void engine_copy_splats_to_host(
     BufferView<2> means,
     BufferView<2> quats,
