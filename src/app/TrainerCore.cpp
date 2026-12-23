@@ -12,6 +12,7 @@
 #include "core/SphericalVoronoi.h"
 #include "core/Tensor.h"
 #include "data/SceneTransform.h"
+#include "data/GridBubble.h"
 #include "app/EvalMetrics.h"
 #include "checkpoint/Adapt.h"
 #include "checkpoint/Resume.h"
@@ -1403,6 +1404,21 @@ void TrainerSession::seed_at_random() {
              {(long long)rc.count, rc.distribution, rc.center, sigma, mode}));
 }
 
+// In the dataset's frame, from the parsed cameras and points, before any
+// rescale. A read-only dataset just goes without, and a partition's part,
+// holding only some of it, leaves it to a whole run.
+void TrainerSession::build_bubble_grid() {
+    if (!cfg.partition.empty()) return;
+    std::error_code ec;
+    fs::path dir = fs::path(cfg.data);
+    if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
+    const fs::path path = dir / "bubble_grid.bin";
+    if (fs::is_regular_file(path, ec) || ds.points.num() == 0) return;
+    const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
+    dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
+                                                                dsparse::bubble_points(ds), up));
+}
+
 void TrainerSession::load_dataset() {
     cfg_as_set = cfg;
     // Written back into cfg, so config.json names the cloud this run used.
@@ -1489,6 +1505,7 @@ void TrainerSession::load_dataset() {
 
     // Taken before a fixed scale resets the levelling below.
     for (int k = 0; k < 3; k++) scene_up[k] = ds.normalized_rotation[6 + k];
+    build_bubble_grid();
 
     // Scale both cloud and cameras before baking view matrices.
     if (cfg.relative_scale.has_value()) {
