@@ -812,34 +812,48 @@ int main(int argc, char** argv) {
             for (bool flip : {false, true}) {
                 for (bool tri_state : {false, true}) {
                     std::vector<std::string> merged, copy;
-                    check(!masks(&merged, nullptr, masked, xyz, inside.data(), flip, &box, {}, cache.string(), tri_state) &&
-                              masks(&copy, nullptr, masked, xyz, inside.data(), flip, &box, {}, cache.string(), tri_state) &&
+                    RegionMaskStats stats, cached_stats;
+                    check(!masks(&merged, &stats, masked, xyz, inside.data(), flip, &box, {}, cache.string(), tri_state) &&
+                              masks(&copy, &cached_stats, masked, xyz, inside.data(), flip, &box, {}, cache.string(), tri_state) &&
                               bytes_of(merged) == bytes_of(copy),
                           "kept region masks: each mask mode and polarity computes and reuses its own set");
                     const uint8_t binary[] = {0, 255, 255, 255, 255, 255, 255};
                     const uint8_t ternary[] = {0, 0, 0, 128, 128, 255, 255};
                     const uint8_t* expected = tri_state ? ternary : binary;
                     bool matches = true;
-                    for (int cam : {5, 35}) {
+                    int64_t ignored = 0, total = 0, empty = 0;
+                    for (size_t cam = 0; cam < merged.size(); ++cam) {
                         int w = 0, h = 0, ch = 0, rw = 0, rh = 0;
                         stbi_uc* img = stbi_load(merged[cam].c_str(), &w, &h, &ch, 1);
                         stbi_uc* roi = stbi_load(boxed[cam].c_str(), &rw, &rh, &ch, 1);
                         if (img && roi && w == rw && h == rh) {
+                            int64_t frame_ignored = 0;
                             for (int y = 0; y < h; ++y)
                                 for (int x = 0; x < w; ++x) {
                                     const size_t i = (size_t)y * w + x;
                                     const uint8_t v = flip && img[i] != 128 ? 255 - img[i] : img[i];
-                                    const uint8_t user = expected[y * n_bands / h];
-                                    const uint8_t kept = flip && user != 128 ? 255 - user : user;
-                                    matches &= v == (roi[i] ? kept : 0);
+                                    uint8_t inside_class = 255;
+                                    if (!masked.mask_filenames[cam].empty()) {
+                                        inside_class = expected[y * n_bands / h];
+                                        if (flip && inside_class != 128) inside_class = 255 - inside_class;
+                                    }
+                                    matches &= v == (roi[i] ? inside_class : (tri_state ? 128 : 0));
+                                    frame_ignored += v == 0;
                                 }
+                            const int64_t pixels_in_frame = (int64_t)w * h;
+                            ignored += frame_ignored;
+                            total += pixels_in_frame;
+                            empty += frame_ignored == pixels_in_frame;
                         } else {
                             matches = false;
                         }
                         stbi_image_free(img);
                         stbi_image_free(roi);
                     }
-                    check(matches, "region masks: intersect all mask classes with the ROI in loader polarity");
+                    check(matches, "region masks: preserve classes inside and set the outside class in loader polarity");
+                    check(total > 0 && stats.masked_share == (double)ignored / total && stats.empty_frames == empty &&
+                              cached_stats.masked_share == stats.masked_share && cached_stats.empty_frames == stats.empty_frames,
+                          "region masks: only ignored pixels count as masked, including after cache reuse");
                 }
             }
 

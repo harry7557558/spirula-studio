@@ -10,6 +10,7 @@
 #include "i18n/catalog/ModelExport.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <chrono>
 #include <cstdio>
@@ -26,14 +27,15 @@ namespace gui {
 namespace {
 
 constexpr SplatFormat kFormats[] = {SplatFormat::Ply, SplatFormat::CompressedPly, SplatFormat::Spz,
-                                    SplatFormat::Glb, SplatFormat::Sog};
-constexpr const char* kExtensions[] = {".ply", ".compressed.ply", ".spz", ".glb", ".sog"};
+                                    SplatFormat::Glb, SplatFormat::Sog, SplatFormat::Usd};
+constexpr const char* kExtensions[] = {".ply", ".compressed.ply", ".spz", ".glb", ".sog", ".usdz"};
+constexpr const char* kUsdExtensions[] = {".usdz", ".usdc"};
 
 // A name without the splat extension it may carry.
 std::string bare_name(const fs::path& p) {
     std::string name = p.filename().string();
     if (name == "meta.json" || name == "splat.ply") return p.parent_path().filename().string();
-    for (const char* ext : {".compressed.ply", ".ply", ".spz", ".glb", ".sog"}) {
+    for (const char* ext : {".compressed.ply", ".ply", ".spz", ".glb", ".sog", ".usdz", ".usdc", ".usd"}) {
         const std::string e = ext;
         if (name.size() > e.size() && name.compare(name.size() - e.size(), e.size(), e) == 0)
             return name.substr(0, name.size() - e.size());
@@ -67,12 +69,25 @@ void ExportDialog::picked(const std::string& path) {
     if (!path.empty()) {
         _output = path;
         _output_auto = false;
+        follow_name();
     }
     follow_format();
 }
 
+const char* ExportDialog::extension() const {
+    return kFormats[_format] == SplatFormat::Usd ? kUsdExtensions[_usd] : kExtensions[_format];
+}
+
+// A USD name says which file type it is; a .usd is written as a .usdc is.
+void ExportDialog::follow_name() {
+    if (spirula::splat_format_for_name(_output) != SplatFormat::Usd) return;
+    std::string ext = fs::u8path(_output).extension().u8string();
+    for (char& c : ext) c = char(std::tolower((unsigned char)c));
+    _usd = ext == ".usdz" ? 0 : 1;
+}
+
 // The output's extension follows the format; a SOG may also be a meta.json.
-void ExportDialog::follow_format() {
+void ExportDialog::follow_format(bool rename) {
     if (!_info) return;
     {
         std::lock_guard<std::mutex> lk(_mu);
@@ -81,7 +96,7 @@ void ExportDialog::follow_format() {
         _close = false;
     }
     const SplatFormat f = kFormats[_format];
-    if (!_output_auto && spirula::splat_format_for_name(_output) == f) return;
+    if (!rename && !_output_auto && spirula::splat_format_for_name(_output) == f) return;
     fs::path at = fs::u8path(_output);
     std::string name;
     if (_output_auto || _output.empty()) {
@@ -93,9 +108,9 @@ void ExportDialog::follow_format() {
     } else {
         name = bare_name(at);
     }
-    _output = (at.parent_path() / fs::u8path(name + kExtensions[_format])).u8string();
+    _output = (at.parent_path() / fs::u8path(name + extension())).u8string();
     if (!app::export_output_refusal(*_info, _output).empty())
-        _output = (at.parent_path() / fs::u8path(name + "_export" + kExtensions[_format])).u8string();
+        _output = (at.parent_path() / fs::u8path(name + "_export" + extension())).u8string();
 }
 
 app::ExportOptions ExportDialog::options() const {
@@ -203,7 +218,8 @@ void ExportDialog::draw(bool picker_open, const Pick& pick) {
                                {M::fmt_compressed, M::fmt_compressed_help},
                                {M::fmt_spz, M::fmt_spz_help},
                                {M::fmt_glb, M::fmt_glb_help},
-                               {M::fmt_sog, M::fmt_sog_help}}))
+                               {M::fmt_sog, M::fmt_sog_help},
+                               {M::fmt_usd, M::fmt_usd_help}}))
             follow_format();
         ImGui::SetNextItemWidth(px(kFieldW));
         ui::ComboWithHelp(M::frame_label, &_frame, M::frame_help,
@@ -226,6 +242,7 @@ void ExportDialog::draw(bool picker_open, const Pick& pick) {
         auto version = [](const spirula::i18n::Msg& label, const spirula::i18n::Msg& help, int* at,
                           const char* first, const char* second) {
             const char* versions[] = {first, second};
+            const int before = *at;
             ImGui::SetNextItemWidth(px(kFieldW));
             if (ui::BeginCombo(label, versions[*at])) {
                 for (int v = 0; v < 2; ++v)
@@ -234,9 +251,13 @@ void ExportDialog::draw(bool picker_open, const Pick& pick) {
             } else {
                 ui::help_on_hover(help);
             }
+            return *at != before;
         };
         if (kFormats[_format] == SplatFormat::Spz) version(M::spz_label, M::spz_help, &_spz, "4", "3");
         if (kFormats[_format] == SplatFormat::Sog) version(M::sog_label, M::sog_help, &_sog, "2", "3");
+        if (kFormats[_format] == SplatFormat::Usd &&
+            version(M::usd_label, M::usd_help, &_usd, kUsdExtensions[0], kUsdExtensions[1]))
+            follow_format(true);
         if (_info->primitive == "2dgs" && app::export_primitive(*_info, kFormats[_format]) != "2dgs") {
             ImGui::SetNextItemWidth(px(kFieldW));
             if (ui::InputFloat(M::disc_label, &_disc, 0.0f, 0.0f, "%.3g")) _disc = std::clamp(_disc, 0.001f, 1.0f);
@@ -244,7 +265,10 @@ void ExportDialog::draw(bool picker_open, const Pick& pick) {
         }
         form_label(M::output_label.get());
         ImGui::SetNextItemWidth(px(kPathFieldW));
-        if (ui::InputTextRaw("##export_output", &_output)) _output_auto = false;
+        if (ui::InputTextRaw("##export_output", &_output)) {
+            _output_auto = false;
+            follow_name();
+        }
         ui::help_on_hover(M::output_help);
         ImGui::SameLine();
         ImGui::PushID("export_browse");
@@ -253,7 +277,7 @@ void ExportDialog::draw(bool picker_open, const Pick& pick) {
         ImGui::EndDisabled();
         if (browse) {
             const fs::path at = fs::u8path(_output);
-            pick(kExtensions[_format], at.parent_path().u8string(), at.filename().u8string());
+            pick(extension(), at.parent_path().u8string(), at.filename().u8string());
             _shown = false;
             _reopen = true;
             ImGui::PopTextWrapPos();

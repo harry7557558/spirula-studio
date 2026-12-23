@@ -10,6 +10,7 @@ the GPU video encoder it feeds is `src/video/VideoEncoder.cpp`.
 RenderProject    the move, the lens, the output, the shots: one JSON file
 Trajectory       keys -> a camera at any time
 FlightFit        a move flown by hand -> keys
+ThinLens         depth of field: a lens as cameras across its aperture, autofocus
 FrameRenderer    one frame: every model drawn by its own renderer, composited
 FrameSink        where frames go: image files, a GIF, or an encoder process
 GifWriter        animated GIF: a palette per frame, ordered dither, LZW
@@ -50,8 +51,8 @@ Poses are stored in the **primary model's saved coordinates**: its file's
 frame with the editor's placement applied. That is the frame a model trained
 from the same dataset shares, so a project made on one run re-renders on the
 next. Every source is taken to share it (a dataset, its splats and a mesh made
-from them do), which is why the render ignores the comparison view's
-per-pane alignment and uses each model's own file frame instead.
+from them do) unless the comparison view's Auto-align found otherwise, and then
+it is brought into it by that. The hand placement of a pane is ignored.
 
 A project records the placement it was laid out against, and the keys follow
 the model: turn it in the editor and the move turns with it
@@ -286,6 +287,60 @@ The hint for what the keys do sits over the view's bottom-left corner, beside
 the corner picture on either side or above it: its length changes as an operator starts and
 ends, which above the view moved the view.
 
+## Depth of field
+
+A frame with depth of field is the mean of pictures taken from points across
+the lens's aperture (`lens_views`), all of which agree at the focus distance.
+`FrameSpec::views` lists those cameras; `FrameRenderer` renders and composites
+each as it would any frame and adds them up in linear light, so splats,
+points, meshes, skies and transitions all blur, and hide each other in the
+blur as they do in a photo. Colour is weighted by coverage, which keeps the
+edges of a transparent output free of a dark rim. The cost is one render per
+sample; a 3D transition also rewrites its splats for each.
+
+- **Perspective** lenses shift their picture (`CameraState::shift`, the
+  principal point) rather than turn, which keeps a whole plane sharp. With a
+  strong distortion that is exact in the middle only.
+- **Fisheye** and equisolid lenses turn to the focus point: sharp around the
+  axis, a little less so toward the edge, where the aperture is seen aslant.
+- Equirectangular and orthographic ones have no aperture and stay sharp.
+
+The aperture is the 35 mm-equivalent focal length over the f-number, with
+world units as metres. A model at another scale needs another f-number: twice
+the size, half the number for the same blur.
+
+The points lie on a golden-angle spiral, the same in every frame, so a video
+does not shimmer. Each next one taken is the farthest from those before, so
+any first few already spread over the aperture: the preview shows a frame once
+8 are in, refines it in place while nothing changes, and starts on the next
+one if something does. Points and meshes draw on the window's own thread, which
+waits for the GPU after each view to keep to its share of a window frame.
+
+**Focus** is either one point (`focus_distance`: its depth, or for a fisheye
+its distance), picked on the model or in the camera's own picture, or an
+autofocus on what the camera points at. The autofocus is known all along the
+move before it is needed (`FocusTrack`): ten moments a second, each from a
+32-pixel depth picture straight ahead (`surface_depth`). That is its median over
+3 degrees of a splat model or 1 of a mesh. A cloud is seen through between its
+points, so its points draw as 8-pixel discs over 3 degrees and the nearest
+surface filling an eighth of the picture counts. Splat probes have a
+`RenderWorker` of their own (`FrameRenderer::request_depth`), so no preview
+frame waits for them; OpenGL draws the others (`PreviewRenderer::look_along`).
+A click to focus takes the same probe, except on splats in the 3D view, which
+read the pixel clicked.
+
+The probes run coarse to fine, and an edit measures again only the moments
+whose view it changed. A model moved, edited or read again has the whole move
+measured again, the old focus standing until each answer is in. Smoothing is applied afterwards, so its slider costs nothing: a
+median drops what crosses the view for less than half the smoothing time,
+then a Gaussian of that width eases the rest, in dioptres, starting before the
+change as a focus puller would. An export and `spirula render` wait until the
+whole move is measured.
+
+*Show what is sharp* replaces the blur in the preview by a tint, green before
+the focus and blue behind it, from where the blur passes 1/1500 of the width
+(0.024 mm on a full-frame sensor) to full at ten times that. Splats only.
+
 ## Transitions
 
 A **shot** is a start time, a model (or nothing), how it arrives and how it
@@ -494,7 +549,7 @@ x right, y up, looking down -z.
 | `keyframes` | `[]` | The camera's path (below) |
 | `sources` | `[]` | The models; `[0]` is the primary one (below) |
 | `shots` | `[]` | Which model is shown when; empty shows `sources[0]` throughout (below) |
-| `output`, `motion` | | Below |
+| `output`, `motion`, `depth_of_field` | | Below |
 | `fade_in`, `fade_out` | none | `{"colour": "none"\|"black"\|"white", "seconds": 1}` |
 
 **`keyframes[]`**, sorted by `time` on load. A video lasts until the last
@@ -588,6 +643,17 @@ A `dip` may only end the last shot.
 | `loop` | `false` | Return to the first key; the video ends where it began |
 | `tension` | `0` | `catmull_rom` only: 0 loose .. 1 a stop at every key |
 
+**`depth_of_field`**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `on` | `false` | |
+| `fstop` | `2.8` | f-number of the 35 mm-equivalent lens, world units as metres |
+| `samples` | `32` | Views averaged into a frame, 1 to 256 |
+| `mode` | `auto` | `auto`: what the camera points at; `point`: `point` |
+| `point` | `[0, 0, 0]` | What stays sharp with `"point"`, world frame |
+| `smooth` | `1` | Seconds a change of focus takes with `"auto"` |
+
 ### An example
 
 A six-second orbit of a splat model, aimed at one point, at 720p:
@@ -678,7 +744,9 @@ ending exactly at rest, and with nothing on the other side starting at once
 and still ending at rest, who is on screen when (`shot_mix`: crossfades, a
 first shot arriving from nothing, leaving early, overlapping, cutting out,
 the last shot's way out at the end), older fades becoming the shots', which
-lenses want 3DGUT,
+lenses want 3DGUT, the aperture's views agreeing over the focus plane and
+spreading by the lens's blur disc off it, the autofocus's order, smoothing and
+what an edit or a changed model measures again, the surface a probe settles on,
 the flight fit (still ends trimmed, a stop kept as flown and dropped between,
 the path followed within the tolerance, more detail keeping more keys), and a
 GIF read back through a decoder of its own. The rest was

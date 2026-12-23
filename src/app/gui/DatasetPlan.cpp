@@ -550,6 +550,7 @@ StepRecord legacy_frames(const std::string& workspace, const PrepJob& now) {
     PrepJob j = now;
     if (!apply_legacy_frames(read_legacy_stamp(workspace, ".spirula-frames"), now, j))
         return r;
+    j.source_identity.assign(j.inputs.size(), {});
     r.present = r.complete = true;
     r.fields = frames_fields(j);
     r.fields.erase(std::remove_if(r.fields.begin(), r.fields.end(),
@@ -915,7 +916,19 @@ StepFields frames_fields(const PrepJob& job) {
         }
     }
     rule();
+    const std::vector<SyncedVideoRig> synced_rigs = synced_video_rigs(job);
+    multi = multi || !synced_rigs.empty();
     if (multi) add(f, "sync_tracks", "", onoff(job.sync_tracks));
+    if (job.sync_tracks) {
+        for (const SyncedVideoRig& rig : synced_rigs) {
+            std::string members;
+            for (size_t idx : rig.inputs) {
+                if (!members.empty()) members += ",";
+                members += scope_of(job.inputs[idx].subdir);
+            }
+            add(f, "rig_sync", rig_letter(rig.rig_id - kRigFirstShared), members);
+        }
+    }
     if (pano) {
         add(f, "pano_mode", "", num((int)job.pano.mode));
         add(f, "pano_size", "", num(pano_size));

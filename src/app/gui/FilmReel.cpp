@@ -16,14 +16,43 @@ FilmReel::~FilmReel() { stop_loader(); }
 // Producer
 // ---------------------------------------------------------------------------
 
-bool FilmReel::wants(double min_interval_s) const {
+bool FilmReel::wants(double min_interval_s, const std::string& stream) const {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lk(_mu);
+    if (!stream.empty()) _streams[stream].waited = 0;
     if (_ticked &&
         std::chrono::duration<double>(now - _last).count() < min_interval_s)
         return false;
+    // Rotate live previews across concurrent streams (cam0/cam1, views) so one
+    // track arriving microseconds first does not starve the others.
+    if (!stream.empty() && _streams.size() > 1) {
+        const std::uint64_t self = _streams[stream].shown;
+        std::uint64_t least = self;
+        for (const auto& [k, v] : _streams)
+            if (k != stream) least = std::min(least, v.shown);
+        if (least < self) {
+            if (_yield == std::chrono::steady_clock::time_point{} ||
+                std::chrono::duration<double>(now - _yield).count() >= min_interval_s) {
+                _yield = now;
+                for (auto it = _streams.begin(); it != _streams.end();) {
+                    if (it->first != stream && it->second.shown < self &&
+                        ++it->second.waited >= 2)
+                        it = _streams.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            for (const auto& [k, v] : _streams)
+                if (k != stream && v.shown < self) return false;
+        }
+    }
     _ticked = true;
     _last = now;
+    _yield = {};
+    if (!stream.empty()) {
+        _streams[stream].shown = ++_show_seq;
+        _streams[stream].waited = 0;
+    }
     return true;
 }
 
@@ -89,6 +118,19 @@ void FilmReel::add_loaded(const FilmFrame& f) {
     append(f, std::move(pic), std::move(pts));
 }
 
+void FilmReel::add_wanted(const FilmFrame& f) {
+    {
+        std::lock_guard<std::mutex> lk(_mu);
+        const int index = (int)_frames.size();
+        _frames.push_back(f);
+        if (_follow) {
+            _want = index;
+            start_loader();
+        }
+    }
+    _cv.notify_all();
+}
+
 void FilmReel::append(const FilmFrame& f, Picture&& pic,
                       std::vector<KeyPoint2D>&& pts) {
     std::lock_guard<std::mutex> lk(_mu);
@@ -151,7 +193,11 @@ void FilmReel::clear() {
     _tex_index = -1;
     _tex_w = _tex_h = 0;
     _tex_pts.clear();
+    _last = {};
+    _yield = {};
     _ticked = false;
+    _show_seq = 0;
+    _streams.clear();
 }
 
 bool FilmReel::has_frames() const {
@@ -321,7 +367,7 @@ void OutputWatch::publish(const std::vector<std::string>& batch) {
         FilmFrame f;
         f.name = fs::path(batch[i]).filename().string();
         f.panels = row_for(batch[i]);
-        if (want_pixels && i + 1 == batch.size()) _reel->add_loaded(f);
+        if (want_pixels && i + 1 == batch.size()) _reel->add_wanted(f);
         else                                      _reel->add(f);
     }
 }
@@ -336,19 +382,23 @@ std::vector<PicturePanel> OutputWatch::row_for(const std::string& map) const {
     std::vector<PicturePanel> out;
     if (!_images.empty()) {
         // The extension is the capture's, not the map's.
-        for (const char* ext : {".jpg", ".jpeg", ".png", ".webp", ".tif",
-                                ".tiff", ".bmp", ".exr", ".JPG", ".PNG"}) {
-            fs::path p = _images / rel;
-            p.replace_extension(ext);
-            if (!fs::is_regular_file(p, ec)) {
-                p = _images / rel.filename();
-                p.replace_extension(ext);
+        static constexpr const char* kExt[] = {".jpg", ".jpeg", ".png", ".webp", ".tif",
+                                               ".tiff", ".bmp", ".exr", ".JPG", ".PNG"};
+        constexpr size_t n_ext = std::size(kExt);
+        const auto find_image = [&](fs::path path) {
+            for (size_t k = 0; k < n_ext; k++) {
+                const size_t idx = (_ext_hint + k) % n_ext;
+                path.replace_extension(kExt[idx]);
+                if (!fs::is_regular_file(path, ec)) continue;
+                _ext_hint = idx;
+                return path;
             }
-            if (fs::is_regular_file(p, ec)) {
-                out.push_back({p.string(), false});
-                break;
-            }
-        }
+            return fs::path{};
+        };
+        fs::path photo = find_image(_images / rel);
+        if (photo.empty() && rel.has_parent_path())
+            photo = find_image(_images / rel.filename());
+        if (!photo.empty()) out.push_back({photo.string(), false});
     }
     const bool map_is_depth = _dir.filename() == "depths";
     out.push_back({map, map_is_depth});

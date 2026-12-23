@@ -22,10 +22,11 @@ namespace dmsg = spirula::i18n::msg::dataset;
 
 namespace gui {
 
-const std::vector<std::string> kSplatExtensions = {".ply", ".spz", ".sog", ".glb", ".json"};
+const std::vector<std::string> kSplatExtensions = {".ply", ".spz", ".sog", ".glb", ".usdz", ".usdc", ".usd", ".json"};
 
 const std::vector<std::string> kOpenableExtensions = {
-    ".ply", ".spz", ".sog", ".obj", ".gltf", ".glb", ".stl", ".json", ".bin", ".txt", ".xml", ".psx"};
+    ".ply", ".spz", ".sog", ".obj", ".gltf", ".glb", ".stl", ".usdz", ".usdc", ".usd",
+    ".json", ".bin", ".txt", ".xml", ".psx"};
 
 // What the viewer can open: Gaussians and SfM clouds (.ply), and every mesh
 // format the mesher writes -- one list, so the picker and the drop handler agree.

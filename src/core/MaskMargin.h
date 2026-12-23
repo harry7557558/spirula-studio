@@ -80,9 +80,17 @@ inline void accumulate(const uint8_t* m, int w, int h, int radius, std::vector<u
     }
 }
 
+// A component at least this covered by the kept pixels IS the kept object, under
+// another phrase. SAM 3 "person" against "statue": 0.97+ on statues, 0.2 at most
+// on people beside one.
+constexpr double kKeptObjectShare = 0.8;
+
 // Eight-connected pixels belong to one component, including diagonal edges.
+// `keep` (w x h, nonzero = kept) drops a kept object's component before it grows:
+// clearing the kept pixels afterwards would leave the margin as a ring round it.
 inline void accumulate_components(const uint8_t* m, int w, int h, float ratio,
-                                  std::vector<uint8_t>& hit, unsigned threads = 1) {
+                                  std::vector<uint8_t>& hit, unsigned threads = 1,
+                                  const uint8_t* keep = nullptr) {
     if (w <= 0 || h <= 0 || hit.size() != (size_t)w * h) return;
     if (ratio == 0.0f) {
         accumulate(m, w, h, 0, hit);
@@ -197,6 +205,15 @@ inline void accumulate_components(const uint8_t* m, int w, int h, float ratio,
                 for (int x = std::max(0, run.x0 - 1); x <= end; ++x)
                     if (row[x] > 127) x = take_run(x, y);
             }
+        }
+        if (keep && ratio > 0.0f) {
+            size_t total = 0, kept = 0;
+            for (const Run& run : runs) {
+                const uint8_t* row = keep + (size_t)run.y * w;
+                total += (size_t)(run.x1 - run.x0 + 1);
+                for (int x = run.x0; x <= run.x1; ++x) kept += row[x] != 0;
+            }
+            if ((double)kept >= kKeptObjectShare * (double)total) continue;
         }
         const int radius = radius_px((float)x0, (float)y0, (float)x1, (float)y1, ratio);
         if (radius == 1 || radius == -1) {

@@ -2,14 +2,16 @@
 // trajectory through its keys, holds, eased ends, constant speed, C2 joins
 // and closed loops; when each key is passed; the lens arithmetic and its
 // glide between keys; per-key looks; a project's JSON round trip; moved-
-// project copies; a GIF read back through a decoder of its own; and how a
-// panorama's axes turn into the scene's.
+// project copies; a GIF read back through a decoder of its own; how a
+// panorama's axes turn into the scene's; and the depth of field's cameras
+// and autofocus.
 
 #include "app/gui/render/FlightFit.h"
 #include "app/gui/render/GifWriter.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/Panorama.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "app/gui/render/TransitionFx.h"
 #include "checkpoint/BackgroundExport.h"
@@ -1171,8 +1173,178 @@ void test_panorama_axes() {
           "an unknown axes name is what the file names");
 }
 
+// Where `p` lands in `c`'s picture, fractions of its width off the middle.
+void picture_of(const CameraState& c, const double p[3], double out[2]) {
+    double R[9], v[3], q[3];
+    quat_to_matrix3(c.rot, R);
+    for (int k = 0; k < 3; k++) v[k] = p[k] - c.pos[k];
+    for (int k = 0; k < 3; k++) q[k] = R[k] * v[0] + R[3 + k] * v[1] + R[6 + k] * v[2];
+    out[0] = c.shift[0] + c.lens.focal * q[0] / -q[2];
+    out[1] = c.shift[1] - c.lens.focal * q[1] / -q[2];
+}
+
+void test_lens_views() {
+    CameraState c;
+    c.pos[0] = 1.0;
+    const double axis[3] = {0.3, 0.9, -0.2}, zero[3] = {0, 0, 0};
+    spirula::Sim3::rotation_about(axis, 0.8, zero).quat(c.rot);
+    double R[9];
+    quat_to_matrix3(c.rot, R);
+    auto at = [&](double x, double y, double z, double out[3]) {
+        for (int k = 0; k < 3; k++) out[k] = c.pos[k] + x * R[k*3] + y * R[k*3 + 1] - z * R[k*3 + 2];
+    };
+    DepthOfField d;
+    d.fstop = 1.4;
+    const double r = aperture_radius(d, c.lens), focus = 2.0;
+    check(std::fabs(2.0 * r - lens_mm(c.lens) * 1e-3 / 1.4) < 1e-12, "the aperture is the focal length over the f-number");
+    const std::vector<CameraState> views = lens_views(c, r, focus, 64);
+
+    double p[3], q[2], q0[2], off_plane = 0.0;
+    for (const double x : {-1.0, 0.0, 0.7})
+        for (const CameraState& v : views) {
+            at(x, 0.4, focus, p);
+            picture_of(c, p, q0);
+            picture_of(v, p, q);
+            off_plane = std::max(off_plane, std::hypot(q[0] - q0[0], q[1] - q0[1]));
+        }
+    check(views.size() == 64 && off_plane < 1e-12, "every view agrees over the whole focus plane");
+
+    double blur = 0.0;
+    at(0.0, 0.0, 6.0, p);
+    picture_of(c, p, q0);
+    for (const CameraState& v : views) {
+        picture_of(v, p, q);
+        blur = std::max(blur, 2.0 * std::hypot(q[0] - q0[0], q[1] - q0[1]));
+    }
+    const double want = 2.0 * r * c.lens.focal * (1.0 / focus - 1.0 / 6.0);
+    check(blur > 0.95 * want && blur < 1.001 * want, "a point behind it spreads over the lens's blur disc");
+    const double edge = 1.0 / (1.0 / focus - sharp_dioptres(d, c.lens));
+    check(std::fabs(2.0 * r * c.lens.focal * (1.0 / focus - 1.0 / edge) - 1.0 / 1500.0) < 1e-12,
+          "and what looks sharp ends where that disc is 1/1500 of the width");
+
+    double mean[3] = {0, 0, 0}, reach = 0.0;
+    for (int i = 0; i < 8; i++)
+        for (int k = 0; k < 3; k++) mean[k] += (views[(size_t)i].pos[k] - c.pos[k]) / 8.0;
+    for (int i = 0; i < 8; i++) reach = std::max(reach, dist3(views[(size_t)i].pos, c.pos));
+    check(dist3(mean, zero) < 0.25 * r && reach > 0.7 * r, "the first few views already cover the aperture");
+
+    c.lens.projection = Projection::Fisheye;
+    at(0.0, 0.0, focus, p);
+    double turned = 0.0;
+    for (const CameraState& v : lens_views(c, r, focus, 16)) {
+        picture_of(v, p, q);
+        turned = std::max(turned, std::hypot(q[0], q[1]));
+    }
+    check(turned < 1e-12, "a fisheye turns to keep the focus point in the middle");
+    c.lens.projection = Projection::Orthographic;
+    check(lens_views(c, r, focus, 16).empty(), "an orthographic lens has no aperture");
+}
+
+void test_autofocus() {
+    // Three metres off for ten seconds, then one: `depth_of` is the scene.
+    RenderProject p;
+    p.keys = {key(0, 0, 0, 0), key(20, 20, 0, 0)};
+    p.motion.ease = false;
+    p.dof.on = true;
+    auto depth_of = [](const FocusRay& r) { return r.pos[0] < 10.0 ? 3.0 : 1.0; };
+    FocusTrack track;
+    const std::vector<int> rt = {0};
+    auto measure = [&](auto&& depth) {
+        FocusRay r;
+        int n = 0;
+        for (; track.next(r); n++) track.answer(depth(r));
+        return n;
+    };
+    track.plan(p, Trajectory(p), rt);
+    FocusRay first, second;
+    track.next(first);
+    track.answer(0.0);
+    track.next(second);
+    check(second.pos[0] - first.pos[0] > 2.0 && track.at(5.0, 1.0) == 0.0,
+          "the move is measured coarse to fine, and unknown until something is hit");
+    track.reset();
+    track.plan(p, Trajectory(p), rt);
+    check(measure(depth_of) == 201 && track.done(), "ten moments a second");
+    check(std::fabs(track.at(5.0, 1.0) - 3.0) < 1e-9 && std::fabs(track.at(15.0, 1.0) - 1.0) < 1e-9,
+          "the focus is what the camera points at");
+    double most = 0.0;
+    for (double t = 8.0; t < 12.0; t += 0.05)
+        most = std::max(most, std::fabs(1.0 / track.at(t + 0.05, 1.0) - 1.0 / track.at(t, 1.0)));
+    check(most < 0.05 && track.at(9.5, 1.0) < 3.0 && track.at(10.5, 1.0) > 1.0,
+          "a jump is eased over the smoothing time, before and after it");
+
+    track.reset();
+    track.plan(p, Trajectory(p), rt);
+    measure([](const FocusRay& r) { return r.pos[0] > 4.95 && r.pos[0] < 5.25 ? 0.2 : r.pos[0] > 15.0 ? 0.0 : 3.0; });
+    check(std::fabs(track.at(5.1, 1.0) - 3.0) < 1e-9 && track.at(5.1, 0.0) < 0.21,
+          "something crossing the view for a moment does not pull the focus");
+    check(std::fabs(track.at(18.0, 1.0) - 3.0) < 1e-9, "with nothing ahead the last distance holds");
+
+    p.keys.push_back(key(25, 20, 5, 0));
+    p.motion.curve = Curve::Linear;
+    track.plan(p, Trajectory(p), rt);
+    const bool kept = std::fabs(track.at(5.0, 1.0) - 3.0) < 1e-9;
+    check(kept && !track.done(), "an edited move keeps its old focus while it is measured again");
+    p.shots = {Shot{}, Shot{}};
+    p.shots[0].source = 0;
+    p.shots[1].source = 1;
+    p.shots[1].start = 12.5;
+    measure(depth_of);
+    track.plan(p, Trajectory(p), {0, -1});
+    const int again = measure(depth_of);
+    check(again == 126, "and only the moments that look at something else are");
+    track.remeasure();
+    track.next(first);
+    track.remeasure();
+    track.answer(9.0);
+    check(!track.done() && std::fabs(track.at(5.0, 1.0) - 3.0) < 1e-9,
+          "a model that changed is measured again, its old focus standing until then");
+    check(measure(depth_of) == 251 && track.done(), "all along the move");
+}
+
+void test_surface_depth() {
+    auto picture = [](std::vector<std::pair<int, float>> parts) {
+        std::vector<float> d;
+        for (const auto& [n, z] : parts) d.insert(d.end(), (size_t)n, z);
+        d.resize(1024, 0.0f);
+        return d;
+    };
+    check(surface_depth(picture({{600, 4.0f}, {300, 2.0f}}), false) == 4.0, "a surface is what most of the picture shows");
+    check(surface_depth(picture({{100, 2.0f}}), false) == 0.0, "and nothing is there with too little of one");
+    check(surface_depth(picture({{700, 4.0f}, {200, 2.0f}}), true) == 2.0,
+          "a cloud's near side counts, though more of its far side shows");
+    check(surface_depth(picture({{50, 0.5f}, {700, 4.0f}, {200, 2.0f}}), true) == 2.0, "a stray point before it does not");
+    check(surface_depth(picture({{50, 3.0f}}), true) == 3.0, "a point on its own is found");
+    check(surface_depth({}, true) == 0.0 && surface_depth({}, false) == 0.0, "no picture is no distance");
+}
+
+void test_depth_of_field_json() {
+    RenderProject p = square();
+    p.dof.on = true;
+    p.dof.fstop = 1.8;
+    p.dof.samples = 48;
+    p.dof.mode = FocusMode::Point;
+    p.dof.point[1] = 0.25;
+    p.dof.point[2] = -3.0;
+    p.dof.smooth = 2.5;
+    check(project_from_json(project_to_json(p)).dof == p.dof, "the depth of field survives the JSON");
+    check(!project_from_json("{\"format\":\"spirula-render\",\"version\":1}").dof.on,
+          "an older project has none");
+    const double axis[3] = {0, 1, 0}, c[3] = {0, 0, 0};
+    spirula::Sim3 move = spirula::Sim3::rotation_about(axis, 0.5, c);
+    move.s = 2.0;
+    const double before = focus_distance(Trajectory(p).at(1.0), p.dof.point);
+    transform_project(p, move);
+    check(std::fabs(focus_distance(Trajectory(p).at(1.0), p.dof.point) - 2.0 * before) < 1e-9,
+          "and its point moves with the model");
+}
+
 int main() {
     test_panorama_axes();
+    test_lens_views();
+    test_autofocus();
+    test_surface_depth();
+    test_depth_of_field_json();
     test_keys_are_hit();
     test_constant_speed();
     test_aim_and_lens();

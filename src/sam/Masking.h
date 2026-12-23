@@ -100,8 +100,8 @@ int dilate_radius_px(const Box& box, float dilate_ratio);
 void accumulate_dilated(const Mask& mask, int radius, std::vector<uint8_t>& hit);
 
 // The union of `positive`, each component moved by `dilate_ratio`, minus every
-// pixel `negative` covers. The order is load-bearing and is why this is one
-// function: a negative phrase is an explicit keep and must beat the margin.
+// pixel `negative` covers: an explicit keep must beat the margin. A component
+// mostly inside `negative` is the kept object itself and never grows a margin.
 void compose_hit(const Result& positive, const Result& negative,
                  float dilate_ratio, std::vector<uint8_t>& hit);
 

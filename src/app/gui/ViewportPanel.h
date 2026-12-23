@@ -76,11 +76,11 @@ public:
     // centering menu comes from cfg.centers.
     void attach_scene(const ViewerRenderConfig& cfg, const ViewerHooks& hooks,
                       const std::string& key, float radius = 1.0f);
-    // The render-option controls a VIEWER gets, on top of attach_scene. The
-    // two callbacks are the owner's because both are engine calls; only it
-    // holds the engine lock. `sh_degree_max` caps the SH slider.
+    // The render options a VIEWER gets on top of attach_scene. The callbacks
+    // make engine calls, and only the owner holds the engine lock. The two
+    // maxima top the SH and SB sliders; 0 hides one.
     void enable_scene_options(
-        const std::string& primitive, int sh_degree_max,
+        const std::string& primitive, int sh_degree_max, int sb_lobes_max,
         const std::string& gamut, int transfer, bool linear,
         std::function<void(const char* gamut, int transfer, bool linear)>
             apply_color_space,
@@ -170,9 +170,9 @@ public:
     }
     float view_fov() const { return _fov_deg[_cam_model]; }
     void set_view_lens(int model, float fov_deg);
-    // The point under a fraction of the image (0..1 each way), found on the
-    // next render the way a double-click finds one. take_pick() hands it
-    // over once: true with `hit` false means the ray found nothing.
+    // The surface under a fraction of the image (0..1 each way), found on the
+    // next render. take_pick() hands it over once: true with `hit` false
+    // means the ray found nothing.
     void request_pick(float u, float v);
     bool take_pick(float out[3], bool& hit);
     // The placement under edit alone (see set_edit_transform), and the whole
@@ -193,6 +193,9 @@ public:
     bool has_levelling() const { return !_align_identity; }
     bool level_cameras() const { return _level_cameras; }
     void set_level_cameras(bool on);
+    // What the model is turned by, inside the owner's placement, while that
+    // guess is switched off. Identity otherwise.
+    void levelling_undone(float out[12]) const;
     // The scene's up, shared frame, for navigating only: the model, the grid
     // and the axes stay in the frame the data is in. +Z until set.
     void set_nav_up(const float up[3]);
@@ -483,7 +486,7 @@ private:
     int _nav_edits = 0;
     bool _show_counts = true;
     // The Options panel, and whether the pointer was on it or its button on
-    // the last frame: a click anywhere else closes a panel that is not pinned.
+    // the last frame: a click anywhere else closes the panel.
     bool _options_open = false, _options_hovered = false, _options_button_hovered = false;
     float _image_w = 0.0f;
 
@@ -494,6 +497,8 @@ private:
     int _primitive_idx = 0;       // index into kViewerPrimitives
     int _sh_degree = -1;          // < 0 = every band the file carries
     int _sh_degree_max = 0;       // what the file carries (the slider's top)
+    int _sb_lobes = -1;           // likewise for the spherical-beta lobes
+    int _sb_lobes_max = 0;
     int _gamut_idx = 0;           // index into kViewerGamuts
     int _transfer_idx = 0;        // colorspace::Transfer
     bool _linear_color = false;

@@ -663,7 +663,7 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
             cfg.mcmc_opacity_reg_weight, cfg.mcmc_scale_reg_weight,
             cfg.erank_reg_weight, cfg.erank_reg_weight_s3,
             cfg.quat_norm_reg_weight, engine().primitive == "2dgs",
-            cfg.dc_reg_weight, cfg.sh_reg_weight,
+            cfg.dc_reg_weight, cfg.sh_reg_weight, cfg.sb_reg_weight,
             cfg.max_screen_size, cfg.max_screen_size_penalty,
             cfg.use_scale_agnostic_mean,
             // Both are set from the same resolved flag (a linear splat
@@ -839,6 +839,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
     if (engine().sb_lobes > 0) {
         sb.first_cell = 3 * (engine().num_sh - 2 * engine().sb_lobes);
         sb.lr = cfg.lr_features_sb;
+        sb.reg = cfg.sb_reg_weight;
     }
     const ColorTrustState sh_trust = color_trust.for_sh(
         cfg.sh_relative_step, cfg.lr_features_sh, cfg.lr_features_dc);

@@ -52,6 +52,16 @@ public:
         return best.count;
     }
 
+    // The nearest neighbor closer than sqrt(limit2), or -1. The bound is what
+    // keeps a query far from every point from visiting most of the tree.
+    int32_t nearest_within(const float q[3], float limit2, float* d2_out) const {
+        Nearest best;
+        best.d2 = limit2;
+        search(0, _n, q, -1, best);
+        *d2_out = best.d2;
+        return best.idx;
+    }
+
 private:
     const float* _pts;
     int64_t _n;

@@ -2,9 +2,10 @@
 
 // Splat files other than the training PLY, read and written as
 // splat-transform does: compressed PLY, SPZ (read v1-4, write v3/v4), glTF
-// binary with KHR_gaussian_splatting, and SOG (read v2/v3, write v3). Every
-// format but GLB stores the PLY's own frame; GLB turns it 180 degrees about Z.
-// Readers undo a Y-up tag as read_splat_ply does. docs/notes/splat-formats.md.
+// binary with KHR_gaussian_splatting, SOG (read v2/v3, write v3), and OpenUSD
+// ParticleField3DGaussianSplat (.usdc/.usd/.usdz). Files store the PLY's own
+// frame; GLB and a Y-up USD turn it 180 degrees about Z. Readers undo a Y-up
+// tag as read_splat_ply does. docs/notes/splat-formats.md.
 
 #include "checkpoint/SplatPly.h"
 
@@ -15,9 +16,18 @@
 
 namespace spirula {
 
-enum class SplatFormat { Ply, CompressedPly, Spz, Glb, Sog };
+enum class SplatFormat { Ply, CompressedPly, Spz, Glb, Sog, Usd };
 
 const char* splat_format_name(SplatFormat format);
+
+// What a USD stage says that its reader leaves out.
+struct UsdIgnored {
+    int splat_prims = 1;         // in the file; only `prim` is read
+    std::string prim;
+    bool transform = false;      // the prim or a parent moves, turns or scales it
+    bool up_axis_y = false;
+    double meters_per_unit = 1;  // 1 also when the file does not say
+};
 
 // What a file says about its splats besides the rows.
 struct SplatFileInfo {
@@ -28,12 +38,14 @@ struct SplatFileInfo {
     std::string primitive;  // "", "mip" or "2dgs"
     bool y_up = false;      // stored in SuperSplat's Y-up frame (SplatYUp.h)
     bool linear = false;    // linear Rec.709 colour; only GLB can say so
+    UsdIgnored usd;
 };
 
 // The format a file's bytes hold; nullopt for anything that is not splats.
 // A directory or meta.json is SOG when its meta.json is. Never throws.
 std::optional<SplatFormat> sniff_splat_format(const std::string& path);
-// The format an output name asks for: .ply, .compressed.ply, .spz, .glb, .sog or meta.json.
+// The format an output name asks for: .ply, .compressed.ply, .spz, .glb, .sog,
+// meta.json, .usdc, .usd or .usdz.
 std::optional<SplatFormat> splat_format_for_name(const std::string& path);
 
 bool is_splat_file(const std::string& path);
@@ -49,6 +61,9 @@ void read_splat_chunks(
     bool want_sh = true);
 // find_splat_ply, plus any file above or a SOG folder: (file, run directory).
 std::pair<std::string, std::string> find_splat(const std::string& path);
+
+// Whether a .usdz would reach 4 GiB: OpenUSD reads no Zip64. A .usdc has no limit.
+bool usdz_too_large(int64_t num, int sh_degree);
 
 struct SplatWriteOptions {
     SplatFormat format = SplatFormat::Ply;

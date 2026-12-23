@@ -212,13 +212,15 @@ void GuiApp::draw_dataset_basics() {
         ui::help_on_hover(dmsg::skip_blurry_help);
         // Kept frames are not sorted, whatever this says: without the note
         // "Keep them, run the rest" looks like a run that did nothing.
-        const StepPlan& frames = dataset_plan()[Step::Frames];
-        bool kept_unsorted = false;
-        for (const FieldChange& c : frames.changes)
-            kept_unsorted = kept_unsorted || c.key == "skip_blurry" || c.key == "blur_px" ||
-                            c.key == "blur_neighbour" || c.key == "similar_bits";
-        if (frames.act == Act::Keep && kept_unsorted)
-            ui::TextColoredWrapped(kWarn, dmsg::blur_kept_note);
+        if (_keep_built && _keep_built_for == _workspace) {
+            const StepPlan& frames = dataset_plan()[Step::Frames];
+            bool kept_unsorted = false;
+            for (const FieldChange& c : frames.changes)
+                kept_unsorted = kept_unsorted || c.key == "skip_blurry" || c.key == "blur_px" ||
+                                c.key == "blur_neighbour" || c.key == "similar_bits";
+            if (frames.act == Act::Keep && kept_unsorted)
+                ui::TextColoredWrapped(kWarn, dmsg::blur_kept_note);
+        }
         if (!prep.skip_blurry) return;
         ImGui::Indent();
         // "Every frame" means it: extraction leaves the rule out there.
@@ -315,6 +317,9 @@ void GuiApp::draw_frames_advanced() {
         any_video = any_video || s.is_video;
         any_multi = any_multi || (s.is_video && !s.pano360.valid() && s.video_tracks >= 2);
     }
+#ifdef SS_BUILD_SAM
+    any_multi = any_multi || !synced_video_rigs(_sources, _sfm_job.prep).empty();
+#endif
     if (!any_video) return;
     ui::BeginCard("##dscard_frames");
     ui::CardTitle(dmsg::step_frames);
@@ -322,6 +327,13 @@ void GuiApp::draw_frames_advanced() {
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::SliderInt(dmsg::sharpness_window, &_sfm_job.prep.sharp_window, 1, 30);
     ui::help_on_hover(dmsg::sharpness_window_help);
+    for (int l = 0; l < kRigShared; l++) {
+        if (shared_rig_video_sync(_sources, _sfm_job.prep, kRigFirstShared + l)
+                .per_file_selection) {
+            ui::TextColoredWrapped(kWarn, dmsg::rig_video_sync_warn, {rig_letter(l)});
+            break;
+        }
+    }
     if (any_multi) {
         ui::Checkbox(dmsg::sync_lenses, &_sfm_job.prep.sync_tracks);
         ui::help_on_hover(dmsg::sync_lenses_help);
@@ -700,7 +712,10 @@ void GuiApp::draw_source_cameras() {
                 if (idx >= (int)ids.size()) idx = 0;
                 if (ui::BeginComboRaw("##rig", items[(size_t)idx])) {
                     for (size_t j = 0; j < items.size(); ++j) {
-                        if (ui::SelectableRaw(items[j], (int)j == idx)) rig = ids[j];
+                        if (ui::SelectableRaw(items[j], (int)j == idx) && rig != ids[j]) {
+                            set_camera_group_rig(_sources, groups, g, ids[j]);
+                            maybe_default_dual_fisheye(_sources, groups, _sfm_job.prep, rig);
+                        }
                         ui::help_on_hover(ids[j] == kRigNone ? smsg::rig_none_help
                                           : ids[j] == kRigOwn ? smsg::rig_own_help
                                                               : smsg::rig_shared_help);
@@ -729,9 +744,8 @@ void GuiApp::draw_source_cameras() {
     }
 }
 
-// Two photo folders on one rig may be the two lenses of one dual-fisheye
-// camera, which a video's own file says for itself (SfmRunner::build_rigs).
-// Offered per rig of exactly two folders; any row of it holding the flag counts.
+// Two folders on one rig may be the two lenses of one dual-fisheye camera
+// (two photo folders or two single-folder videos); multi-lens files state theirs.
 void GuiApp::draw_rig_kinds(const std::vector<CameraGroup>& groups,
                             const std::vector<std::string>& names) {
     for (int id = kRigOwn; id < kRigFirstShared + kRigShared; id++) {
@@ -739,28 +753,47 @@ void GuiApp::draw_rig_kinds(const std::vector<CameraGroup>& groups,
         const size_t n_inputs = id == kRigOwn ? _sources.size() : 1;
         for (size_t input = 0; input < n_inputs; input++) {
             std::vector<size_t> rows;
-            bool video = false;
+            bool single_folder = true;
             for (size_t i = 0; i < groups.size(); i++) {
                 const CameraGroup& g = groups[i];
                 if (group_rig(_sources, g) != id) continue;
                 if (id == kRigOwn && (g.input != input || g.sub < 0)) continue;
-                video = video || _sources[g.input].is_video;
+                const PrepInput& in = _sources[g.input];
+                if (in.is_bag || (g.sub < 0 && lens_dirs(_sfm_job.prep, in).size() > 1))
+                    single_folder = false;
                 rows.push_back(i);
             }
-            if (video || rows.size() != 2) continue;
-            bool dual = false;
-            for (size_t i : rows) dual = dual || group_rig_dual_fisheye(_sources, groups[i]);
-            fs::path own(_sources[input].path);
-            if (own.filename().empty()) own = own.parent_path();
-            const std::string rig_name =
-                id == kRigOwn ? own.filename().string()
-                              : rig_letter(id - kRigFirstShared);
-            const std::string label =
-                i18n::format(dmsg::rig_dual_fisheye, {rig_name, names[rows[0]], names[rows[1]]}) +
-                "###rig_dual_fisheye_" + std::to_string(id) + "_" + std::to_string(input);
-            if (ui::CheckboxRaw(label.c_str(), &dual))
-                for (size_t i : rows) group_rig_dual_fisheye(_sources, groups[i]) = dual;
-            ui::help_on_hover(dmsg::rig_dual_fisheye_help);
+            std::string rig_name;
+            if (id == kRigOwn) {
+                fs::path own(_sources[input].path);
+                if (own.filename().empty()) own = own.parent_path();
+                rig_name = own.filename().string();
+            } else {
+                rig_name = rig_letter(id - kRigFirstShared);
+            }
+            if (single_folder && rows.size() == 2) {
+                bool dual = false;
+                for (size_t i : rows) dual = dual || group_rig_dual_fisheye(_sources, groups[i]);
+                const std::string label =
+                    i18n::format(dmsg::rig_dual_fisheye, {rig_name, names[rows[0]], names[rows[1]]}) +
+                    "###rig_dual_fisheye_" + std::to_string(id) + "_" + std::to_string(input);
+                if (ui::CheckboxRaw(label.c_str(), &dual))
+                    for (size_t i : rows) group_rig_dual_fisheye(_sources, groups[i]) = dual;
+                ui::help_on_hover(dmsg::rig_dual_fisheye_help);
+            }
+            if (id >= kRigFirstShared) {
+                const SharedRigVideoSync vs =
+                    shared_rig_video_sync(_sources, _sfm_job.prep, id);
+                if (vs.any()) {
+                    ui::TextColoredWrapped(kWarn, dmsg::rig_video_sync_warn, {rig_name});
+                    if (!dataset_locked(Stage::Frames)) {
+                        ImGui::PushID(id);
+                        if (ui::SmallButton(dmsg::rig_video_sync_fix))
+                            fix_rig_video_sync(_sources, _sfm_job.prep, id);
+                        ImGui::PopID();
+                    }
+                }
+            }
         }
     }
 }

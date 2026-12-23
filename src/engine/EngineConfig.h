@@ -125,6 +125,7 @@ struct OptimConfig {
     float quat_norm_reg_weight         = 0.0f;
     float dc_reg_weight                = 0.0f;
     float sh_reg_weight                = 0.0f;
+    float sb_reg_weight                = 0.0f;   // the lobes' tint
 
     // Soft on-screen size limit. The penalty enters the scale gradient
     // scaled by Adam's denominator, so it reads as the share of one full

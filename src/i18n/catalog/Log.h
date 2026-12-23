@@ -4853,6 +4853,51 @@ SS_MSG(finish_cmd_busy,
     RU("Команда завершения уже выполняется; эта не запущена."),
     TR("Bitiş komutu zaten çalışıyor; bu çalıştırılmadı."));
 
+SS_MSG(warn_rig_video_unsynced,
+    EN("Rig {0}: use synchronized videos with matching source fps. Set fixed extraction fps and sharpness window 1."),
+    JA("リグ {0}: 撮影 fps が同じ同期済み動画を使い、抽出 fps を固定してシャープネス窓を 1 にしてください。"),
+    ZH_HANS("相机组 {0}：使用原始帧率相同的同步视频，固定提取帧率并将清晰度窗口设为 1。"),
+    ZH_HANT("相機組 {0}：使用原始幀率相同的同步影片，固定擷取幀率並將清晰度視窗設為 1。"),
+    KO("리그 {0}: 원본 fps가 같은 동기화된 영상을 쓰세요. 추출 fps를 고정하고 선명도 창을 1로 설정하세요."),
+    DE("Rig {0}: synchrone Videos mit gleicher Quellrate nutzen. Feste Entnahmerate und Schärfefenster 1 wählen."),
+    FR("Rig {0} : vidéos synchronisées à la même cadence source. Cadence d’extraction fixe et fenêtre de netteté à 1."),
+    ES("Rig {0}: usa vídeos sincronizados con la misma tasa de origen. Fija la tasa de extracción y la ventana en 1."),
+    PT("Rig {0}: use vídeos sincronizados com a mesma taxa na origem. Fixe a taxa de extração e a janela em 1."),
+    IT("Rig {0}: usa video sincronizzati con gli stessi fps all’origine. Imposta fps di estrazione fissi e finestra a 1."),
+    NL("Rig {0}: gebruik synchrone video's met gelijke bron-fps. Stel vaste extractie-fps en scherptevenster 1 in."),
+    RU("Риг {0}: нужны синхронные видео с одной частотой. Задайте фиксированную частоту отбора и окно резкости 1."),
+    TR("Düzenek {0}: kaynak fps’si aynı, eşzamanlı videolar kullanın. Çıkarma fps’sini sabitleyin, netlik penceresini 1 yapın."));
+
+SS_MSG(err_rig_video_timing,
+    EN("Frame timing differs on rig {0}. Use synchronized videos with matching source fps and settings, or split the rig."),
+    JA("リグ {0} のフレーム時刻が異なります。撮影 fps と抽出設定が同じ同期済み動画を使うか、リグを分けてください。"),
+    ZH_HANS("相机组 {0} 的帧时间不一致。请使用原始帧率和提取设置相同的同步视频，或拆分相机组。"),
+    ZH_HANT("相機組 {0} 的幀時間不一致。請使用原始幀率及擷取設定相同的同步影片，或拆分相機組。"),
+    KO("리그 {0}의 프레임 타이밍이 다릅니다. 원본 fps와 추출 설정이 같은 동기화된 영상을 쓰거나 리그를 나누세요."),
+    DE("Bildzeiten in Rig {0} weichen ab. Synchrone Videos mit gleicher Quellrate und Entnahme nutzen oder Rig teilen."),
+    FR("Rig {0} : temps d’image différents. Utilisez des vidéos synchronisées de même cadence et réglages, ou scindez le rig."),
+    ES("Rig {0}: los tiempos difieren. Usa vídeos sincronizados con la misma tasa de origen y ajustes, o separa el rig."),
+    PT("Rig {0}: os tempos dos quadros diferem. Use vídeos sincronizados com a mesma taxa e ajustes ou divida o rig."),
+    IT("Rig {0}: i tempi dei fotogrammi differiscono. Usa video sincronizzati con stessi fps e impostazioni o dividi il rig."),
+    NL("Beeldtijden wijken af in rig {0}. Gebruik synchrone video's met gelijke bron-fps en extractie of splits de rig."),
+    RU("Риг {0}: время кадров различается. Используйте синхронные видео с одной частотой и настройками или разделите риг."),
+    TR("Düzenek {0}: kare zamanları farklı. Kaynak fps ve çıkarma ayarları aynı eşzamanlı videolar kullanın ya da düzeneği bölün."));
+
+SS_MSG(err_rig_frame_sets,
+    EN("Rig {0}: lenses kept different frames. Match the video trims and extract again."),
+    JA("リグ {0} のレンズでフレームが一致しません。動画の切り出し範囲を揃えて再抽出してください。"),
+    ZH_HANS("相机组 {0} 的镜头保留了不同的帧。请统一视频裁剪范围后重新提取。"),
+    ZH_HANT("相機組 {0} 的鏡頭保留了不同的影格。請統一影片裁剪範圍後重新擷取。"),
+    KO("리그 {0}의 렌즈별 프레임이 다릅니다. 영상 구간을 맞추고 다시 추출하세요."),
+    DE("Rig {0}: Bilder je Objektiv weichen ab. Videozuschnitte angleichen und erneut extrahieren."),
+    FR("Rig {0} : images différentes par objectif. Alignez les coupes vidéo et relancez l’extraction."),
+    ES("Rig {0}: los fotogramas difieren. Iguala los recortes de video y vuelve a extraer."),
+    PT("Rig {0}: os quadros diferem. Alinhe os cortes dos vídeos e extraia novamente."),
+    IT("Rig {0}: i fotogrammi differiscono. Allinea i tagli video ed estrai di nuovo."),
+    NL("Rig {0}: verschillende beelden per lens. Lijn de videocoupes uit en extraheer opnieuw."),
+    RU("Риг {0}: наборы кадров различаются. Выровняйте обрезку видео и извлеките кадры снова."),
+    TR("Düzenek {0}: lenslerin kareleri farklı. Video kesimlerini eşitleyip tekrar çıkarın."));
+
 }  // namespace log
 }  // namespace msg
 }  // namespace i18n

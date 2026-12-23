@@ -171,7 +171,7 @@ struct RenderWorker::Impl {
                     throw std::runtime_error(
                         "viewer: the selected GPU is not usable on this thread");
 #endif
-                if (p.q.raw) res.rgba8 = render_raw(p.q);
+                if (p.q.raw) res.rgba8 = render_raw(p.q, res.depth);
                 else res.rgb8 = render_once(p.q, res);
             } catch (const std::exception& e) {
                 std::fprintf(stderr, "[viewer] render error: %s\n", e.what());
@@ -263,14 +263,14 @@ struct RenderWorker::Impl {
         engine_scene_bind_fill(slot, q.bg_mode, q.bg_color, rot);
     }
 
-    std::vector<uint8_t> render_raw(const ViewRequest& q) {
+    std::vector<uint8_t> render_raw(const ViewRequest& q, std::vector<float>& depth) {
         const int W = q.W, H = q.H;
         const int64_t npx = (int64_t)W * H;
         float vm[16];
         engine_viewmat(q.c2w, vm);
         float intr[4] = {q.fx, q.fy, q.cx, q.cy};
+        const float scale = cfg.train_frame_scale * cfg.relative_scale.value_or(1.0f);
         if (q.model == "ORTHOGRAPHIC") {
-            const float scale = cfg.train_frame_scale * cfg.relative_scale.value_or(1.0f);
             intr[0] /= scale;
             intr[1] /= scale;
         }
@@ -283,6 +283,7 @@ struct RenderWorker::Impl {
         std::vector<float>& Ts = raw_ts;
         rgb.resize((size_t)npx * 3);
         Ts.resize((size_t)npx);
+        if (q.depth) depth.resize((size_t)npx);
         {
             std::lock_guard<std::mutex> lk(*hooks.engine_mutex);
             if (cfg.scene_slot >= 0) {
@@ -301,9 +302,15 @@ struct RenderWorker::Impl {
                               tvp(vm, 4, {1, 4, 4}),
                               tvp(intr, 4, {1, 4}),
                               tvp(dist, 4, {1, 8}));
-            forward_3dgs(primitive, sh_deg, cfg.packed, false, 0);
-            engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}), {},
+            forward_3dgs(primitive, sh_deg, cfg.packed, false, 0, false, q.sb_lobes);
+            engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}),
+                                       tvp(q.depth ? depth.data() : nullptr, 4, {1, H, W, 1}),
                                        tvp(Ts.data(), 4, {1, H, W, 1}), {}, {});
+        }
+        // Weighted by coverage and in the training frame, as the engine leaves it.
+        for (size_t i = 0; i < depth.size(); i++) {
+            const float a = 1.0f - Ts[i];
+            depth[i] = a > 0.5f ? depth[i] / (a * scale) : 0.0f;
         }
         std::vector<uint8_t> out((size_t)npx * 4);
         auto to8 = [](float v) {
@@ -685,6 +692,7 @@ struct RenderWorker::Impl {
                 mix(vm, sizeof vm);
                 mix(intr, sizeof intr);
                 mix(&sh_deg, sizeof sh_deg);
+                mix(&q.sb_lobes, sizeof q.sb_lobes);
                 mix(&step, sizeof step);
                 engine_arm_stochastic(cfg.scene_slot + 1, key);
             }
@@ -692,7 +700,7 @@ struct RenderWorker::Impl {
                                 cfg.background_base_view);
             forward_3dgs(primitive, sh_deg, cfg.packed,
                          want_median, want_dist ? 2 : 0,
-                         q.key == "render_normal");
+                         q.key == "render_normal", q.sb_lobes);
             if (!draw_on_device()) draw_on_host();
             if (stochastic)
                 res.refining = engine_stochastic_frames() < engine_stochastic_frame_target();

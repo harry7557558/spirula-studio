@@ -433,6 +433,14 @@ void RenderSession::draw_preview_pane() {
         set_playing(false);
         _pv_hold = true;
     }
+    if (ImGui::IsItemActivated() && _pick_target) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            pick_in_picture((m.x - a.x) / dw, (m.y - a.y) / dh);
+        else
+            _pick_target = false;
+        _pv_hold = true;
+    }
     // Through mode's caption already is the hint.
     if (_preview_mode != PreviewMode::Through)
         ui::help_on_hover(msg::pv_through_hint,

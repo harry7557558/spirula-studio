@@ -81,6 +81,7 @@ std::unique_ptr<codec::Decoder> open_decoder(const std::string& path, SplatForma
     case SplatFormat::Spz: return codec::open_spz(path);
     case SplatFormat::Glb: return codec::open_glb(path);
     case SplatFormat::Sog: return codec::open_sog(path);
+    case SplatFormat::Usd: return codec::open_usd(path);
     case SplatFormat::Ply: break;
     }
     throw std::runtime_error(path + ": not a splat file");
@@ -88,6 +89,7 @@ std::unique_ptr<codec::Decoder> open_decoder(const std::string& path, SplatForma
 
 SplatFileInfo decoder_info(const std::string& path, SplatFormat format) {
     if (format == SplatFormat::Sog) return codec::sog_file_info(path);
+    if (format == SplatFormat::Usd) return codec::usd_file_info(path);
     SplatFileInfo info = open_decoder(path, format)->info;
     info.format = format;
     return info;
@@ -140,6 +142,7 @@ const char* splat_format_name(SplatFormat format) {
     case SplatFormat::Spz: return "SPZ";
     case SplatFormat::Glb: return "GLB";
     case SplatFormat::Sog: return "SOG";
+    case SplatFormat::Usd: return "USD";
     }
     return "";
 }
@@ -151,6 +154,7 @@ std::optional<SplatFormat> splat_format_for_name(const std::string& path) {
     if (ends_with(name, ".spz")) return SplatFormat::Spz;
     if (ends_with(name, ".glb")) return SplatFormat::Glb;
     if (ends_with(name, ".sog") || name == "meta.json") return SplatFormat::Sog;
+    if (ends_with(name, ".usdc") || ends_with(name, ".usd") || ends_with(name, ".usdz")) return SplatFormat::Usd;
     return std::nullopt;
 }
 
@@ -176,13 +180,19 @@ std::optional<SplatFormat> sniff_splat_format(const std::string& path) {
             if (!mz_zip_reader_init_file(&zip, path.c_str(), 0)) return std::nullopt;
             const bool sog = mz_zip_reader_locate_file(&zip, "meta.json", nullptr, 0) >= 0;
             mz_zip_reader_end(&zip);
-            return sog ? std::optional<SplatFormat>(SplatFormat::Sog) : std::nullopt;
+            if (sog) return SplatFormat::Sog;
+            if (codec::usd_has_gaussian_splat(path)) return SplatFormat::Usd;
+            return std::nullopt;
         }
         const std::vector<uint8_t> head = head_of(file, 1u << 16);
         auto starts = [&](const char* magic) {
             const size_t n = std::strlen(magic);
             return head.size() >= n && std::memcmp(head.data(), magic, n) == 0;
         };
+        if (starts("PXR-USDC")) {
+            if (codec::usd_has_gaussian_splat(path)) return SplatFormat::Usd;
+            return std::nullopt;
+        }
         if (starts("ply")) {
             const std::string text(head.begin(), head.end());
             const size_t end = text.find("end_header");
@@ -289,10 +299,11 @@ void write_splat(const SplatCloud& c, const std::string& path, const SplatWriteO
         throw std::runtime_error(std::string(splat_format_name(o.format)) + " cannot store spherical-beta lobes");
     if (c.primitive == "3dgut" && o.format != SplatFormat::Ply)
         throw std::runtime_error(std::string(splat_format_name(o.format)) + " cannot store 3DGUT splats");
-    if (c.primitive == "2dgs" && (o.format == SplatFormat::Spz || o.format == SplatFormat::Glb))
+    if (c.primitive == "2dgs" &&
+        (o.format == SplatFormat::Spz || o.format == SplatFormat::Glb || o.format == SplatFormat::Usd))
         throw std::runtime_error(std::string(splat_format_name(o.format)) + " cannot mark splats as 2DGS");
-    if (c.primitive == "mip" && o.format == SplatFormat::Glb)
-        throw std::runtime_error("GLB cannot mark splats as anti-aliased (mip)");
+    if (c.primitive == "mip" && (o.format == SplatFormat::Glb || o.format == SplatFormat::Usd))
+        throw std::runtime_error(std::string(splat_format_name(o.format)) + " cannot mark splats as anti-aliased (mip)");
     if (o.linear && o.format != SplatFormat::Glb && o.format != SplatFormat::Ply)
         throw std::runtime_error(std::string(splat_format_name(o.format)) + " cannot store linear colour");
     std::error_code ec;
@@ -313,6 +324,7 @@ void write_splat(const SplatCloud& c, const std::string& path, const SplatWriteO
     case SplatFormat::Spz: return codec::write_spz(c, path, o);
     case SplatFormat::Glb: return codec::write_glb(c, path, o);
     case SplatFormat::Sog: return codec::write_sog(c, path, o);
+    case SplatFormat::Usd: return codec::write_usd(c, path, o);
     }
 }
 

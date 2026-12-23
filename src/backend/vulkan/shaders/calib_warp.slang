@@ -522,11 +522,13 @@ void calib_warp_aux_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     gindex_t plane = gindex_t(b) * gindex_t(hw);
     gindex_t o = gindex_t(gid);
     if (kAuxKind == 0) {
-        // Clamped, as in the CUDA kernel: off the edge a 0 carves the scene.
+        // Off the edge there is no photo: ignored, by the colour kernel's bounds.
+        bool inside = sx >= 0.0f && sx <= float(p.Wm - 1) &&
+                      sy >= 0.0f && sy <= float(p.Hm - 1);
         int ix = clamp(int(floor(sx + 0.5f)), 0, p.Wm - 1);
         int iy = clamp(int(floor(sy + 0.5f)), 0, p.Hm - 1);
         uint v = 0u;
-        if (p.cut_by_source == 0 || (u8_load(p.gt, o) & 1u) != 0u)
+        if (inside && (p.cut_by_source == 0 || (u8_load(p.gt, o) & 1u) != 0u))
             v = u8_load(p.gt, plane + gindex_t(iy) * gindex_t(p.Wm) + gindex_t(ix));
         u8_store(p.out, o, v);
         return;

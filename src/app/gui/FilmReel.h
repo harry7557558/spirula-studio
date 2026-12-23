@@ -22,11 +22,11 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace gui {
@@ -87,7 +87,7 @@ public:
     // Is a picture wanted for the next frame? False most of the time, which
     // keeps the copy off a decode running at hundreds of frames a second. The
     // frame is registered either way, so the slider still reaches it.
-    bool wants(double min_interval_s = 0.12) const;
+    bool wants(double min_interval_s = 0.12, const std::string& stream = {}) const;
     // Appends `f`. `rgb` (w*h*3) and `mask` (w*h, Picture.h's classes) are
     // the pixels the producer already holds; without them the picture is
     // read from `f.image_path` when it is asked for.
@@ -97,6 +97,8 @@ public:
     // follows the newest picture it HOLDS (see draw), so a producer that only
     // registers paths never advances the slider.
     void add_loaded(const FilmFrame& f);
+    // Appends `f` and asks the reel's loader thread to decode it when following.
+    void add_wanted(const FilmFrame& f);
     // Replaces the list, keeping the pictures of files still on it: for files
     // moved, split or added after they were registered.
     void relist(std::vector<FilmFrame> frames);
@@ -162,8 +164,15 @@ private:
 
     // wants() is called far more often than add(); the clock lives here so a
     // caller cannot forget to rate-limit itself.
+    struct StreamTurn {
+        std::uint64_t shown = 0;
+        int waited = 0;
+    };
     mutable std::chrono::steady_clock::time_point _last{};
+    mutable std::chrono::steady_clock::time_point _yield{};
     mutable bool _ticked = false;
+    mutable std::uint64_t _show_seq = 0;
+    mutable std::map<std::string, StreamTurn> _streams;
 };
 
 // The pictures a child process writes, onto a reel as they appear. The child
@@ -194,10 +203,11 @@ private:
     bool _atomic_outputs;
     const std::atomic<bool>* _stop;
     std::filesystem::path _dir, _images, _depths;
-    std::set<std::string> _seen;
-    std::map<std::string, std::filesystem::file_time_type> _before;
+    std::unordered_set<std::string> _seen;
+    std::unordered_map<std::string, std::filesystem::file_time_type> _before;
     std::vector<std::string> _ripe;
     std::chrono::steady_clock::time_point _last{};
+    mutable size_t _ext_hint = 0;
 };
 
 }  // namespace gui

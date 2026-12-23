@@ -42,6 +42,9 @@ centered panorama). The reference takes its visible set from the host, so a
 splat the projection wrongly culls fails it too. The `noslab` and `nobox`
 modes help identify which bound caused a failure (docs/notes/footprint.md).
 
+`calib_warp_edge_mask` checks that no loss term reads the strip the calibration
+warp pulls in from past the photo's edge, and that the compare view marks it,
+with and without masks.
 `missing_depth_supervision` is self-checking on both backends: missing and
 all-zero reference depth must give zero depth loss and gradients, while valid
 depth must retain finite supervision. It covers masks, multiple scales and

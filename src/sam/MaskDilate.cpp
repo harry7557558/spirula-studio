@@ -45,6 +45,12 @@ void accumulate_dilated(const Mask& m, int radius, std::vector<uint8_t>& hit) {
 void compose_hit(const Result& positive, const Result& negative,
                  float dilate_ratio, std::vector<uint8_t>& hit) {
     const unsigned threads = nn::parallel_threads();
+    std::vector<uint8_t> kept;
+    for (const Detection& d : negative.detections) {
+        if (d.mask.data.size() != hit.size()) continue;
+        if (kept.empty()) kept.assign(hit.size(), 0);
+        or_into(d.mask, kept);
+    }
     for (const Detection& d : positive.detections) {
         if (d.mask.data.size() != hit.size()) continue;
         const Mask& m = d.mask;
@@ -52,19 +58,17 @@ void compose_hit(const Result& positive, const Result& negative,
             or_into(m, hit);
         else
             margin::accumulate_components(m.data.data(), m.width, m.height, dilate_ratio,
-                                          hit, threads);
+                                          hit, threads, kept.empty() ? nullptr : kept.data());
     }
+    if (kept.empty()) return;
     // After, never before: the margin is a guess about where the object really
     // ends, and a negative phrase is the user saying it does not end there.
-    for (const Detection& d : negative.detections) {
-        if (d.mask.data.size() != hit.size()) continue;
-        const uint8_t* src = d.mask.data.data();
-        uint8_t* dst = hit.data();
-        nn::parallel_for((int64_t)hit.size(), [src, dst](int64_t lo, int64_t hi) {
-            for (int64_t i = lo; i < hi; ++i)
-                if (src[i] > 127) dst[i] = 0;
-        }, /*min_chunk=*/65536);
-    }
+    const uint8_t* src = kept.data();
+    uint8_t* dst = hit.data();
+    nn::parallel_for((int64_t)hit.size(), [src, dst](int64_t lo, int64_t hi) {
+        for (int64_t i = lo; i < hi; ++i)
+            if (src[i]) dst[i] = 0;
+    }, /*min_chunk=*/65536);
 }
 
 }  // namespace sam

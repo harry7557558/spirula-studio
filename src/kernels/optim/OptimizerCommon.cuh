@@ -23,6 +23,7 @@ namespace SlangProjectiveDepth {
 #include "generated/projective_depth.cuh"
 }
 
+#include "kernels/optim/SbRegularizer.cuh"
 #include <core/Common.cuh>
 #include <core/Tensor.h>
 #include "core/NonShQuantState.h"
