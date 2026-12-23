@@ -6670,3 +6670,33 @@ inline __device__ void depth_normal_loss_vjp_prism(float2  pix_center_14, float4
     return;
 }
 
+inline __device__ float3  exp_0(float3  x_21)
+{
+    float3  result_8;
+    int i_7 = int(0);
+    for(;;)
+    {
+        if(i_7 < int(3))
+        {
+        }
+        else
+        {
+            break;
+        }
+        *_slang_vector_get_element_ptr(&result_8, i_7) = (F32_exp((_slang_vector_get_element(x_21, i_7))));
+        i_7 = i_7 + int(1);
+    }
+    return result_8;
+}
+
+inline __device__ float3  sb_lobe_reg_grad(float3  x_22, float weight_0)
+{
+    float bx_0 = 6.93147182464599609f * x_22.x;
+    float _S1315 = ((F32_max((bx_0), (0.0f))) + (F32_log((1.0f + (F32_exp((- (F32_abs((bx_0)))))))))) / 6.93147182464599609f;
+    float bx_1 = 6.93147182464599609f * x_22.y;
+    float _S1316 = ((F32_max((bx_1), (0.0f))) + (F32_log((1.0f + (F32_exp((- (F32_abs((bx_1)))))))))) / 6.93147182464599609f;
+    float bx_2 = 6.93147182464599609f * x_22.z;
+    float _S1317 = ((F32_max((bx_2), (0.0f))) + (F32_log((1.0f + (F32_exp((- (F32_abs((bx_2)))))))))) / 6.93147182464599609f;
+    return make_float3 (weight_0) * (make_float3 (_S1315, _S1316, _S1317) - make_float3 (0.96666663885116577f * ((_S1315 + _S1316 + _S1317) / 3.0f))) / (make_float3 (1.0f) + exp_0(make_float3 (-6.93147182464599609f) * x_22));
+}
+

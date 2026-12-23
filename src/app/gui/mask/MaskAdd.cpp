@@ -95,6 +95,8 @@ bool build_add_stencil(std::vector<AddRegion>& regions, int W, int H,
     if (W <= 0 || H <= 0) return false;
     // Where each region's set pixels can be once grown; empty = skip it.
     std::vector<Rect> reach(regions.size());
+    std::vector<uint8_t> kept;
+    int kept_w = 0, kept_h = 0;
     for (size_t k = 0; k < regions.size(); k++) {
         AddRegion& g = regions[k];
         if (g.w <= 0 || g.h <= 0 || g.mask.size() != (size_t)g.w * (size_t)g.h) continue;
@@ -103,8 +105,18 @@ bool build_add_stencil(std::vector<AddRegion>& regions, int W, int H,
         if (s.empty()) continue;
         reach[k] = s;
         if (margin <= 0.0f) continue;
+        if (!veto.empty() && (kept_w != g.w || kept_h != g.h)) {
+            kept_w = g.w;
+            kept_h = g.h;
+            kept.assign(g.mask.size(), 0);
+            for (const AddRegion& v : veto) {
+                if (v.w != g.w || v.h != g.h || v.mask.size() != kept.size()) continue;
+                for (size_t i = 0; i < kept.size(); i++) kept[i] |= v.mask[i];
+            }
+        }
         std::vector<uint8_t> hit(g.mask.size(), 0);
-        margin::accumulate_components(g.mask.data(), g.w, g.h, margin, hit);
+        margin::accumulate_components(g.mask.data(), g.w, g.h, margin, hit, 1,
+                                      kept.empty() ? nullptr : kept.data());
         for (uint8_t& v : hit) v = v ? 255 : 0;
         g.mask = std::move(hit);
         reach[k] = extent(g.mask, g.w, Rect{0, 0, g.w, g.h}, n);

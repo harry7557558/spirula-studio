@@ -50,8 +50,8 @@ Poses are stored in the **primary model's saved coordinates**: its file's
 frame with the editor's placement applied. That is the frame a model trained
 from the same dataset shares, so a project made on one run re-renders on the
 next. Every source is taken to share it (a dataset, its splats and a mesh made
-from them do), which is why the render ignores the comparison view's
-per-pane alignment and uses each model's own file frame instead.
+from them do) unless the comparison view's Auto-align found otherwise, and then
+it is brought into it by that. The hand placement of a pane is ignored.
 
 A project records the placement it was laid out against, and the keys follow
 the model: turn it in the editor and the move turns with it

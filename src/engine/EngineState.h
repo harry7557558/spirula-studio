@@ -737,10 +737,12 @@ struct EngineState {
     int64_t cur_num_splats = 0;
     int64_t max_num_splats = 0;
     // features_sh row: num_sh float3, the last 2 * sb_lobes of them lobes
-    // (core/ColorBasis.h); sh_degree is the bands the current step evaluates.
+    // (core/ColorBasis.h). The current step evaluates sh_degree bands and the
+    // first sb_active lobes.
     int     num_sh         = 0;
     int     sh_degree      = 0;
     int     sb_lobes       = 0;
+    int     sb_active      = ColorBasis::kMaxSbLobes;
     bool    packed         = false;
     VisitStats visit;
     // Binning tile edge in pixels the caller asked for, or 0 to let the
@@ -909,5 +911,5 @@ EngineState& engine();
 
 // What the projection launches evaluate this step.
 inline ColorBasis engine_color() {
-    return {engine().sh_degree, engine().sb_lobes};
+    return {engine().sh_degree, engine().sb_lobes, engine().sb_active};
 }

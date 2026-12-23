@@ -298,15 +298,15 @@ int main(int argc, char** argv) {
     }
 
     // ---- rows with spherical-beta lobes (SbOptimCells), own draws ----
-    // SH 1 then two lobes: the lobe cells take their own rate and neither
-    // the regularizer nor the colour trust region.
+    // SH 1 then two lobes: the lobe cells take their own rate and
+    // regularizer, and no colour trust region.
     {
         std::mt19937 lrng(7501u);
         auto lf = [&](float lo, float hi) {
             return lo + (hi - lo) * (float)(lrng() & 0xffffff) / 16777215.0f;
         };
         const int64_t RS = 3 * (3 + 2 * 2), RN = N * RS;
-        const SbOptimCells sb{9, 2.5e-3f};
+        const SbOptimCells sb{9, 2.5e-3f, 0.05f * N};
         std::vector<float> dc(3 * N), opacs(N);
         for (auto& v : dc) v = lf(-1.5f, 1.5f);
         for (auto& v : opacs) v = lf(-4.f, 4.f);

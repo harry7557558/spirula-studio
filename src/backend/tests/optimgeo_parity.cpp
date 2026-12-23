@@ -347,7 +347,7 @@ int main(int argc, char** argv) {
                 ttv(d_sg1, {N, K, 3}), ttv(d_sg2, {N, K, 3}),
                 ttv(upload(dc), {N, 3}), ttv(upload(opacs), {N, 1}), 1.25e-4f,
                 0.9f, 0.999f, 1e-15f, 1e-4f, mode == 2, /*sh_reg=*/0.01f, 7,
-                SbOptimCells{(int32_t)(3 * Ksh), 2.5e-3f}, 0.5f, is_linear == 1);
+                SbOptimCells{(int32_t)(3 * Ksh), 2.5e-3f, 0.05f * N}, 0.5f, is_linear == 1);
             backend::device_synchronize();
             readback_f(acc, d_sp, 3 * K * N);
             readback_f(acc, d_sg, 3 * K * N);
