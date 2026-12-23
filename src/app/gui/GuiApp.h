@@ -151,7 +151,7 @@ private:
         MeshSource, MeshPhotos, MeshOutput, AddSplatFile, SplatFolder,
         EditSaveFile, EditSaveFolder, RenderProjectSave, RenderProjectOpen,
         RenderOutput, RenderAddModel, RenderBackground, StencilFile, SeedPointcloud,
-        ConfigPath, LidarSource, ResumeRun, SourceLut, ExportOutput, OwnWeights
+        ConfigPath, LidarSource, ResumeRun, SourceLut, ExportOutput, OwnWeights, VolumeFitRun
     };
     // Which reconstruction back end the New Dataset screen runs.
     enum class Engine { BuiltIn, Colmap };
@@ -1040,6 +1040,16 @@ private:
     std::string export_source();
     // The Export dialog for `path`, or for export_source() when it is "".
     void open_export(const std::string& path = {});
+    // The splat file the viewer shows, as saved; "" when there is none to fit.
+    std::string volume_fit_source();
+    // `spirula fit-volume` on it, asking for its run when it is not in one.
+    void start_volume_fit(const std::string& model, const std::string& run);
+    void refit_volume();
+    void poll_volume_fit();
+    void draw_volume_fit_error();
+    bool _open_volume_fit_error = false;
+    CommandRunner _volume_fit;
+    std::string _volume_fit_model, _volume_fit_last;   // its last output line
 
     // ---- meshing ----
     // The extraction runs as a child process (MeshRunner); the viewer shows

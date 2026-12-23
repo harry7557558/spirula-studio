@@ -3,6 +3,7 @@
 
 #include "app/gui/ViewBookmarks.h"
 #include "app/gui/ViewportPanel.h"
+#include "app/VolumeFit.h"
 #include "data/Json.h"
 #include "imgui.h"
 
@@ -19,9 +20,11 @@ void bind_file_volume(ViewportPanel& panel, const std::string& asked,
     const FileHome h = file_home(asked, file);
     std::error_code ec;
     fs::path path;
-    // The run's own, fitted to its model; else its dataset's, which run.json
-    // names or the folder holds.
-    if (!h.run_dir.empty() && fs::is_regular_file(fs::u8path(h.run_dir) / dsparse::kFittedGridFile, ec))
+    // The model's own; the run's, fitted to its model; else its dataset's, which
+    // run.json names or the folder holds.
+    if (fs::path own = app::own_volume_path(file.empty() ? asked : file); fs::is_regular_file(own, ec))
+        path = std::move(own);
+    else if (!h.run_dir.empty() && fs::is_regular_file(fs::u8path(h.run_dir) / dsparse::kFittedGridFile, ec))
         path = fs::u8path(h.run_dir) / dsparse::kFittedGridFile;
     else if (!h.run_dir.empty() && fs::is_regular_file(fs::u8path(h.run_dir) / "run.json", ec)) {
         try {

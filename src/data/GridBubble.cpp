@@ -815,6 +815,19 @@ BubbleDepth points_depth(const BubbleCamera& c, const std::vector<double>& pts, 
     return d;
 }
 
+double depth_agreement(const std::vector<BubbleDepth>& a, const std::vector<BubbleDepth>& b) {
+    int64_t both = 0, alike = 0;
+    for (size_t i = 0; i < std::min(a.size(), b.size()); i++) {
+        if (a[i].w != b[i].w || a[i].range.size() != b[i].range.size()) continue;
+        for (size_t p = 0; p < a[i].range.size(); p++) {
+            const float x = a[i].range[p], y = b[i].range[p];
+            if (!std::isfinite(x) || !std::isfinite(y) || !(x > 0) || !(y > 0)) continue;
+            both++, alike += std::max(x, y) < 1.1f * std::min(x, y);
+        }
+    }
+    return both < 1000 ? -1.0 : (double)alike / (double)both;
+}
+
 GridBubble refine_grid_bubble(const GridBubble& pre, const std::vector<BubbleCamera>& cams,
                               const std::vector<BubbleDepth>& depths, const GridRefineParams& p,
                               std::vector<std::string>* log) {

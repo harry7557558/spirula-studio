@@ -8,6 +8,7 @@
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/VolumeFit.h"
 #include "i18n/catalog/Render.h"
 
 #include "imgui.h"
@@ -22,6 +23,7 @@ namespace msg = spirula::i18n::msg::gui;
 namespace dmsg = spirula::i18n::msg::dataset;
 namespace rmsg = spirula::i18n::msg::render;
 namespace xmsg = spirula::i18n::msg::model_export;
+namespace vmsg = spirula::i18n::msg::volume_fit;
 
 namespace gui {
 
@@ -194,6 +196,8 @@ void GuiApp::draw_activity_popup() {
         } else if (m == &xmsg::work_export) {
             icon = Icon::Upload, go = [this] { _export.show(); };
             f = _export.progress();
+        } else if (m == &vmsg::work) {
+            icon = Icon::Viewer, go = [this] { request_screen(Screen::Viewer); };
         } else if (m == &msg::work_download) {
             icon = Icon::Download;
             // A font for a language comes from Settings; any other download is

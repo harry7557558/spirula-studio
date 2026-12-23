@@ -155,6 +155,12 @@ CompareView::PaneSource CompareView::pane_source(int index) {
     return p;
 }
 
+void CompareView::reload_volume(const std::string& file) {
+    for (auto& m : _models)
+        if (m->attached && m->src.kind() == SplatViewer::Kind::Splats && m->src.file() == file)
+            bind_file_volume(m->panel, m->path, m->src.file(), file_to_norm_of(*m));
+}
+
 void CompareView::set_shown(const std::string& path, bool on,
                             const spirula::i18n::Msg* title) {
     const int at = index_of(path);

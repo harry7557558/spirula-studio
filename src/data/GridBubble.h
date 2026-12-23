@@ -91,6 +91,11 @@ struct BubbleDepth {
 // for a rendered depth, for tests.
 BubbleDepth points_depth(const BubbleCamera& c, const std::vector<double>& pts, int long_side = 128);
 
+// The share of pixels where two depths of one view, both seen, are within a tenth
+// of each other, over all views; -1 with too few to tell. Low when a model has
+// moved from the frame of the points `b` comes from.
+double depth_agreement(const std::vector<BubbleDepth>& a, const std::vector<BubbleDepth>& b);
+
 // `pre` grown through the space the sightlines (`depths`, one a camera) cross,
 // kept off surfaces and the floor, and smoothed. `pre` itself without depths.
 GridBubble refine_grid_bubble(const GridBubble& pre, const std::vector<BubbleCamera>& cams,

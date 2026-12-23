@@ -487,11 +487,19 @@ function keepInVolume(dt) {
     camera.pos = pos;
   }
 }
-// Best first: the run's, fitted to its model, then its dataset's from before training.
+// Best first: the model's own (<name>_bubble_grid.bin, from fit-volume), the run's,
+// fitted to its model, then its dataset's from before training.
 const GRIDS = ['bubble_grid.bin', 'init_bubble_grid.bin'];
-const gridRank = (path) => GRIDS.indexOf(path.toLowerCase().split('/').pop());
-const isGrid = (path) => gridRank(path) >= 0;
-const bestGrid = (entries) => entries.filter(e => isGrid(e.path)).sort((a, b) => gridRank(a.path) - gridRank(b.path))[0];
+const baseName = (path) => path.toLowerCase().split('/').pop();
+const isGrid = (path) => /(^|_)bubble_grid\.bin$/.test(baseName(path));
+function bestGrid(entries, modelPath = '') {
+  const own = baseName(modelPath).replace(/(\.compressed)?\.[^.]*$/, '') + '_' + GRIDS[0];
+  // Another model's own is not this one's; dropped alone, any will do.
+  const rank = (e) => [own, ...GRIDS].indexOf(baseName(e.path));
+  const grids = entries.filter(e => isGrid(e.path));
+  const known = grids.filter(e => !modelPath || rank(e) >= 0).sort((a, b) => rank(a) - rank(b));
+  return known[0];
+}
 
 // A grid file: its header, cells and the centre of the inside, and its up
 // in the model's stored frame.
@@ -804,7 +812,7 @@ async function loadSingleModel(entries) {
   // never thousands of unrelated dataset images.
   const needsSiblings = entries.some(e => /\.(gltf|obj)$/i.test(e.path));
   const looseSog = entries.some(e => /(^|\/)meta\.json$/i.test(e.path));   // its images are WebPs
-  const bubbles = bestGrid(entries);
+  const grids = entries.filter(e => isGrid(e.path));
   entries = entries.filter(e => !isGrid(e.path));
   let wanted = entries.filter(e => /\.(ply|obj|gltf|glb|stl|spz|sog)$/i.test(e.path) ||
     (looseSog && /(^|\/)meta\.json$|\.webp$/i.test(e.path)) ||
@@ -863,6 +871,7 @@ async function loadSingleModel(entries) {
   $('st-file').textContent = name.length>22 ? '…'+name.slice(-21) : name;
   setStatus(model.type==='splat' ? 'Splat model loaded' : 'Mesh loaded', 'ok');
   await modelBackground(entries);
+  const bubbles = bestGrid(grids, name || 'model');
   if (bubbles && res.kind === 'splat') {
     try { await attachGrid(await bubbles.getFile()); } catch (e) { showToast('View volume: ' + e.message); }
   }

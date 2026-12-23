@@ -63,6 +63,8 @@ public:
         bool ready = false, splats = false;
     };
     PaneSource pane_source(int index);
+    // Reads the view volume of the panes showing `file` again.
+    void reload_volume(const std::string& file);
     // Show or hide one, leaving the others alone. The removal is deferred to
     // the next poll(), like every other one.
     void set_shown(const std::string& path, bool on,

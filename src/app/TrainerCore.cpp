@@ -9,6 +9,7 @@
 #include "core/Camera.h"
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
+#include "core/Parallel.h"
 #include "core/SphericalBeta.h"
 #include "core/SphericalVoronoi.h"
 #include "core/Tensor.h"
@@ -1434,6 +1435,12 @@ void TrainerSession::refine_bubble_grid() try {
     if (!view_grid || out_dir.empty() || engine_get_cur_num_splats() <= 0) return;
     // A run stopped early on has no surfaces to fit to yet.
     if (!early_stopped.load() && std::max(cur_step.load(), start_step) < cfg.num_iterations / 2) return;
+    dsparse::write_grid_bubble(out_dir / dsparse::kFittedGridFile, fit_bubble_grid());
+} catch (const std::exception& e) {
+    log(std::string(dsparse::kFittedGridFile) + ": " + e.what());
+}
+
+dsparse::GridBubble TrainerSession::fit_bubble_grid(double* agreement) {
     // The dataset's frame, `s` undoing --relative-scale.
     const double s = (double)cfg.relative_scale.value_or(1.0f);
     auto cams = dsparse::bubble_cameras(ds);
@@ -1489,10 +1496,17 @@ void TrainerSession::refine_bubble_grid() try {
                 d.range[p] = Ts[p] <= 0.5f && med[p] > 0 ? (float)(med[p] / s) : INFINITY;
         }
     }
-    dsparse::write_grid_bubble(out_dir / dsparse::kFittedGridFile,
-                               dsparse::refine_grid_bubble(*view_grid, cams, depths));
-} catch (const std::exception& e) {
-    log(std::string(dsparse::kFittedGridFile) + ": " + e.what());
+    if (agreement) {
+        std::vector<double> pts = dsparse::bubble_points(ds);
+        for (size_t i = 0; i < pts.size(); i++)
+            pts[i] = (pts[i] - ds.center[i % 3]) / s + ds.center[i % 3];
+        std::vector<dsparse::BubbleDepth> seen(cams.size());
+        spirula::parallel_for((int64_t)cams.size(), [&](int64_t lo, int64_t hi) {
+            for (int64_t i = lo; i < hi; i++) seen[(size_t)i] = dsparse::points_depth(cams[(size_t)i], pts);
+        }, spirula::hardware_threads(), 1);
+        *agreement = dsparse::depth_agreement(depths, seen);
+    }
+    return dsparse::refine_grid_bubble(*view_grid, cams, depths);
 }
 
 void TrainerSession::load_dataset() {
@@ -1802,6 +1816,27 @@ static float estimate_views_per_point(const ParsedDataset& ds, float quantile) {
         std::max(0.0, (double)quantile * (double)counts.size()));
     std::nth_element(counts.begin(), counts.begin() + k, counts.end());
     return (float)counts[k];
+}
+
+void TrainerSession::load_splats(const spirula::SplatCloud& src) {
+#ifndef SS_BACKEND_VULKAN
+    check_cuda_runtime();
+#endif
+    engine_reset();
+    cfg.sh_degree = 0, cfg.sb_lobes = 0;
+    const int64_t n = src.num;
+    std::vector<float> means = src.means, quats = src.quats, scales = src.scales, op = src.opacities;
+    std::vector<float> dc((size_t)n * 3, 0.0f), sh;
+    for (size_t i = 0; i < (size_t)n; i++) {
+        float* q = &quats[i * 4];
+        const float len = std::max(std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]), 1e-12f);
+        for (int d = 0; d < 4; d++) q[d] /= len;
+        if (cfg.primitive == "2dgs") scales[i * 3 + 2] = kSurfelLogScaleZ;
+    }
+    auto view = [n](std::vector<float>& v, int64_t width) { return BufferView<2>(v.data(), 4, {n, width}); };
+    set_data_3dgs(n, view(means, 3), view(quats, 4), view(scales, 3), view(op, 1), view(dc, 3),
+                  BufferView<3>(sh.data(), 4, {n, 0, 3}), 0);
+    engine_set_bin_tile_size(cfg.bin_tile_size);
 }
 
 void TrainerSession::setup_engine() {

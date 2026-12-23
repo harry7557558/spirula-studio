@@ -34,6 +34,8 @@
 
 namespace spirula {
 
+struct SplatCloud;   // checkpoint/SplatPly.h
+
 struct RegionCameras;
 
 // ===========================================================================
@@ -330,6 +332,12 @@ public:
     // After training: fits view_grid to the trained splats, by their depth in
     // each photo, into the run folder's bubble_grid.bin.
     void refine_bubble_grid();
+    // view_grid fitted to the splats in the engine. `agreement`: how well their
+    // depth matches the dataset's points (dsparse::depth_agreement).
+    dsparse::GridBubble fit_bubble_grid(double* agreement = nullptr);
+    // In place of setup_engine(), to render a trained model's depth only: no
+    // colour, images or run folder. In the training frame, as a run saves them.
+    void load_splats(const spirula::SplatCloud& splats);
     std::shared_ptr<const dsparse::GridBubble> view_grid;
     // The whole seed cloud (parsed frame) and which of it the part owns, kept
     // from before the partition cut it down: what the region masks project.

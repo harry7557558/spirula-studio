@@ -398,6 +398,7 @@ const char* GuiApp::dir_key(PickAction a, FileDialog::Mode m) {
         case PickAction::SourceLut:         return "lut";
         case PickAction::SeedPointcloud:    return "seed_pointcloud";
         case PickAction::LidarSource:       return "lidar";
+        case PickAction::VolumeFitRun:      return "output";
         case PickAction::ResumeRun:         return "train.resume";   // shared with the field's own picker
         case PickAction::RenderProjectSave:
         case PickAction::RenderProjectOpen: return "render_project";
@@ -499,6 +500,9 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             break;
         case PickAction::ExportOutput:
             _export.picked(path);
+            break;
+        case PickAction::VolumeFitRun:
+            start_volume_fit(_volume_fit_model, path);
             break;
         case PickAction::RenderProjectSave:
         case PickAction::RenderProjectOpen: {

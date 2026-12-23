@@ -8,6 +8,7 @@
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/VolumeFit.h"
 
 #include "imgui.h"
 
@@ -17,6 +18,7 @@
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace xmsg = spirula::i18n::msg::model_export;
+namespace vmsg = spirula::i18n::msg::volume_fit;
 namespace dmsg = spirula::i18n::msg::dataset;
 
 namespace gui {
@@ -116,6 +118,7 @@ std::vector<PaletteEntry> GuiApp::palette_entries() {
         open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(), FileDialog::Mode::File, kSplatExtensions);
     });
     add(xmsg::menu_export, Icon::Upload, 0, [this] { open_export(); }, !export_source().empty());
+    add(vmsg::menu, Icon::Viewer, 0, [this] { refit_volume(); }, !volume_fit_source().empty() && !_volume_fit.busy());
     add(msg::resume_training, Icon::Resume, 0, [this] {
         open_pick(PickAction::ResumeRun, msg::resume_training.get(), FileDialog::Mode::FileOrFolder,
                   {".tar", ".ply"});

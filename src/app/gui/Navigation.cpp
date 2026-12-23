@@ -3,13 +3,21 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/AppPaths.h"
 #include "app/CrashLog.h"
+#include "app/Tools.h"
 #include "app/gui/DatasetRecord.h"
+#include "app/gui/Layout.h"
+#include "app/gui/Subprocess.h"
+#include "app/gui/Ui.h"
+#include "app/gui/ViewBookmarks.h"
 #include "data/RoiDocument.h"
 #include "data/SparseEdit.h"
 #include "dense/Artifact.h"
+#include "i18n/Locale.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/VolumeFit.h"
 #include "i18n/catalog/Render.h"
 
 #include <algorithm>
@@ -21,6 +29,7 @@ namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace rmsg = spirula::i18n::msg::render;
 namespace xmsg = spirula::i18n::msg::model_export;
+namespace vmsg = spirula::i18n::msg::volume_fit;
 
 namespace gui {
 
@@ -609,6 +618,64 @@ void GuiApp::open_export(const std::string& path) {
     if (!source.empty()) _export.open(source);
 }
 
+std::string GuiApp::volume_fit_source() {
+    if (_screen != Screen::Viewer || _compare.edit_dirty()) return {};
+    const CompareView::PaneSource s = _compare.pane_source(_compare.primary_pane());
+    return s.ready && s.splats ? s.file : std::string();
+}
+
+void GuiApp::refit_volume() {
+    if (_volume_fit.busy()) return;
+    const std::string model = volume_fit_source();
+    if (model.empty()) return;
+    const std::string run = file_home(model, model).run_dir;
+    _volume_fit_model = model;
+    if (run.empty())
+        open_pick(PickAction::VolumeFitRun, vmsg::pick_run.get(), FileDialog::Mode::Folder);
+    else
+        start_volume_fit(model, run);
+}
+
+// A child process, as the engine here may be training or drawing.
+void GuiApp::start_volume_fit(const std::string& model, const std::string& run) {
+    std::vector<std::string> argv = {app::exe_path(), "--lang", i18n::code(i18n::current()),
+                                     app::kToolFitVolume, model, "--run", run};
+#ifdef SS_BACKEND_VULKAN
+    if (!_native_device_uuid.empty()) argv.insert(argv.end(), {"--device", _native_device_uuid});
+#endif
+    if (!_volume_fit.start(argv)) return;
+    _volume_fit_model = model;
+    _volume_fit_last.clear();
+}
+
+void GuiApp::poll_volume_fit() {
+    for (const std::string& line : _volume_fit.drain_log()) {
+        log(line);
+        if (!line.empty()) _volume_fit_last = line;
+    }
+    const int code = _volume_fit.take_exit_code();
+    if (code == CommandRunner::kNoResult || code == kCancelled) return;
+    if (code != 0) {
+        _open_volume_fit_error = true;
+        return;
+    }
+    _compare.reload_volume(_volume_fit_model);
+    _toasts.push(Toasts::Kind::Done, vmsg::done.get(), _volume_fit_last);
+}
+
+// A notice is too short for why it was refused, and goes away.
+void GuiApp::draw_volume_fit_error() {
+    if (_open_volume_fit_error) ui::OpenPopup(vmsg::failed);
+    _open_volume_fit_error = false;
+    if (!ui::BeginPopupModal(vmsg::failed, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::PushTextWrapPos(px(520.0f));
+    ui::TextRaw(_volume_fit_last);
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    if (ui::Button(msg::resume_failed_close, ImVec2(px(kModalButtonW), 0))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 std::vector<const i18n::Msg*> GuiApp::running_work() const {
     std::vector<const i18n::Msg*> out;
     if (dataset_busy()) out.push_back(&msg::work_dataset);
@@ -618,6 +685,7 @@ std::vector<const i18n::Msg*> GuiApp::running_work() const {
     if (_compare.edit_busy() || _compare.edit().busy()) out.push_back(&msg::work_edit);
     if (_merge_busy.load()) out.push_back(&msg::work_merge);
     if (_export.busy()) out.push_back(&xmsg::work_export);
+    if (_volume_fit.busy()) out.push_back(&vmsg::work);
     const bool downloading = _download.state() == FileDownload::State::Running ||
         _geom_download.running() || _feat_download.running() ||
         _font_download.state() == FileDownload::State::Running;

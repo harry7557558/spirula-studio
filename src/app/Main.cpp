@@ -19,6 +19,7 @@
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/VolumeFit.h"
 #include "i18n/catalog/Weights.h"
 #ifdef SS_TOOL_TRAIN
 #include "checkpoint/BackgroundExport.h"
@@ -121,6 +122,9 @@ const std::vector<Tool>& tools() {
 #endif
 #ifdef SS_TOOL_EXPORT
         {app::kToolExport, &spirula::i18n::msg::model_export::summary, spirula_export_main},
+#endif
+#ifdef SS_TOOL_FIT_VOLUME
+        {app::kToolFitVolume, &spirula::i18n::msg::volume_fit::summary, spirula_volume_main},
 #endif
 #ifdef SS_OWN_WEIGHTS
         {app::kToolWeights, &spirula::i18n::msg::weights::tagline, app::weights_main},

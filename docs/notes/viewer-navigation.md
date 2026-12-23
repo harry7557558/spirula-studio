@@ -109,6 +109,27 @@ and of the floor (the lowest solid with free space over it, column by column),
 and is smoothed again. Photos taken in stations are joined where one station
 is in clear sight of the next. A run stopped before half its steps saves none.
 
+A model cut after training, in this app or another, gets a new fit from
+`spirula fit-volume <model> [--run <folder>]` or the viewer's File > **Refit
+View Volume** (`app/VolumeFit.h`), which runs it as a child process. It starts
+from the dataset's first volume, never from a fitted one, so dents left by
+deleted splats go. The dataset and settings come from the run folder the model
+is in, or the one named. The run's own model updates its `bubble_grid.bin`;
+any other gets `<name>_bubble_grid.bin` beside it, which viewers prefer for
+that model. Outside a run folder that file is in the model's own frame, as
+viewers find no `scene_transform.json` there.
+
+It refuses, writing nothing, in two cases:
+
+- most photos are outside the first volume, so it was built for another
+  alignment of the dataset;
+- the model was moved, turned or scaled. Splats are looked up in the run's own
+  model, within a hundredth of a camera spacing, and half must be there. The
+  rendered depth must also agree with the dataset's points
+  (`depth_agreement`), the only check when the run's model is gone. That one is
+  coarse: one outdoor scene scored 63% in place, 55% turned by 3 degrees, 31%
+  scaled by 1.2 and 4% turned by 90, against a limit of 35%.
+
 Either file is a line of JSON (format, version, grid shape, origin, axes,
 cell, step, up; dataset frame) then a signed byte of distance to the boundary
 per cell, negative inside. The dataset frame is that of the poses and points

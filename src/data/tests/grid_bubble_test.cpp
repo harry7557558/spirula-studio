@@ -184,6 +184,16 @@ int main(int argc, char** argv) {
             check(after >= before && in, "refining keeps the cameras and grows");
             check(!(sdf_at(r, 6.0, 2, 1.2) < 0) && !(sdf_at(r, 0.7, 0.7, 0.4) < 0), "and stays off the walls and box");
             check(dsparse::refine_grid_bubble(g, cams, {}).sdf == g.sdf, "no depths keep the Bubble");
+            // The same room turned a quarter about its middle no longer matches.
+            std::vector<double> turned = pts;
+            for (size_t i = 0; i + 2 < pts.size(); i += 3)
+                turned[i] = 3 - (pts[i + 1] - 2), turned[i + 1] = 2 + (pts[i] - 3);
+            std::vector<dsparse::BubbleDepth> moved;
+            for (const auto& cam : cams) moved.push_back(dsparse::points_depth(cam, turned, 64));
+            const double same = dsparse::depth_agreement(depths, depths), other = dsparse::depth_agreement(depths, moved);
+            std::printf("  depth agreement: same %.3f, turned %.3f\n", same, other);
+            check(same == 1.0 && other < 0.5, "a turned model's depths disagree");
+            check(dsparse::depth_agreement(depths, {}) < 0, "nothing to compare says so");
         }
         check(dsparse::build_grid_bubble({}, pts, up).empty(), "no cameras builds nothing");
         thin_wall();

@@ -200,6 +200,7 @@ void GuiApp::shutdown() {
     }
     _batch_active = false;
     _export.stop();
+    _volume_fit.cancel();
     detach_session_views();
     _mesh_monitor.clear();
     _viewport.destroy_gl();
@@ -772,6 +773,7 @@ void GuiApp::frame() {
     // After every screen and the editor, so either can raise the weights-file modal.
     _own_weights.draw_modal();
     for (const std::string& line : _own_weights.drain_log()) log(line);
+    poll_volume_fit();
 
     if (_dialog.draw()) handle_dialog_result(_dialog.results());
     // The save dialog steps aside while the folder picker is up; bring it
@@ -796,6 +798,7 @@ void GuiApp::frame() {
     draw_leave_modal();
     draw_quit_modal();
     draw_resume_error();
+    draw_volume_fit_error();
     draw_run_dir_exists();
     draw_data_error_modal();
     draw_shortcuts_help();

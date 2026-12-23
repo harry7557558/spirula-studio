@@ -9,6 +9,7 @@
 #include "i18n/catalog/Brand.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/VolumeFit.h"
 
 #include "imgui.h"
 
@@ -19,6 +20,7 @@
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace xmsg = spirula::i18n::msg::model_export;
+namespace vmsg = spirula::i18n::msg::volume_fit;
 
 namespace gui {
 
@@ -68,6 +70,11 @@ void GuiApp::draw_menu_bar() {
         if (can_export) ui::help_on_hover(xmsg::menu_export_help);
         else if (_screen == Screen::Viewer && _compare.edit_dirty()) ui::help_on_hover_disabled(xmsg::export_save_first);
         else ui::help_on_hover_disabled(xmsg::menu_export_none);
+        const bool can_fit = !volume_fit_source().empty();
+        if (ui::MenuItem(vmsg::menu, nullptr, false, can_fit && !_volume_fit.busy())) refit_volume();
+        if (can_fit) ui::help_on_hover_disabled(vmsg::menu_help);
+        else if (_screen == Screen::Viewer && _compare.edit_dirty()) ui::help_on_hover_disabled(xmsg::export_save_first);
+        else ui::help_on_hover_disabled(vmsg::menu_none);
         ImGui::Separator();
         if (ui::MenuItem(msg::menu_batch)) request_screen(Screen::Batch);
         ImGui::Separator();
