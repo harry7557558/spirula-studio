@@ -7,6 +7,7 @@
 #include "core/ColorSpace.h"
 #include "core/Similarity.h"
 #include "data/DatasetParser.h"
+#include "data/GridBubble.h"
 #include "app/gui/NavCamera.h"
 #include "app/gui/PreviewRenderer.h"
 #include "app/gui/HardwareSplatRenderer.h"
@@ -257,6 +258,12 @@ public:
     // (before ImGui/GLFW shutdown).
     void destroy_gl();
 
+    // ---- the view volume (ViewVolume.cpp) ----
+    // Its grid and model frame -> the grid's. With a grid, the options offer
+    // to keep the eye inside; none hides that.
+    void set_viewing_volume(std::shared_ptr<const dsparse::GridBubble> grid,
+                            const spirula::Sim3& model_to_volume);
+
     // ---- saved views (ViewBookmarks.cpp) ----
     // The slots this panel offers and its model frame -> the frame they are
     // saved in; null hides them.
@@ -280,6 +287,15 @@ public:
     bool capture_pending() const { return (bool)_shot_done; }
 
 private:
+    void keep_in_volume();
+    std::shared_ptr<const dsparse::GridBubble> _volume;
+    bool has_volume() const { return _volume && !_volume->empty(); }
+    spirula::Sim3 _volume_m2v;
+    bool _stay_inside = false;
+    bool _has_inside = false;      // the eye's last place inside, in the volume's frame
+    double _inside[3] = {0, 0, 0};
+    float _wheel_left[6] = {};     // wheel travel still to make: eye, then pivot
+    bool _travel = false;          // moved by the user's input since the last check, not set
     void submit_capture();
     void poll_capture();
     std::function<void(ViewResult&&)> _shot_done;
@@ -320,6 +336,12 @@ private:
     // The mode the menu shows: the point statistic a camera one fell back to
     // when there are no cameras.
     int effective_center_mode() const;
+    int effective_center_mode_of(int mode) const;
+    // The centre menu's entry after the dataset's: the view volume's
+    // centre (ViewVolume.cpp), the default once a volume arrives.
+    static constexpr int kVolumeCenter = dsparse::kNumCenterModes;
+    float _volume_center[3] = {0, 0, 0};   // model frame
+    void adopt_volume_center();
     // Frame the scene only when a different dataset arrives; a preview ->
     // engine transition on the same dataset keeps the navigated pose and
     // intrinsics (no jump when training starts).

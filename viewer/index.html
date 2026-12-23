@@ -79,7 +79,7 @@
       </div>
       <div class="row">
         <div class="label"><span>Move Speed</span><span class="val" id="v-speed">1.0×</span></div>
-        <input autocomplete="off" type="range" id="move-speed" min="-2" max="2" step="0.1" value="0">
+        <input autocomplete="off" type="range" id="move-speed" min="-2" max="0.6" step="0.1" value="0">
       </div>
       <div class="row"><button class="btn" id="btn-reset">Reset Camera</button></div>
     </div>
@@ -199,6 +199,10 @@
           <option value="y">+Y</option>
           <option value="file" disabled>As recorded</option>
         </select>
+        <div class="label" id="stay-inside-row" style="display:none" title="Keep the eye where the photos were taken from, where the model looks right">
+          <span>Stay in view volume</span>
+          <label class="toggle"><input autocomplete="off" type="checkbox" id="stay-inside"><span class="track"></span></label>
+        </div>
       </div>
       <div class="row">
         <div class="label"><span>Center</span></div>
@@ -209,7 +213,13 @@
           <option value="3">Camera focus</option>
           <option value="4">Point cloud mean</option>
           <option value="5">Camera position mean</option>
+          <option value="6" disabled>View volume center</option>
         </select>
+      </div>
+      <div class="row" id="show-volume-row" style="display:none">
+        <div class="label" title="Off, mesh or tinted surface, coloured by height"><span>Show View Volume</span>
+          <input autocomplete="off" type="range" id="volume-style" style="width:56px; flex:none" min="0" max="2" step="1" value="0">
+        </div>
       </div>
       <div class="row">
         <div class="label"><span>Show Axes / Grid</span>

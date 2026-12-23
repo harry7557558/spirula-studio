@@ -43,11 +43,15 @@ export class Nav {
     this._keys = new Set();
     this._pointers = new Map();
     this.onChange = () => {};
+    this.travelled = false;              // moved by input since main.js last looked
+    this._glide = 0;                     // first-person wheel travel still to make, forward
   }
   // Speed multiplier, identical to the training viewer (pure 10^exp).
   // Scene size is applied exactly once, in linear translations only, via
   // `_sceneScale` — never here (it would leak into the exponential orbit zoom).
   get speed() { return Math.pow(10, this._speedExp); }
+  // Keys, stick and a first-person wheel travel a quarter of what they did.
+  static TRAVEL = 0.25;
   set speedExp(v) { this._speedExp = v; }
   _sceneScale = 1;
 
@@ -56,6 +60,7 @@ export class Nav {
   fitSphere(c, r, up = [0,0,1]) {
     r = Math.max(r, 1e-6);
     this._sceneScale = r;
+    this._glide = 0;
     const dist = r / Math.tan(this.cam.fov/2) * 1.25;
     // azimuth 35°, elevation 22° above the horizontal plane (perpendicular to up)
     const az = 35*Math.PI/180, el = 22*Math.PI/180;
@@ -112,6 +117,7 @@ export class Nav {
   }
   pan(dx, dy) {
     const s = this.speed * 0.002 * this._sceneScale;
+    this.travelled = true;
     const delta = v3.add(v3.scale(this.cam.right(), -dx*s), v3.scale(this.cam.up(), dy*s));
     this.cam.pos = v3.add(this.cam.pos, delta);
     this.cam.target = v3.add(this.cam.target, delta);
@@ -122,10 +128,8 @@ export class Nav {
     if (this.mode === 'trackball' || this.mode === 'turntable') {
       this.cam.pos = v3.add(v3.scale(v3.sub(this.cam.pos, this.cam.target), Math.exp(delta * 0.004 * s)), this.cam.target);
     } else {
-      const fwd = this.cam.forward();
-      const d = -delta * 0.004 * s * this._sceneScale;
-      this.cam.pos = v3.add(this.cam.pos, v3.scale(fwd, d));
-      this.cam.target = v3.add(this.cam.target, v3.scale(fwd, d));
+      // Played out over the next frames by tick, so it brakes and stops as keys do.
+      this._glide += -delta * 0.004 * s * this._sceneScale * Nav.TRAVEL;
     }
     this.onChange();
   }
@@ -146,7 +150,7 @@ export class Nav {
   keyDown(k) { this._keys.add(k); }
   keyUp(k) { this._keys.delete(k); }
   tick(dt) {
-    const s = this.speed * dt * this._sceneScale;
+    const s = this.speed * dt * this._sceneScale * Nav.TRAVEL;
     const sr = dt * 1.0;
     const K = this._keys;
     const fwd = this.cam.forward(), right = this.cam.right();
@@ -163,8 +167,13 @@ export class Nav {
       if (K.has('e')) move = v3.add(move, v3.scale(up, s));
       if (K.has('q')) move = v3.add(move, v3.scale(up, -s));
     }
+    if (this._glide) {
+      const step = Math.abs(this._glide) < 1e-4 * this._sceneScale ? this._glide : this._glide * (1 - Math.exp(-dt / 0.08));
+      this._glide -= step;
+      move = v3.add(move, v3.scale(fwd, step));
+    }
     let moved = false;
-    if (v3.len(move) > 1e-12) { this.cam.pos = v3.add(this.cam.pos, move); this.cam.target = v3.add(this.cam.target, move); moved = true; }
+    if (v3.len(move) > 1e-12) { this.cam.pos = v3.add(this.cam.pos, move); this.cam.target = v3.add(this.cam.target, move); moved = this.travelled = true; }
     if (rotate !== 0.0) { this.roll(rotate); moved = true; }
     if (moved) this.onChange();
     return moved;
@@ -183,7 +192,7 @@ export class Nav {
       const deadzone = 0.1;
       // Movement
       if (Math.abs(lx) > deadzone || Math.abs(ly) > deadzone) {
-        const s = this.speed * dt * 1.0 * this._sceneScale;
+        const s = this.speed * dt * this._sceneScale * Nav.TRAVEL;
         const fwd = this.cam.forward();
         const right = this.cam.right();
         const up = [0,0,1];
@@ -194,7 +203,7 @@ export class Nav {
         move = v3.add(move, v3.scale(up, (rt - lt) * s));
         this.cam.pos = v3.add(this.cam.pos, move);
         this.cam.target = v3.add(this.cam.target, move);
-        moved = true;
+        moved = this.travelled = true;
       }
       // Look
       if (Math.abs(rx) > deadzone || Math.abs(ry) > deadzone) {

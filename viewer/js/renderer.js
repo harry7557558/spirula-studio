@@ -452,6 +452,60 @@ export class Renderer {
       this._drawBackground(viewR, U, intr, cameraModel, w, h, bg);
       if (opts.showGrid) this._drawGrid(cam, viewR, camPos, U, cameraModel, w, h, opts, false);
     }
+    const shape = this.volumeShapes?.[opts.volumeStyle];
+    if (shape && this.model) this._drawVolume(shape, cam, viewR, camPos, U, cameraModel, w, h);
+  }
+
+  // The view volume's drawings (main.js volumeShapes), each lines or
+  // triangles in the model's native frame with colours and aDelta; null drops them.
+  setVolumeShapes(shapes) {
+    for (const s of Object.values(this.volumeShapes || {})) {
+      this.gl.deleteVertexArray(s.vao);
+      s.bufs.forEach(b => this.gl.deleteBuffer(b));
+    }
+    this.volumeShapes = {};
+    for (const [name, data] of Object.entries(shapes || {}))
+      if (data && data.pos.length)
+        this.volumeShapes[name] = { ...this._volumeBuffers(data), tris: name === 'tinted' };
+  }
+  _volumeBuffers(cage) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const bufs = [[0, cage.pos, 3, gl.FLOAT, false], [2, cage.col, 3, gl.UNSIGNED_BYTE, true],
+                  [3, cage.dlt, 3, gl.FLOAT, false]].map(([loc, data, n, type, norm]) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, n, type, norm, 0, 0);
+      return b;
+    });
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    return { vao, bufs, count: cage.pos.length / 3 };
+  }
+
+  // Over the finished frame, see-through and never hidden, so the volume
+  // shows from inside and out in every navigation mode and camera model.
+  _drawVolume(shape, cam, viewR, camPos, U, cameraModel, w, h) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    const { prog, u } = this._prog('line', LINE_VS, LINE_FS, { CAM_MODEL: cameraModel });
+    gl.useProgram(prog);
+    this._datasetUniforms(u, cam, viewR, camPos, U, w, h);
+    gl.uniform1f(u.uFrustumScale, 0.0);
+    gl.uniform1f(u.uDeltaScale, 1.0);
+    gl.uniform1i(u.uUseUniform, 0);
+    gl.enable(gl.BLEND);
+    gl.blendColor(0, 0, 0, shape.tris ? 0.35 : 0.6);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    gl.bindVertexArray(shape.vao);
+    gl.vertexAttrib3f(1, 0, 0, 0);
+    gl.drawArrays(shape.tris ? gl.TRIANGLES : gl.LINES, 0, shape.count);
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
   }
 
   // The canvas cleared to `fill`, then the background sphere if one is set.

@@ -81,8 +81,11 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
   drop the model together with its external `.bin` / `.mtl` / image files for
   textured `.gltf` / `.obj`.
 - Orbit / trackball / first-person / free-fly navigation (mouse, touch, keyboard,
-  gamepad — matched to the training viewer), Y-up ↔ Z-up toggle (switching keeps
-  the current view), and camera models **perspective / orthographic / fisheye
+  gamepad — matched to the app and the training viewer;
+  `docs/notes/viewer-navigation.md`), an Up menu of +Z, +Y or the up a Spirula
+  .ply records (picked when it has one; switching keeps the current view), a
+  **stay in view volume** switch when the model's dataset has a view volume
+  (`bubble_grid.bin`), and camera models **perspective / orthographic / fisheye
   (equidistant) / fisheye (equisolid) / equirectangular 360°** — all with
   analytic Jacobians / sigma-point projection; mesh triangles crossing a
   projection discontinuity (the equirect seam, the fisheye backward point) are
@@ -129,7 +132,7 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
   optical axis). Splats use a one-pixel GPU depth pass; meshes use a WASM
   raycast; datasets pick the nearest point along the view ray. Works with every
   camera model.
-- The **Center** menu (Scene section, next to the up-axis toggle) picks what
+- The **Center** menu (Scene section, next to the Up menu) picks what
   the view orbits about and fits to: the model's origin, the point cloud's
   geometric median or mean, or the camera positions' median or mean or the
   point the cameras look at. Camera entries are disabled without camera poses,

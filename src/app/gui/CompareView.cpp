@@ -281,6 +281,10 @@ void CompareView::attach(Model& m) {
     bind_file_views(m.panel, m.path, m.src.file(), file_to_norm_of(m));
     const auto moved = _saved_moves.find(m.src.file());
     m.moved = moved == _saved_moves.end() ? spirula::Sim3() : moved->second;
+    if (m.src.kind() == SplatViewer::Kind::Splats)
+        bind_file_volume(m.panel, m.path, m.src.file(), file_to_norm_of(m));
+    else
+        m.panel.set_viewing_volume({}, spirula::Sim3());
     m.attached = true;
     m.up_known = false;
     // Land on whatever the panes already showing are looking at, so a model

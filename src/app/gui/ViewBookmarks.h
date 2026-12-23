@@ -59,5 +59,8 @@ FileHome file_home(const std::string& asked, const std::string& file);
 // `file_to_model` maps the file's coordinates into the panel's model frame.
 void bind_file_views(ViewportPanel& panel, const std::string& asked,
                      const std::string& file, const spirula::Sim3& file_to_model);
+// The same pane's view volume, from the run's dataset (ViewVolume.cpp).
+void bind_file_volume(ViewportPanel& panel, const std::string& asked,
+                      const std::string& file, const spirula::Sim3& file_to_model);
 
 }  // namespace gui

@@ -10,6 +10,7 @@
 #include "engine/Engine.h"
 #include "core/ColorSpace.h"
 #include "data/DatasetParser.h"
+#include "data/GridBubble.h"
 #include "data/Json.h"
 #include "data/Region.h"
 #include "data/ResolutionSchedule.h"
@@ -322,8 +323,10 @@ public:
     // The parsers' up guess, training frame, which the dataset turns nowhere.
     float scene_up[3] = {0, 0, 1};
     // Builds the dataset's bubble_grid.bin (data/GridBubble.h) beside it when
-    // there is none; one already there, built or by hand, is kept.
+    // there is none; one already there, built or by hand, is kept. Read back
+    // into view_grid, the dataset's frame, for the viewers.
     void build_bubble_grid();
+    std::shared_ptr<const dsparse::GridBubble> view_grid;
     // The whole seed cloud (parsed frame) and which of it the part owns, kept
     // from before the partition cut it down: what the region masks project.
     std::vector<double> roi_cloud;

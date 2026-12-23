@@ -1032,6 +1032,13 @@ void TrainerSession::write_run_record(const char* status, const std::string& err
     w.field_raw("spirula_version", str_or_null(app_version));
     w.field("preset", preset);
     w.field("data", fs::absolute(cfg.data).string());
+    {
+        std::error_code ec;
+        fs::path dir = fs::absolute(cfg.data, ec);
+        if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
+        if (fs::is_regular_file(dir / "bubble_grid.bin", ec))
+            w.field("bubble_grid", (dir / "bubble_grid.bin").string());
+    }
     w.field_raw("resume", str_or_null(cfg.resume));
     w.field_raw("log", str_or_null(run_log));
     if (!_earlier_runs.empty()) {
@@ -1413,10 +1420,13 @@ void TrainerSession::build_bubble_grid() {
     fs::path dir = fs::path(cfg.data);
     if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
     const fs::path path = dir / "bubble_grid.bin";
-    if (fs::is_regular_file(path, ec) || ds.points.num() == 0) return;
-    const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
-    dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
-                                                                dsparse::bubble_points(ds), up));
+    if (!fs::is_regular_file(path, ec) && ds.points.num() > 0) {
+        const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
+        dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
+                                                                    dsparse::bubble_points(ds), up));
+    }
+    auto g = std::make_shared<dsparse::GridBubble>(dsparse::read_grid_bubble(path));
+    if (!g->empty()) view_grid = std::move(g);
 }
 
 void TrainerSession::load_dataset() {
@@ -1772,6 +1782,8 @@ void TrainerSession::setup_engine_steps() {
     if (write_config_json) {
         save_config_json(cfg, out_dir, preset);
         save_scene_transform_json(ds, cfg, out_dir);
+        // Beside the model, so a viewer given the run folder finds it.
+        if (view_grid) dsparse::write_grid_bubble(out_dir / "bubble_grid.bin", *view_grid);
         _run_started = std::chrono::system_clock::now();
         _device_name = backend::device_info(backend::device_current()).name;
         _final_saved = false;
@@ -2970,15 +2982,38 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
     vc.train_frame_scale = ds.train_frame_scale;
     vc.train_to_normalized = ds.train_to_normalized;
     {
-        const auto& T = ds.train_to_normalized;
-        float u[3], n = 0.0f;
+        // train_to_normalized maps the viewer's frame to training's, so the
+        // up takes its inverse, as does a dataset point less the centre.
+        double A[16];
+        dsparse::train_to_normalized_inverse(ds, A);
+        double u[3], n = 0.0;
         for (int r = 0; r < 3; r++) {
-            u[r] = T[r*4] * scene_up[0] + T[r*4+1] * scene_up[1] + T[r*4+2] * scene_up[2];
+            u[r] = A[r*4] * scene_up[0] + A[r*4+1] * scene_up[1] + A[r*4+2] * scene_up[2];
             n += u[r] * u[r];
         }
         n = std::sqrt(n);
-        if (n > 1e-12f)
-            for (int r = 0; r < 3; r++) vc.up[r] = u[r] / n;
+        if (n > 1e-12)
+            for (int r = 0; r < 3; r++) vc.up[r] = (float)(u[r] / n);
+        // So x = A3^-1 (p - a) + centre.
+        const double* m = A;
+        const double det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) +
+                           m[2] * (m[4] * m[9] - m[5] * m[8]);
+        if (view_grid && std::fabs(det) > 1e-300) {
+            const double inv[9] = {(m[5] * m[10] - m[6] * m[9]) / det, (m[2] * m[9] - m[1] * m[10]) / det,
+                                   (m[1] * m[6] - m[2] * m[5]) / det, (m[6] * m[8] - m[4] * m[10]) / det,
+                                   (m[0] * m[10] - m[2] * m[8]) / det, (m[2] * m[4] - m[0] * m[6]) / det,
+                                   (m[4] * m[9] - m[5] * m[8]) / det, (m[1] * m[8] - m[0] * m[9]) / det,
+                                   (m[0] * m[5] - m[1] * m[4]) / det};
+            for (int r = 0; r < 3; r++) {
+                double t = ds.center[r];
+                for (int c = 0; c < 3; c++) {
+                    vc.view_grid_from[r * 4 + c] = inv[r * 3 + c];
+                    t -= inv[r * 3 + c] * m[c * 4 + 3];
+                }
+                vc.view_grid_from[r * 4 + 3] = t;
+            }
+            vc.view_grid = view_grid;
+        }
     }
     vc.base_camera_size = viewer_base_camera_size;
     vc.held_out_cameras = dsparse::camera_wire(ds, ds.val_indices);

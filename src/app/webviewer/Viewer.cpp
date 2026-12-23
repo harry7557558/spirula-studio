@@ -43,6 +43,8 @@ struct ViewerServer::Impl {
     bool orbit_navigation = true;
     bool focus_pivot = false;
     float up[3] = {0, 0, 1};
+    std::shared_ptr<const dsparse::GridBubble> view_grid;
+    double view_grid_from[12] = {};
     bool started = false;
 
     // ---- endpoint handlers -------------------------------------------------
@@ -196,6 +198,16 @@ struct ViewerServer::Impl {
         char up_json[96];
         std::snprintf(up_json, sizeof up_json, ", \"up\": [%.9g, %.9g, %.9g]", up[0], up[1], up[2]);
         body += up_json;
+        // The grid itself comes from /volume.
+        if (view_grid) {
+            body += ", \"volume_from\": [";
+            for (int i = 0; i < 12; i++) {
+                char v[32];
+                std::snprintf(v, sizeof v, "%s%.17g", i ? ", " : "", view_grid_from[i]);
+                body += v;
+            }
+            body += "]";
+        }
         body += "}";
         return HttpResponse::json(body);
     }
@@ -226,6 +238,8 @@ void ViewerServer::start(const std::string& host, int port,
     im.orbit_navigation = cfg.orbit_navigation;
     im.focus_pivot = cfg.focus_pivot;
     for (int k = 0; k < 3; k++) im.up[k] = cfg.up[k];
+    im.view_grid = cfg.view_grid;
+    for (int i = 0; i < 12; i++) im.view_grid_from[i] = cfg.view_grid_from[i];
     im.worker.start(std::move(cfg), std::move(hooks));
     im.buffer_keys = im.worker.buffer_keys();
     im.started = true;
@@ -236,6 +250,14 @@ void ViewerServer::start(const std::string& host, int port,
     im.http.route("/pick",       [&im](const HttpRequest& r) { return im.handle_pick(r); });
     im.http.route("/buffers",    [&im](const HttpRequest&) { return im.handle_buffers(); });
     im.http.route("/scene",      [&im](const HttpRequest&) { return im.handle_scene(); });
+    im.http.route("/volume",     [&im](const HttpRequest&) {
+        if (!im.view_grid) return HttpResponse::text(404, "no view volume");
+        const std::string bin = dsparse::grid_bubble_bin(*im.view_grid);
+        HttpResponse r;
+        r.content_type = "application/octet-stream";
+        r.body.assign(bin.begin(), bin.end());
+        return r;
+    });
     im.http.route("/progress",   [&im](const HttpRequest&) {
         return HttpResponse::json(im.hooks.progress_json ? im.hooks.progress_json()
                                                          : "{}");
