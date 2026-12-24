@@ -246,6 +246,15 @@ static void background_options() {
               "a saved background_mode from before the split still loads");
     }
 
+    for (const char* mode : {"black", "color", "skybox"}) {
+        TrainConfig c;
+        c.background_mode = mode;
+        c.background_transparency_suppression = "random";
+        train_settle_background(c);
+        check((c.background_transparency_suppression == "none") == (c.background_mode == "skybox"),
+              "a skybox, and only a skybox, turns the transparency draw off");
+    }
+
     cfg.mask_mode = "ignore";
     cfg.preserve_background = true;
     check(!train_mask_preserves_background(cfg), "preserve_background: no effect in ignore mode");

@@ -752,7 +752,7 @@ inline bool train_mask_is_segment_and_ignore(const TrainConfig& c) {
 
 // Whether segmented pixels keep their RGB loss, so the background trains there.
 // Unset, on only for a skybox: a fixed colour can't learn, so splats would fill
-// in. `segment` also needs a draw, under which the skybox shows nowhere else.
+// in.
 inline bool train_mask_preserves_background(const TrainConfig& c) {
     const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
@@ -770,6 +770,12 @@ inline std::string validation_variant(const TrainConfig& c) {
     const bool cc = c.validation_color_correct.value_or(c.use_bilateral_grid || c.use_ppisp);
     const bool al = c.validation_align.value_or(c.use_calib_warp);
     return al ? (cc ? "alcc_" : "al_") : (cc ? "cc_" : "");
+}
+
+// A skybox turns the transparency draw off, whatever a preset or the user set:
+// the draw covers the sky wherever it is drawn, so the sky would not train.
+inline void train_settle_background(TrainConfig& c) {
+    if (c.background_mode == "skybox") c.background_transparency_suppression = "none";
 }
 
 // background_mode once also held the suppression draws, and `sh` for skybox.

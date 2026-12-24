@@ -484,7 +484,7 @@ void GuiApp::draw_train_mask_mode(float width) {
 // Under a transparency draw, background_mode shows on segments only: say so
 // when the dataset and the mask mode leave none. Decodes at most three masks.
 void GuiApp::draw_background_warning() {
-    if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none")
+    if (_cfg.background_mode != "color" || _cfg.background_transparency_suppression == "none")
         return;
     const TrainRunner::Phase ph = _runner.phase();
     auto* s = _runner.session();
@@ -538,9 +538,6 @@ void GuiApp::draw_background_warning() {
             return;
         }
     }
-    // As train_mask_preserves_background: unset is on for a skybox here.
-    if (bg == "skybox" && !_cfg.preserve_background.value_or(true))
-        ui::TextColoredWrapped(kWarn, msg::bg_skybox_untrained, {fld::preserve_background.get()});
 }
 
 // Masks, depths and normals, each offered only once the parse has found it.
@@ -795,11 +792,12 @@ void GuiApp::draw_basic_options() {
         ui::help_on_hover_disabled(fld::background_color_help);
         ImGui::Unindent();
     }
-    macro_option("background_transparency_suppression",
-                 _cfg.background_transparency_suppression,
-                 fld::background_transparency_suppression,
-                 fld::background_transparency_suppression_help,
-                 {"none", "noise", "pseudorandom", "random"});
+    if (_cfg.background_mode != "skybox")   // train_settle_background
+        macro_option("background_transparency_suppression",
+                     _cfg.background_transparency_suppression,
+                     fld::background_transparency_suppression,
+                     fld::background_transparency_suppression_help,
+                     {"none", "noise", "pseudorandom", "random"});
     draw_background_warning();
 
     draw_dataset_aux(w);

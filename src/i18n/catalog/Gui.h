@@ -1820,21 +1820,6 @@ SS_MSG(bg_unused_no_masked,
     RU("Проверенные маски не закрывают ни одного пикселя, поэтому фон {0} не используется."),
     TR("Denetlenen maskeler hiçbir pikseli örtmüyor; {0} arka planı hiç kullanılmaz."));
 
-SS_MSG(bg_skybox_untrained,
-    EN("The skybox shows on segments but never trains while “{0}” is off."),
-    JA("スカイボックスはセグメントに表示されますが、「{0}」がオフの間は学習されません。"),
-    ZH_HANS("天空盒会显示在分割区域，但“{0}”关闭时不会被训练。"),
-    ZH_HANT("天空盒會顯示在分割區域，但「{0}」關閉時不會被訓練。"),
-    KO("스카이박스는 분할 영역에 보이지만 “{0}”이(가) 꺼져 있으면 학습되지 않습니다."),
-    DE("Die Skybox erscheint auf Segmenten, lernt aber nicht, solange „{0}“ aus ist."),
-    FR("Le skybox apparaît sur les segments mais n'apprend pas tant que « {0} » est désactivé."),
-    ES("El skybox aparece en los segmentos, pero no se entrena mientras «{0}» esté desactivado."),
-    PT("O skybox aparece nos segmentos, mas não é treinado enquanto “{0}” estiver desativado."),
-    IT("Lo skybox appare sui segmenti ma non si addestra finché «{0}» è disattivato."),
-    NL("De skybox verschijnt op segmenten, maar traint niet zolang ‘{0}’ uit staat."),
-    RU("Скайбокс виден на сегментах, но не обучается, пока «{0}» выключено."),
-    TR("Gökyüzü kutusu bölütlerde görünür ama “{0}” kapalıyken eğitilmez."));
-
 SS_MSG(opt_mask_mode_help,
     EN("Transparent pixels count as masked. Cut out is the default when only alpha masks are present.\n- Ignore distractors — Skip masked pixels in the loss.\n- Cut out background — Train masked pixels as empty.\n- Segment & ignore — 0-127 ignore, 128-250 empty, 251-255 keep."),
     JA("透明画素はマスク対象です。アルファマスクだけなら既定で背景を切り抜きます。\n- 邪魔物を無視 — マスク画素を損失から除外。\n- 背景を切り抜く — マスク画素を空として学習。\n- 切り抜き・無視 — 0-127無視、128-250空、251-255保持。"),
