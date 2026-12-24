@@ -324,6 +324,7 @@ Reader::Reader(const std::string& path) : _path(path) {
         fail(path + " is truncated: " + std::to_string(actual) + " of " +
              std::to_string(_length) + " bytes");
 
+    if (xml_length > _length) fail(path + ": the XML section is longer than the file");
     std::string xml(xml_length, '\0');
     read_logical(xml_offset, xml.data(), xml.size());
     const XmlNode root = xml_parse(xml);
@@ -381,7 +382,8 @@ std::vector<uint8_t> Reader::read_blob(const Blob& b) {
     uint8_t h[16];
     read_logical(b.offset, h, sizeof h);
     if (h[0] != kBlobSection) fail("a blob does not point at a blob section");
-    if (b.length + sizeof h > le64(h + 8)) fail("a blob is longer than its section");
+    if (b.length > _length || b.length + sizeof h > le64(h + 8))
+        fail("a blob is longer than its section");
     std::vector<uint8_t> out((size_t)b.length);
     read_logical(to_physical(to_logical(b.offset) + sizeof h), out.data(), out.size());
     return out;
@@ -403,6 +405,10 @@ bool Reader::read_points(const Scan& scan,
     if (!cartesian && (idx[Range] < 0 || idx[Azimuth] < 0 || idx[Elevation] < 0))
         fail("scan '" + scan.name + "' has neither cartesian nor spherical coordinates");
     const int invalid = cartesian ? idx[CartInvalid] : idx[SphInvalid];
+    // Records of no bytes are not limited by the packets, only by this.
+    if (std::all_of(scan.fields.begin(), scan.fields.end(), [](const Field& f) { return f.bits == 0; }) &&
+        scan.count > 0 && (uint64_t)scan.count > _length)
+        fail("scan '" + scan.name + "' claims more points than the file could hold");
 
     uint8_t h[32];
     read_logical(scan.section, h, sizeof h);
@@ -430,6 +436,7 @@ bool Reader::read_points(const Scan& scan,
             if (plen < 6 || le16(&packet[4]) != nf)
                 fail("scan '" + scan.name + "': a data packet does not match the prototype");
             size_t at = 6 + 2 * nf;
+            if (at > plen) fail("scan '" + scan.name + "': a data packet is too short for its streams");
             for (size_t k = 0; k < nf; k++) {
                 const size_t len = le16(&packet[6 + 2 * k]);
                 if (at + len > plen) fail("scan '" + scan.name + "': a data packet overruns");

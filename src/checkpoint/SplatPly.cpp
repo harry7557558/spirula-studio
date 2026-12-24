@@ -304,6 +304,14 @@ public:
         _shape.region_camera_hash = _h.region_camera_hash;
         _shape.sh_degree = sh_degree_from_rest((int)_crest.size(), path);
         _shape.sb_lobes = sb_lobes_from_params((int)_csb.size(), path);
+        // An ASCII value takes at least a byte, a binary row its full width.
+        _f.clear();
+        _f.seekg(0, std::ios::end);
+        const std::streamoff data = _h.data_start < std::streampos(0)
+            ? 0 : std::streamoff(_f.tellg() - _h.data_start);
+        const int64_t row_min = _h.ascii ? int64_t(_h.props.size()) : _h.row_bytes;
+        if (_h.num_vertex > data / row_min)
+            throw std::runtime_error(path + ": truncated vertex data");
         _shape.num = _h.num_vertex;
         _K_sh = _shape.dim_sh() - 1;        // SH coefficients past the DC
         _K = _shape.coeffs();

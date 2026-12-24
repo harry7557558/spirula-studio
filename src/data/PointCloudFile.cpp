@@ -100,6 +100,7 @@ struct Reader::Ply {
     BufferedInputFile f;
     enum class Enc { Ascii, Little, Big } enc = Enc::Little;
     uint64_t body = 0;                        // byte offset after end_header
+    uint64_t size = 0;                        // bytes in the file
     std::vector<Element> elements;
     int vertex = -1;
 };
@@ -242,6 +243,8 @@ Reader::Reader(const std::string& path) : _path(path) {
                 ss >> t;
                 if (t == "list") {
                     ss >> pr.count_type >> pr.type >> pr.name;
+                    if (!ply_size(pr.count_type) || !ply_size(pr.type))
+                        fail(path, "unknown PLY list type");
                 } else {
                     pr.type = t;
                     ss >> pr.name;
@@ -253,10 +256,15 @@ Reader::Reader(const std::string& path) : _path(path) {
                 break;
             }
         }
-        if (!P.f) fail(path, "the PLY header has no end_header");
+        // A last line with no newline sets eof, and tellg() is then -1.
+        if (!P.f || P.f.eof()) fail(path, "the PLY header has no end_header");
         P.body = (uint64_t)P.f.tellg();
+        P.f.seekg(0, std::ios::end);
+        P.size = (uint64_t)P.f.tellg();
         for (size_t i = 0; i < P.elements.size(); i++) {
             Ply::Element& e = P.elements[i];
+            if (e.count < 0 || (uint64_t)e.count > P.size)
+                fail(path, "a PLY element count does not fit the file");
             int stride = 0;
             for (const Ply::Prop& pr : e.props) {
                 if (!pr.count_type.empty()) { stride = -1; break; }
@@ -366,7 +374,8 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
     P.f.clear();
     P.f.seekg((std::streamoff)P.body);
     const bool big = P.enc == Ply::Enc::Big;
-    for (size_t ei = 0; ei < P.elements.size(); ei++) {
+    // Nothing after the vertices is read.
+    for (size_t ei = 0; ei <= (size_t)P.vertex; ei++) {
         const Ply::Element& e = P.elements[ei];
         const bool is_vertex = (int)ei == P.vertex;
         if (!is_vertex) {
@@ -376,9 +385,10 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
             }
             // A list (or ASCII) element ahead of the vertices: walk it.
             for (int64_t i = 0; i < e.count; i++) {
+                if (cancel && cancel->load()) return false;
                 if (P.enc == Ply::Enc::Ascii) {
                     std::string skip;
-                    std::getline(P.f, skip);
+                    if (!std::getline(P.f, skip)) fail(_path, "the file ends before its last point");
                     continue;
                 }
                 for (const Ply::Prop& pr : e.props) {
@@ -388,12 +398,15 @@ bool Reader::read(const std::function<void(const e57::Point*, size_t)>& sink,
                     }
                     uint8_t c[8];
                     const int cs = ply_size(pr.count_type);
-                    P.f.read((char*)c, cs);
-                    const int64_t n = (int64_t)ply_value(c, pr.count_type, big);
-                    const auto bytes = (std::streamoff)(n * ply_size(pr.type));
+                    if (!P.f.read((char*)c, cs)) fail(_path, "the file ends before its last point");
+                    const double n = ply_value(c, pr.count_type, big);
+                    if (!(n >= 0 && n <= (double)P.size))
+                        fail(_path, "a PLY list length does not fit the file");
+                    const auto bytes = (std::streamoff)((int64_t)n * ply_size(pr.type));
                     if (bytes <= (std::streamoff)kFileBufferBytes) P.f.ignore(bytes);
                     else P.f.seekg(bytes, std::ios::cur);
                 }
+                if (!P.f.good()) fail(_path, "the file ends before its last point");
             }
             continue;
         }

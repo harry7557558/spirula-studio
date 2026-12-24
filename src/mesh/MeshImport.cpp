@@ -192,6 +192,7 @@ size_t ply_parse_header(const std::string& buf,
             elements.back().props.push_back(p);
         } else if (kw == "end_header") {
             if (format < 0) { error = "PLY header has no format line"; return 0; }
+            if (in.eof()) { error = "PLY header ends without a newline"; return 0; }
             return (size_t)in.tellg();
         }
     }
@@ -281,6 +282,14 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
 
     BinReader br{p, end, format == 2};
 
+    // Every row that has properties takes at least a byte of the body.
+    for (const PlyElement& e : elements)
+        if (e.count < 0 || (uint64_t)e.count > buf.size() - body) {
+            error = "PLY element count does not fit the file";
+            return false;
+        }
+
+    auto read_ok = [&] { return format == 0 ? !ascii.fail() : br.ok; };
     auto next_scalar = [&](int type) -> double {
         if (format == 0) {
             double v = 0.0;
@@ -306,16 +315,17 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
             if (vm.u >= 0) out.UV.reserve((size_t)e.count);
         }
         std::vector<double> vals(e.props.size());
+        if (e.props.empty() && !is_vertex) continue;
 
-        for (int64_t i = 0; i < e.count; ++i) {
+        for (int64_t i = 0; i < e.count && read_ok(); ++i) {
             if (is_face) {
                 // A face row is the list property plus whatever else the
                 // element carries (per-face UVs, material ids -- skipped).
                 std::vector<int> poly;
                 for (const PlyProp& pr : e.props) {
                     if (pr.is_list) {
-                        const int n = (int)next_scalar(pr.count_type);
-                        for (int k = 0; k < n; ++k) {
+                        const double n = next_scalar(pr.count_type);
+                        for (int64_t k = 0; k < n && read_ok(); ++k) {
                             double v = next_scalar(pr.type);
                             if (pr.name == "vertex_indices" ||
                                 pr.name == "vertex_index")
@@ -332,8 +342,8 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
             for (size_t k = 0; k < e.props.size(); ++k) {
                 const PlyProp& pr = e.props[k];
                 if (pr.is_list) {
-                    const int n = (int)next_scalar(pr.count_type);
-                    for (int j = 0; j < n; ++j) next_scalar(pr.type);
+                    const double n = next_scalar(pr.count_type);
+                    for (int64_t j = 0; j < n && read_ok(); ++j) next_scalar(pr.type);
                     vals[k] = 0.0;
                 } else {
                     vals[k] = next_scalar(pr.type);
@@ -357,7 +367,7 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
             if (vm.u >= 0 && vm.v >= 0)
                 out.UV.push_back({(float)vals[vm.u], (float)vals[vm.v]});
         }
-        if (format != 0 && !br.ok) {
+        if (!read_ok()) {
             error = "PLY body ended early (truncated file?)";
             return false;
         }
@@ -654,7 +664,8 @@ bool gltf_read_accessor(const JsonValue& root, const GltfBuffers& bufs, int idx,
         return false;
     }
     const JsonValue& a = accs->arr[(size_t)idx];
-    const int ct = (int)a.find("componentType")->as_int(0);
+    const JsonValue* ctv = a.find("componentType");
+    const int ct = ctv ? (int)ctv->as_int(0) : 0;
     const int64_t count = a.find("count") ? a.find("count")->as_int(0) : 0;
     const JsonValue* tv = a.find("type");
     comps = gltf_type_count(tv ? tv->as_string() : "");
@@ -662,14 +673,21 @@ bool gltf_read_accessor(const JsonValue& root, const GltfBuffers& bufs, int idx,
     const int csz = gltf_component_size(ct);
     if (!csz || !comps) { error = "glTF: unsupported accessor type"; return false; }
     if (a.has("sparse")) { error = "glTF: sparse accessors are not read"; return false; }
+    if (count < 0) { error = "glTF: negative accessor count"; return false; }
 
     const JsonValue* bvi = a.find("bufferView");
     if (!bvi) {  // no bufferView == all zeros, per the spec
+        uint64_t total = 0;
+        for (const std::string& b : bufs.blobs) total += b.size();
+        if ((uint64_t)count > total) {
+            error = "glTF: accessor count exceeds the buffers";
+            return false;
+        }
         out.assign((size_t)count * comps, 0.0);
         return true;
     }
     const JsonValue* bvs = root.find("bufferViews");
-    if (!bvs || !bvs->is_array() ||
+    if (!bvs || !bvs->is_array() || bvi->as_int(-1) < 0 ||
         bvi->as_int(-1) >= (int64_t)bvs->arr.size()) {
         error = "glTF: bufferView index out of range";
         return false;
@@ -685,14 +703,22 @@ bool gltf_read_accessor(const JsonValue& root, const GltfBuffers& bufs, int idx,
     const int64_t acc_off = a.find("byteOffset") ? a.find("byteOffset")->as_int(0) : 0;
     const int64_t stride =
         bv.find("byteStride") ? bv.find("byteStride")->as_int(0) : 0;
+    const int64_t bv_len = bv.find("byteLength") ? bv.find("byteLength")->as_int(0) : 0;
     const int64_t elem = (int64_t)csz * comps;
     const int64_t step = stride > 0 ? stride : elem;
-    const int64_t base = bv_off + acc_off;
+    const int64_t size = (int64_t)blob.size();
 
-    if (base + (count > 0 ? (count - 1) * step + elem : 0) > (int64_t)blob.size()) {
+    if (bv_off < 0 || acc_off < 0 || stride < 0 || bv_len < 0) {
+        error = "glTF: negative offset, stride or length";
+        return false;
+    }
+    if (bv_off > size || acc_off > size - bv_off ||
+        (count > 0 && (elem > size - bv_off - acc_off ||
+                       count - 1 > (size - bv_off - acc_off - elem) / step))) {
         error = "glTF: accessor runs past the end of its buffer";
         return false;
     }
+    const int64_t base = bv_off + acc_off;
     out.resize((size_t)count * comps);
     const unsigned char* p = (const unsigned char*)blob.data() + base;
     for (int64_t i = 0; i < count; ++i) {
@@ -1052,11 +1078,16 @@ bool read_gltf(const std::string& path, MeshData& out, std::string& error) {
                     bv.find("byteOffset") ? bv.find("byteOffset")->as_int(0) : 0;
                 const int64_t len =
                     bv.find("byteLength") ? bv.find("byteLength")->as_int(0) : 0;
-                if (bidx >= 0 && bidx < (int64_t)bufs.blobs.size() &&
-                    off + len <= (int64_t)bufs.blobs[(size_t)bidx].size())
-                    load_texture_bytes(
-                        (const unsigned char*)bufs.blobs[(size_t)bidx].data() + off,
-                        (size_t)len, out);
+                const int64_t size = bidx >= 0 && bidx < (int64_t)bufs.blobs.size()
+                                         ? (int64_t)bufs.blobs[(size_t)bidx].size()
+                                         : -1;
+                if (off < 0 || len < 0 || off > size || len > size - off) {
+                    error = "glTF: image bufferView lies outside its buffer";
+                    return false;
+                }
+                load_texture_bytes(
+                    (const unsigned char*)bufs.blobs[(size_t)bidx].data() + off,
+                    (size_t)len, out);
             }
         }
     }
