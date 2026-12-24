@@ -1270,6 +1270,24 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
     dm.segment_rgb = train_mask_preserves_background(cfg);
 }
 
+// What the skybox starts from, stacked from the photos and kept as
+// sky_prior.png in the run folder. Empty when off, or resuming a trained sky.
+skyprior::Result TrainerSession::build_sky_prior(const fs::path& out_dir) {
+    if (!cfg.background_from_photos || !cfg.resume.empty()) return {};
+    const skyprior::Result r =
+        skyprior::build(ds, (fs::path(cfg.data) / cfg.image_dir).lexically_normal().string());
+    if (r.rgba.empty()) return r;
+    stbi_write_png((out_dir / "sky_prior.png").string().c_str(), r.width, r.height, 4,
+                   r.rgba.data(), r.width * 4);
+    char seen[16], agree[16], secs[16];
+    // Rounded down, so 100 means all of it.
+    std::snprintf(seen, sizeof seen, "%.1f", std::floor(1000.0 * r.seen + 1e-6) / 10);
+    std::snprintf(agree, sizeof agree, "%.2f", r.agreement);
+    std::snprintf(secs, sizeof secs, "%.0f", r.seconds);
+    log(lfmt(lmsg::sky_prior_built, {(long long)r.images, (long long)r.left_out, seen, agree, secs}));
+    return r;
+}
+
 bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
                                         const fs::path& dir) {
     if (!roi || !cfg.roi_mask_pixels) return false;
@@ -1813,11 +1831,17 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_color(cfg.background_color.data(),
                                      (int)color.splat_transfer,
                                      color.splat_linear);
-    else if (cfg.background_mode == "skybox" && sv_version_of(cfg.background_skybox_format) >= 0)
-        engine_init_background_sv(cfg.background_sv_cells,
-                                  sv_version_of(cfg.background_skybox_format),
-                                  (int)color.splat_transfer, color.splat_linear);
-    else if (cfg.background_mode == "skybox")
+    else if (cfg.background_mode == "skybox" && sv_version_of(cfg.background_skybox_format) >= 0) {
+        const int cells = cfg.background_sv_cells;
+        const skyprior::Result sky = build_sky_prior(out_dir);
+        std::vector<float> colors;
+        if (!sky.rgba.empty())
+            colors = skyprior::colors_along(sky, sv_seed_params(cells).data(), cells,
+                                            (int)color.splat_transfer, color.splat_linear);
+        engine_init_background_sv(cells, sv_version_of(cfg.background_skybox_format),
+                                  (int)color.splat_transfer, color.splat_linear,
+                                  colors.empty() ? nullptr : colors.data());
+    } else if (cfg.background_mode == "skybox")
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
                                   color.splat_linear);

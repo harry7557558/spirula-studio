@@ -2430,6 +2430,21 @@ SS_MSG(region_masks,
     RU("Область интереса: {0} изображений ограничены тем, что они из неё показывают; исключено {1}% пикселей"),
     TR("İlgi bölgesi: {0} görüntü bölgeden gösterdikleriyle maskelendi; piksellerin %{1}'i dışarıda"));
 
+SS_MSG(sky_prior_built,
+    EN("Sky prior from {0} photos ({1} unreadable): {2}% of the sphere seen, agreement {3}; {4} s"),
+    JA("写真 {0} 枚から空の初期値を作成 (読めない写真 {1} 枚): 球面の {2}% を観測、一致度 {3}、{4} 秒"),
+    ZH_HANS("由 {0} 张照片生成天空初值（{1} 张无法读取）：覆盖球面的 {2}%，一致度 {3}；{4} 秒"),
+    ZH_HANT("由 {0} 張照片產生天空初值（{1} 張無法讀取）：涵蓋球面的 {2}%，一致度 {3}；{4} 秒"),
+    KO("사진 {0}장으로 하늘 초기값 생성 (읽을 수 없는 사진 {1}장): 구의 {2}% 관측, 일치도 {3}, {4}초"),
+    DE("Himmelsvorlage aus {0} Fotos ({1} unlesbar): {2}% der Sphäre gesehen, Übereinstimmung {3}; {4} s"),
+    FR("Ciel initial à partir de {0} photos ({1} illisibles) : {2} % de la sphère vue, accord {3} ; {4} s"),
+    ES("Cielo inicial a partir de {0} fotos ({1} ilegibles): {2}% de la esfera visto, acuerdo {3}; {4} s"),
+    PT("Céu inicial a partir de {0} fotos ({1} ilegíveis): {2}% da esfera vista, concordância {3}; {4} s"),
+    IT("Cielo iniziale da {0} foto ({1} illeggibili): {2}% della sfera visto, accordo {3}; {4} s"),
+    NL("Beginhemel uit {0} foto's ({1} onleesbaar): {2}% van de bol gezien, overeenstemming {3}; {4} s"),
+    RU("Начальное небо по {0} фото ({1} не прочитано): видно {2}% сферы, согласие {3}; {4} с"),
+    TR("{0} fotoğraftan başlangıç göğü ({1} okunamadı): kürenin %{2}'si görüldü, uyum {3}; {4} sn"));
+
 SS_MSG(region_masks_reused,
     EN("Region of interest: reused an earlier run's masks for {0} images; {1}% of pixels left out"),
     JA("関心領域: 以前の実行のマスクを {0} 枚の画像に再利用しました。画素の {1}% を除外"),

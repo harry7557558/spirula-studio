@@ -10,6 +10,7 @@
 #include "engine/Engine.h"
 #include "core/ColorSpace.h"
 #include "data/DatasetParser.h"
+#include "data/SkyPrior.h"
 #include "data/Json.h"
 #include "data/Region.h"
 #include "data/ResolutionSchedule.h"
@@ -403,6 +404,7 @@ private:
     // Swaps d's masks for what it shows of `roi`, ANDed with its own when
     // `own_masks`, written under `dir`. False, d untouched, without a region.
     bool apply_region_masks(ParsedDataset& d, bool own_masks, const std::filesystem::path& dir);
+    skyprior::Result build_sky_prior(const std::filesystem::path& out_dir);
     // Logs training images the DataManager found fully masked: the first few by
     // name, the total when training ends. Region masks counted theirs up front.
     void report_empty_masks(const std::vector<int32_t>& found);

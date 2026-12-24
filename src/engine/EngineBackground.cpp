@@ -117,7 +117,7 @@ void engine_init_background_sh(int sh_degree, int splat_transfer,
 }
 
 void engine_init_background_sv(int cells, int version, int splat_transfer,
-                               bool splat_is_linear) {
+                               bool splat_is_linear, const float* colors) {
     if (cells < 1 || cells > kSvMaxCells)
         throw std::runtime_error("engine_init_background_sv: cells must be in [1, " +
                                  std::to_string(kSvMaxCells) + "]");
@@ -131,7 +131,8 @@ void engine_init_background_sv(int cells, int version, int splat_transfer,
     bg.sv_version      = version;
     bg.splat_transfer  = splat_transfer;
     bg.splat_is_linear = splat_is_linear;
-    const std::vector<float> host = sv_seed_params(cells);
+    std::vector<float> host = sv_seed_params(cells);
+    if (colors) std::copy_n(colors, 3 * (size_t)cells, host.begin() + 4 * (size_t)cells);
     bg.sv_params.resize(PoolSlot::EngBgSkySvParams, (int64_t)host.size());
     backend::memcpy_sync(bg.sv_params.data_ptr(), host.data(), host.size() * sizeof(float),
                          backend::MemcpyKind::HostToDevice);

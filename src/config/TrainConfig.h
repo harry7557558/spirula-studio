@@ -204,6 +204,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, background_sh_degree, 4, "splats", "advanced", "")                \
     X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
     X(int, background_sv_cells, 256, "splats", "advanced", "")               \
+    X(bool, background_from_photos, true, "splats", "advanced", "")          \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(bool, background_export_y_up, true, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \

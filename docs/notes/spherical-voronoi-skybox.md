@@ -47,6 +47,16 @@ paper's tau = 1 gives its 8 cells per splat. log tau is clamped at 12
 float from tau * s_hat, so they carry ~1e-7 tau of rounding (1e-4 at tau =
 1000), which bounds how closely any two implementations agree.
 
+The colours start from the photos (`background_from_photos`, on by default;
+off, or when no photo can be read, they start grey). `data/SkyPrior.cpp` stacks
+every photo by direction, takes a weighted median, and averages that over 8
+degrees. Each cell takes the map's colour at its site, and the run folder
+keeps the map as `sky_prior.png`. A cell whose colour already fits leaves
+splats nothing to gain from standing in for the sky, or for a plain wall. The
+map is smooth because parallax puts any sharp edge in the wrong place for
+most views. It ignores masks: the median outvotes what moves between photos.
+A resumed run keeps the checkpoint's sky and builds no map.
+
 Each parameter group has its own Adam rate: `background_sv_color_lr`,
 `background_sv_site_lr`, `background_sv_sharpness_lr` (defaults 1e-3, 2e-3,
 6e-3, constant; the paper's are 8e-4 / 2e-3 / 6e-3 with a cosine decay of
