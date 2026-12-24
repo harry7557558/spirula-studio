@@ -54,7 +54,7 @@ MODULES = {
         " edge filters, scatter utilities.",
     ),
     "Loss.h": (
-        ["kernels/loss/FusedSSIM.cuh", "kernels/loss/PerPixelLoss.cuh", "kernels/loss/PcaReg.cuh"],
+        ["kernels/loss/FusedSSIM.cuh", "kernels/loss/PerPixelLoss.cuh", "kernels/loss/PcaReg.cuh", "kernels/loss/LidarRt.cuh"],
         "Fused SSIM, multi-scale per-pixel losses, per-splat losses, the"
         " local-PCA neighbourhood regularizer.",
     ),

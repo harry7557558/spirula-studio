@@ -217,6 +217,8 @@ enum class SaveClass : uint8_t {
   X(FusedProjBwdPermSorted         , "fused_proj_bwd.perm_sorted",        SplatXPix, Never) \
   X(FusedProjBwdCamBounds          , "fused_proj_bwd.cam_bounds",         Splat    , Never) \
   /* ---- PCA regularizer (kernels/loss/PcaReg.cu) ---- */ \
+  X(LidarRtGas                     , "lidar_rt.gas",                      Splat    , Never) \
+  X(LidarRtWork                    , "lidar_rt.work",                     Splat    , Never) \
   X(PcaRegWork                     , "pca_reg.work",                      Splat    , Never) \
   X(PcaRegBox                      , "pca_reg.box",                       Splat    , Never) \
   X(PcaRegNodes                    , "pca_reg.nodes",                     Splat    , Never) \
@@ -525,6 +527,7 @@ enum class PoolPhase : uint8_t {
   /* The PCA regularizer runs between the backward and the optim step, which \
      reads its gradient out of pca_reg.work: the sort's scratch first, then \
      the order and the gradients (engine/EnginePcaReg.cpp). */ \
+  X(LidarRtWork        , RasterBwd) \
   X(PcaRegWork         , RasterBwd) \
   X(PcaRegBox          , RasterBwd) \
   X(PcaRegNodes        , RasterBwd) \

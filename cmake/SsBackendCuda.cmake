@@ -126,6 +126,32 @@ endif()
 # `spirula` a self-contained executable.
 add_library(csrc STATIC ${SPLAT_SOURCES})
 
+# The SDK is a build-time dependency only. The driver supplies libnvoptix.
+option(SS_LIDAR_OPTIX "Enable LiDAR-RT hardware traversal when the OptiX SDK is present" ON)
+if(SS_LIDAR_OPTIX)
+    find_path(SS_OPTIX_INCLUDE_DIR optix.h HINTS ENV OPTIX_ROOT ENV OptiX_INSTALL_DIR PATH_SUFFIXES include)
+    if(SS_OPTIX_INCLUDE_DIR)
+        set(_optix_src "${SS_SRC}/backend/cuda/optix")
+        set(_ptx "${CMAKE_CURRENT_BINARY_DIR}/lidar_rt.ptx")
+        set(_header "${CMAKE_CURRENT_BINARY_DIR}/lidar_rt_ptx.h")
+        add_custom_command(OUTPUT "${_header}" BYPRODUCTS "${_ptx}"
+            COMMAND "${CMAKE_CUDA_COMPILER}" --ptx --std=c++17 --use_fast_math --expt-relaxed-constexpr
+                -arch=compute_75 "-I${SS_SRC}" "-I${SS_OPTIX_INCLUDE_DIR}"
+                -MD -MF "${_ptx}.d" -MT "${_header}" "${_optix_src}/LidarPrograms.cu" -o "${_ptx}"
+            COMMAND "${CMAKE_COMMAND}" "-DSS_PTX=${_ptx}" "-DSS_HEADER=${_header}"
+                -P "${SS_ROOT}/cmake/SsOptixPtx.cmake"
+            DEPENDS "${_optix_src}/LidarPrograms.cu" "${SS_ROOT}/cmake/SsOptixPtx.cmake"
+                "${SS_ROOT}/cmake/SsEmbed.cmake"
+            DEPFILE "${_ptx}.d" VERBATIM)
+        target_sources(csrc PRIVATE "${_optix_src}/LidarOptix.cpp" "${_header}")
+        set_property(SOURCE "${_optix_src}/LidarOptix.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "${SS_OPTIX_INCLUDE_DIR}")
+        set_property(SOURCE "${SS_SRC}/kernels/loss/LidarRt.cu" APPEND PROPERTY COMPILE_DEFINITIONS SS_LIDAR_OPTIX)
+        message(STATUS "LiDAR-RT: OptiX enabled (${SS_OPTIX_INCLUDE_DIR})")
+    else()
+        message(STATUS "LiDAR-RT: software traversal (set SS_OPTIX_INCLUDE_DIR to enable OptiX)")
+    endif()
+endif()
+
 target_include_directories(csrc PRIVATE
     ${SS_SRC}
     ${SS_SRC}/external/apriltag

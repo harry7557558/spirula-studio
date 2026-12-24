@@ -237,7 +237,14 @@ memory is handed back, so what this covers is mostly a transient of a dozen
 steps, and one the search only takes when it fits a tenth of the free device
 memory.
 
-Nothing else is added at a later step: what a schedule turns on mid-run (the
+[LiDAR-RT](lidar-rt.md) allocates a Splat slot in the RasterBwd arena on
+active updates. The software tree grows in powers of two. OptiX adds
+driver-sized persistent GAS storage for refit and a bounded candidate
+cache that can share build scratch. The measured forecast can underestimate a later tree size jump
+or an update deferred by the weight schedule. The [phase arena](vram-splat-x-pixel.md#the-phase-arena)
+gives the allocation formula.
+
+Other work that a schedule turns on mid-run (the
 PCA regularizer, the calibration warp) reserves its memory from step 0
 (docs/notes/vram-splat-x-pixel.md), so the forecast has no start steps to know.
 

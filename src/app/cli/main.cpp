@@ -496,11 +496,18 @@ int spirula_train_main(int argc, char** argv) {
                                            format_duration(session.eta_seconds())});
                 char kv[64];
                 for (const char* k : {"rgb_loss", "ssim", "delta_e", "flip", "psnr",
+                                      "lidar_weight", "lidar_loss", "lidar_mae_m", "lidar_hit", "lidar_rays", "lidar_optix", "lidar_bvh_rebuilt",
                                       "pca_lambda1", "pca_tangent", "pca_normal"}) {
                     auto it = p.losses.find(k);
                     if (it == p.losses.end()) continue;
                     std::snprintf(kv, sizeof kv, "  %s=%.4g", k, it->second);
                     line += kv;
+                }
+                if (p.losses.count("lidar_rays")) {
+                    char times[128];
+                    std::snprintf(times, sizeof times, "  lidar_pose_time=%.9f  lidar_gps_time=%.9f",
+                                  p.lidar_pose_time, p.lidar_gps_time);
+                    line += times;
                 }
                 for (const char* k : {"num_dead", "num_relocated", "num_added"}) {
                     auto it = p.losses.find(k);

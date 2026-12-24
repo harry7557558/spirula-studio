@@ -256,6 +256,21 @@ GiB of per-splat slices against the raster backward's 0.65).
 
 ## The phase arena
 
+[LiDAR-RT](lidar-rt.md) runs after PCA. Its gradient views in RasterBwd
+survive until the optimizer reads them. With N splats and R sampled rays the
+shared tail of `lidar_rt.work` holds 16(R+1) ray bytes, 256 bytes for
+statistics and missing gradients (up to 44N bytes). Reuse allocated raster
+and PCA channels. Round regions to 256 bytes.
+
+* Software uses the larger of 24N bytes for Morton ordering or the shared
+  tail plus 4N + 64L bytes. L is the next power of two at least ceil(N/4).
+* OptiX reserves a persistent `lidar_rt.gas` Splat slot sized by the driver
+  to allow refit. Temporary work preceding the shared tail holds the launch
+  block and the larger of 36N bytes plus the maximum build/update scratch,
+  or 4R times the per-ray cache stride (at most 2049, total capped at
+  128 MiB). The candidate buffer overwrites vertices and build scratch only
+  after GAS construction on the same stream.
+
 `isect.ids_a/b` and the tile counts are allocated, used and dead inside
 `do_intersect_tile_generic` -- no caller reads the key array it returns.
 `raster_bwd.v_screen` does not exist until the backward, and is gone by the

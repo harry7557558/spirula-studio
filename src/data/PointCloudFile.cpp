@@ -1,5 +1,6 @@
 #include "core/BufferedFile.h"
 #include "data/PointCloudFile.h"
+#include "data/LasLayout.h"
 
 #include <algorithm>
 #include <array>
@@ -46,12 +47,8 @@ bool is_laz_path(const std::string& path) { return lower_ext(path) == ".laz"; }
 // ASPRS LAS 1.0-1.4, point formats 0-10, uncompressed. Colour is 16-bit by the
 // standard, but writers disagree on whether they scaled 8-bit values up, so
 // the range is taken from a sample of the file.
-struct Reader::Las {
+struct Reader::Las : LasLayout {
     std::ifstream f;
-    uint64_t offset = 0, count = 0;
-    uint32_t record = 0;
-    int format = 0;
-    double scale[3] = {1, 1, 1}, shift[3] = {0, 0, 0};
     int rgb_at = -1;
     int intensity_shift = 8;   // 16-bit -> byte
     int rgb_shift = 8;
@@ -66,11 +63,6 @@ int las_rgb_offset(int format) {
         case 7: case 8: case 10: return 30;
         default: return -1;
     }
-}
-
-int las_min_record(int format) {
-    static const int kSize[11] = {20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67};
-    return format >= 0 && format <= 10 ? kSize[format] : 0;
 }
 
 // The smallest right shift that brings `max` into a byte.
@@ -169,23 +161,7 @@ Reader::Reader(const std::string& path) : _path(path) {
         if (!L.f) fail(path, "cannot open");
         uint8_t h[375] = {};
         L.f.read((char*)h, sizeof h);
-        if (L.f.gcount() < 227 || std::memcmp(h, "LASF", 4) != 0) fail(path, "not a LAS file");
-        const int minor = h[25];
-        L.offset = rd<uint32_t>(h + 96);
-        if (h[104] & 0xC0) fail(path, "the points are LAZ-compressed; decompress them first");
-        L.format = h[104] & 0x3F;
-        L.record = rd<uint16_t>(h + 105);
-        L.count = rd<uint32_t>(h + 107);
-        if (minor >= 4 && L.f.gcount() >= 255) {
-            const uint64_t n64 = rd<uint64_t>(h + 247);
-            if (n64) L.count = n64;
-        }
-        if (L.format > 10 || (int)L.record < las_min_record(L.format))
-            fail(path, "point format " + std::to_string(L.format) + " is not one LAS defines");
-        for (int a = 0; a < 3; a++) {
-            L.scale[a] = rd<double>(h + 131 + 8 * a);
-            L.shift[a] = rd<double>(h + 155 + 8 * a);
-        }
+        L.parse(h, (size_t)L.f.gcount(), path);
         L.rgb_at = las_rgb_offset(L.format);
         _info.points = (int64_t)L.count;
         _info.has_color = L.rgb_at >= 0;

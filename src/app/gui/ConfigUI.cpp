@@ -165,6 +165,7 @@ bool draw_value(const char* key, std::string& v, const char* choices,
                 v = (blank_none && o == "none") ? "" : o;
                 changed = true;
             }
+            if (const auto* h = fld::choice_help(key, o.c_str())) ui::help_on_hover_disabled(*h);
             if (sel) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();

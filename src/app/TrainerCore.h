@@ -186,6 +186,7 @@ struct TrainerProgress {
     double step_latency = 0.0;
     int64_t num_splats = 0;
     std::map<std::string, float> losses;
+    double lidar_pose_time = 0, lidar_gps_time = 0;
     bool  has_validation = false;
     float val_psnr = 0.0f;
     float val_ssim = 0.0f;
@@ -236,6 +237,8 @@ struct TrainerCallbacks {
     // checkpoint). Unset fails the run outright, which is what a script wants.
     std::function<bool(const std::string&)> on_data_error;
 };
+
+class LidarRays;
 
 class TrainerSession {
 public:
@@ -384,6 +387,7 @@ public:
     void log(const std::string& msg);
 
 private:
+    std::shared_ptr<spirula::LidarRays> lidar_rays;
     void setup_engine_steps();
     void train_steps(const TrainerCallbacks& cb);
     // <out_dir>/run.json. A no-op until setup_engine() has made out_dir.

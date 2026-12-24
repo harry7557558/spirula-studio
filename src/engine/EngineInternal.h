@@ -24,6 +24,8 @@
 struct DensifyConfig;
 struct OptimConfig;
 struct PcaRegConfig;
+struct LidarRtStep;
+AsyncReadout<float>* engine_lidar_rt_step(const LidarRtStep& cfg, std::map<std::string, float>& losses);
 
 // The local-PCA regularizer's gradient, between the backward and the optim
 // step that consumes it; its loss terms go into `loss_dict` (EnginePcaReg.cpp).
