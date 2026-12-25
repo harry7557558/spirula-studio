@@ -37,6 +37,7 @@
 #include "core/HardwareThreads.h"
 #include "core/ImageFile.h"
 #include "core/RelativePath.h"
+#include "core/SetAside.h"
 #include "sfm/core/Cancel.h"
 #include "sfm/core/Events.h"
 #include "sfm/core/Exif.h"
@@ -76,6 +77,7 @@
 #include "sfm/map/Merge.h"
 
 #include "i18n/TimeFormat.h"
+#include "i18n/catalog/Data.h"
 #include "i18n/catalog/Sfm.h"
 #include "sfm/core/WorkspaceLock.h"
 
@@ -1362,40 +1364,69 @@ RigTable readRigs(const fs::path& dir, Reconstruction& m) {
     return rigs;
 }
 
-// Every reconstruction as <dir>/0, <dir>/1, ... (D41) -- COLMAP's layout for a
-// view graph that is not connected. `sparse/0` has the most 3D points, so a
-// single-model dataset still writes exactly `sparse/0`.
+// Each reconstruction as <dir>/0, /1, ... (D41), COLMAP's layout; 0 has the most
+// points. All are written aside first, then earlier ones move to models_previous.
 void writeModels(std::vector<Reconstruction>& models, const fs::path& dir,
                  bool verbose, const std::vector<ModelGauge>& gauge, const RigTable* rigs,
                  const std::optional<spirula::ImageColor>& point_color) {
+    // Staged and kept inside `dir`: a sibling can be on another volume, which
+    // rename cannot reach.
+    const fs::path fresh = dir / "models_new";
+    spirula::set_aside(fresh);   // may hold a result that could not be moved
     for (size_t i = 0; i < models.size(); i++) {
-        fs::path p = dir / std::to_string(i);
+        fs::path p = fresh / std::to_string(i);
         fs::create_directories(p);
         models[i].updatePointErrors();
         models[i].writeBinary(p.string());
         if (i < gauge.size()) writeGauge(p, gauge[i], point_color);
         writeRigs(p, models[i], rigs);
-        if (verbose)
+    }
+    // Every numbered model there, and anything in the way of a new one.
+    std::set<fs::path> old;
+    if (fs::is_directory(dir))
+        for (const auto& e : fs::directory_iterator(dir)) {
+            const std::string name = e.path().filename().string();
+            if (name.find_first_not_of("0123456789") == std::string::npos &&
+                fs::exists(e.path() / "images.bin"))
+                old.insert(e.path());
+        }
+    for (size_t i = 0; i < models.size(); i++)
+        if (fs::exists(dir / std::to_string(i))) old.insert(dir / std::to_string(i));
+    fs::path previous;
+    std::vector<std::pair<fs::path, fs::path>> moved;
+    const auto move = [&](const fs::path& from, const fs::path& to) {
+        fs::rename(from, to);
+        moved.push_back({from, to});
+    };
+    try {
+        if (!old.empty()) {
+            previous = spirula::next_previous_path(dir / "models");
+            fs::create_directory(previous);
+            for (const fs::path& p : old) move(p, previous / p.filename());
+        }
+        for (size_t i = 0; i < models.size(); i++)
+            move(fresh / std::to_string(i), dir / std::to_string(i));
+    } catch (const fs::filesystem_error& e) {
+        std::error_code ec;
+        bool back = true;
+        for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+            fs::rename(it->second, it->first, ec);
+            back = back && !ec;
+        }
+        if (!previous.empty()) fs::remove(previous, ec);   // only once empty
+        throw std::runtime_error(std::string(e.what()) + "; the new models are in " +
+                                 fresh.string() + ", the earlier ones in " +
+                                 (back || previous.empty() ? dir : previous).string());
+    }
+    if (!previous.empty())
+        L::out(Tag::Map, spirula::i18n::msg::data::kept_previous, {previous.string()});
+    std::error_code ec;
+    fs::remove(fresh, ec);
+    if (verbose)
+        for (size_t i = 0; i < models.size(); i++)
             L::err(Tag::Map, M::map_wrote_model,
                    {(long long)i, (long long)models[i].numRegistered(),
-                    (long long)models[i].points3D.size(), p.string()});
-    }
-    // A re-run that produces fewer models than the last one left numbered
-    // directories behind, and `--resume` would read them back as if they were
-    // part of this reconstruction. Remove them.
-    if (!fs::is_directory(dir)) return;
-    for (const auto& e : fs::directory_iterator(dir)) {
-        if (!e.is_directory()) continue;
-        const std::string name = e.path().filename().string();
-        if (name.find_first_not_of("0123456789") != std::string::npos) continue;
-        size_t idx = std::stoull(name);
-        if (idx < models.size()) continue;
-        if (!fs::exists(e.path() / "images.bin")) continue;
-        std::error_code ec;
-        fs::remove_all(e.path(), ec);
-        if (verbose && !ec)
-            L::err(Tag::Map, M::map_removed_stale, {e.path().string()});
-    }
+                    (long long)models[i].points3D.size(), (dir / std::to_string(i)).string()});
 }
 
 // Distinct images covered by any model. Not the sum of the model sizes: models

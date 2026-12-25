@@ -1358,6 +1358,36 @@ SS_MSG(sam_subject_no_prompt,
     TR("{0} ana özneyi kendiliğinden maskeler; metin istemleri ve tıklamalar yok "
        "sayılır"));
 
+SS_MSG(sam_out_is_input,
+    EN("--out {0} is the image folder. Choose another folder."),
+    JA("--out {0} は画像フォルダーです。別のフォルダーを指定してください。"),
+    ZH_HANS("--out {0} 就是图像文件夹。请选择其他文件夹。"),
+    ZH_HANT("--out {0} 就是影像資料夾。請選擇其他資料夾。"),
+    KO("--out {0}은(는) 이미지 폴더입니다. 다른 폴더를 지정하세요."),
+    DE("--out {0} ist der Bilderordner. Wählen Sie einen anderen Ordner."),
+    FR("--out {0} est le dossier des images. Choisissez un autre dossier."),
+    ES("--out {0} es la carpeta de imágenes. Elija otra carpeta."),
+    PT("--out {0} é a pasta das imagens. Escolha outra pasta."),
+    IT("--out {0} è la cartella delle immagini. Scegliere un'altra cartella."),
+    NL("--out {0} is de afbeeldingenmap. Kies een andere map."),
+    RU("--out {0} — это папка с изображениями. Выберите другую папку."),
+    TR("--out {0} görüntü klasörünün kendisi. Başka bir klasör seçin."));
+
+SS_MSG(sam_out_exists,
+    EN("{0} already exists. Choose an empty --out folder."),
+    JA("{0} は既に存在します。空の --out フォルダーを指定してください。"),
+    ZH_HANS("{0} 已存在。请为 --out 选择一个空文件夹。"),
+    ZH_HANT("{0} 已存在。請為 --out 選擇一個空資料夾。"),
+    KO("{0}이(가) 이미 있습니다. 비어 있는 --out 폴더를 지정하세요."),
+    DE("{0} existiert bereits. Wählen Sie einen leeren --out-Ordner."),
+    FR("{0} existe déjà. Choisissez un dossier --out vide."),
+    ES("{0} ya existe. Elija una carpeta --out vacía."),
+    PT("{0} já existe. Escolha uma pasta --out vazia."),
+    IT("{0} esiste già. Scegliere una cartella --out vuota."),
+    NL("{0} bestaat al. Kies een lege --out-map."),
+    RU("{0} уже существует. Выберите пустую папку --out."),
+    TR("{0} zaten var. Boş bir --out klasörü seçin."));
+
 }  // namespace cli
 }  // namespace msg
 }  // namespace i18n

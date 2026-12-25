@@ -1783,9 +1783,11 @@ void TrainerSession::setup_engine_steps() {
         out_dir = fs::path(cfg.output_dir_prefix) /
                   spirula::expand_run_name(cfg_as_set, {spirula::run_time_stamp(),
                       spirula::run_seed_label(cfg, dense, random_seeded)});
-        // Never into another run's folder unasked; a resume means to go back to it.
+        // Never into another run's folder; a resume may go back to its own.
         std::error_code ec;
-        if (cfg.resume.empty() && fs::exists(out_dir, ec)) {
+        const bool own = !cfg.resume.empty() && spirula::may_reuse_run_dir(
+            out_dir, ckpt::resolve_checkpoint(cfg.resume).run_dir);
+        if (!own && fs::exists(out_dir, ec)) {
             const fs::path taken = out_dir;
             out_dir = spirula::next_free_run_dir(taken);
             log(lfmt(lmsg::run_dir_exists_renamed, {taken.string(), out_dir.string()}));

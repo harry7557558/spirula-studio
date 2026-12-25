@@ -212,7 +212,17 @@ int main() {
     }
     check(refused, "a folder that is not empty needs --overwrite");
     opt.overwrite = true;
+    const fs::path out(opt.output);
+    fs::create_directories(out / "masks");
+    for (const char* file : {"images/mine.jpg", "masks/mine.png", "transforms.json"})
+        std::ofstream(out / file, std::ios::binary) << "mine";
     check(app::write_e57_dataset(opt, [](const std::string&) {}).images == 2, "--overwrite");
+    for (const char* file : {"images_previous/mine.jpg", "masks_previous/mine.png",
+                             "transforms.json_previous"}) {
+        std::ifstream f(out / file, std::ios::binary);
+        const std::string bytes(std::istreambuf_iterator<char>(f), {});
+        check(bytes == "mine", std::string("--overwrite keeps the user's file as ") + file);
+    }
 
     DatasetParserConfig cfg;
     const ParsedDataset ds = parse_dataset(opt.output, cfg, "");

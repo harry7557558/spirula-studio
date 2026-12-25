@@ -551,9 +551,18 @@ int cmd_track(const Options& o) {
     job.train = app::mask_has_target(job.mask);
     job.features = app::mask_has_features(job.mask);
     const bool write = !o.out_dir.empty();
+    if (write && fs::equivalent(o.out_dir, o.frames, ec)) {
+        std::fprintf(stderr, "%s\n", format(cmsg::sam_out_is_input, {o.out_dir}).c_str());
+        return 1;
+    }
     for (size_t f = 0; f < files.size(); ++f) {
         char name[32];
         std::snprintf(name, sizeof name, "frame_%05zu.png", f);
+        if (write && fs::exists(fs::path(o.out_dir) / name, ec)) {
+            std::fprintf(stderr, "%s\n", format(cmsg::sam_out_exists,
+                         {(fs::path(o.out_dir) / name).string()}).c_str());
+            return 1;
+        }
         job.frames.push_back({files[f], write ? fs::path(o.out_dir) / name : fs::path(),
                               (int64_t)f, write && !o.overlay});
     }
@@ -799,6 +808,10 @@ int cmd_video(const Options& o) {
             if (o.out_dir.empty()) continue;
             char path[512];
             std::snprintf(path, sizeof(path), "%s/frame_%05d.png", o.out_dir.c_str(), n);
+            if (std::error_code ec; fs::exists(path, ec)) {
+                std::fprintf(stderr, "%s\n", format(cmsg::sam_out_exists, {path}).c_str());
+                return 1;
+            }
             nn::save_image(frame, path, -1);
             std::printf("%s\n", format(cmsg::sam_wrote_path, {path}).c_str());
         }

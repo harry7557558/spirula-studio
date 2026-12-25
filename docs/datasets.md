@@ -1602,6 +1602,10 @@ measured on -- and from a Matterport Pro3 on Windows.
 | `depths/`, `normals/` | what the laser measured behind every pixel (below); `--no-depth` leaves them out |
 | `gauge.txt` | `oriented 1`, `metric 1` (below) |
 
+A folder that is not empty needs `--overwrite`. That first moves each of these
+to `<name>_previous` (then `_previous_2`, ...); nothing is deleted, so delete
+those yourself to get the space back.
+
 `data/E57Reader.h` is the reader, with no libE57Format and no Xerces behind
 it. The XML section goes through `data/Xml.h`; the binary sections are read
 through the 1020-of-1024-byte pages (the page checksums are not verified), and

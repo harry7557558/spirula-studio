@@ -490,6 +490,8 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
+add_test(NAME image_discovery_test COMMAND image_discovery_test)
+set_tests_properties(image_discovery_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 add_test(NAME rosbag_test COMMAND rosbag_test)
 set_tests_properties(rosbag_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 add_test(NAME cloud_registration_test COMMAND cloud_registration_test)
@@ -591,6 +593,7 @@ set_tests_properties(frame_sink_cancel_test PROPERTIES TIMEOUT 40)
 add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
 ss_configure_app(run_name_test)
 add_test(NAME run_name_test COMMAND run_name_test)
+set_tests_properties(run_name_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 # Where the CPU thread limit comes from, and the counts it holds.
 add_executable(cpu_threads_test
@@ -732,6 +735,8 @@ add_executable(e57_dataset_test
     ${SS_SRC}/app/ScanDepth.cpp
     ${SS_SRC}/app/DepthPng.cpp)
 ss_configure_app(e57_dataset_test)
+add_test(NAME e57_dataset_test COMMAND e57_dataset_test)
+set_tests_properties(e57_dataset_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 add_executable(scan_depth_test
     ${SS_SRC}/app/tests/scan_depth_test.cpp
@@ -759,6 +764,8 @@ add_executable(frame_mask_test
     ${SS_SRC}/app/FrameMaskSvg.cpp
     ${SS_SRC}/app/FrameLook.cpp)
 ss_configure_app(frame_mask_test)
+add_test(NAME frame_mask_test COMMAND frame_mask_test)
+set_tests_properties(frame_mask_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 add_executable(ffmpeg_probe_test
     ${SS_SRC}/app/tests/ffmpeg_probe_test.cpp
