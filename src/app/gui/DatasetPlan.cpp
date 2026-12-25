@@ -1,6 +1,7 @@
 #include "app/gui/DatasetPlan.h"
 #include "dense/ConfigFields.h"
 #include "dense/Artifact.h"
+#include "data/DatasetOwnership.h"
 #include "i18n/catalog/Dense.h"
 
 #include "app/CubeLut.h"
@@ -1796,7 +1797,8 @@ void StepRecorder::finish(Step s, std::vector<PrepCapture> captures) {
     // probe_workspace's test: no folder, or an empty one.
     std::error_code ec;
     const fs::path masks = fs::path(_ws) / "masks";
-    if (s == Step::Masks && !(fs::is_directory(masks, ec) && !fs::is_empty(masks, ec)))
+    if (s == Step::Masks && (!fs::is_directory(masks, ec) || fs::is_empty(masks, ec) ||
+                             dataset_ownership::only_marker(masks)))
         r.made.push_back(kMadeNoMasks);
     r.complete = true;
     r.captures = std::move(captures);

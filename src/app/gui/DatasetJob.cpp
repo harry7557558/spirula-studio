@@ -129,7 +129,7 @@ const WorkspaceState& GuiApp::workspace_state() {
         _ws_state_key = std::move(key);
         _ws_state_at = now;
         _ws_state = probe_workspace(_workspace, _sources);
-        _ws_artifacts = workspace_artifacts(_workspace, _sources);
+        _ws_artifacts = workspace_artifacts(_workspace, _sources, false);
         const StencilTable t = stencil_table();
         settle_follow(t.owners, t.rows);
         PrepJob job = _sfm_job.prep;
@@ -148,7 +148,7 @@ const WorkspaceState& GuiApp::workspace_state() {
             out.epoch = epoch;
             out.key = key;
             out.state = probe_workspace(ws, sources);
-            out.artifacts = workspace_artifacts(ws, sources);
+            out.artifacts = workspace_artifacts(ws, sources, false);
             out.record = read_plan_record(ws, job);
             return out;
         });

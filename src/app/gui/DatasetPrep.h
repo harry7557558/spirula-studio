@@ -35,6 +35,7 @@ namespace spirula::rosbag {
 struct BagScan;
 struct TopicScan;
 }  // namespace spirula::rosbag
+namespace sfm::resume { class WorkspaceLock; }
 
 namespace gui {
 
@@ -973,11 +974,15 @@ struct WorkspaceState {
 WorkspaceState probe_workspace(const std::string& workspace,
                                const std::vector<PrepInput>& inputs);
 
-// Everything a run WROTE into the output folder, absolute, existing ones only:
-// what "clear this project" deletes. Never an input -- the images and masks the
-// user picked are not leftovers, which is probe_workspace's rule reused.
+// Polling only looks for ownership markers; the dialog needs full verification.
 std::vector<std::string> workspace_artifacts(const std::string& workspace,
-                                             const std::vector<PrepInput>& inputs);
+                                             const std::vector<PrepInput>& inputs,
+                                             bool verify_sources = true);
+
+void clear_workspace_artifacts(const sfm::resume::WorkspaceLock& lock,
+                               const std::vector<PrepInput>& inputs,
+                               const std::vector<std::string>& shown,
+                               const std::function<void(const std::string&)>& log);
 
 // Is this the mask half of one of those layouts, rather than an input of its
 // own? By name, which is what makes it a convention: `--mask-dir masks` is the
@@ -1087,7 +1092,7 @@ private:
     // A packed video's frames, written whole into `images`, cut into one
     // folder per lens. Each frame goes once its lenses are written, so a
     // resumed run finishes an interrupted pass.
-    bool split_packed_frames(const PrepInput& in, const std::string& images,
+    bool split_packed_frames(const PrepJob& job, const PrepInput& in, const std::string& images,
                              PrepResult& out, std::string& error);
     // Photos into the dataset's own images/<subdir>, by whichever of
     // PhotoImport the job asked for -- and the masks they came with into the

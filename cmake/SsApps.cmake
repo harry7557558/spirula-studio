@@ -977,6 +977,8 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/Pano360.cpp
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_prep_test)
+    add_test(NAME dataset_prep_test COMMAND dataset_prep_test)
+    set_tests_properties(dataset_prep_test PROPERTIES LABELS "cpu;headless" TIMEOUT 300)
 
     # SS_TOOL_SFM on the loader's own files alone: DatasetPrep.cpp would want
     # the telemetry readers with it, and ss_sfm brings the video decoder.

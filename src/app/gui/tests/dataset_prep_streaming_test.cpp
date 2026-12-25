@@ -2,6 +2,7 @@
 #include "app/InferenceWorkerDevices.h"
 #include "app/MaskWorker.h"
 #include "app/gui/DatasetPrep.h"
+#include "sfm/core/WorkspaceLock.h"
 #include "app/gui/Subprocess.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/Log.h"
@@ -139,7 +140,7 @@ void parallel_extract(const fs::path& video, const fs::path& root, bool blur = f
     run("parallel");
     size_t compared = 0;
     for (const auto& file : fs::recursive_directory_iterator(root / "serial/images/a")) {
-        if (!file.is_regular_file()) continue;
+        if (!file.is_regular_file() || file.path().extension() != ".jpg") continue;
         const auto relative = fs::relative(file.path(), root / "serial/images/a");
         const auto hash = spirula::sha256_file(file.path().string());
         for (const char* camera : {"a", "b"})
@@ -334,8 +335,11 @@ int bag_extract_test() {
     const auto root = fs::temp_directory_path() / ("spirula-rosbag-extract-" + std::to_string(nonce));
     if (!fs::create_directory(root)) return 1;
     try {
-        const auto path = root / "capture.mcap";
-        write_camera_bag(path);
+        // A bag directory, as ROS 2 records one.
+        const auto path = root / "capture";
+        fs::create_directories(path);
+        std::ofstream(path / "metadata.yaml") << "rosbag2_bagfile_information:\n";
+        write_camera_bag(path / "capture.mcap");
         namespace rb = spirula::rosbag;
         rb::Bag bag;
         auto scan = std::make_shared<rb::BagScan>();
@@ -366,6 +370,11 @@ int bag_extract_test() {
         check(fs::exists(images / "left/00070.jpg") && fs::exists(images / "right/00070.jpg") &&
                   fs::exists(images / "fast/00140.jpg"),
               "indexed recovery and mixed frame rates preserve the intended frame stems");
+        const sfm::resume::WorkspaceLock lock(job.workspace);
+        gui::clear_workspace_artifacts(lock, job.inputs,
+                                       gui::workspace_artifacts(job.workspace, job.inputs),
+                                       [](const std::string&) {});
+        check(!fs::exists(images), "Clear removes every camera folder a bag filled");
     } catch (const std::exception& e) {
         check(false, e.what());
     }
