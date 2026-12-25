@@ -100,6 +100,7 @@ HEADER_SOURCES = dict([
     _fam("kernels/loss", "PerPixelLoss", "PerPixelLoss.cu"),
     _fam("kernels/loss", "FusedSSIM", "FusedSSIM.cu"),
     _fam("kernels/loss", "PcaReg", "PcaReg.cu"),
+    _fam("kernels/loss", "LidarRt", "LidarRt.cu"),
     _fam("kernels/visualize", "Visualizer", "Visualizer.cu"),
 
     # Types only; the kernels live in the Fwd/Bwd headers below.

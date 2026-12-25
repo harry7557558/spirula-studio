@@ -116,9 +116,10 @@ double TrainRunner::elapsed_seconds() {
     return _session->elapsed_seconds();
 }
 
-void TrainRunner::get_metrics(std::vector<MetricPoint>& out) {
+void TrainRunner::get_metrics(std::vector<MetricPoint>& out, LidarStatus* lidar) {
     std::lock_guard<std::mutex> lk(_mu);
     out = _metrics;
+    if (lidar) *lidar = _lidar;
 }
 
 TrainRunner::ValStatus TrainRunner::latest_validation() {
@@ -201,6 +202,7 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
         _eval = {};
         _latencies.clear();
         _metrics.clear();
+        _lidar = {};
         _val = {};
         _val_points.clear();
     }
@@ -252,6 +254,16 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
             cb.on_step = [this, metrics_ready = false](const spirula::TrainerProgress& p) mutable {
                 std::lock_guard<std::mutex> lk(_mu);
                 _latest = p;
+                if (p.losses.count("lidar_rays")) {
+                    _lidar = {p.step + 1, (int)p.losses.at("lidar_rays"), p.losses.at("lidar_loss"),
+                              p.losses.at("lidar_mae_m"), p.losses.at("lidar_hit"),
+                              p.losses.at("lidar_weight"), p.lidar_pose_time, p.lidar_gps_time,
+                              p.losses.at("lidar_optix") != 0, p.losses.at("lidar_bvh_rebuilt") != 0};
+                } else if (p.losses.count("lidar_weight")) {
+                    _lidar = {};
+                    _lidar.step = p.step + 1;
+                    _lidar.weight = p.losses.at("lidar_weight");
+                }
                 if (p.has_validation) {
                     _val.has = true;
                     _val.step = p.step + 1;

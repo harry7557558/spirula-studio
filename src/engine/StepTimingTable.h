@@ -147,6 +147,8 @@
   X("optimizer.fused_adam_q",                        Scope,       Scope) \
   X("optimizer.fused_adam_qq",                       Scope,       Scope) \
   X("optimizer.increment_i32",                       Scope,       Scope) \
+  X("lidar_rt.lidar_boxes",                          Geometry, Splats) \
+  X("lidar_rt.lidar_trace",                          Geometry, Splats) \
   X("pca_reg.pca_box",                               Regularizer, Splats) \
   X("pca_reg.pca_build",                             Regularizer, Splats) \
   X("pca_reg.pca_gather",                            Regularizer, Splats) \

@@ -1,6 +1,7 @@
 // TrainerCore.cpp -- see TrainerCore.h.
 
 #include "app/TrainerCore.h"
+#include "data/LidarRays.h"
 #include "app/EarlyStopping.h"
 #include "app/RunName.h"
 #include "checkpoint/RegionCameras.h"
@@ -24,6 +25,7 @@
 #include "core/ColorSpace.h"
 #include "core/ImageFile.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/LidarRt.h"
 #include "data/CameraMath.h"
 #include "data/ImageProbe.h"
 #include "data/RandomPoints.h"
@@ -71,6 +73,7 @@
 #endif
 
 namespace fs = std::filesystem;
+namespace rtmsg = spirula::i18n::msg::lidar;
 namespace lmsg = spirula::i18n::msg::log;
 
 // Progress lines carrying a path or a count. See i18n/Message.h: whole
@@ -698,7 +701,7 @@ build_loss_weights(const TrainConfig& c, int step) {
     w[(int)LossWeightIndex::YSupL2]        = w_y_l2 * scale;
     w[(int)LossWeightIndex::USupL2]        = w_u_l2 * scale;
     w[(int)LossWeightIndex::VSupL2]        = w_v_l2 * scale;
-    w[(int)LossWeightIndex::DepthSup]      = c.depth_supervision_weight;
+    w[(int)LossWeightIndex::DepthSup]      = c.depth_supervision_source == "lidar_rt" ? 0.f : c.depth_supervision_weight;
     w[(int)LossWeightIndex::NormalSup]     = c.normal_supervision_weight;
     w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight;
     w[(int)LossWeightIndex::AlphaSupUnder] = mask * c.alpha_loss_weight_under;
@@ -802,7 +805,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.optim.use_scale_agnostic_mean     = c.use_scale_agnostic_mean;
     // quantization level -> bit depths
     cfg.optim.quantization_level = c.quantization_level;
-    cfg.optim.keep_fp32_geometry_grad = c.pca_reg_neighbors > 0;
+    cfg.optim.keep_fp32_geometry_grad = c.pca_reg_neighbors > 0 || c.depth_supervision_source != "images";
     cfg.optim.sh_optim_bits      = c.quantization_level == 0 ? 32 : 8;
     cfg.optim.sh_value_bits      = c.quantization_level == 0 ? 32 : 16;
     cfg.optim.non_sh_optim_bits  = c.quantization_level == 0 ? 32 : 16;
@@ -1457,7 +1460,13 @@ void TrainerSession::load_dataset() {
     pcfg.metashape_xml           = cfg.metashape_xml;
     pcfg.metashape_ply           = cfg.metashape_ply;
     pcfg.metashape_psx           = cfg.metashape_psx;
-    ds = parse_dataset(cfg.data, pcfg, cfg.data_format);
+    const bool lidar = cfg.depth_supervision_source != "images";
+    if (lidar && !cfg.data_format.empty() && cfg.data_format != "colmap")
+        throw std::runtime_error(rtmsg::needs_colmap.get());
+    if (lidar && cfg.depth_supervision_source != "lidar_rt" && cfg.depth_supervision_source != "both")
+        throw std::runtime_error(lfmt(lmsg::err_bad_flag_value, {"--depth-supervision-source", cfg.depth_supervision_source}));
+    ds = parse_dataset(cfg.data, pcfg, lidar ? "colmap" : cfg.data_format);
+    if (cfg.depth_supervision_source == "lidar_rt") ds.depth_filenames.clear();
     roi.reset();
     apply_partition_config(ds);
     load_region();
@@ -1764,6 +1773,13 @@ void TrainerSession::setup_engine_steps() {
 #ifndef SS_BACKEND_VULKAN
     check_cuda_runtime();
 #endif
+    lidar_rays.reset();
+    if (cfg.depth_supervision_source != "images") {
+        if (cfg.depth_supervision_source == "both" && !has_depth)
+            throw std::runtime_error(rtmsg::needs_depth.get());
+        lidar_rays = std::make_shared<LidarRays>(cfg, ds.center);
+        log(lfmt(rtmsg::indexed, {(long long)lidar_rays->frames(), cfg.lidar_num_rays, cfg.lidar_loss_mode}));
+    }
     if (lpips_wanted(cfg) && !lpips_hooks().prepare) {
         log(lmsg::eval_lpips_unavailable.get());
     } else if (lpips_wanted(cfg)) {
@@ -2196,9 +2212,18 @@ void TrainerSession::prune_checkpoints() {
 std::map<std::string, float> TrainerSession::train_step(int step) {
     int sh_degree_to_use = step / std::max(cfg.sh_degree_warmup_every, 1);
     EngineStepConfig sc = build_step_config(cfg, st, step);
+    const bool lidar_update = lidar_rays && step % cfg.lidar_update_every == 0;
+    if (lidar_update) {
+        const float weight = lidar_rays->schedule.weight(step);
+        if (weight > 0) {
+            const auto& rays = lidar_rays->sample(step);
+            sc.lidar_rt = {rays.data(), (int)(rays.size() / 4 - 1), weight, cfg.lidar_loss_mode == "log_l1"};
+        }
+    }
     auto losses = engine_train_step_managed(
         step, cfg.num_iterations, cfg.primitive, sh_degree_to_use,
         cfg.packed, sc);
+    if (lidar_update) losses["lidar_weight"] = sc.lidar_rt.weight;
     if (!_resolution_stages.empty()) {
         // Streamed steps can cross an epoch boundary out of order; the schedule
         // only gets finer, so a switch is the first divisor below every one before.
@@ -2804,6 +2829,10 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
             p.num_splats = engine_get_cur_num_splats();
             p.batch_size = _batch_size;
             p.losses = std::move(losses);
+            if (lidar_rays && p.losses.count("lidar_rays")) {
+                p.lidar_pose_time = lidar_rays->pose_time();
+                p.lidar_gps_time = lidar_rays->gps_time();
+            }
             if (has_val_step) {
                 p.has_validation = true;
                 p.val_psnr = val_m.psnr;

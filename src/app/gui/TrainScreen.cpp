@@ -11,6 +11,7 @@
 #include "app/gui/VramForecastView.h"
 #include "app/webviewer/RegionOverlay.h"
 #include "core/ColorBasis.h"
+#include "data/LidarRays.h"
 #include "data/RegionMesh.h"
 #include "data/ScenePartition.h"
 #include "dense/Artifact.h"
@@ -18,6 +19,7 @@
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/LidarRt.h"
 #include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 #include "i18n/catalog/TrainFields.h"
@@ -25,12 +27,14 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 
 namespace fs = std::filesystem;
 namespace msg = spirula::i18n::msg::gui;
+namespace rtmsg = spirula::i18n::msg::lidar;
 namespace fld = spirula::i18n::msg::field;
 namespace lmsg = spirula::i18n::msg::log;
 namespace runlog = spirula::runlog;
@@ -421,6 +425,12 @@ void GuiApp::draw_train_settings() {
     if (ui::CollapsingHeader(msg::section_all_options))
         draw_config_editor(_cfg, _defaults, _cfg_ui);
     ui::EndCard();
+    if (_cfg.depth_supervision_source == "both" && parse_before.depth_supervision_source != "both") {
+        _cfg.load_depths = true;
+        if (_cfg.depth_supervision_weight <= 0) _cfg.depth_supervision_weight = 0.05f;
+        _cfg_ui.touched.insert("load_depths");
+        _cfg_ui.touched.insert("depth_supervision_weight");
+    }
     if (!_cfg_ui.pick.field.empty()) {
         const PathPick p = std::exchange(_cfg_ui.pick, {});
         _pick_field = p.field;
@@ -558,9 +568,13 @@ void GuiApp::draw_dataset_aux(float width) {
     ImGui::Spacing();
     if (!s->ds.mask_filenames.empty() || !s->alpha_images.empty())
         draw_train_mask_mode(width);
-    if (!s->ds.depth_filenames.empty()) {
+    if (_cfg.depth_supervision_source != "lidar_rt" && !s->ds.depth_filenames.empty()) {
         bool on = _cfg.load_depths && _cfg.depth_supervision_weight > 0.0f;
         if (ui::Checkbox(msg::opt_dataset_depths, &on)) {
+            if (!on && _cfg.depth_supervision_source == "both") {
+                _cfg.depth_supervision_source = "lidar_rt";
+                _cfg_ui.touched.insert("depth_supervision_source");
+            }
             _cfg.load_depths = _cfg.load_depths || on;
             _cfg.depth_supervision_weight = !on ? 0.0f
                 : _defaults.depth_supervision_weight > 0.0f ? _defaults.depth_supervision_weight
@@ -607,6 +621,7 @@ void GuiApp::draw_basic_options() {
                 value = v;
                 _cfg_ui.touched.insert(key);
             }
+            if (const auto* h = fld::choice_help(key, v)) ui::help_on_hover_disabled(*h);
             if (sel) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -802,6 +817,50 @@ void GuiApp::draw_basic_options() {
                  {"none", "noise", "pseudorandom", "random"});
     draw_background_warning();
 
+    macro_option("depth_supervision_source", _cfg.depth_supervision_source,
+                 fld::depth_supervision_source, fld::depth_supervision_source_help,
+                 {"images", "lidar_rt", "both"});
+    if (_cfg.depth_supervision_source != "images") {
+        ImGui::Indent();
+        ImGui::SetNextItemWidth(w);
+        if (ui::InputText(fld::lidar_dir, &_cfg.lidar_dir))
+            _cfg_ui.touched.insert("lidar_dir");
+        ui::help_on_hover_disabled(fld::lidar_dir_help);
+        ImGui::SetNextItemWidth(w);
+        if (ui::InputInt(fld::lidar_num_rays, &_cfg.lidar_num_rays))
+            _cfg_ui.touched.insert("lidar_num_rays");
+        ui::help_on_hover_disabled(fld::lidar_num_rays_help);
+        auto schedule_field = [&](const char* key, float& value, const Msg& label, const Msg& help) {
+            ImGui::SetNextItemWidth(w);
+            if (ui::InputFloat(label, &value, 0, 0, "%g"))
+                _cfg_ui.touched.insert(key);
+            ui::help_on_hover_disabled(help);
+        };
+        schedule_field("lidar_supervision_weight", _cfg.lidar_supervision_weight,
+                       fld::lidar_supervision_weight, fld::lidar_supervision_weight_help);
+        schedule_field("lidar_supervision_stop_iter", _cfg.lidar_supervision_stop_iter,
+                       fld::lidar_supervision_stop_iter, fld::lidar_supervision_stop_iter_help);
+        schedule_field("lidar_supervision_weight2", _cfg.lidar_supervision_weight2,
+                       fld::lidar_supervision_weight2, fld::lidar_supervision_weight2_help);
+        schedule_field("lidar_supervision_weight2_end", _cfg.lidar_supervision_weight2_end,
+                       fld::lidar_supervision_weight2_end, fld::lidar_supervision_weight2_end_help);
+        schedule_field("lidar_supervision_decay_iters", _cfg.lidar_supervision_decay_iters,
+                       fld::lidar_supervision_decay_iters, fld::lidar_supervision_decay_iters_help);
+        const spirula::LidarWeightSchedule schedule(_cfg);
+        char weight[32], minimum[32];
+        std::snprintf(weight, sizeof weight, "%g", schedule.fixed);
+        if (schedule.fixed_steps > 0)
+            ui::TextWrapped(rtmsg::fixed_preview, {schedule.fixed_steps, weight});
+        if (schedule.decay_steps > 0) {
+            std::snprintf(weight, sizeof weight, "%g", schedule.weight(schedule.fixed_steps));
+            std::snprintf(minimum, sizeof minimum, "%g", schedule.minimum);
+            ui::TextWrapped(rtmsg::decay_preview, {schedule.fixed_steps + 1,
+                            schedule.fixed_steps + schedule.decay_steps, weight, minimum});
+        }
+        macro_option("lidar_loss_mode", _cfg.lidar_loss_mode, fld::lidar_loss_mode,
+                     fld::lidar_loss_mode_help, {"l1", "log_l1"});
+        ImGui::Unindent();
+    }
     draw_dataset_aux(w);
 }
 
@@ -1025,7 +1084,8 @@ void GuiApp::draw_train_hud() {
 
 void GuiApp::draw_metrics() {
     static std::vector<TrainRunner::MetricPoint> pts;
-    _runner.get_metrics(pts);
+    TrainRunner::LidarStatus lidar;
+    _runner.get_metrics(pts, &lidar);
     if (pts.empty()) return;
 
     ImGui::Spacing();
@@ -1106,6 +1166,22 @@ void GuiApp::draw_metrics() {
     std::snprintf(loss, sizeof loss, "%.4f", last.rgb_loss);
     ui::TextWrapped(msg::status_metrics,
                     {format_count(last.num_splats), psnr, ssim, loss});
+    if (lidar.step > 0) {
+        char weight[32];
+        std::snprintf(weight, sizeof weight, "%.6g", lidar.weight);
+        ui::TextWrapped(rtmsg::step_weight, {weight, lidar.step});
+    }
+    if (lidar.rays > 0) {
+        char mae[32], hit[32], pose[48], gps[48];
+        std::snprintf(loss, sizeof loss, "%.5g", lidar.loss);
+        std::snprintf(mae, sizeof mae, "%.4g", lidar.mae);
+        std::snprintf(hit, sizeof hit, "%.1f", 100 * lidar.hit);
+        std::snprintf(pose, sizeof pose, "%.9f", lidar.pose_time);
+        std::snprintf(gps, sizeof gps, "%.9f", lidar.gps_time);
+        const char* tracer = lidar.optix ? (lidar.rebuilt ? "OptiX BUILD" : "OptiX UPDATE") : "BVH";
+        ui::TextWrapped(rtmsg::status,
+                        {lidar.step, loss, mae, hit, lidar.rays, pose, gps, tracer});
+    }
     if (val.has) {
         char vp[32], vs[32], bp[32];
         std::snprintf(vp, sizeof vp, "%.2f", val.psnr);

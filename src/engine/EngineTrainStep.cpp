@@ -238,6 +238,7 @@ static void _engine_step_optim_and_densify(
     std::map<std::string, float>& loss_dict
 ) {
     engine_pca_reg_step(step, cfg.pca_reg, loss_dict);
+    auto* lidar = cfg.lidar_rt.count > 0 ? engine_lidar_rt_step(cfg.lidar_rt, loss_dict) : nullptr;
     {
         SplatStageTimer stage_timer;
         engine_optim_step(step, cfg.optim);
@@ -293,6 +294,15 @@ static void _engine_step_optim_and_densify(
     engine().fwd.accum_weight = DeviceVector<float>();
     engine().fwd.accum_mode = DensifyAccumMode::None;
 
+    // Issue the optimizer before waiting for this scan's scalar metrics.
+    if (lidar) {
+        if (const auto* sums = lidar->read_previous()) {
+            loss_dict["lidar_loss"] = sums[0];
+            loss_dict["lidar_mae_m"] = sums[1];
+            loss_dict["lidar_hit"] = sums[2] / cfg.lidar_rt.count;
+            loss_dict["lidar_rays"] = (float)cfg.lidar_rt.count;
+        }
+    }
     loss_dict["num_added"] = (float)num_added;
     if (densify_grows_at(cfg.densify, step, max_steps)) {
         loss_dict["num_dead"]      = (float)engine().optim.last_num_dead;

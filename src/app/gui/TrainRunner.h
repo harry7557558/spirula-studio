@@ -47,6 +47,13 @@ public:
         float num_splats = 0;
     };
 
+    struct LidarStatus {
+        int step = 0, rays = 0;
+        float loss = 0, mae = 0, hit = 0, weight = 0;
+        double pose_time = 0, gps_time = 0;
+        bool optix = false, rebuilt = false;
+    };
+
     struct ValStatus {
         bool has = false;
         bool has_best = false;
@@ -125,7 +132,7 @@ public:
     // Time spent in the step loop, pauses excluded: < 0 before a session
     // exists, 0 until the loop starts, frozen once it ends.
     double elapsed_seconds();
-    void get_metrics(std::vector<MetricPoint>& out);
+    void get_metrics(std::vector<MetricPoint>& out, LidarStatus* lidar = nullptr);
     ValStatus latest_validation();
     void get_validation(std::vector<ValPoint>& out);
     std::vector<std::string> drain_log();
@@ -171,6 +178,7 @@ private:
     spirula::EvalProgress _eval;
     std::deque<double> _latencies;
     std::vector<MetricPoint> _metrics;
+    LidarStatus _lidar;
     ValStatus _val;
     std::vector<ValPoint> _val_points;
     std::vector<std::string> _log;

@@ -436,12 +436,20 @@ struct PcaRegConfig {
     bool      timed = false;
 };
 
+struct LidarRtStep {
+    const float* rays = nullptr;  // origin + training units/metre, then direction + measured metres
+    int count = 0;
+    float weight = 0;
+    bool log_l1 = false;
+};
+
 // Bundle passed to engine_train_step covering all per-step config groups.
 struct EngineStepConfig {
     LossConfig           loss;
     OptimConfig          optim;
     DensifyConfig        densify;
     PcaRegConfig         pca_reg;
+    LidarRtStep          lidar_rt;
     BilagridStepConfig   bilagrid;
     PpispStepConfig      ppisp;
     BackgroundStepConfig background;

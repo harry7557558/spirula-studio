@@ -293,6 +293,21 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, alpha_reg_weight, 0.0f, "geometry", "basic", "")                \
     X(int, alpha_reg_warmup, 12000, "geometry", "advanced", "")              \
     X(std::string, alpha_reg_warmup_schedule, "linear", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
+    X(std::string, depth_supervision_source, "images", "geometry", "basic", "images|lidar_rt|both")\
+    X(std::string, lidar_dir, "lidar", "geometry", "basic", "<data>/<folder>")\
+    X(std::string, lidar_las_file, "map_remov.las", "geometry", "advanced", "")\
+    X(std::string, lidar_poses_file, "poses.csv", "geometry", "advanced", "")\
+    X(int, lidar_num_rays, 4096, "geometry", "basic", "")                    \
+    X(int, lidar_update_every, 1, "geometry", "advanced", "")                \
+    X(int, lidar_sample_seed, 0, "geometry", "advanced", "")                 \
+    X(float, lidar_min, 0.2f, "geometry", "advanced", "")                    \
+    X(float, lidar_max, 10.0f, "geometry", "advanced", "")                   \
+    X(std::string, lidar_loss_mode, "l1", "geometry", "advanced", "l1|log_l1")\
+    X(float, lidar_supervision_weight, 0.9f, "geometry", "basic", "")        \
+    X(float, lidar_supervision_stop_iter, 0.4f, "geometry", "basic", "")       \
+    X(float, lidar_supervision_weight2, -1.0f, "geometry", "basic", "")      \
+    X(float, lidar_supervision_weight2_end, 0.001f, "geometry", "basic", "")   \
+    X(float, lidar_supervision_decay_iters, -1.0f, "geometry", "basic", "")   \
     X(float, depth_supervision_weight, 0.0f, "geometry", "basic", "")        \
     X(float, normal_supervision_weight, 0.01f, "geometry", "basic", "")      \
     X(std::optional<bool>, input_depth_is_ray_depth, std::nullopt, "geometry", "basic", "") \
@@ -461,7 +476,7 @@ struct TrainConfig {
 // GUI's parsed dataset; warping and depth flags span several headings.
 #define SS_DATASET_PARSE_FIELDS(X) \
     X(data) X(data_format) X(colmap_recon_dir) X(seed_pointcloud) X(image_dir) X(mask_dir) \
-    X(depth_dir) X(normal_dir) X(metashape_xml) X(metashape_ply) \
+    X(depth_supervision_source) X(depth_dir) X(normal_dir) X(metashape_xml) X(metashape_ply) \
     X(metashape_psx) X(train_resolution_divisor) X(max_resolution) X(downscale_rounding_mode) \
     X(exif_orientation) X(orientation_method) X(center_method) X(auto_scale_poses) \
     X(outlier_threshold) X(scene_center) X(scene_center_threshold) X(eval_mode) \
