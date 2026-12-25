@@ -76,6 +76,9 @@ std::map<std::string, Buffer> read_tar_npy(std::istream& in,
         if (m.name.size() < 4 ||
             m.name.compare(m.name.size() - 4, 4, ".npy") != 0) continue;
         NpyInfo info = npy_locate(in, m.data_offset, m.size);
+        const std::string& d = info.descr;
+        if (d.size() != 3 || (d[2] != '1' && d[2] != '2' && d[2] != '4' && d[2] != '8'))
+            throw std::runtime_error("checkpoint adapt: unsupported array type in " + m.name);
         Buffer b;
         b.descr = std::move(info.descr);
         b.bytes.resize((size_t)info.data_bytes);
@@ -106,7 +109,20 @@ void write_npy_member(std::ostream& out, const std::string& name,
 // cells: the cell-block layout uses bbc = 256, the per-splat-block (FPBO)
 // layout uses bbc = 256 * cells_per_splat.
 
-int64_t num_blocks(int64_t n, int64_t bbc) { return (n + bbc - 1) / bbc; }
+int64_t num_blocks(int64_t n, int64_t bbc) { return n ? (n + bbc - 1) / bbc : 0; }
+
+// state.json's counts size every read below, so each array has to back them.
+void require_bytes(const std::string& name, const Buffer& b, int64_t count, int64_t item) {
+    if (b.bytes.size() / (size_t)item < (size_t)count)
+        throw std::runtime_error("checkpoint adapt: " + name + " is shorter than state.json says");
+}
+
+int64_t state_count(const JsonValue& state, const char* key, int64_t limit) {
+    const double v = state.get_double(key, 0);
+    if (!(v >= 0 && v <= (double)limit))
+        throw std::runtime_error(std::string("checkpoint adapt: ") + key + " is out of range");
+    return (int64_t)v;
+}
 
 template <int BITS>
 void decode_linear_t(const uint8_t* packed, const float* bounds, int64_t n,
@@ -467,6 +483,17 @@ BilagridState bilagrid_state(const JsonValue& state, const char* which) {
     return b;
 }
 
+// Values per image's grid; the dimensions come straight from state.json.
+int64_t grid_cells(const BilagridState& b) {
+    int64_t cells = 1;
+    for (int d : {b.lhw[0], b.lhw[1], b.lhw[2], b.C}) {
+        if (d <= 0 || d > 1 << 15)
+            throw std::runtime_error("checkpoint adapt: bilagrid shape is out of range");
+        cells *= d;
+    }
+    return cells;
+}
+
 const std::optional<std::array<int, 3>>& target_grid(const TargetLayout& t,
                                                      std::string_view which) {
     if (which == "rgb")   return t.bilagrid_rgb;
@@ -537,12 +564,12 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
 
     if (!needs_adapt(state, t)) return std::nullopt;
 
-    const int64_t max_ck = (int64_t)state.get_double("max_num_splats", 0);
-    const int64_t cur_ck = (int64_t)state.get_double("cur_num_splats", 0);
-    const int     K_ck   = (int)state.get_double("num_sh", 0);
+    const int64_t max_ck = state_count(state, "max_num_splats", INT32_MAX);
+    const int64_t cur_ck = state_count(state, "cur_num_splats", max_ck);
+    const int     K_ck   = (int)state_count(state, "num_sh", 1024);
     const int64_t max_new = t.max_num_splats;
     const int     K_new   = t.num_sh;
-    const ColorRow row_ck{K_ck, (int)state.get_double("sb_lobes", 0)};
+    const ColorRow row_ck{K_ck, (int)state_count(state, "sb_lobes", 512)};
     const ColorRow row_new{K_new, t.sb_lobes};
     if (row_ck.sh() < 0 || row_new.sh() < 0)
         throw std::runtime_error("checkpoint adapt: lobe count exceeds the colour row");
@@ -566,6 +593,7 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
             "checkpoint adapt: world.opacities missing -- a checkpoint saved "
             "with save_full_checkpoint is required to resume with a different "
             "number of Gaussians.");
+    require_bytes("world.opacities", *it_op->second.plain, max_ck, 4);
     const int64_t target_cur = std::min(cur_ck, max_new);
     std::vector<int64_t> keep = keep_indices(it_op->second.plain->f32(),
                                              cur_ck, max_ck, target_cur);
@@ -577,6 +605,7 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
 
         if (cls && !cls->quant) {                       // plain per-splat float
             if (!parts.plain) continue;
+            require_bytes(base, *parts.plain, max_ck * (cls->is_sh ? 3 * K_ck : cls->ch), 4);
             if (cls->is_int) {
                 // bias_correction_steps: gather int32 rows the same way.
                 const int32_t* src = parts.plain->i32();
@@ -648,6 +677,11 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
                 return gather_rows(v.data(), cpp_ck, keep, max_new);
             };
 
+            const int64_t cell_bytes = cls->adam ? cls->bits / 4 : cls->bits / 8;
+            require_bytes(base + ".q", *parts.q, lin_ck * cell_bytes, 1);
+            require_bytes(base + ".qb", *parts.qb, num_blocks(lin_ck, bbc_ck),
+                          cls->adam ? sizeof(float4) : sizeof(float2));
+
             std::vector<uint8_t> pk;
             std::vector<float> bd;
             if (cls->adam) {
@@ -698,8 +732,11 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
             }
             if (field == "grids") {
                 if (!parts.plain) continue;
-                const int64_t cells = (int64_t)bs.lhw[0] * bs.lhw[1] * bs.lhw[2] * bs.C;
-                const int64_t n_grids = (int64_t)parts.plain->numel() / cells;
+                const int64_t cells = grid_cells(bs);
+                if (parts.plain->bytes.size() % (size_t)(cells * 4))
+                    throw std::runtime_error("checkpoint adapt: " + base +
+                                             " is not a whole number of grids");
+                const int64_t n_grids = (int64_t)parts.plain->bytes.size() / (cells * 4);
                 if (n_grids != n_img) image_count_error("bilagrid", n_grids, n_img);
                 emit[base] = same ? *parts.plain
                                   : from_floats(resample_grid(parts.plain->f32(),
@@ -710,15 +747,20 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
             if (field == "grids_q") {
                 if (!parts.q || !parts.qb) continue;
                 const int bits = bs.value_bits == 16 ? 16 : 8;
-                const int64_t cells = (int64_t)bs.lhw[0] * bs.lhw[1] * bs.lhw[2] * bs.C;
-                const int64_t n_grids =
-                    (int64_t)parts.q->bytes.size() / (cells * (bits == 16 ? 2 : 1));
+                const int64_t cells = grid_cells(bs);
+                const int64_t grid_bytes = cells * (bits == 16 ? 2 : 1);
+                if (parts.q->bytes.size() % (size_t)grid_bytes)
+                    throw std::runtime_error("checkpoint adapt: " + base +
+                                             " is not a whole number of grids");
+                const int64_t n_grids = (int64_t)parts.q->bytes.size() / grid_bytes;
                 if (n_grids != n_img) image_count_error("bilagrid", n_grids, n_img);
                 if (same) {
                     emit[base + ".q"] = *parts.q;
                     emit[base + ".qb"] = *parts.qb;
                     continue;
                 }
+                require_bytes(base + ".qb", *parts.qb, num_blocks(n_grids * cells, kBlock),
+                              sizeof(float2));
                 std::vector<float> v;
                 decode_linear(bits, parts.q->u8(), parts.qb->f32(),
                               n_grids * cells, kBlock, v);

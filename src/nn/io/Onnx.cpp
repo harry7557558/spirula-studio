@@ -7,11 +7,25 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <unordered_set>
 
 namespace nn {
+
+uint64_t element_count(const std::vector<int64_t>& shape) {
+    uint64_t n = 1;
+    for (int64_t d : shape) {
+        NN_CHECK(d >= 0, "negative tensor dimension");
+        NN_CHECK(!d || n <= (uint64_t)std::numeric_limits<int64_t>::max() / (uint64_t)d,
+                 "tensor dimensions overflow");
+        n *= (uint64_t)d;
+    }
+    return n;
+}
+
 namespace {
 
 // ONNX TensorProto.DataType, the handful that can appear as a weight.
@@ -142,6 +156,9 @@ void decode_raw(const Reader& raw, int32_t dt, int64_t count, std::vector<float>
             nn::fail("initializer '%s': %zu raw bytes for %lld %s elements", name, bytes,
                      (long long)count, dtype_name(dt));
     };
+    // No element is under a byte, so this bounds the allocation by the data.
+    NN_CHECK((uint64_t)count <= bytes, "initializer '%s': %zu raw bytes for %lld elements",
+             name, bytes, (long long)count);
     out.resize((size_t)count);
     // raw_data is little-endian by specification. Every platform this builds
     // for is little-endian, so these are memcpys; a big-endian port would swap
@@ -258,8 +275,14 @@ struct Loader {
             it = external.emplace(ref.location, std::move(fin)).first;
         }
         std::ifstream& fin = *it->second;
-        scratch.resize((size_t)ref.length);
         fin.clear();
+        const std::streamoff size = fin.seekg(0, std::ios::end).tellg();
+        NN_CHECK(size >= 0 && ref.offset <= (uint64_t)size &&
+                     ref.length <= (uint64_t)size - ref.offset,
+                 "initializer '%s': %llu bytes at offset %llu are outside '%s'", name,
+                 (unsigned long long)ref.length, (unsigned long long)ref.offset,
+                 ref.location.c_str());
+        scratch.resize((size_t)ref.length);
         fin.seekg((std::streamoff)ref.offset);
         NN_CHECK((bool)fin.read(reinterpret_cast<char*>(scratch.data()),
                                 (std::streamsize)ref.length),
@@ -323,6 +346,18 @@ OnnxTensor read_tensor_proto(Loader& L, Reader r,
                 break;  // segment, string_data, doc_string, ...
         }
     }
+    const char* name = t.name.empty() ? "<unnamed>" : t.name.c_str();
+    const int64_t count = t.numel();
+    if (count > (int64_t)1 << 32)
+        nn::fail("initializer '%s' declares %lld elements", name, (long long)count);
+    if (location == kLocationExternal) {
+        // External data stays in the model's own directory tree.
+        const std::filesystem::path rel(ext.location);
+        NN_CHECK(!rel.has_root_path() && std::find(rel.begin(), rel.end(), "..") == rel.end(),
+                 "initializer '%s': external location '%s' leaves the model directory", name,
+                 ext.location.c_str());
+    }
+
     if (external_files) {
         if (location == kLocationExternal) {
             NN_CHECK(!ext.location.empty(), "initializer '%s' is external with no location",
@@ -335,10 +370,6 @@ OnnxTensor read_tensor_proto(Loader& L, Reader r,
         return t;
     }
 
-    const char* name = t.name.empty() ? "<unnamed>" : t.name.c_str();
-    const int64_t count = t.numel();
-    if (count < 0 || count > (int64_t)1 << 32)
-        nn::fail("initializer '%s' declares %lld elements", name, (long long)count);
     t.was_f16 = (dt == kFloat16);
 
     if (location == kLocationExternal) {

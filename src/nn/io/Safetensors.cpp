@@ -88,7 +88,8 @@ struct Json {
             return v;
         }
     }
-    void skip_value() {
+    void skip_value(int depth = 0) {
+        if (depth > 256) bad("nesting too deep");
         ws();
         if (peek('"')) { str(); return; }
         if (peek('[')) { ints(); return; }
@@ -98,7 +99,7 @@ struct Json {
             while (true) {
                 str();
                 expect(':');
-                skip_value();
+                skip_value(depth + 1);
                 if (peek(',')) { ++p; continue; }
                 expect('}');
                 return;
@@ -178,6 +179,7 @@ std::unordered_map<std::string, SafetensorsFile::Entry> parse_safetensors_header
             ++j.p;
             NN_CHECK(offsets && !e.dtype.empty(), "%s: tensor '%s' lacks dtype or offsets",
                      what.c_str(), name.c_str());
+            element_count(e.shape);  // every reader of the entry may multiply it out
             entries[name] = std::move(e);
         }
         if (j.peek(',')) ++j.p;
@@ -209,7 +211,7 @@ OnnxTensor SafetensorsFile::read(const std::string& name) const {
     else if (e.dtype == "F16" || e.dtype == "BF16") elem = 2;
     else fail("%s: tensor '%s' is %s; only float tensors are read", path_.c_str(),
               name.c_str(), e.dtype.c_str());
-    NN_CHECK(e.end - e.begin == (uint64_t)n * elem,
+    NN_CHECK((e.end - e.begin) % elem == 0 && (e.end - e.begin) / elem == (uint64_t)n,
              "%s: tensor '%s' holds %llu bytes for %lld %s elements", path_.c_str(),
              name.c_str(), (unsigned long long)(e.end - e.begin), (long long)n,
              e.dtype.c_str());

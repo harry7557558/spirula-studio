@@ -33,6 +33,18 @@ struct Value {
     TorchCheckpoint::Entry tensor;
 };
 
+// Every value of the pickles read through it. Unlinking them on exit frees deep
+// or self-containing object graphs without recursion.
+struct Values {
+    std::vector<V> all;
+    ~Values() {
+        for (const V& v : all) {
+            v->items.clear();
+            v->pairs.clear();
+        }
+    }
+};
+
 uint32_t storage_width(const std::string& dtype) {
     if (dtype == "ComplexFloatStorage") return 8;
     if (dtype == "FloatStorage" || dtype == "IntStorage") return 4;
@@ -54,21 +66,11 @@ bool allowed_global(const std::string& s) {
            t == "ComplexFloatStorage";
 }
 
-uint64_t elements(const std::vector<int64_t>& shape) {
-    uint64_t n = 1;
-    for (int64_t d : shape) {
-        NN_CHECK(d >= 0, "negative checkpoint tensor dimension");
-        NN_CHECK(!d || n <= (uint64_t)std::numeric_limits<int64_t>::max() / (uint64_t)d,
-                 "checkpoint tensor dimensions overflow");
-        n *= (uint64_t)d;
-    }
-    return n;
-}
-
 class Pickle {
 public:
-    Pickle(const std::vector<uint8_t>& bytes, const std::string& path, size_t start = 0)
-        : bytes_(bytes), path_(path), pos_(start) {}
+    Pickle(const std::vector<uint8_t>& bytes, const std::string& path, Values& values,
+           size_t start = 0)
+        : bytes_(bytes), path_(path), values_(values), pos_(start) {}
 
     // `whole`: the pickle must end exactly at the end of `bytes`. A legacy file
     // is several pickles back to back, read with it off.
@@ -133,13 +135,14 @@ public:
 private:
     const std::vector<uint8_t>& bytes_;
     const std::string& path_;
+    Values& values_;
     size_t pos_ = 0, objects_ = 0;
     std::vector<V> stack_, memo_;
 
     void require(bool ok, const char* why) const { NN_CHECK(ok, "%s: %s", path_.c_str(), why); }
     uint8_t byte() { require(pos_ < bytes_.size(), "truncated pickle operand"); return bytes_[pos_++]; }
     uint64_t uint_le(int count) { uint64_t v = 0; for (int i = 0; i < count; ++i) v |= (uint64_t)byte() << (8 * i); return v; }
-    V make(Kind kind) { require(++objects_ <= kObjectLimit, "too many checkpoint objects"); V v = std::make_shared<Value>(); v->kind = kind; return v; }
+    V make(Kind kind) { require(++objects_ <= kObjectLimit, "too many checkpoint objects"); V v = std::make_shared<Value>(); v->kind = kind; values_.all.push_back(v); return v; }
     void push(V v) { require(stack_.size() < kObjectLimit, "checkpoint stack limit exceeded"); stack_.push_back(std::move(v)); }
     V pop() { require(!stack_.empty(), "checkpoint stack underflow"); V v = stack_.back(); stack_.pop_back(); return v; }
     V top() const { require(!stack_.empty(), "checkpoint stack underflow"); return stack_.back(); }
@@ -255,7 +258,8 @@ private:
         v->tensor.offset = (uint64_t)a[1]->integer;
         v->tensor.shape = dimensions(a[2]); v->tensor.stride = dimensions(a[3]);
         require(v->tensor.shape.size() == v->tensor.stride.size(), "tensor shape/stride rank differs");
-        const uint64_t n = elements(v->tensor.shape);
+        const uint64_t n = element_count(v->tensor.shape);
+        require(n <= v->tensor.storage_elements, "tensor is larger than its storage");
         uint64_t last = v->tensor.offset;
         for (size_t i = 0; n && i < v->tensor.shape.size(); ++i) {
             const uint64_t d = (uint64_t)v->tensor.shape[i] - 1, s = (uint64_t)v->tensor.stride[i];
@@ -332,7 +336,11 @@ void decode(Storage kind, const uint8_t* p, uint64_t step, float* out, uint64_t 
 // The numbers of a config dict beside the weights, by dotted path. A list keeps
 // its None entries as NaN, so positions still line up.
 void flatten_config(const V& v, const std::string& key,
-                    std::map<std::string, std::vector<double>>& out) {
+                    std::map<std::string, std::vector<double>>& out, size_t& visits,
+                    int depth = 0) {
+    // A shared or self-containing graph has no bound of its own.
+    visits += 1 + v->items.size();
+    NN_CHECK(depth <= 256 && visits <= kObjectLimit, "checkpoint config is nested too deeply");
     auto number = [](const V& x, double* d) {
         if (x->kind == Kind::Integer) { *d = (double)x->integer; return true; }
         if (x->kind == Kind::Real) { *d = x->real; return true; }
@@ -341,7 +349,7 @@ void flatten_config(const V& v, const std::string& key,
     };
     double d = 0;
     if (v->kind == Kind::Dict) {
-        for (const auto& p : v->pairs) flatten_config(p.second, key + "." + p.first->text, out);
+        for (const auto& p : v->pairs) flatten_config(p.second, key + "." + p.first->text, out, visits, depth + 1);
     } else if (v->kind == Kind::Sequence) {
         std::vector<double> list;
         for (const V& x : v->items) {
@@ -372,9 +380,10 @@ V state_dict(V root, const std::string& path, std::map<std::string, std::vector<
         if ((p.first->text == "state_dict" || p.first->text == "model" ||
              p.first->text == "model_state_dict") &&
             p.second->kind == Kind::Dict) { state = p.second; break; }
+    size_t visits = 0;
     if (state != root)
         for (const auto& p : root->pairs)
-            if (p.second != state) flatten_config(p.second, p.first->text, config);
+            if (p.second != state) flatten_config(p.second, p.first->text, config, visits);
     return state;
 }
 
@@ -421,8 +430,8 @@ void TorchCheckpoint::Impl::open_safetensors() {
                 : se.dtype == "BF16" ? "BFloat16Storage" : se.dtype;
         e.shape = se.shape;
         e.stride.assign(se.shape.size(), 1);
-        for (size_t i = se.shape.size(); i-- > 1;) e.stride[i - 1] = e.stride[i] * se.shape[i];
-        e.storage_elements = elements(se.shape);
+        for (size_t i = se.shape.size(); i-- > 1;) e.stride[i - 1] = (int64_t)((uint64_t)e.stride[i] * (uint64_t)se.shape[i]);
+        e.storage_elements = element_count(se.shape);
         entries.emplace(name, std::move(e));
     }
     NN_CHECK(!entries.empty(), "%s: empty safetensors file", path.c_str());
@@ -441,8 +450,9 @@ void TorchCheckpoint::Impl::open_legacy() {
     NN_CHECK(f, "%s: cannot read checkpoint", path.c_str());
 
     size_t pos = sizeof kLegacyMagic;
+    Values values;
     auto next = [&] {
-        Pickle p(head, path, pos);
+        Pickle p(head, path, values, pos);
         V v = p.read(false);
         pos = p.end();
         return v;
@@ -539,7 +549,8 @@ TorchCheckpoint::TorchCheckpoint(const std::string& path) : impl_(new Impl) {
         NN_CHECK(std::string(bytes.begin(), bytes.end()) == "little", "%s: only little-endian checkpoints are supported", path.c_str());
     }
     const auto bytes = archive.read(pickle_index, kMetadataLimit, path);
-    const V root = state_dict(Pickle(bytes, path).read(), path, impl_->config);
+    Values values;
+    const V root = state_dict(Pickle(bytes, path, values).read(), path, impl_->config);
     for (const auto& p : root->pairs) {
         NN_CHECK(p.second->kind == Kind::Tensor, "%s: state dictionary entry '%s' is not a tensor", path.c_str(), p.first->text.c_str());
         Entry e = p.second->tensor;
@@ -600,7 +611,7 @@ OnnxTensor TorchCheckpoint::Reader::read(const std::string& name) {
     if (checkpoint_.impl_->safetensors) return checkpoint_.impl_->safetensors->read(name);
     const Entry& e = checkpoint_.entry(name);
     const std::string& path = checkpoint_.path();
-    const uint64_t n = elements(e.shape);
+    const uint64_t n = element_count(e.shape);
     NN_CHECK(n <= std::numeric_limits<size_t>::max() / sizeof(float), "%s: tensor too large for host", path.c_str());
     const uint32_t width = storage_width(e.dtype);
     std::vector<uint8_t> bytes;

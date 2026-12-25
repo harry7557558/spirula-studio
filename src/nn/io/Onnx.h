@@ -29,6 +29,9 @@
 
 namespace nn {
 
+// Elements of a shape read from a file; throws on a negative or overflowing one.
+uint64_t element_count(const std::vector<int64_t>& shape);
+
 // One initializer, converted to f32 on the host. ONNX shapes are PyTorch order
 // already, which is also nn::Tensor's, so the shape is carried verbatim.
 struct OnnxTensor {
@@ -40,11 +43,7 @@ struct OnnxTensor {
     // fetching, and this is how a loader knows it is not throwing bits away.
     bool                 was_f16 = false;
 
-    int64_t numel() const {
-        int64_t n = 1;
-        for (int64_t d : shape) n *= d;
-        return n;
-    }
+    int64_t numel() const { return (int64_t)element_count(shape); }
     // "[16, 3, 3, 3]", for error messages.
     std::string shapeString() const;
 };

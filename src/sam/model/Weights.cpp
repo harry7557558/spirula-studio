@@ -361,6 +361,7 @@ void WeightStore::load(const std::string& path) {
         NN_CHECK(h.n_global_attn >= 0 && h.n_global_attn <= 8,
                    "model declares %d global-attention blocks", h.n_global_attn);
         NN_CHECK((bool)fin, "'%s' ended inside the hyperparameter block", path.c_str());
+        NN_CHECK(h.patch_size > 0, "'%s' declares patch size %d", path.c_str(), h.patch_size);
     }
 
     if (sam2)
@@ -382,6 +383,7 @@ void WeightStore::load(const std::string& path) {
     uint64_t chunk_cursor = 0;
     std::vector<uint64_t> chunk_sizes;
 
+    const uint64_t file_size = std::filesystem::file_size(path);
     for (int32_t t = 0; t < n_tensors; ++t) {
         int32_t n_dims = 0, name_len = 0, dtype = 0;
         NN_CHECK(read_pod(fin, n_dims) && read_pod(fin, name_len) && read_pod(fin, dtype),
@@ -410,8 +412,10 @@ void WeightStore::load(const std::string& path) {
         uint64_t pad = (32 - pos % 32) % 32;
         if (pad) fin.seekg((std::streamoff)pad, std::ios::cur);
 
-        int64_t n = 1;
-        for (int64_t d : r.shape) n *= d;
+        const int64_t n = (int64_t)nn::element_count(r.shape);
+        // The densest format, Q4_0, still spends over half a byte per element.
+        NN_CHECK((uint64_t)n / 2 <= file_size, "tensor '%s' is larger than '%s'",
+                 r.name.c_str(), path.c_str());
         r.file_offset = (uint64_t)fin.tellg();
         r.file_bytes = file_bytes_for(r.dtype, n, r.shape.back());
         NN_CHECK(r.file_bytes > 0, "tensor '%s' has unsupported dtype %d",
@@ -431,8 +435,8 @@ void WeightStore::load(const std::string& path) {
         device_cursor += bytes;
 
         fin.seekg((std::streamoff)r.file_bytes, std::ios::cur);
-        NN_CHECK((bool)fin, "'%s' ended inside tensor '%s'", path.c_str(),
-                   r.name.c_str());
+        NN_CHECK((bool)fin && r.file_offset + r.file_bytes <= file_size,
+                 "'%s' ended inside tensor '%s'", path.c_str(), r.name.c_str());
         records.push_back(std::move(r));
     }
 
