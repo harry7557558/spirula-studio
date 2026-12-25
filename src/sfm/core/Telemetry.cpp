@@ -6,6 +6,7 @@
 
 #include "sfm/core/Telemetry.h"
 
+#include "core/HostMemory.h"
 #include "core/KandaoBox.h"
 #include "sfm/core/AndroidCapture.h"
 #include "sfm/core/DjiSrt.h"
@@ -238,7 +239,13 @@ struct Movie {
     double unixStart() const { return creation_1904 ? (double)creation_1904 - 2082844800.0 : 0.0; }
 };
 
-bool parse_trak(const uint8_t* data, size_t size, uint64_t& budget, Track& tk) {
+struct SampleBudget {
+    uint64_t payload;
+    size_t entries;
+};
+
+bool parse_trak(const uint8_t* data, size_t size, SampleBudget& budget, Track& tk,
+                std::string& error) {
     Box mdia, minf, stbl, b;
     if (!find_box(data, size, fourcc("mdia"), mdia)) return false;
     if (find_box(data, size, fourcc("tkhd"), b) && b.payload_size >= 84) {
@@ -272,91 +279,111 @@ bool parse_trak(const uint8_t* data, size_t size, uint64_t& budget, Track& tk) {
     if (find_box(stbl.payload, stbl.payload_size, fourcc("stsd"), b) && b.payload_size > 16)
         tk.sample_type = be32(b.payload + 12);
 
-    std::vector<uint32_t> sizes;
-    uint32_t const_size = 0;
-    if (find_box(stbl.payload, stbl.payload_size, fourcc("stsz"), b) && b.payload_size >= 12) {
-        const_size = be32(b.payload + 4);
-        const uint32_t count = be32(b.payload + 8);
-        if (const_size == 0) {
-            if (b.payload_size < 12 + 4ull * count) return false;
-            sizes.reserve(count);
-            for (uint32_t i = 0; i < count; i++) {
-                const uint32_t s = be32(b.payload + 12 + 4 * i);
-                if (s > budget) break;
-                budget -= s;
-                sizes.push_back(s);
-            }
-        } else {
-            // Clamped, not refused: a truncated recording still loads.
-            sizes.assign((size_t)std::min<uint64_t>(count, budget / const_size), const_size);
-            budget -= sizes.size() * (uint64_t)const_size;
+    Box sizes, chunks, mapping, timing, composition;
+    if (!find_box(stbl.payload, stbl.payload_size, fourcc("stsz"), sizes) || sizes.payload_size < 12)
+        return false;
+    const uint32_t fixed_size = be32(sizes.payload + 4);
+    const uint32_t declared = be32(sizes.payload + 8);
+    if (!declared || (!fixed_size && sizes.payload_size < 12 + 4ull * declared)) return false;
+    const auto sample_size = [&](size_t i) {
+        return fixed_size ? fixed_size : be32(sizes.payload + 12 + 4 * i);
+    };
+
+    const bool wide = !find_box(stbl.payload, stbl.payload_size, fourcc("stco"), chunks) ||
+                      chunks.payload_size < 8;
+    if (wide && (!find_box(stbl.payload, stbl.payload_size, fourcc("co64"), chunks) ||
+                 chunks.payload_size < 8)) return false;
+    const size_t stride = wide ? 8 : 4;
+    const uint64_t chunk_count = be32(chunks.payload + 4);
+    if (!chunk_count || chunks.payload_size < 8 + stride * chunk_count) return false;
+
+    const uint32_t runs = find_box(stbl.payload, stbl.payload_size, fourcc("stsc"), mapping) &&
+                          mapping.payload_size >= 8 ? be32(mapping.payload + 4) : 0;
+    if (runs && mapping.payload_size < 8 + 12ull * runs) return false;
+    const auto first_chunk = [&](uint32_t run) { return be32(mapping.payload + 8 + 12ull * run); };
+    const auto samples_per_chunk = [&](uint32_t run) {
+        return runs ? be32(mapping.payload + 12 + 12ull * run) : 1u;
+    };
+    const uint64_t chunk_end = chunk_count + 1;
+    uint64_t mapped = runs ? 0 : chunk_count;
+    if (runs && first_chunk(0) != 1) return false;
+    uint64_t first = 1;
+    for (uint32_t run = 0; run < runs; run++) {
+        const bool last_run = run + 1 == runs;
+        const uint64_t next = last_run ? chunk_end : first_chunk(run + 1);
+        if (!last_run && next <= first) return false;
+        mapped += (std::min(next, chunk_end) - std::min(first, chunk_end)) * samples_per_chunk(run);
+        first = next;
+    }
+
+    const uint32_t time_runs = find_box(stbl.payload, stbl.payload_size, fourcc("stts"), timing) &&
+                               timing.payload_size >= 8 ? be32(timing.payload + 4) : 0;
+    const uint32_t composition_runs = tk.timescale &&
+        find_box(stbl.payload, stbl.payload_size, fourcc("ctts"), composition) &&
+        composition.payload_size >= 8 ? be32(composition.payload + 4) : 0;
+    if ((time_runs && timing.payload_size < 8 + 8ull * time_runs) ||
+        (composition_runs && composition.payload_size < 8 + 8ull * composition_runs)) return false;
+
+    size_t count = (size_t)std::min<uint64_t>(declared, mapped);
+    uint64_t payload = 0;
+    if (fixed_size) {
+        count = (size_t)std::min<uint64_t>(count, budget.payload / fixed_size);
+        payload = (uint64_t)count * fixed_size;
+    } else {
+        size_t i = 0;
+        for (; i < count && i <= budget.entries; i++) {
+            const uint32_t bytes = sample_size(i);
+            if (bytes > budget.payload - payload) break;
+            payload += bytes;
         }
+        count = i;
     }
-    if (sizes.empty()) return false;
-
-    std::vector<uint64_t> chunks;
-    if (find_box(stbl.payload, stbl.payload_size, fourcc("stco"), b) && b.payload_size >= 8) {
-        const uint32_t count = be32(b.payload + 4);
-        if (b.payload_size < 8 + 4ull * count) return false;
-        for (uint32_t i = 0; i < count; i++) chunks.push_back(be32(b.payload + 8 + 4 * i));
-    } else if (find_box(stbl.payload, stbl.payload_size, fourcc("co64"), b) && b.payload_size >= 8) {
-        const uint32_t count = be32(b.payload + 4);
-        if (b.payload_size < 8 + 8ull * count) return false;
-        for (uint32_t i = 0; i < count; i++) chunks.push_back(be64(b.payload + 8 + 8 * i));
+    if (count > budget.entries) {
+        error = "video sample tables exceed the memory budget";
+        return false;
     }
-    if (chunks.empty()) return false;
+    if (count == 0) return false;
 
-    struct StscEntry { uint32_t first_chunk, per_chunk; };
-    std::vector<StscEntry> stsc;
-    if (find_box(stbl.payload, stbl.payload_size, fourcc("stsc"), b) && b.payload_size >= 8) {
-        const uint32_t count = be32(b.payload + 4);
-        if (b.payload_size < 8 + 12ull * count) return false;
-        for (uint32_t i = 0; i < count; i++)
-            stsc.push_back({be32(b.payload + 8 + 12 * i), be32(b.payload + 12 + 12 * i)});
-    }
-    if (stsc.empty()) stsc.push_back({1, 1});
-
-    tk.samples.resize(sizes.size());
+    tk.samples.resize(count);
+    uint32_t run = 0;
     size_t si = 0;
-    for (size_t ci = 0; ci < chunks.size() && si < sizes.size(); ci++) {
-        uint32_t per = stsc[0].per_chunk;
-        for (const StscEntry& e : stsc)
-            if (e.first_chunk <= ci + 1) per = e.per_chunk;
-        uint64_t off = chunks[ci];
-        for (uint32_t k = 0; k < per && si < sizes.size(); k++, si++) {
+    for (uint64_t ci = 1; ci < chunk_end && si < count; ci++) {
+        if (run + 1 < runs && ci == first_chunk(run + 1)) run++;
+        const uint32_t per = samples_per_chunk(run);
+        const uint8_t* offset = chunks.payload + 8 + stride * (ci - 1);
+        uint64_t off = wide ? be64(offset) : be32(offset);
+        for (uint32_t k = 0; k < per && si < count; k++, si++) {
+            const uint32_t bytes = sample_size(si);
             tk.samples[si].offset = off;
-            tk.samples[si].size = sizes[si];
-            off += sizes[si];
+            tk.samples[si].size = bytes;
+            off += bytes;
         }
     }
-    tk.samples.resize(si);
 
-    if (find_box(stbl.payload, stbl.payload_size, fourcc("stts"), b) && b.payload_size >= 8) {
-        const uint32_t count = be32(b.payload + 4);
-        if (b.payload_size < 8 + 8ull * count) return false;
+    if (time_runs) {
         uint64_t dts = 0;
         size_t k = 0;
-        for (uint32_t i = 0; i < count && k < tk.samples.size(); i++) {
-            const uint32_t n = be32(b.payload + 8 + 8 * i);
-            const uint32_t delta = be32(b.payload + 12 + 8 * i);
-            for (uint32_t j = 0; j < n && k < tk.samples.size(); j++, k++) {
+        for (uint32_t i = 0; i < time_runs && k < count; i++) {
+            const uint32_t n = be32(timing.payload + 8 + 8ull * i);
+            const uint32_t delta = be32(timing.payload + 12 + 8ull * i);
+            for (uint32_t j = 0; j < n && k < count; j++, k++) {
                 tk.samples[k].t = tk.timescale ? (double)dts / tk.timescale : 0.0;
                 dts += delta;
             }
         }
     }
-    if (find_box(stbl.payload, stbl.payload_size, fourcc("ctts"), b) && b.payload_size >= 8 && tk.timescale) {
-        const uint32_t count = be32(b.payload + 4);
-        if (b.payload_size < 8 + 8ull * count) return false;
-        const bool is_signed = b.payload[0] == 1;
+    if (composition_runs) {
+        const bool is_signed = composition.payload[0] == 1;
         size_t k = 0;
-        for (uint32_t i = 0; i < count && k < tk.samples.size(); i++) {
-            const uint32_t n = be32(b.payload + 8 + 8 * i);
-            const uint32_t v = be32(b.payload + 12 + 8 * i);
+        for (uint32_t i = 0; i < composition_runs && k < count; i++) {
+            const uint32_t n = be32(composition.payload + 8 + 8ull * i);
+            const uint32_t v = be32(composition.payload + 12 + 8ull * i);
             const double off = (is_signed ? (double)(int32_t)v : (double)v) / tk.timescale;
-            for (uint32_t j = 0; j < n && k < tk.samples.size(); j++, k++) tk.samples[k].cto = off;
+            for (uint32_t j = 0; j < n && k < count; j++, k++) tk.samples[k].cto = off;
         }
     }
+    budget.payload -= payload;
+    budget.entries -= count;
     return true;
 }
 
@@ -414,9 +441,14 @@ bool read_movie(const Source& src, Movie& mv, bool& is_mp4, std::string& error) 
     }
     if (moov.empty()) return false;
 
-    // Sample bytes all tracks together may claim: they share one file.
-    uint64_t budget = src.size();
+    const auto host = spirula::hostMemory();
+    const size_t headroom = host.available && host.commit ? std::min(host.available, host.commit)
+                                                         : std::max(host.available, host.commit);
+    // Source, telemetry and preview workers can probe concurrently.
+    const size_t sample_ram = std::min<size_t>(128u << 20, (headroom ? headroom : 512u << 20) / 16);
+    SampleBudget budget{src.size(), sample_ram / sizeof(Sample)};
     each_box(moov.data(), moov.size(), [&](const Box& b) {
+        if (!error.empty()) return;
         if (b.type == fourcc("mvhd") && b.payload_size >= 20) {
             if (b.payload[0] == 1 && b.payload_size >= 32) {
                 mv.creation_1904 = be64(b.payload + 4);
@@ -429,7 +461,7 @@ bool read_movie(const Source& src, Movie& mv, bool& is_mp4, std::string& error) 
             }
         } else if (b.type == fourcc("trak")) {
             Track tk;
-            if (parse_trak(b.payload, b.payload_size, budget, tk)) mv.tracks.push_back(std::move(tk));
+            if (parse_trak(b.payload, b.payload_size, budget, tk, error)) mv.tracks.push_back(std::move(tk));
         } else if (b.type == fourcc("udta")) {
             mv.udta.assign(b.payload, b.payload + b.payload_size);
             Box g;
@@ -439,7 +471,7 @@ bool read_movie(const Source& src, Movie& mv, bool& is_mp4, std::string& error) 
             mv.moov_meta.assign(b.payload, b.payload + b.payload_size);
         }
     });
-    return true;
+    return error.empty();
 }
 
 // ================
