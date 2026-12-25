@@ -91,6 +91,16 @@ struct PlyElement {
     }
 };
 
+// A whole, non-negative row count ("100", "+100", "100.0"), or -1.
+int64_t ply_row_count(const std::string& s) {
+    int64_t n = -1;
+    const char* last = s.data() + s.size();
+    auto [p, ec] = std::from_chars(s.data() + (s[0] == '+'), last, n);
+    if (ec != std::errc()) return -1;
+    if (p != last && *p == '.') p = std::find_if(p + 1, last, [](char c) { return c != '0'; });
+    return p == last && n >= 0 ? n : -1;
+}
+
 std::vector<std::string> split_ws(const std::string& s) {
     std::vector<std::string> out;
     size_t i = 0;
@@ -139,11 +149,7 @@ PlyVertexReader::PlyVertexReader(std::string bytes, std::string what)
             if (tok.size() < 3) throw std::runtime_error("PLY: bad element line in " + what_);
             PlyElement e;
             e.name = tok[1];
-            const char* last = tok[2].data() + tok[2].size();
-            const char* first = tok[2].data() + (tok[2][0] == '+');
-            const auto parsed = std::from_chars(first, last, e.count);
-            if (parsed.ec != std::errc() || parsed.ptr != last || e.count < 0)
-                throw std::runtime_error("PLY: bad element count in " + what_);
+            e.count = ply_row_count(tok[2]);
             elements.push_back(std::move(e));
         } else if (tok[0] == "property") {
             if (elements.empty()) throw std::runtime_error("PLY: property before element");
@@ -162,6 +168,7 @@ PlyVertexReader::PlyVertexReader(std::string bytes, std::string what)
     const char* end = bytes_.data() + bytes_.size();
     // Rows the rest of the file can hold; n ascii values take at least 2n - 1 bytes.
     auto require_rows = [&](const PlyElement& el) {
+        if (el.count < 0) throw std::runtime_error("PLY: bad element count in " + what_);
         const size_t left = (size_t)(end - p) + (binary ? 0 : 1);
         const size_t row = binary ? el.stride() : 2 * el.props.size();
         if ((uint64_t)el.count > left / std::max<size_t>(row, 1))

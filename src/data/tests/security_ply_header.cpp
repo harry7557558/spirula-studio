@@ -71,11 +71,18 @@ int main() {
               "7\n8\n1 2 3\n4 5 6"),
           digits);
     loads("count with a plus sign", ply("ascii", "element vertex +2\n" + kXyz, "1 2 3\n4 5 6"), digits);
+    loads("whole count with decimals", ply("ascii", "element vertex 2.0\n" + kXyz, "1 2 3\n4 5 6"), digits);
+    loads("bad count after vertex",
+          ply("ascii", "element vertex 2\n" + kXyz + "element face -1\nelement edge x\n",
+              "1 2 3\n4 5 6"),
+          digits);
     loads("empty cloud", ply("ascii", "element vertex 0\n" + kXyz, ""), {});
 
     rejected("overflowing count",
              ply(bin, "element vertex 6148914691236517206\n" + kXyz, zeros));
     rejected("negative count", ply(bin, "element vertex -1\n" + kXyz, zeros));
+    rejected("fractional count", ply(bin, "element vertex 1.5\n" + kXyz, zeros));
+    rejected("exponent count", ply(bin, "element vertex 1e0\n" + kXyz, zeros));
     rejected("negative count before vertex",
              ply(bin, "element junk -1000\nproperty float a\nelement vertex 2\n" + kXyz,
                  zeros));
