@@ -1532,6 +1532,7 @@ async function updateProgress() {
       let text = `${progress.step}/${progress.total_steps}`;
       if (progress.latency_ms) {
         text += ` | ${progress.latency_ms.toFixed(1)}ms/step`;
+        if (progress.batch_size > 1) text += ` | ${progress.batch_size} images/step`;
       }
       if (progress.elapsed_time) {
         text += ` <br/> ${progress.elapsed_time.toFixed(1)}s elapsed`;

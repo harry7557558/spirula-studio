@@ -655,7 +655,7 @@ independent of the requested total Gaussian cap. Train one full model with
 spirula train 3dgs --data "$DATASET" --cap-max 2500000 \
   --partition partition.json --partition-part 0 --num-iterations 6000 \
   --eval-mode interval --eval-interval 8 --eval-lpips 0 --eval-align 0 \
-  --sampling-seed 42 --max-batch-per-epoch 800 --max-resolution 1200 --sh-degree 3 \
+  --sampling-seed 42 --batch-reference 800 --max-resolution 1200 --sh-degree 3 \
   --sh-degree-warmup-every 0 --progressive-resolution 0 \
   --scene-center none --relative-scale 1 \
   --auto-scale-poses 0 --load-depths 0 --load-normals 0 --roi-region off \

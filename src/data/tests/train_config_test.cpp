@@ -33,17 +33,26 @@ static void saved_config() {
         "optimizer_offload": "",
         "train_frame": "points",
         "use_revised_densification": false,
+        "max_batch_per_epoch": 640,
         "cache_images": "cpu",
         "num_iterations": 1234
     })"), cfg);
     check(spirula::train_config_error(cfg).empty(), "old config still loads");
     check(cfg.cache_images == "cpu" && cfg.num_iterations == 1234,
           "supported settings survive loading an old config");
+    check(cfg.batch_reference == 640.0f, "the legacy batch setting loads as batch_reference");
+    const JsonValue batch_only = json_parse(R"({"max_batch_per_epoch": 640})");
+    check(train_config_json_has_fields(batch_only), "a legacy batch-only preset is recognized");
+    train_config_from_json(json_parse(R"({"max_batch_per_epoch": 640, "batch_reference": 500.5})"), cfg);
+    check(cfg.batch_reference == 500.5f, "the current batch reference takes precedence");
+    check(spirula::build_step_config(cfg, {}, 0).densify.max_weight_half_life == 500.5f,
+          "the batch reference sets the peak-contribution half-life");
     for (const auto& [key, value] : train_config_json_pairs(cfg)) {
         const std::string name = key;
         check(name != "use_bvh" && name != "use_camera_optimizer" &&
               name != "deblur_training_images" && name != "optimizer_offload" &&
-              name != "train_frame" && name != "use_revised_densification",
+              name != "train_frame" && name != "use_revised_densification" &&
+              name != "max_batch_per_epoch",
               "retired fields are absent from saved configs");
     }
 

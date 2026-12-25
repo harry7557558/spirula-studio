@@ -651,6 +651,15 @@ add_test(NAME early_stopping_test COMMAND early_stopping_test)
 set_tests_properties(early_stopping_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
 
+add_executable(batch_size_test ${SS_SRC}/app/tests/batch_size_test.cpp)
+target_include_directories(batch_size_test PRIVATE ${SS_SRC})
+set_property(TARGET batch_size_test PROPERTY CXX_STANDARD 17)
+target_compile_options(batch_size_test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME batch_size_test COMMAND batch_size_test)
+set_tests_properties(batch_size_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 15)
+
 if(NOT WIN32)
     add_executable(http_server_test
         ${SS_SRC}/app/tests/http_server_test.cpp

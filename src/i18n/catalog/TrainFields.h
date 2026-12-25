@@ -3382,19 +3382,19 @@ SS_MSG(dead_criterion,
     RU("Признак мёртвого сплата"),
     TR("Ölü splat ölçütü"));
 SS_MSG(dead_criterion_help,
-    EN("Choose when splats are recycled.\n- opacity: below the recycle opacity.\n- max_weight: low peak pixel contribution. Decays with a half-life of max_batch_per_epoch steps."),
-    JA("スプラットを不要とみなして、必要な場所へ回す条件です。 `opacity` は再利用の不透明度より薄いスプラットを回します。\n- `max_weight` はスプラットが写真に実際どれだけ写ったか（1 つの画素に加えた最大の重み。`max_batch_per_epoch` ステップの半減期で忘れていきます）を見るので、ほかの陰に隠れたものや、どの視点からも見えないものも回されます。\n- `either` はどちらかの条件に当てはまれば回します。"),
-    ZH_HANS("判定泼溅失效、把它回收到需要位置的条件。 `opacity` 回收比回收不透明度更淡的泼溅。\n- `max_weight` 看泼溅在照片中实际显现了多少——它对单个像素贡献过的最大权重，以 `max_batch_per_epoch` 步为半衰期逐渐遗忘——因此被其他泼溅遮挡或不在任何视角内的泼溅也会被回收。\n- `either` 只要满足任一条件就回收。"),
-    ZH_HANT("判定潑濺失效、把它回收到需要位置的條件。 `opacity` 回收比回收不透明度更淡的潑濺。\n- `max_weight` 看潑濺在照片中實際顯現了多少——它對單個像素貢獻過的最大權重，以 `max_batch_per_epoch` 步為半衰期逐漸遺忘——因此被其他潑濺遮擋或不在任何視角內的潑濺也會被回收。\n- `either` 只要滿足任一條件就回收。"),
-    KO("스플랫을 죽은 것으로 보고 필요한 곳으로 재배치하는 조건입니다. `opacity` 는 재활용 불투명도보다 옅은 스플랫을 재배치합니다.\n- `max_weight` 는 스플랫이 사진에 실제로 얼마나 드러났는지(한 화소에 더한 가장 큰 가중치를 `max_batch_per_epoch` 스텝의 반감기로 잊어 감)를 보므로, 다른 것에 가려졌거나 어느 시점에서도 보이지 않는 스플랫도 재배치됩니다.\n- `either` 는 둘 중 하나라도 해당하면 재배치합니다."),
-    DE("Was einen Splat als tot markiert, sodass er dorthin recycelt wird, wo er gebraucht wird. `opacity` recycelt Splats, die blasser als die Recycling-Deckkraft sind.\n- `max_weight` fragt, wie viel der Splat in den Fotos wirklich zu sehen ist -- das größte Gewicht, das er einem Pixel beigetragen hat, vergessen mit einer Halbwertszeit von `max_batch_per_epoch` Schritten --, sodass auch verdeckte oder in keiner Ansicht sichtbare Splats recycelt werden.\n- `either` recycelt einen Splat, der einen der beiden Tests nicht besteht."),
-    FR("Ce qui fait qu'un splat est jugé mort et recyclé là où il manque. `opacity` recycle les splats plus pâles que l'opacité de recyclage. `max_weight` regarde ce que le splat montre réellement sur les photos -- le plus grand poids qu'il ait apporté à un pixel, oublié avec une demi-vie de `max_batch_per_epoch` pas --, si bien que les splats cachés derrière d'autres ou hors de toute vue sont recyclés aussi.\n`either` recycle un splat qui échoue à l'un ou l'autre test."),
-    ES("Qué marca un splat como muerto para reciclarlo donde haga falta. `opacity` recicla los splats más tenues que la opacidad de reciclaje.\n`max_weight` mira cuánto se ve realmente el splat en las fotos -- el mayor peso que aportó a un píxel, olvidado con una vida media de `max_batch_per_epoch` pasos --, así que también se reciclan los splats tapados por otros o fuera de toda vista. `either` recicla un splat que falle cualquiera de las dos pruebas."),
-    PT("O que marca um splat como morto para ser reciclado onde faz falta. `opacity` recicla os splats mais fracos que a opacidade de reciclagem. `max_weight` vê quanto o splat aparece de fato nas fotos -- o maior peso que deu a um pixel, esquecido com uma meia-vida de `max_batch_per_epoch` passos --, por isso também são reciclados os splats tapados por outros ou fora de todas as vistas.\n`either` recicla um splat que falhe qualquer um dos testes."),
-    IT("Che cosa rende morto uno splat, da riciclare dove serve. `opacity` ricicla gli splat più deboli dell'opacità di riciclo. `max_weight` guarda quanto lo splat si vede davvero nelle foto -- il peso massimo che ha dato a un pixel, dimenticato con un tempo di dimezzamento di `max_batch_per_epoch` passi --, così vengono riciclati anche gli splat nascosti da altri o fuori da ogni vista.\n`either` ricicla uno splat che non supera l'uno o l'altro test."),
-    NL("Wat een splat als dood markeert, zodat hij wordt hergebruikt waar hij nodig is. `opacity` hergebruikt splats die vager zijn dan de hergebruikdekking.\n`max_weight` kijkt hoeveel de splat echt in de foto's te zien is -- het grootste gewicht dat hij aan één pixel bijdroeg, vergeten met een halveringstijd van `max_batch_per_epoch` stappen --, zodat ook splats die achter andere verborgen zijn of in geen enkel beeld voorkomen worden hergebruikt. `either` hergebruikt een splat die voor een van beide tests zakt."),
-    RU("Что делает сплат мёртвым, чтобы переработать его туда, где он нужен. `opacity` перерабатывает сплаты бледнее порога переработки.\n- `max_weight` смотрит, насколько сплат действительно виден на фотографиях, -- наибольший вес, который он внёс в один пиксель, забываемый с периодом полураспада `max_batch_per_epoch` шагов, -- поэтому перерабатываются и сплаты, закрытые другими или не попадающие ни в один ракурс.\n- `either` перерабатывает сплат, не прошедший любую из двух проверок."),
-    TR("Bir splat'ı ölü sayıp gereken yere geri dönüştüren koşul. `opacity` geri dönüşüm saydamsızlığından daha soluk splat'ları geri dönüştürür.\n- `max_weight` splat'ın fotoğraflarda gerçekten ne kadar göründüğüne bakar -- tek bir piksele kattığı en büyük ağırlık, `max_batch_per_epoch` adımlık yarı ömürle unutulur --, böylece başkalarının arkasında kalan ya da hiçbir görüntüde yer almayan splat'lar da geri dönüştürülür.\n- `either` iki testten birini geçemeyen splat'ı geri dönüştürür."));
+    EN("Choose when splats are recycled.\n- opacity: below the recycle opacity.\n- max_weight: low peak pixel contribution. Decays with a half-life of batch_reference steps."),
+    JA("スプラットを不要とみなして、必要な場所へ回す条件です。 `opacity` は再利用の不透明度より薄いスプラットを回します。\n- `max_weight` はスプラットが写真に実際どれだけ写ったか（1 つの画素に加えた最大の重み。`batch_reference` ステップの半減期で忘れていきます）を見るので、ほかの陰に隠れたものや、どの視点からも見えないものも回されます。\n- `either` はどちらかの条件に当てはまれば回します。"),
+    ZH_HANS("判定泼溅失效、把它回收到需要位置的条件。 `opacity` 回收比回收不透明度更淡的泼溅。\n- `max_weight` 看泼溅在照片中实际显现了多少——它对单个像素贡献过的最大权重，以 `batch_reference` 步为半衰期逐渐遗忘——因此被其他泼溅遮挡或不在任何视角内的泼溅也会被回收。\n- `either` 只要满足任一条件就回收。"),
+    ZH_HANT("判定潑濺失效、把它回收到需要位置的條件。 `opacity` 回收比回收不透明度更淡的潑濺。\n- `max_weight` 看潑濺在照片中實際顯現了多少——它對單個像素貢獻過的最大權重，以 `batch_reference` 步為半衰期逐漸遺忘——因此被其他潑濺遮擋或不在任何視角內的潑濺也會被回收。\n- `either` 只要滿足任一條件就回收。"),
+    KO("스플랫을 죽은 것으로 보고 필요한 곳으로 재배치하는 조건입니다. `opacity` 는 재활용 불투명도보다 옅은 스플랫을 재배치합니다.\n- `max_weight` 는 스플랫이 사진에 실제로 얼마나 드러났는지(한 화소에 더한 가장 큰 가중치를 `batch_reference` 스텝의 반감기로 잊어 감)를 보므로, 다른 것에 가려졌거나 어느 시점에서도 보이지 않는 스플랫도 재배치됩니다.\n- `either` 는 둘 중 하나라도 해당하면 재배치합니다."),
+    DE("Was einen Splat als tot markiert, sodass er dorthin recycelt wird, wo er gebraucht wird. `opacity` recycelt Splats, die blasser als die Recycling-Deckkraft sind.\n- `max_weight` fragt, wie viel der Splat in den Fotos wirklich zu sehen ist -- das größte Gewicht, das er einem Pixel beigetragen hat, vergessen mit einer Halbwertszeit von `batch_reference` Schritten --, sodass auch verdeckte oder in keiner Ansicht sichtbare Splats recycelt werden.\n- `either` recycelt einen Splat, der einen der beiden Tests nicht besteht."),
+    FR("Ce qui fait qu'un splat est jugé mort et recyclé là où il manque. `opacity` recycle les splats plus pâles que l'opacité de recyclage. `max_weight` regarde ce que le splat montre réellement sur les photos -- le plus grand poids qu'il ait apporté à un pixel, oublié avec une demi-vie de `batch_reference` pas --, si bien que les splats cachés derrière d'autres ou hors de toute vue sont recyclés aussi.\n`either` recycle un splat qui échoue à l'un ou l'autre test."),
+    ES("Qué marca un splat como muerto para reciclarlo donde haga falta. `opacity` recicla los splats más tenues que la opacidad de reciclaje.\n`max_weight` mira cuánto se ve realmente el splat en las fotos -- el mayor peso que aportó a un píxel, olvidado con una vida media de `batch_reference` pasos --, así que también se reciclan los splats tapados por otros o fuera de toda vista. `either` recicla un splat que falle cualquiera de las dos pruebas."),
+    PT("O que marca um splat como morto para ser reciclado onde faz falta. `opacity` recicla os splats mais fracos que a opacidade de reciclagem. `max_weight` vê quanto o splat aparece de fato nas fotos -- o maior peso que deu a um pixel, esquecido com uma meia-vida de `batch_reference` passos --, por isso também são reciclados os splats tapados por outros ou fora de todas as vistas.\n`either` recicla um splat que falhe qualquer um dos testes."),
+    IT("Che cosa rende morto uno splat, da riciclare dove serve. `opacity` ricicla gli splat più deboli dell'opacità di riciclo. `max_weight` guarda quanto lo splat si vede davvero nelle foto -- il peso massimo che ha dato a un pixel, dimenticato con un tempo di dimezzamento di `batch_reference` passi --, così vengono riciclati anche gli splat nascosti da altri o fuori da ogni vista.\n`either` ricicla uno splat che non supera l'uno o l'altro test."),
+    NL("Wat een splat als dood markeert, zodat hij wordt hergebruikt waar hij nodig is. `opacity` hergebruikt splats die vager zijn dan de hergebruikdekking.\n`max_weight` kijkt hoeveel de splat echt in de foto's te zien is -- het grootste gewicht dat hij aan één pixel bijdroeg, vergeten met een halveringstijd van `batch_reference` stappen --, zodat ook splats die achter andere verborgen zijn of in geen enkel beeld voorkomen worden hergebruikt. `either` hergebruikt een splat die voor een van beide tests zakt."),
+    RU("Что делает сплат мёртвым, чтобы переработать его туда, где он нужен. `opacity` перерабатывает сплаты бледнее порога переработки.\n- `max_weight` смотрит, насколько сплат действительно виден на фотографиях, -- наибольший вес, который он внёс в один пиксель, забываемый с периодом полураспада `batch_reference` шагов, -- поэтому перерабатываются и сплаты, закрытые другими или не попадающие ни в один ракурс.\n- `either` перерабатывает сплат, не прошедший любую из двух проверок."),
+    TR("Bir splat'ı ölü sayıp gereken yere geri dönüştüren koşul. `opacity` geri dönüşüm saydamsızlığından daha soluk splat'ları geri dönüştürür.\n- `max_weight` splat'ın fotoğraflarda gerçekten ne kadar göründüğüne bakar -- tek bir piksele kattığı en büyük ağırlık, `batch_reference` adımlık yarı ömürle unutulur --, böylece başkalarının arkasında kalan ya da hiçbir görüntüde yer almayan splat'lar da geri dönüştürülür.\n- `either` iki testten birini geçemeyen splat'ı geri dönüştürür."));
 
 SS_MSG(min_weight,
     EN("Recycle below peak weight"), JA("再利用する最大寄与のしきい値"),
@@ -8228,29 +8228,90 @@ SS_MSG(cache_images_help,
     RU("Где между шагами хранятся раскодированные обучающие изображения.\n`disk` перечитывает их и расходует меньше всего памяти, `cpu` держит их в ОЗУ ради более быстрых шагов."),
     TR("Kodu çözülmüş eğitim görüntülerinin adımlar arasında nerede tutulacağı.\n`disk` onları yeniden okur ve en az belleği kullanır, `cpu` daha hızlı adımlar için RAM'de tutar."));
 
-SS_MSG(max_batch_per_epoch,
-    EN("Steps per pass"), JA("1 巡あたりのステップ数"),
-    ZH_HANS("每轮数据的步数"), ZH_HANT("每輪資料的步數"),
-    KO("한 바퀴당 스텝 수"), DE("Schritte pro Durchlauf"),
-    FR("Étapes par passage"), ES("Pasos por pasada"),
-    PT("Passos por passagem"), IT("Passi per passaggio"),
-    NL("Stappen per doorloop"), RU("Шагов за проход"),
-    TR("Geçiş başına adım"));
-SS_MSG(max_batch_per_epoch_help,
-    EN("Target steps per dataset pass. Higher uses fewer images per step; lower is steadier but slower and uses more memory. Smaller datasets use one image per step."),
-    JA("データセット1周の目標ステップ数です。高いと1ステップの画像が減り、低いと安定しますが遅くメモリが増えます。小規模データは1枚ずつです。"),
-    ZH_HANS("每轮数据集的目标步数。高值每步用图更少；低值更稳但较慢、更耗内存。较小数据集每步一图。"),
-    ZH_HANT("每輪資料集的目標步數。高值每步用圖更少；低值更穩但較慢、更耗記憶體。較小資料集每步一圖。"),
-    KO("데이터셋 한 바퀴의 목표 단계 수입니다. 높으면 단계당 이미지가 적고, 낮으면 안정적이지만 느리고 메모리를 더 씁니다. 작은 데이터는 한 장씩입니다."),
-    DE("Zielschritte je Datensatzdurchlauf. Höher: weniger Bilder je Schritt; niedriger: stabiler, langsamer, mehr Speicher. Kleine Datensätze: ein Bild je Schritt."),
-    FR("Pas visés par parcours. Plus haut : moins d’images par pas ; plus bas : plus stable, lent et gourmand. Petits jeux : une image par pas."),
-    ES("Pasos objetivo por recorrido. Más: menos imágenes por paso; menos: más estable, lento y usa más memoria. Datasets pequeños: una imagen por paso."),
-    PT("Passos-alvo por passagem. Mais: menos imagens por passo; menos: mais estável, lento e usa mais memória. Conjuntos pequenos: uma imagem por passo."),
-    IT("Passi obiettivo per giro. Più alto: meno immagini per passo; più basso: più stabile, lento e usa più memoria. Dataset piccoli: un’immagine per passo."),
-    NL("Doelstappen per datasetronde. Hoger: minder beelden per stap; lager: stabieler, trager, meer geheugen. Kleine datasets: één beeld per stap."),
-    RU("Шагов на проход набора. Больше — меньше снимков на шаг; меньше — стабильнее, медленнее, больше памяти. Малые наборы: снимок на шаг."),
-    TR("Veri kümesi geçişi başına hedef adım. Yüksek: adımda az resim; düşük: daha kararlı, yavaş, fazla bellek. Küçük kümelerde adım başına bir resim."));
-
+SS_MSG(train_batch_size,
+    EN("Images per step"),
+    JA("1 ステップの画像数"),
+    ZH_HANS("每步图像数"),
+    ZH_HANT("每步影像數"),
+    KO("스텝당 이미지 수"),
+    DE("Bilder pro Schritt"),
+    FR("Images par étape"),
+    ES("Imágenes por paso"),
+    PT("Imagens por passo"),
+    IT("Immagini per passo"),
+    NL("Beelden per stap"),
+    RU("Изображений на шаг"),
+    TR("Adım başına görüntü"));
+SS_MSG(train_batch_size_help,
+    EN("0 picks a number from how many training images there are. More is steadier but proportionally slower."),
+    JA("0 は学習画像の枚数から決めます。多いほど安定しますが、その分だけ遅くなります。"),
+    ZH_HANS("0 按训练图像的数量自动选择。越多越稳定，但训练时间成比例增加。"),
+    ZH_HANT("0 依訓練影像的數量自動選擇。越多越穩定，但訓練時間成比例增加。"),
+    KO("0은 학습 이미지 수에 따라 정합니다. 많을수록 안정적이지만 그만큼 느려집니다."),
+    DE("0 wählt die Zahl nach der Menge der Trainingsbilder. Mehr ist stabiler, aber entsprechend langsamer."),
+    FR("0 choisit selon le nombre d'images d'entraînement. Plus : plus stable, mais lent en proportion."),
+    ES("0 elige según cuántas imágenes de entrenamiento hay. Más es más estable, pero más lento en proporción."),
+    PT("0 escolhe conforme o número de imagens de treino. Mais é mais estável, mas proporcionalmente mais lento."),
+    IT("0 sceglie in base al numero di immagini di addestramento. Di più è più stabile, ma più lento in proporzione."),
+    NL("0 kiest op basis van het aantal trainingsbeelden. Meer is stabieler, maar evenredig trager."),
+    RU("0 выбирает по числу обучающих снимков. Больше -- стабильнее, но во столько же раз медленнее."),
+    TR("0, eğitim görüntülerinin sayısına göre seçer. Fazlası daha kararlı ama orantılı olarak yavaştır."));
+SS_MSG(batch_reference,
+    EN("Images-per-step threshold"),
+    JA("画像数を増やすしきい値"),
+    ZH_HANS("每步图像数阈值"),
+    ZH_HANT("每步影像數閾值"),
+    KO("스텝당 이미지 수 임계값"),
+    DE("Schwelle für Bilder pro Schritt"),
+    FR("Seuil d'images par étape"),
+    ES("Umbral de imágenes por paso"),
+    PT("Limiar de imagens por passo"),
+    IT("Soglia immagini per passo"),
+    NL("Drempel voor beelden per stap"),
+    RU("Порог снимков на шаг"),
+    TR("Adım başına görüntü eşiği"));
+SS_MSG(batch_reference_help,
+    EN("A step uses one image up to about this many training images, and more beyond. Lower uses more images: often better on dense captures, but slower."),
+    JA("学習画像がおよそこの枚数までは 1 ステップ 1 枚で、超えると増えます。小さくすると枚数が増え、密な撮影では品質が上がりやすい反面、遅くなります。"),
+    ZH_HANS("训练图像在大约这个数量以内时每步用一张，超过后增多。值越小每步用图越多：密集拍摄往往更好，但更慢。"),
+    ZH_HANT("訓練影像在大約這個數量以內時每步用一張，超過後增多。值越小每步用圖越多：密集拍攝往往更好，但更慢。"),
+    KO("학습 이미지가 대략 이 수까지는 스텝당 한 장이고, 넘으면 늘어납니다. 낮추면 장수가 늘어 촘촘한 촬영에서 대체로 더 좋지만 느립니다."),
+    DE("Bis etwa so viele Trainingsbilder nutzt ein Schritt ein Bild, darüber mehr. Niedriger: mehr Bilder, bei dichten Aufnahmen oft besser, aber langsamer."),
+    FR("Une image par étape jusqu'à environ ce nombre d'images d'entraînement, davantage au-delà. Plus bas : souvent meilleur sur une prise dense, mais plus lent."),
+    ES("Una imagen por paso hasta unas tantas imágenes de entrenamiento, y más a partir de ahí. Menos: a menudo mejor en capturas densas, pero más lento."),
+    PT("Uma imagem por passo até cerca deste número de imagens de treino, e mais acima dele. Menor: muitas vezes melhor em capturas densas, mas mais lento."),
+    IT("Un'immagine per passo fino a circa questo numero di immagini di addestramento, di più oltre. Più basso: spesso migliore con riprese dense, ma più lento."),
+    NL("Eén beeld per stap tot ongeveer zoveel trainingsbeelden, daarboven meer. Lager: vaak beter bij dichte opnamen, maar trager."),
+    RU("Один снимок на шаг примерно до такого числа обучающих снимков, дальше больше. Меньше: при плотной съёмке часто лучше, но медленнее."),
+    TR("Yaklaşık bu kadar eğitim görüntüsüne dek adım başına tek görüntü, sonrasında daha çok. Düşük değer: sık çekimlerde çoğu zaman daha iyi ama yavaş."));
+SS_MSG(batch_exponent,
+    EN("Images-per-step growth"),
+    JA("画像数の増え方"),
+    ZH_HANS("每步图像数增长"),
+    ZH_HANT("每步影像數增長"),
+    KO("스텝당 이미지 수 증가율"),
+    DE("Wachstum der Bilder pro Schritt"),
+    FR("Croissance des images par étape"),
+    ES("Crecimiento de imágenes por paso"),
+    PT("Crescimento de imagens por passo"),
+    IT("Crescita immagini per passo"),
+    NL("Groei van beelden per stap"),
+    RU("Рост числа снимков на шаг"),
+    TR("Adım başına görüntü artışı"));
+SS_MSG(batch_exponent_help,
+    EN("How fast images per step grow past the threshold: at 1, twice the training images doubles them; at 0.5 it takes four times. Higher is slower; 0 keeps one."),
+    JA("しきい値を超えた後の増え方です。1 では学習画像が 2 倍で 2 倍に、0.5 では 4 倍で 2 倍になります。大きいほど遅く、0 なら常に 1 枚です。"),
+    ZH_HANS("超过阈值后每步图像数增长的快慢：1 时训练图像翻倍它就翻倍，0.5 时要四倍才翻倍。越大越慢；0 始终一张。"),
+    ZH_HANT("超過閾值後每步影像數增長的快慢：1 時訓練影像加倍它就加倍，0.5 時要四倍才加倍。越大越慢；0 始終一張。"),
+    KO("임계값을 넘은 뒤 느는 속도입니다. 1이면 학습 이미지가 두 배일 때, 0.5면 네 배일 때 두 배가 됩니다. 높을수록 느리고 0이면 항상 한 장입니다."),
+    DE("Wachstum über der Schwelle: Bei 1 verdoppeln doppelt so viele Trainingsbilder den Wert, bei 0.5 erst viermal so viele. Höher: langsamer; 0: immer eins."),
+    FR("Hausse au-delà du seuil : à 1, deux fois plus d'images d'entraînement la doublent ; à 0.5, il en faut quatre fois plus. Plus haut : plus lent ; 0 : une seule."),
+    ES("Crecimiento tras el umbral: con 1, el doble de imágenes de entrenamiento lo duplica; con 0.5 hacen falta cuatro veces más. Más es más lento; 0 deja una."),
+    PT("Crescimento além do limiar: com 1, o dobro de imagens de treino duplica; com 0.5 é preciso quatro vezes mais. Maior é mais lento; 0 mantém uma."),
+    IT("Crescita oltre la soglia: con 1 raddoppia al raddoppiare delle immagini di addestramento, con 0.5 ne servono il quadruplo. Più alto è più lento; 0 ne tiene una."),
+    NL("Groei boven de drempel: bij 1 verdubbelt het bij twee keer zoveel trainingsbeelden, bij 0.5 pas bij vier keer. Hoger is trager; 0 houdt het op één."),
+    RU("Рост за порогом: при 1 число удваивается, когда обучающих снимков вдвое больше, при 0.5 -- вчетверо больше. Больше -- медленнее; 0 -- всегда один."),
+    TR("Eşikten sonraki artış: 1'de eğitim görüntüleri iki katına çıkınca, 0.5'te dört katına çıkınca ikiye katlanır. Yüksek değer yavaştır; 0 hep tek."));
 SS_MSG(min_renders_per_refine,
     EN("Min renders per round"),
     JA("ラウンドあたりの最小描画回数"),
@@ -8266,19 +8327,19 @@ SS_MSG(min_renders_per_refine,
     RU("Мин. отрисовок за раунд"),
     TR("Tur başına en az işlenme"));
 SS_MSG(min_renders_per_refine_help,
-    EN("Sets images per step so a poorly seen splat at the render quantile gets this many renders per refinement. Estimated from seeds/frusta. 0 uses steps per pass."),
-    JA("描画分位点の見えにくいスプラットが、細分化間にこの回数描かれるよう画像数を設定します。初期点と視錐台から推定。0は1周のステップ数に従います。"),
-    ZH_HANS("设置每步图像数，使渲染分位点处少见的泼溅每次细化间渲染此次数。由种子和视锥估计。0 使用每轮步数规则。"),
-    ZH_HANT("設定每步影像數，使算繪分位點處少見的潑濺每次細化間算繪此次數。由種子和視錐估計。0 使用每輪步數規則。"),
-    KO("렌더 분위수의 잘 안 보이는 스플랫이 세분화 사이에 이만큼 렌더되도록 단계별 이미지 수를 정합니다. 시드·절두체로 추정합니다. 0은 순회 단계 규칙입니다."),
-    DE("Bilder je Schritt so wählen, dass selten gesehene Splats am Renderquantil so oft je Verfeinerung erscheinen. Aus Startpunkten/Frusta geschätzt. 0: Schritte je Pass."),
-    FR("Images par pas pour rendre autant les splats peu vus au quantile, entre raffinements. Estimé des points/frustums. 0 utilise les pas par parcours."),
-    ES("Imágenes por paso para renderizar así los splats poco vistos del cuantil entre refinados. Estima desde semillas/frustums. 0 usa pasos por recorrido."),
-    PT("Imagens por passo para renderizar assim os splats pouco vistos do quantil entre refinos. Estima das sementes/frustums. 0 usa passos por passagem."),
-    IT("Immagini per passo affinché gli splat poco visti al quantile abbiano questi render tra affinamenti. Stima da semi/frusta. 0 usa passi per giro."),
-    NL("Beelden per stap zodat slecht geziene splats op het renderkwantiel zo vaak tussen verfijningen verschijnen. Geschat uit startpunten/frusta. 0: stappen per ronde."),
-    RU("Изображений на шаг, чтобы редко видимый сплат на квантиле рендера набрал столько рендеров между уточнениями. Оценка по точкам/фрустумам. 0: шаги за проход."),
-    TR("Render kantilinde az görülen splatın iyileştirmeler arasında bu kadar çizilmesi için adım resim sayısı. Tohum/kesik koniden tahmin. 0: geçiş adımı kuralı."));
+    EN("Sets images per step so a poorly seen splat at the render quantile gets this many renders per refinement. Estimated from seeds/frusta. 0 uses the image count."),
+    JA("描画分位点の見えにくいスプラットが、細分化間にこの回数描かれるよう画像数を設定します。初期点と視錐台から推定。0は画像の枚数に従います。"),
+    ZH_HANS("设置每步图像数，使渲染分位点处少见的泼溅每次细化间渲染此次数。由种子和视锥估计。0 则按图像数量选择。"),
+    ZH_HANT("設定每步影像數，使算繪分位點處少見的潑濺每次細化間算繪此次數。由種子和視錐估計。0 則依影像數量選擇。"),
+    KO("렌더 분위수의 잘 안 보이는 스플랫이 세분화 사이에 이만큼 렌더되도록 단계별 이미지 수를 정합니다. 시드·절두체로 추정합니다. 0은 이미지 수를 따릅니다."),
+    DE("Bilder je Schritt so wählen, dass selten gesehene Splats am Renderquantil so oft je Verfeinerung erscheinen. Aus Startpunkten/Frusta geschätzt. 0: nach Bildanzahl."),
+    FR("Images par pas pour rendre autant les splats peu vus au quantile, entre raffinements. Estimé des points/frustums. 0 suit le nombre d'images."),
+    ES("Imágenes por paso para renderizar así los splats poco vistos del cuantil entre refinados. Estima desde semillas/frustums. 0 usa el número de imágenes."),
+    PT("Imagens por passo para renderizar assim os splats pouco vistos do quantil entre refinos. Estima das sementes/frustums. 0 usa o número de imagens."),
+    IT("Immagini per passo affinché gli splat poco visti al quantile abbiano questi render tra affinamenti. Stima da semi/frusta. 0 usa il numero di immagini."),
+    NL("Beelden per stap zodat slecht geziene splats op het renderkwantiel zo vaak tussen verfijningen verschijnen. Geschat uit startpunten/frusta. 0: naar het aantal beelden."),
+    RU("Изображений на шаг, чтобы редко видимый сплат на квантиле рендера набрал столько рендеров между уточнениями. Оценка по точкам/фрустумам. 0: по числу снимков."),
+    TR("Render kantilinde az görülen splatın iyileştirmeler arasında bu kadar çizilmesi için adım resim sayısı. Tohum/kesik koniden tahmin. 0: görüntü sayısına göre."));
 
 SS_MSG(render_quantile,
     EN("Render quantile"),
@@ -8337,33 +8398,19 @@ SS_MSG(max_train_batch_size,
     RU("Макс. изображений на шаг"),
     TR("Adım başına en fazla görüntü"));
 SS_MSG(max_train_batch_size_help,
-    EN("Upper bound on the images one step may use under "
-       "min_renders_per_refine, which is what bounds its memory and time."),
-    JA("min_renders_per_refine のもとで 1 ステップが使える画像枚数の上限で、こ"
-       "れがステップのメモリと時間を抑えます。"),
-    ZH_HANS("在 min_renders_per_refine 下每步可使用的图像数上限，每步的内存和"
-            "时间也由它限定。"),
-    ZH_HANT("在 min_renders_per_refine 下每步可使用的影像數上限，每步的記憶體"
-            "和時間也由它限定。"),
-    KO("min_renders_per_refine 아래에서 한 스텝이 쓸 수 있는 이미지 수의 상한"
-       "으로, 이것이 스텝의 메모리와 시간을 제한합니다."),
-    DE("Obergrenze für die Bilder, die ein Schritt unter "
-       "min_renders_per_refine nutzen darf; sie begrenzt seinen Speicher und "
-       "seine Zeit."),
-    FR("Plafond d'images qu'une étape peut utiliser sous "
-       "min_renders_per_refine ; c'est ce qui borne sa mémoire et son temps."),
-    ES("Límite de imágenes que un paso puede usar con min_renders_per_refine; "
-       "es lo que acota su memoria y su tiempo."),
-    PT("Limite de imagens que um passo pode usar sob min_renders_per_refine; "
-       "é o que limita sua memória e seu tempo."),
-    IT("Limite alle immagini che un passo può usare con "
-       "min_renders_per_refine; è ciò che ne limita memoria e tempo."),
-    NL("Bovengrens voor de beelden die één stap onder min_renders_per_refine "
-       "mag gebruiken; die begrenst het geheugen en de tijd van de stap."),
-    RU("Верхняя граница числа изображений, которое шаг может взять при "
-       "min_renders_per_refine; именно она ограничивает его память и время."),
-    TR("min_renders_per_refine altında bir adımın kullanabileceği görüntü "
-       "sayısının üst sınırı; adımın belleğini ve süresini sınırlayan budur."));
+    EN("Caps automatic images per step. Lower saves time and memory per step. -1 leaves it uncapped."),
+    JA("自動で選ぶステップあたりの画像数の上限です。小さいほど時間とメモリを節約します。-1 は上限なし。"),
+    ZH_HANS("限制自动选择的每步图像数。值越小，每步耗时和内存越少。-1 表示不设上限。"),
+    ZH_HANT("限制自動選擇的每步影像數。值越小，每步耗時和記憶體越少。-1 表示不設上限。"),
+    KO("자동으로 정하는 스텝당 이미지 수의 상한입니다. 낮추면 스텝당 시간과 메모리가 줄어듭니다. -1은 제한 없음."),
+    DE("Begrenzt die automatisch gewählten Bilder pro Schritt. Niedriger spart Zeit und Speicher pro Schritt. -1 hebt die Grenze auf."),
+    FR("Plafonne le nombre automatique d'images par étape. Plus bas, chaque étape prend moins de temps et de mémoire. -1 retire le plafond."),
+    ES("Limita el número automático de imágenes por paso. Un valor menor ahorra tiempo y memoria por paso. -1 quita el límite."),
+    PT("Limita a quantidade automática de imagens por passo. Um valor menor poupa tempo e memória por passo. -1 retira o limite."),
+    IT("Limita il numero automatico di immagini per passo. Un valore più basso riduce tempo e memoria per passo. -1 toglie il limite."),
+    NL("Begrenst het automatische aantal beelden per stap. Lager bespaart tijd en geheugen per stap. -1 heft de limiet op."),
+    RU("Ограничивает автоматическое число снимков на шаг. Меньше значит меньше времени и памяти на шаг. -1 снимает предел."),
+    TR("Adım başına otomatik görüntü sayısını sınırlar. Düşük değer adım başına zaman ve bellek kazandırır. -1 sınırı kaldırır."));
 
 SS_MSG(view_sampling,
     EN("View sampling"),
@@ -8996,6 +9043,84 @@ SS_MSG(features_sb_lr_help,
        "резкость делят эту скорость."),
     TR("Küresel beta loblarının ne hızla değiştiği. Renkleri, yönleri ve "
        "keskinlikleri bu oranı paylaşır."));
+SS_MSG(late_lr_scale,
+    EN("Late rate drop"), JA("終盤の学習率低下"),
+    ZH_HANS("后期学习率降幅"), ZH_HANT("後期學習率降幅"),
+    KO("후반 학습률 감소"), DE("Späte Ratensenkung"),
+    FR("Baisse tardive des taux"), ES("Bajada final de las tasas"),
+    PT("Queda final das taxas"), IT("Calo finale dei tassi"),
+    NL("Late snelheidsdaling"), RU("Позднее снижение скоростей"),
+    TR("Geç oran düşüşü"));
+SS_MSG(late_lr_scale_help,
+    EN("What rotation, opacity and color rates fall to by the last step, as a "
+       "share of their value. Lower settles the noise single images leave; 1 "
+       "keeps them constant."),
+    JA("回転・不透明度・色の学習率が最終ステップまでに下がる割合です。低いほ"
+       "ど画像1枚ごとのノイズが収まり、1 なら一定のままです。"),
+    ZH_HANS("旋转、不透明度和颜色的学习率到最后一步时降到原值的比例。越低越能平"
+            "息单张图像带来的噪声；1 保持不变。"),
+    ZH_HANT("旋轉、不透明度和顏色的學習率到最後一步時降到原值的比例。越低越能平"
+            "息單張影像帶來的雜訊；1 保持不變。"),
+    KO("회전, 불투명도, 색 학습률이 마지막 단계까지 원래 값의 몇 배로 줄어드는지"
+       "입니다. 낮을수록 이미지 한 장씩에서 오는 노이즈가 가라앉고, 1이면 일정"
+       "합니다."),
+    DE("Anteil, auf den die Raten für Drehung, Deckkraft und Farbe bis zum "
+       "letzten Schritt sinken. Niedriger glättet das Rauschen einzelner "
+       "Bilder; 1 hält sie konstant."),
+    FR("Part de leur valeur à laquelle les taux de rotation, d'opacité et de "
+       "couleur descendent au dernier pas. Plus bas calme le bruit des images "
+       "isolées ; 1 les garde constants."),
+    ES("Fracción de su valor a la que bajan las tasas de rotación, opacidad y "
+       "color en el último paso. Más bajo calma el ruido de cada imagen; 1 las "
+       "deja constantes."),
+    PT("Fração do valor a que as taxas de rotação, opacidade e cor descem no "
+       "último passo. Mais baixo acalma o ruído de cada imagem; 1 as mantém "
+       "constantes."),
+    IT("Frazione del loro valore a cui scendono i tassi di rotazione, opacità e "
+       "colore all'ultimo passo. Più basso calma il rumore delle singole "
+       "immagini; 1 li tiene costanti."),
+    NL("Tot welk deel van hun waarde de snelheden van rotatie, dekking en kleur "
+       "bij de laatste stap dalen. Lager dempt de ruis van losse beelden; 1 "
+       "houdt ze constant."),
+    RU("До какой доли своего значения скорости поворота, непрозрачности и цвета "
+       "падают к последнему шагу. Меньше — тише шум отдельных снимков; 1 "
+       "оставляет их постоянными."),
+    TR("Döndürme, opaklık ve renk oranlarının son adımda değerlerinin hangi "
+       "payına indiği. Düşük değer tek görüntülerin gürültüsünü yatıştırır; 1 "
+       "sabit tutar."));
+SS_MSG(late_lr_start,
+    EN("Rate drop start"), JA("学習率低下の開始"),
+    ZH_HANS("学习率降低起点"), ZH_HANT("學習率降低起點"),
+    KO("학습률 감소 시작"), DE("Beginn der Ratensenkung"),
+    FR("Début de la baisse des taux"), ES("Inicio de la bajada"),
+    PT("Início da queda"), IT("Inizio del calo"),
+    NL("Start van de daling"), RU("Начало снижения"),
+    TR("Düşüşün başlangıcı"));
+SS_MSG(late_lr_start_help,
+    EN("Run fraction where that drop starts (0.85 = 85%). Starting in the first "
+       "half costs detail."),
+    JA("その低下が始まる学習の割合です (0.85 = 85%)。前半から始めると細部が失わ"
+       "れます。"),
+    ZH_HANS("降低从训练的哪个比例开始（0.85 = 85%）。在前半段就开始会损失细节。"),
+    ZH_HANT("降低從訓練的哪個比例開始（0.85 = 85%）。在前半段就開始會損失細節。"),
+    KO("감소가 시작되는 학습 비율입니다(0.85 = 85%). 전반부에 시작하면 디테일이 "
+       "줄어듭니다."),
+    DE("Laufanteil, ab dem die Senkung beginnt (0.85 = 85%). Ein Beginn in der "
+       "ersten Hälfte kostet Details."),
+    FR("Part de l'entraînement où commence la baisse (0.85 = 85%). Commencer "
+       "dans la première moitié coûte des détails."),
+    ES("Fracción del entrenamiento donde empieza la bajada (0.85 = 85%). "
+       "Empezar en la primera mitad cuesta detalle."),
+    PT("Fração do treino em que a queda começa (0.85 = 85%). Começar na "
+       "primeira metade custa detalhe."),
+    IT("Frazione dell'addestramento in cui inizia il calo (0.85 = 85%). "
+       "Iniziare nella prima metà costa dettaglio."),
+    NL("Deel van de training waarop de daling begint (0.85 = 85%). Beginnen in "
+       "de eerste helft kost detail."),
+    RU("Доля обучения, с которой начинается снижение (0.85 = 85%). Начало в "
+       "первой половине стоит деталей."),
+    TR("Düşüşün başladığı eğitim oranı (0.85 = %85). İlk yarıda başlamak "
+       "ayrıntı kaybettirir."));
 SS_MSG(background_dc_lr,
     EN("Skybox base color rate"), JA("スカイボックス基本色の学習率"),
     ZH_HANS("天空盒基础颜色学习率"), ZH_HANT("天空盒基礎顏色學習率"),

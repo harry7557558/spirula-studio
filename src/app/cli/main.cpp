@@ -493,7 +493,7 @@ int spirula_train_main(int argc, char** argv) {
                                           {step, p.total_steps, pct,
                                            (long long)p.num_splats,
                                            format_duration(session.elapsed_seconds()),
-                                           format_duration(session.eta_seconds())});
+                                           format_duration(session.eta_seconds()), p.batch_size});
                 char kv[64];
                 for (const char* k : {"rgb_loss", "ssim", "delta_e", "flip", "psnr",
                                       "pca_lambda1", "pca_tangent", "pca_normal"}) {

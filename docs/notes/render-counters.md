@@ -62,7 +62,7 @@ because contribution is read off the screen opacity gradient.
 
 `min_renders_per_refine` estimates views per seed point from the camera
 frusta (`estimate_views_per_point`, no occlusion), so a building full of rooms
-over-counts and the rule stays close to the plain steps-per-pass rule there.
+over-counts and the rule stays close to the plain image-count rule there.
 It only ever raises the batch size.
 
 ## Log line

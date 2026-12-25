@@ -88,6 +88,101 @@ void encode_sh_rows(QuantizedTensor<16, 256>& q, const float* rows, int64_t N,
     encode_sh_rows_impl(q, rows, N, K, fpbo, first, count < 0 ? N - first : count);
 }
 
+namespace {
+
+template <int BITS>
+struct ShValueCells {
+    using Store = QuantizedTensor<BITS, 256>;
+    using Bound = float2;
+    static constexpr Bound kEmpty{1e30f, -1e30f};
+    static float get(const uint8_t* p, int64_t i, Bound b) { return Store::decode_v(p, i, b); }
+    static void put(uint8_t* p, int64_t i, float v, Bound b) { Store::encode_v(p, i, v, b); }
+    static void widen(Bound& b, float v) { b = {std::min(b.x, v), std::max(b.y, v)}; }
+};
+
+template <int BITS>
+struct ShAdamCells {
+    using Store = QuantizedAdamState<BITS, 256>;
+    using Bound = float4;
+    static constexpr Bound kEmpty{1e30f, -1e30f, 1e30f, -1e30f};
+    static float2 get(const uint8_t* p, int64_t i, Bound b) { return Store::decode_us(p, i, b); }
+    static void put(uint8_t* p, int64_t i, float2 v, Bound b) { Store::encode_us(p, i, v.x, v.y, b); }
+    static void widen(Bound& b, float2 v) {
+        b = {std::min(b.x, v.x), std::max(b.y, v.x), std::min(b.z, v.y), std::max(b.w, v.y)};
+    }
+};
+
+// FPBO's layout to per-cell blocks inside one device buffer, a run of 256-splat
+// blocks at a time through host memory. A run never lands past where it was
+// read, so what is still to be read is never overwritten.
+template <class Cells>
+void sh_blocks_to_cells(typename Cells::Store& from, PoolSlot from_slot,
+                        typename Cells::Store& to, PoolSlot to_slot, int64_t N, int64_t K) {
+    using Bound = typename Cells::Bound;
+    if (!from.initialized()) return;
+    const ShQuantAddr a = sh_quant_addr((uint32_t)K, 0);
+    const int64_t R = 3 * K, width = Cells::Store::kBytesPerCell;
+    const int64_t block_bytes = a.bounds_stride * width, packed_bytes = from.packed_bytes();
+    const int64_t blocks = from.n_bounds;
+    std::vector<Bound> old_bounds((size_t)blocks);
+    backend::memcpy_sync(old_bounds.data(), from.bounds_ptr(), old_bounds.size() * sizeof(Bound),
+                         backend::MemcpyKind::DeviceToHost);
+    uint8_t* const device = from.packed_ptr();
+    from = typename Cells::Store();
+    DevicePool::global().hand_over(from_slot, to_slot);
+    to.resize(to_slot, N * R, (N * R + 255) / 256);
+    if (to.packed_ptr() != device)
+        throw std::logic_error("sh_blocks_to_cells: the packed buffer moved");
+
+    const int64_t run = std::max<int64_t>(1, (int64_t(32) << 20) / block_bytes);
+    std::vector<uint8_t> in, out;
+    std::vector<Bound> bounds;
+    for (int64_t b0 = 0; b0 < blocks; b0 += run) {
+        const int64_t nb = std::min(run, blocks - b0);
+        const int64_t cells = (std::min(N, (b0 + nb) * 256) - b0 * 256) * R;
+        const int64_t in_bytes = std::min(nb * block_bytes, packed_bytes - b0 * block_bytes);
+        in.resize((size_t)in_bytes);
+        out.resize((size_t)(cells * width));
+        bounds.assign((size_t)((cells + 255) / 256), Cells::kEmpty);
+        backend::memcpy_sync(in.data(), device + b0 * block_bytes, in.size(),
+                             backend::MemcpyKind::DeviceToHost);
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
+        for (int64_t j = 0; j < (int64_t)bounds.size(); j++) {
+            const int64_t first = j * 256, last = std::min(cells, first + 256);
+            auto read = [&](int64_t c) {
+                const int64_t splat = c / R;
+                return Cells::get(in.data(), a.cell(a.base(splat), (int)(c % R)),
+                                  old_bounds[(size_t)(b0 + (splat >> 8))]);
+            };
+            Bound b = Cells::kEmpty;
+            for (int64_t c = first; c < last; c++) Cells::widen(b, read(c));
+            bounds[(size_t)j] = b;
+            for (int64_t c = first; c < last; c++) Cells::put(out.data(), c, read(c), b);
+        }
+        backend::memcpy_sync(device + b0 * 256 * R * width, out.data(), out.size(),
+                             backend::MemcpyKind::HostToDevice);
+        backend::memcpy_sync(to.bounds_ptr() + b0 * R, bounds.data(), bounds.size() * sizeof(Bound),
+                             backend::MemcpyKind::HostToDevice);
+    }
+}
+
+}  // namespace
+
+// The rest of the optimizer state is stored the same way on both paths.
+void engine_leave_fused_path() {
+    auto& optim = engine().optim;
+    auto& world = engine().world;
+    if (!optim.initialized || !optim.fused_state_active) return;
+    const int64_t N = engine().max_num_splats, K = engine().num_sh;
+    sh_blocks_to_cells<ShValueCells<8>>(world.features_sh_quant8_fpbo, PoolSlot::EngWorldShVq8Fpbo,
+                                        world.features_sh_quant8, PoolSlot::EngWorldShVq8, N, K);
+    sh_blocks_to_cells<ShValueCells<16>>(world.features_sh_quant16_fpbo, PoolSlot::EngWorldShVq16Fpbo,
+                                         world.features_sh_quant16, PoolSlot::EngWorldShVq16, N, K);
+    sh_blocks_to_cells<ShAdamCells<8>>(optim.sh_quant_state_fpbo, PoolSlot::EngShQuantFpbo,
+                                       optim.sh_quant_state, PoolSlot::EngShQuant, N, K);
+    optim.use_fused_proj_bwd_optim = optim.fused_state_active = false;
+}
+
 static void _ensure_optim_state(int sh_optim_bits, int sh_value_bits,
                                 int non_sh_optim_bits,
                                 bool use_per_splat_bias_correction = false) {

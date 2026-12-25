@@ -1152,7 +1152,7 @@ void GuiApp::draw_status_strip() {
                       (avg >= 0.0 ? avg : p.step_latency) * 1000.0);
         ui::Text(_runner.paused() ? msg::status_rate_paused : msg::status_rate,
                  {ms, progress_time_text(elapsed, _train_clock.remaining(elapsed)),
-                  format_count((double)p.num_splats)});
+                  format_count((double)p.num_splats), p.batch_size});
         ui::help_on_hover(msg::progress_time_help);
         draw_timing_link();
     } else if (ph == TrainRunner::Phase::Done && p.total_steps > 0) {
