@@ -494,6 +494,13 @@ add_test(NAME rosbag_test COMMAND rosbag_test)
 set_tests_properties(rosbag_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 add_test(NAME cloud_registration_test COMMAND cloud_registration_test)
 set_tests_properties(cloud_registration_test PROPERTIES LABELS "cpu;headless" TIMEOUT 120)
+target_sources(point_save_test PRIVATE
+    ${SS_SRC}/app/gui/edit/EditDoc.cpp
+    ${SS_SRC}/app/gui/edit/PointsDoc.cpp
+    ${SS_SRC}/app/gui/edit/SelectShape.cpp
+    ${SS_SRC}/app/gui/edit/Selection.cpp)
+add_test(NAME point_save_test COMMAND point_save_test)
+set_tests_properties(point_save_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 

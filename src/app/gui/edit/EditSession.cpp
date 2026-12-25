@@ -769,8 +769,9 @@ void EditSession::take_save_result() {
         _trainer_saved_path = _save_path;
         if (_on_saved) _on_saved(_doc->source_path(), _save_path, _save_placement);
         _doc->mark_saved();
-        if (_save_path == _doc->source_path() ||
-            _save_path == _doc->default_save_path(_save_target)) {
+        std::error_code ec;
+        if (_save_path == _doc->default_save_path(_save_target) ||
+            std::filesystem::equivalent(_save_path, _doc->source_path(), ec)) {
             _saved_over_source = true;
             Sim3 turn;
             std::copy(_save_placement.R, _save_placement.R + 9, turn.R);
