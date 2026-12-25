@@ -2176,7 +2176,8 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
     return {};
 }
 
-void TrainerSession::prune_checkpoints() {
+// Never fails a run whose checkpoint was written; the next save prunes again.
+void TrainerSession::prune_checkpoints() try {
     if (!cfg.save_only_latest_checkpoint) return;
     const std::string run_name = checkpoint_run_name(out_dir);
     std::vector<fs::path> stale;
@@ -2189,6 +2190,8 @@ void TrainerSession::prune_checkpoints() {
             stale.push_back(e.path());
     }
     for (const auto& p : stale) remove_tree(p);
+} catch (const std::exception& e) {
+    log(e.what());
 }
 
 // One step. Split out of train() so a front-end that keeps its own loop
@@ -2219,7 +2222,7 @@ std::map<std::string, float> TrainerSession::train_step(int step) {
     // Divergence never recovers, and the run otherwise continues in silence to
     // a black render and a checkpoint with zero splats. Reported values sit
     // well under 10, so 1e3 is clear of anything legitimate.
-    if (!_diverged_loss_reported) {
+    if (_divergence.empty()) {
         for (const auto& [name, value] : losses) {
             if (name == "cur_num_splats" || name == "max_num_splats" ||
                 name == "num_added" || name == "num_dead" ||
@@ -2229,9 +2232,8 @@ std::map<std::string, float> TrainerSession::train_step(int step) {
             // units (depth, TV) with no comparable ceiling.
             const bool huge = name == "rgb_loss" && std::fabs(value) > 1e3f;
             if (std::isfinite(value) && !huge) continue;
-            _diverged_loss_reported = true;
-            log(lfmt(lmsg::warn_diverged_loss,
-                     {(long long)step, name, (double)value}));
+            _divergence = lfmt(lmsg::warn_diverged_loss, {(long long)step, name, (double)value});
+            log(_divergence);
             break;
         }
     }
@@ -2511,6 +2513,7 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
     }
 
     _perf.open(out_dir, _perf_dir);
+    _divergence.clear();
     early_stopped = false;
     has_val_metrics = false;
     last_val_psnr = 0.0f;
@@ -2535,9 +2538,19 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
 
     int step = start_step;
     std::future<void> pending;
+    int pending_step = 0;
+    // A failed periodic save keeps the older checkpoints; the next one is the retry.
+    const auto save_failed = [&](int at, const std::exception& e) {
+        log(lfmt(lmsg::checkpoint_save_failed, {(long long)at, e.what()}));
+    };
     auto reap = [&] {
         if (!pending.valid()) return;
-        pending.get();
+        try {
+            pending.get();
+        } catch (const std::exception& e) {
+            save_failed(pending_step, e);
+            return;
+        }
         prune_checkpoints();
     };
     auto save_ready = [&] {
@@ -2568,9 +2581,14 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
             if (stop_requested.load()) break;
             if (periodic) {
                 // The one checkpoint kept is what a crash resumes from, so it carries the optimizer.
-                pending = write_checkpoint(step, cfg.save_full_checkpoint || cfg.save_only_latest_checkpoint,
-                                           true);
-                if (!pending.valid()) prune_checkpoints();
+                pending_step = step;
+                try {
+                    pending = write_checkpoint(
+                        step, cfg.save_full_checkpoint || cfg.save_only_latest_checkpoint, true);
+                    if (!pending.valid()) prune_checkpoints();
+                } catch (const std::exception& e) {
+                    save_failed(step, e);
+                }
             }
             save_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         }
@@ -2614,6 +2632,8 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
             data_wait_s = engine_take_data_wait_seconds();
             empty_masks = engine_take_empty_masks();
         }
+        // Thrown before anything else can save or score the diverged model.
+        if (!_divergence.empty()) throw std::runtime_error(_divergence);
         report_empty_masks(empty_masks);
         // Asking outside the lock: the front end may sit on this for minutes
         // while the user puts the dataset back, and the viewport still wants

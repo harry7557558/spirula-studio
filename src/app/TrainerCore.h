@@ -436,7 +436,7 @@ private:
     double _paused_s = 0.0;
     mutable std::mutex _progress_mutex;    // guards the latency window
     std::deque<double> _step_latencies;    // last 100, seconds
-    bool _diverged_loss_reported = false;
+    std::string _divergence;   // empty until a loss diverges, then its message
 
     std::future<void> write_checkpoint(int step, bool full, bool periodic);
     void render_and_score(int64_t sources, const ViewForward& forward,

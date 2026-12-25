@@ -30,6 +30,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -57,13 +58,16 @@ namespace cmsg = spirula::i18n::msg::cli;
 namespace tmsg = spirula::i18n::msg::train;
 using spirula::i18n::format;
 
-// Ctrl-C during training stops after the step and saves a resumable checkpoint.
-// A second one is the user saying they meant it: the default action ends the process.
+// A stop request during training stops after the step and saves a resumable checkpoint.
+// A second signal is the user saying they meant it: the default action ends the process.
 static std::atomic<std::atomic<bool>*> g_train_stop{nullptr};
 static std::atomic<bool> g_train_interrupted{false};
 static std::string g_train_stopping;   // formatted before the handler can run
 
 extern "C" void trainOnInterrupt(int sig) {
+#ifndef _WIN32
+    if (sig == SIGHUP && g_train_interrupted.load()) return;   // one hang-up can arrive twice
+#endif
     std::atomic<bool>* stop = g_train_stop.load();
     if (g_train_interrupted.exchange(true) || !stop) {
         std::signal(sig, SIG_DFL);
@@ -78,8 +82,55 @@ extern "C" void trainOnInterrupt(int sig) {
 #endif
 }
 
+#ifdef _WIN32
+// Ctrl-Break and window close; Ctrl-C is SIGINT. A close ends the process when
+// this returns, so for it it never does: the run saves and main() returns.
+static BOOL WINAPI trainOnConsoleEvent(DWORD event) {
+    std::atomic<bool>* stop = g_train_stop.load();
+    if ((event != CTRL_BREAK_EVENT && event != CTRL_CLOSE_EVENT) || !stop) return FALSE;
+    if (g_train_interrupted.exchange(true) && event == CTRL_BREAK_EVENT) return FALSE;
+    stop->store(true);
+    _write(2, g_train_stopping.data(), (unsigned)g_train_stopping.size());
+    if (event != CTRL_BREAK_EVENT) Sleep(INFINITE);
+    return TRUE;
+}
+#endif
 
 namespace {
+
+// Routes stop requests to `stop` while alive.
+class TrainStopRequests {
+public:
+    explicit TrainStopRequests(std::atomic<bool>& stop) {
+        g_train_stopping = std::string("\n") + cmsg::train_stopping.get() + "\n";
+        g_train_stop.store(&stop);
+        _int = std::signal(SIGINT, trainOnInterrupt);
+        _term = std::signal(SIGTERM, trainOnInterrupt);
+#ifdef _WIN32
+        SetConsoleCtrlHandler(trainOnConsoleEvent, TRUE);
+#else
+        _hup = std::signal(SIGHUP, trainOnInterrupt);
+        if (_hup == SIG_IGN) std::signal(SIGHUP, SIG_IGN);   // nohup
+#endif
+    }
+    ~TrainStopRequests() {
+        std::signal(SIGINT, _int);
+        std::signal(SIGTERM, _term);
+#ifndef _WIN32
+        std::signal(SIGHUP, _hup);
+#endif
+        // The console handler stays: removing it blocks while it is still running.
+        g_train_stop.store(nullptr);
+    }
+    TrainStopRequests(const TrainStopRequests&) = delete;
+
+private:
+    void (*_int)(int);
+    void (*_term)(int);
+#ifndef _WIN32
+    void (*_hup)(int);
+#endif
+};
 
 // ---- Help -------------------------------------------------------------------
 
@@ -513,16 +564,10 @@ int spirula_train_main(int argc, char** argv) {
                 runlog::write_line(run_log, line);
             }
         };
-        const bool stop_on_interrupt = cfg.steps_per_save != 0;
-        if (stop_on_interrupt) {
-            g_train_stopping = std::string("\n") + cmsg::train_stopping.get() + "\n";
-            g_train_stop.store(&session.stop_requested);
-            std::signal(SIGINT, trainOnInterrupt);
-        }
-        session.train(cb);
-        if (stop_on_interrupt) {
-            std::signal(SIGINT, SIG_DFL);
-            g_train_stop.store(nullptr);
+        {
+            std::optional<TrainStopRequests> stops;
+            if (cfg.steps_per_save != 0) stops.emplace(session.stop_requested);
+            session.train(cb);
         }
         if (g_train_interrupted.load()) {
             const std::string stopped =
