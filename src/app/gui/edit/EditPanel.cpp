@@ -776,6 +776,7 @@ void EditSession::draw_trainer_button(float full) {
         ImGui::BeginDisabled(!can_save_in_place());
         if (ui::Button(msg::save_over)) {
             _train_after_save = true;
+            _doc->set_linked(false);
             save_in_place();
             ImGui::CloseCurrentPopup();
         }

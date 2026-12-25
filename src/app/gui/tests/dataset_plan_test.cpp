@@ -138,6 +138,18 @@ int main() {
     const SfmJob made = video_job(ws);
 
     {
+        const fs::path dir = ws.string() + "_tmp_neighbour";
+        fs::create_directories(dir);
+        const fs::path mine = dir / (std::string(kDatasetRecordFile) + ".tmp");
+        std::ofstream(mine) << "mine";
+        const bool all[kNumSteps] = {true, true, true, true};
+        write_record_settings(dir.string(), "{}", "{}", all);
+        expect(fs::exists(mine) && fs::file_size(mine) == 4 && fs::exists(dir / kDatasetRecordFile),
+               "writing the record leaves a .tmp of the same name alone");
+        fs::remove_all(dir);
+    }
+
+    {
         SfmJob workers = made;
         expect(workers.prep.inference_devices.empty() &&
                    workers.geometry.worker_devices.empty(),

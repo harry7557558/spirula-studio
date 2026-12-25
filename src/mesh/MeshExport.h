@@ -58,6 +58,9 @@ struct MeshData {
     std::vector<std::array<float, 2>> UV;
     int tex_width = 0, tex_height = 0;
     std::vector<unsigned char> texture;     // [tex_height * tex_width * 3]
+
+    // The file read used more materials than this can hold.
+    bool multi_material = false;
 };
 
 // One requested output: a mesh format plus (texture mode only) the texture

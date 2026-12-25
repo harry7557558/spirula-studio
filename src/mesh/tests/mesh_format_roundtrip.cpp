@@ -177,6 +177,83 @@ void test_ply_counts() {
     CHECK(reads("3", "2147483647") == std::string("error"));
 }
 
+std::string bytes_of(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+meshing::MeshData moved_tetra(meshing::MeshColorMode mode) {
+    meshing::MeshData m = tetra(mode);
+    for (auto& v : m.V) v[0] += 3.0f;
+    for (auto& t : m.texture) t = 30;
+    return m;
+}
+
+// A save puts a new file in place; the old one is never written into.
+void test_replaces(const char* fmt, meshing::MeshColorMode mode) {
+    const auto spec = meshing::parse_one_mesh_format(fmt);
+    const std::string base = (scratch() / (std::string("replace_") + fmt)).string();
+    meshing::write_mesh(tetra(mode), mode, spec, base, /*verbose=*/false);
+    const auto paths = meshing::mesh_output_paths(spec, mode, base);
+    std::vector<std::string> old;
+    for (const auto& p : paths) {
+        fs::create_hard_link(p, p + ".link");
+        old.push_back(bytes_of(p));
+    }
+    meshing::write_mesh(moved_tetra(mode), mode, spec, base, /*verbose=*/false);
+    for (size_t i = 0; i < paths.size(); i++) CHECK(bytes_of(paths[i] + ".link") == old[i]);
+    CHECK(bytes_of(paths[0]) != old[0]);
+}
+
+void test_failed_sidecar() {
+    const auto mode = meshing::MeshColorMode::Texture;
+    const auto spec = meshing::parse_one_mesh_format("obj");
+    const fs::path dir = scratch() / "sidecar";
+    const std::string base = (dir / "m").string();
+    meshing::write_mesh(tetra(mode), mode, spec, base, /*verbose=*/false);
+    const std::string old = bytes_of(base + ".obj");
+    fs::remove(base + ".mtl");
+    fs::create_directory(base + ".mtl");
+    bool threw = false;
+    try { meshing::write_mesh(moved_tetra(mode), mode, spec, base, false); }
+    catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+    CHECK(bytes_of(base + ".obj") == old);
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 3);
+}
+
+void test_materials() {
+    auto load = [](const fs::path& path) {
+        meshing::MeshData m;
+        std::string error;
+        CHECK(meshing::read_mesh(path.string(), m, error));
+        return m.multi_material;
+    };
+    const fs::path obj = scratch() / "materials.obj";
+    const std::string head = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
+    std::ofstream(obj) << head << "usemtl a\nf 1 2 3\nusemtl b\nf 1 2 4\n";
+    CHECK(load(obj));
+    std::ofstream(obj) << head << "usemtl a\nf 1 2 3\nusemtl a\nf 1 2 4\n";
+    CHECK(!load(obj));
+
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::ofstream(scratch() / "materials.bin", std::ios::binary)
+        .write(reinterpret_cast<const char*>(pos), sizeof pos);
+    auto gltf = [](int second) {
+        return "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"materials.bin\","
+               "\"byteLength\":36}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+               "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,"
+               "\"type\":\"VEC3\"}],\"materials\":[{},{}],\"meshes\":[{\"primitives\":["
+               "{\"attributes\":{\"POSITION\":0},\"material\":0},"
+               "{\"attributes\":{\"POSITION\":0},\"material\":" + std::to_string(second) + "}]}]}";
+    };
+    const fs::path file = scratch() / "materials.gltf";
+    std::ofstream(file) << gltf(1);
+    CHECK(load(file));
+    std::ofstream(file) << gltf(0);
+    CHECK(!load(file));
+}
+
 // The plan is what decides where each file lands, so it is what has to be
 // right before a three-minute run writes anything.
 void test_plan() {
@@ -237,6 +314,12 @@ int main() {
         test_gltf_json(fmt);
     test_ply_counts();
     test_plan();
+    for (const char* fmt : {"ply", "stl"})
+        test_replaces(fmt, meshing::MeshColorMode::None);
+    for (const char* fmt : {"obj", "gltf", "glb"})
+        test_replaces(fmt, meshing::MeshColorMode::Texture);
+    test_failed_sidecar();
+    test_materials();
     fs::remove_all(scratch());
 
     if (g_fail) {
