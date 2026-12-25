@@ -6,6 +6,7 @@
 #include "checkpoint/RegionCameras.h"
 #include "app/ForecastTrace.h"
 #include "backend/api/BackendRuntime.h"
+#include "core/CheckedImageWrite.h"
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
@@ -42,8 +43,6 @@
 #ifndef _WIN32
 #include <ftw.h>
 #endif
-
-#include "external/stb_image_write.h"
 
 #include <algorithm>
 #include <climits>
@@ -3209,8 +3208,7 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
                               (int)j.index);
                 std::vector<uint8_t> bytes = to_png_bytes(img);
                 const fs::path path = out_dir / nm;
-                if (!stbi_write_png(path.string().c_str(), j.W, j.H, j.C,
-                                    bytes.data(), j.W * j.C))
+                if (!spirula::write_image_checked(path, bytes.data(), j.W, j.H, j.C))
                     throw std::runtime_error("cannot write " + path.string());
             };
             // Both sides, and 8-bit: what LPIPS scores, so the pair rescores

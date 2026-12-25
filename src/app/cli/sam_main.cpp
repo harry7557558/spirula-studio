@@ -11,6 +11,7 @@
 
 #include "app/Tools.h"
 #include "i18n/catalog/Cli.h"
+#include "i18n/catalog/MaskEdit.h"
 #include "i18n/catalog/SamHelp.h"
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
@@ -30,6 +31,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -364,7 +366,13 @@ int cmd_devices() {
     return 0;
 }
 
-void write_results(const Options& o, const nn::Image& image, const sam::Result& r,
+bool write_failed(const std::string& path) {
+    std::fprintf(stderr, "%s\n",
+                 format(spirula::i18n::msg::maskedit::err_write, {path}).c_str());
+    return false;
+}
+
+bool write_results(const Options& o, const nn::Image& image, const sam::Result& r,
                    const std::string& tag) {
     std::printf("#\tid\tscore\tiou\tx0\ty0\tx1\ty1\tarea\n");
     for (size_t i = 0; i < r.detections.size(); ++i) {
@@ -375,22 +383,23 @@ void write_results(const Options& o, const nn::Image& image, const sam::Result& 
                     d.instance_id, d.score, d.iou_score, d.box.x0, d.box.y0, d.box.x1,
                     d.box.y1, area);
     }
-    if (o.out_dir.empty()) return;
+    if (o.out_dir.empty()) return true;
     std::error_code ec;
     fs::create_directories(o.out_dir, ec);
     for (size_t i = 0; i < r.detections.size(); ++i) {
         char name[512];
         std::snprintf(name, sizeof name, "%s/%s_mask_%02zu.png", o.out_dir.c_str(),
                       tag.c_str(), i);
-        sam::save_mask_png(r.detections[i].mask, name);
+        if (!sam::save_mask_png(r.detections[i].mask, name)) return write_failed(name);
     }
     char overlay[512];
     std::snprintf(overlay, sizeof overlay, "%s/%s_overlay.png", o.out_dir.c_str(),
                   tag.c_str());
-    sam::save_overlay_png(image, r, overlay);
+    if (!sam::save_overlay_png(image, r, overlay)) return write_failed(overlay);
     std::fprintf(stderr, "%s\n",
                  format(cmsg::sam_wrote_masks,
                         {(long long)r.detections.size(), o.out_dir}).c_str());
+    return true;
 }
 
 // The one mapping from the command line to the mask policy, shared by
@@ -444,8 +453,11 @@ int segment_with_masker(const Options& o) {
                      format(cmsg::error_line, {error.empty() ? masker.lastError() : error}).c_str());
         return 1;
     }
-    write_results(o, image, r, "seg");
-    if (!o.out_dir.empty()) sam::save_mask_png(mask, o.out_dir + "/seg_mask.png");
+    if (!write_results(o, image, r, "seg")) return 1;
+    if (!o.out_dir.empty()) {
+        const std::string path = o.out_dir + "/seg_mask.png";
+        if (!sam::save_mask_png(mask, path)) return write_failed(path), 1;
+    }
     return 0;
 }
 
@@ -511,7 +523,7 @@ int cmd_segment(const Options& o) {
                      format(cmsg::error_line, {session.lastError()}).c_str());
         return 1;
     }
-    write_results(o, image, r, "seg");
+    if (!write_results(o, image, r, "seg")) return 1;
     if (o.show_vram) std::fprintf(stderr, "VRAM:\n%s", session.vramReport().c_str());
     if (o.profile) session.printProfile();
     return 0;
@@ -592,9 +604,14 @@ int cmd_track(const Options& o) {
                             {(long long)d.index, fs::path(files[d.index]).filename().string(),
                              pct}).c_str());
     };
+    std::atomic<bool> overlay_failed{false};
     if (write && o.overlay)
         sinks.overlay = [&](size_t k, const nn::Image& image, const sam::Result& r) {
-            sam::save_overlay_png(image, r, job.frames[k].output.string());
+            const std::string path = job.frames[k].output.string();
+            if (!sam::save_overlay_png(image, r, path)) {
+                write_failed(path);
+                overlay_failed = true;
+            }
         };
     sinks.report = [&](sam::Masker& masker) {
         if (o.show_vram)
@@ -619,6 +636,7 @@ int cmd_track(const Options& o) {
         std::snprintf(b, sizeof b, "%.0f", v);
         return std::string(b);
     };
+    if (overlay_failed.load()) return 1;
     char secs[32], per[32];
     std::snprintf(secs, sizeof secs, "%.1f", total / 1000.0);
     std::snprintf(per, sizeof per, "%.0f", total / n);
@@ -799,7 +817,7 @@ int cmd_video(const Options& o) {
             if (o.out_dir.empty()) continue;
             char path[512];
             std::snprintf(path, sizeof(path), "%s/frame_%05d.png", o.out_dir.c_str(), n);
-            nn::save_image(frame, path, -1);
+            if (!nn::save_image(frame, path, -1)) return write_failed(path), 1;
             std::printf("%s\n", format(cmsg::sam_wrote_path, {path}).c_str());
         }
         const double ms = nn::now_ms() - t0;

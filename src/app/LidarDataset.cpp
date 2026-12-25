@@ -1,4 +1,5 @@
 #include "core/BufferedFile.h"
+#include "core/CheckedImageWrite.h"
 #include "core/FileStamp.h"
 #include "app/LidarDataset.h"
 
@@ -15,7 +16,6 @@
 #include "data/JsonWrite.h"
 #include "data/PointCloudFile.h"
 #include "external/stb_image.h"
-#include "external/stb_image_write.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
 
@@ -382,7 +382,7 @@ void write_normal_png(const fs::path& path, const std::vector<float>& n, int w, 
         for (int c = 0; c < 3; c++)
             px[k * 3 + c] = (uint8_t)std::lround(std::clamp(127.5f + 127.5f * v[c], 0.0f, 255.0f));
     }
-    if (!stbi_write_png(path.string().c_str(), w, h, 3, px.data(), w * 3))
+    if (!spirula::write_image_checked(path, px.data(), w, h, 3))
         throw std::runtime_error("cannot write " + path.string());
 }
 
@@ -730,7 +730,7 @@ int64_t render_views_of(const std::vector<std::string>& clouds,
         for (size_t j = 0; j < px.size(); j += 3) lit += px[j] | px[j + 1] | px[j + 2];
         if (lit < (int64_t)kSide * kSide / 4) continue;
         const fs::path out = fs::path(images_dir) / v.name;
-        if (!stbi_write_jpg(out.string().c_str(), kSide, kSide, 3, px.data(), 95)) continue;
+        if (!spirula::write_image_checked(out, px.data(), kSide, kSide, 3, 95)) continue;
         Anchor a;
         a.name = v.name;
         a.R = v.R;

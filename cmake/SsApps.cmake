@@ -500,6 +500,12 @@ add_test(NAME security_ply_header COMMAND security_ply_header)
 set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 add_test(NAME security_scene_bounds COMMAND security_scene_bounds)
 set_tests_properties(security_scene_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME scene_partition_test COMMAND scene_partition_test)
+set_tests_properties(scene_partition_test PROPERTIES LABELS "cpu;headless" TIMEOUT 180)
+if(TARGET image_write_test)
+    add_test(NAME image_write_test COMMAND image_write_test)
+    set_tests_properties(image_write_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+endif()
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
