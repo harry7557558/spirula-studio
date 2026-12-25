@@ -41,10 +41,14 @@ private:
 
     void buildPresentationOrder(Track& tk);
     bool parseMoov(const uint8_t* data, size_t size, std::string& error);
-    bool parseTrak(const uint8_t* data, size_t size);
+    bool parseTrak(const uint8_t* data, size_t size, std::string& error);
 
     std::string   path_;
     std::ifstream file_;
+    uint64_t      file_size_ = 0;
+    // What the tables of all accepted tracks together may still use.
+    uint64_t      uniform_budget_ = 0;   // file bytes behind constant-size samples
+    size_t        sample_budget_ = 0;    // table entries in host memory
     std::vector<Track>     tracks_;
     std::vector<TrackInfo> infos_;
     int    selected_ = -1;
