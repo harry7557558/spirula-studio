@@ -660,6 +660,17 @@ add_test(NAME batch_size_test COMMAND batch_size_test)
 set_tests_properties(batch_size_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
 
+if(SS_BUILD_SFM)
+    add_executable(sfm_feature_files_test ${SS_SRC}/app/tests/sfm_feature_files_test.cpp)
+    target_include_directories(sfm_feature_files_test PRIVATE ${SS_SRC})
+    target_compile_definitions(sfm_feature_files_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(sfm_feature_files_test PRIVATE ss_inference_worker)
+    set_property(TARGET sfm_feature_files_test PROPERTY CXX_STANDARD 17)
+    add_dependencies(sfm_feature_files_test spirula)
+    add_test(NAME sfm_feature_files_test COMMAND sfm_feature_files_test $<TARGET_FILE:spirula>)
+    set_tests_properties(sfm_feature_files_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+endif()
+
 if(NOT WIN32)
     add_executable(http_server_test
         ${SS_SRC}/app/tests/http_server_test.cpp

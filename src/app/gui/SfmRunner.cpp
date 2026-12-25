@@ -6,6 +6,7 @@
 
 #include "app/gui/SfmInProcess.h"
 
+#include "sfm/core/FeatureFiles.h"
 #include "sfm/core/WorkspaceLock.h"
 
 #include <fstream>
@@ -117,13 +118,16 @@ std::string sweep_sfm_intermediates(const std::string& ws,
         if (!held || (held->workspace() != ws &&
                       !fs::equivalent(held->workspace(), dir, ec)))
             held = &own.emplace(ws);
+        sfm::sweepStaleFeatures(dir / "features");
         remove_tree(dir / ".progress");
-        remove_tree(dir / "features");
         held->clear();
         fs::remove(dir / "matches.bin", ec);
         fs::remove(dir / "matches.bin.bak", ec);
     } catch (const sfm::resume::WorkspaceLockError& e) {
         return e.what();
+    } catch (const fs::filesystem_error& e) {
+        return fmt(spirula::i18n::msg::sfm::extract_failed_file,
+                   {e.path1().string(), e.code().message()});
     }
     return {};
 }
@@ -248,9 +252,9 @@ void SfmRunner::start(const SfmJob& job, RunFilms films, MaskRecordDraft mask_dr
         _sfm_image_dir.clear();
         _sfm_mask_dir.clear();
         sweep.swap(_sweep_dir);
-        // A run over the same folder plans against those files: they stay
-        // until it reaches the reconstruction and decides.
-        if (sweep == job.prep.workspace) sweep.swap(_sweep_dir);
+        std::error_code ec;
+        if (sweep == job.prep.workspace || fs::equivalent(sweep, job.prep.workspace, ec))
+            sweep.clear();
         _live = job;
     }
     _state = State::Running;
@@ -1142,14 +1146,6 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             _sfm_image_dir = prep.image_dir;
             _sfm_mask_dir = prep.mask_dir;
         }
-        // Frames this run replaced: features/ and matches.bin describe the old
-        // ones, and the resume signature is made of settings and cannot see it.
-        if (prep.frames_rebuilt) {
-            remove_tree(ws / "features");
-            workspace_lock->clear();
-            std::error_code fec;
-            fs::remove(ws / "matches.bin", fec);
-        }
         // A scan without photographs is matched through views of it.
         if (job.lidar.enabled()) {
             std::string err;
@@ -1190,23 +1186,24 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         if (!reuse_model) {
             std::vector<std::string> now = recon_args(job, prep);
             now.insert(now.end(), lidar.sfm_args.begin(), lidar.sfm_args.end());
-            record.begin(Step::Model, planned.model);
             set_stage(Stage::Features, lmsg::stage_reconstructing_features.get());
-            // What features/ and matches.bin are still worth is the run's own
-            // decision, per stage and per file (sfm/core/Resume.h). The
-            // snapshots are not: they describe the run that wrote them.
-            remove_tree(ws / ".progress");
-            // From here the intermediates are this run's, however it ends: a
-            // cancelled run leaves the same ones a finished one does, and the
-            // screen goes on reading both until it is done with them.
-            {
-                std::lock_guard<std::mutex> lk(_mu);
-                _sweep_dir = job.keep_intermediate ? "" : ws.string();
+            const fs::path progress = ws / ".progress";
+            // An old snapshot must not attest that this child admitted extraction.
+            if (job.subprocess) {
+                const fs::path status = progress / "status.bin";
+                fs::remove(status, ec);
+                if (ec) {
+                    const std::string error = fmt(spirula::i18n::msg::sfm::extract_failed_file,
+                                                  {status.string(), ec.message()});
+                    log(error, false);
+                    return fail(error);
+                }
             }
+            remove_tree(progress);
             // What the run is asked for, the same list either way.
             std::vector<std::string> settings = {
                 prep.image_dir, "-o", ws.string(),
-                "--progress-dir", (ws / ".progress").string(),
+                "--progress-dir", progress.string(),
             };
             for (size_t k = 0; k < now.size(); k++) {
                 settings.push_back(now[k]);
@@ -1222,9 +1219,10 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             for (const auto& [part, flag] : {std::pair{ModelPart::Features, "--reuse-features"},
                                              std::pair{ModelPart::Matching, "--reuse-matches"}}) {
                 const StepPlan& sp = plan[part];
-                if (sp.act == Act::Keep) settings.insert(settings.end(), {flag, "keep"});
-                else if (sp.act == Act::Redo && sp.why == Why::Requested)
+                if ((part == ModelPart::Features && prep.frames_rebuilt) ||
+                    (sp.act == Act::Redo && sp.why == Why::Requested))
                     settings.insert(settings.end(), {flag, "redo"});
+                else if (sp.act == Act::Keep) settings.insert(settings.end(), {flag, "keep"});
             }
             // Explicit for both in-process and self-child runs.
             if (!job.device_selector.empty()) {
@@ -1240,9 +1238,19 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                 mapping = mapping || _prog.current() == Stage::Mapping;
                 if (mapping && child_line_is_gpu_failure(l)) gpu_failure = true;
             };
-            // Reaching matching ended the extraction and reaching mapping wrote
-            // the matches: what the next plan may reuse if this run is cut short.
+            bool admitted = false;
+            auto note_admission = [&] {
+                if (admitted || (_prog.stage(Stage::Features).total == 0 &&
+                                 _prog.stage(Stage::Matching).status == StageStatus::Pending &&
+                                 _prog.stage(Stage::Mapping).status == StageStatus::Pending))
+                    return;
+                admitted = true;
+                record.begin(Step::Model, planned.model);
+                std::lock_guard<std::mutex> lk(_mu);
+                _sweep_dir = job.keep_intermediate ? "" : ws.string();
+            };
             auto note_stages = [&] {
+                note_admission();
                 if (_prog.stage(Stage::Matching).status != StageStatus::Pending)
                     record.note(Step::Model, kMadeFeatures);
                 if (_prog.stage(Stage::Mapping).status != StageStatus::Pending)
@@ -1265,7 +1273,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                 rc = run_process(argv, "", [&](const std::string& l) {
                     log(l, !child_line_is_notable(l));
                     note_line(l);
-                }, _cancel, [this] { poll_status(); }, &inherited);
+                }, _cancel, [&] { poll_status(); note_admission(); }, &inherited);
                 // The last snapshot the child wrote, which is the one carrying
                 // its verdict; the loop above may have missed it between lines.
                 _status_mtime = 0;
@@ -1280,7 +1288,8 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                         log(l, !child_line_is_notable(l));
                         note_line(l);
                     },
-                    [this](const RunStatus& st) { apply_status(st); }, _cancel, *workspace_lock);
+                    [&](const RunStatus& st) { apply_status(st); note_admission(); },
+                    _cancel, *workspace_lock);
                 note_stages();
                 rc = r.exit_code;
                 if (r.cancelled) rc = kCancelled;
@@ -1370,13 +1379,6 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         }
 
         // ---- 5. tidy up ----------------------------------------------------
-        // Swept by sweep_intermediates(), not here: the screen reads them
-        // after the run ends. Only ones this run produced.
-        {
-            std::lock_guard<std::mutex> lk(_mu);
-            _sweep_dir = job.keep_intermediate || reuse_model ? "" : ws.string();
-        }
-
         if (reads_photos_in_place(job.prep.inputs, job.prep.photo_import))
             log(fmt(lmsg::photos_referenced_in_place, {prep.image_dir_cfg}));
         write_record_folders(ws.string(),
