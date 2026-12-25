@@ -4,7 +4,7 @@
 
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Ui.h"
-#include "core/LongPath.h"
+#include "data/DatasetOwnership.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Weights.h"
@@ -146,13 +146,10 @@ void GuiApp::draw_dataset_reset() {
     ImGui::Indent();
     ui::TextDisabledWrapped(dmsg::reset_section_help);
     ImGui::BeginDisabled(native_work_busy());
-    // A transforms.json or a Metashape export is not on the list -- it is the
-    // dataset somebody handed over, not something a run here wrote -- so a
-    // folder can hold a model and still have nothing to delete.
-    ImGui::BeginDisabled(_ws_artifacts.empty());
+    ImGui::BeginDisabled(_ws_artifacts.empty() && !_ws_state.frames);
     if (ui::Button(dmsg::clear_project)) {
-        _clear_targets = _ws_artifacts;
-        _clear_open = true;
+        _clear_targets = workspace_artifacts(_workspace, _sources);
+        _clear_open = !_clear_targets.empty() || _ws_state.frames;
     }
     ImGui::EndDisabled();
     ui::help_on_hover(dmsg::clear_project_help);
@@ -178,28 +175,32 @@ void GuiApp::draw_clear_project_modal() {
         _clear_shown = false;
         return;
     }
-    ImGui::PushTextWrapPos(px(kModalWrapW));
-    ui::Text(dmsg::clear_project_confirm, {_workspace});
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
+    const bool has_targets = !_clear_targets.empty();
+    const std::string workspace = has_targets
+        ? fs::path(_clear_targets.front()).parent_path().string() : _workspace;
+    const fs::path images = fs::path(workspace) / "images";
+    std::error_code ec;
+    const bool kept_images = fs::is_directory(images, ec) && !fs::is_empty(images, ec) &&
+        !dataset_ownership::only_marker(images) &&
+        std::find(_clear_targets.begin(), _clear_targets.end(), images.string()) == _clear_targets.end();
+    if (has_targets) {
+        ImGui::PushTextWrapPos(px(kModalWrapW));
+        ui::Text(dmsg::clear_project_confirm, {workspace});
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+    }
     for (const std::string& path : _clear_targets) ui::TextDisabledRaw(path);
+    if (kept_images) { ImGui::Spacing(); ImGui::PushTextWrapPos(px(kModalWrapW)); ui::Text(dmsg::clear_project_kept_images); ImGui::PopTextWrapPos(); }
     ImGui::Spacing();
 
-    if (ui::Button(dmsg::clear_project_button, ImVec2(px(kModalButtonW), 0)) &&
-        !native_work_busy() && !_clear_targets.empty()) {
+    if (has_targets && ui::Button(dmsg::clear_project_button, ImVec2(px(kModalButtonW), 0)) &&
+        !native_work_busy()) {
         try {
-            const std::string workspace = fs::path(_clear_targets.front()).parent_path().string();
             const sfm::resume::WorkspaceLock workspace_lock(workspace);
             reset_dataset_preview(false);
-            _sfm.sweep_intermediates(&workspace_lock);
-            for (const std::string& path : _clear_targets) {
-                std::error_code ec;
-                if (fs::path(path).filename() == sfm::resume::kDir)
-                    ec = workspace_lock.clear();
-                else
-                    fs::remove_all(spirula::long_path(path), ec);
-                if (ec) log(i18n::format(dmsg::clear_project_failed, {path, ec.message()}));
-            }
+            _sfm.keep_intermediates();
+            clear_workspace_artifacts(workspace_lock, _sources, _clear_targets,
+                                      [this](const std::string& line) { log(line); });
             log(i18n::format(dmsg::clear_project_done, {workspace}));
             _clear_targets.clear();
             _ws_state_at = -1.0;
@@ -209,7 +210,7 @@ void GuiApp::draw_clear_project_modal() {
             log(e.what());
         }
     }
-    ImGui::SameLine();
+    if (has_targets) ImGui::SameLine();
     if (ui::Button(dmsg::cancel, ImVec2(px(kModalButtonW), 0))) {
         _clear_shown = false;
         ImGui::CloseCurrentPopup();
