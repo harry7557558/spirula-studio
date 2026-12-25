@@ -11,6 +11,7 @@
 #include "core/BufferedFile.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
+#include "i18n/catalog/Data.h"
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +20,6 @@
 #include <fstream>
 #include <future>
 #include <iomanip>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -309,6 +309,7 @@ public:
         _K = _shape.coeffs();
         _K_file = (int64_t)_crest.size() / 3;
         _vals.resize(_h.props.size());
+        require_rows();
         _f.clear();
         _f.seekg(_h.data_start);
     }
@@ -322,9 +323,6 @@ public:
         dst.num = std::min(dst.num, limit);
         size(dst, dst.num);
         // ASCII has no row offsets. Its preview uses the first rows.
-        if (_h.binary_le && uint64_t(_h.num_vertex) >
-            uint64_t(std::numeric_limits<std::streamoff>::max() - std::streamoff(_h.data_start)) / _h.row_bytes)
-            throw std::runtime_error(_path + ": invalid binary vertex count");
         const int64_t block = dst.num == _h.num_vertex ? 4096 : std::clamp<int64_t>(dst.num / 1024, 32, 4096);
         for (int64_t i = 0; i < dst.num; i += block) {
             if (cancelled && cancelled()) { dst = {}; return; }
@@ -388,6 +386,19 @@ public:
     }
 
 private:
+    // Before anything is sized by the header's count. An ascii value takes at least
+    // 2 bytes with its separator; the last one may have none.
+    void require_rows() {
+        _f.clear();
+        _f.seekg(0, std::ios::end);
+        const int64_t body = std::streamoff(_f.tellg()) - std::streamoff(_h.data_start);
+        const int64_t row = _h.ascii ? 2 * (int64_t)_h.props.size() : (int64_t)_h.row_bytes;
+        const int64_t rows = std::max<int64_t>(0, body + (_h.ascii ? 1 : 0)) / row;
+        if (_h.num_vertex > rows)
+            throw std::runtime_error(i18n::format(i18n::msg::data::splat_file_cut_short,
+                {_path, std::to_string(_h.num_vertex), std::to_string(rows)}));
+    }
+
     void take(SplatCloud& out, int64_t i, const float* v) const {
         const int64_t K = _K, K_sh = _K_sh;
         const int L = _shape.sb_lobes;

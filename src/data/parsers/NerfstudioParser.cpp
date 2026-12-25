@@ -14,6 +14,7 @@
 #include "sfm/core/Exif.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +91,16 @@ struct PlyElement {
     }
 };
 
+// A whole, non-negative row count ("100", "+100", "100.0"), or -1.
+int64_t ply_row_count(const std::string& s) {
+    int64_t n = -1;
+    const char* last = s.data() + s.size();
+    auto [p, ec] = std::from_chars(s.data() + (s[0] == '+'), last, n);
+    if (ec != std::errc()) return -1;
+    if (p != last && *p == '.') p = std::find_if(p + 1, last, [](char c) { return c != '0'; });
+    return p == last && n >= 0 ? n : -1;
+}
+
 std::vector<std::string> split_ws(const std::string& s) {
     std::vector<std::string> out;
     size_t i = 0;
@@ -135,14 +146,17 @@ PlyVertexReader::PlyVertexReader(std::string bytes, std::string what)
             else throw std::runtime_error("PLY: unsupported format " + tok[1] +
                                           " (big-endian not supported)");
         } else if (tok[0] == "element") {
+            if (tok.size() < 3) throw std::runtime_error("PLY: bad element line in " + what_);
             PlyElement e;
             e.name = tok[1];
-            e.count = std::stoll(tok[2]);
+            e.count = ply_row_count(tok[2]);
             elements.push_back(std::move(e));
         } else if (tok[0] == "property") {
             if (elements.empty()) throw std::runtime_error("PLY: property before element");
-            if (tok[1] == "list") { elements.back().has_list = true; continue; }
-            if (tok.size() < 3) throw std::runtime_error("PLY: bad property line");
+            const bool list = tok.size() > 1 && tok[1] == "list";
+            if (tok.size() < (list ? 5u : 3u))
+                throw std::runtime_error("PLY: bad property line");
+            if (list) { elements.back().has_list = true; continue; }
             elements.back().props.push_back({tok[2], ply_type_from_name(tok[1])});
         } else if (tok[0] == "end_header") {
             break;
@@ -152,15 +166,22 @@ PlyVertexReader::PlyVertexReader(std::string bytes, std::string what)
     // ---- Locate the vertex element ------------------------------------------
     const char* p = bytes_.data() + pos;
     const char* end = bytes_.data() + bytes_.size();
+    // Rows the rest of the file can hold; n ascii values take at least 2n - 1 bytes.
+    auto require_rows = [&](const PlyElement& el) {
+        if (el.count < 0) throw std::runtime_error("PLY: bad element count in " + what_);
+        const size_t left = (size_t)(end - p) + (binary ? 0 : 1);
+        const size_t row = binary ? el.stride() : 2 * el.props.size();
+        if ((uint64_t)el.count > left / std::max<size_t>(row, 1))
+            throw std::runtime_error("PLY: truncated " + what_);
+    };
     for (const auto& el : elements) {
         if (el.name != "vertex") {
             // Skip a preceding element; only possible with fixed-size props.
             if (el.has_list)
                 throw std::runtime_error(
                     "PLY: list property before vertex element not supported in " + what_);
+            require_rows(el);
             if (binary) {
-                if ((int64_t)(end - p) < el.count * (int64_t)el.stride())
-                    throw std::runtime_error("PLY: truncated " + what_);
                 p += el.count * el.stride();
             } else {
                 for (int64_t i = 0; i < el.count; i++) {
@@ -173,8 +194,7 @@ PlyVertexReader::PlyVertexReader(std::string bytes, std::string what)
         }
         if (el.has_list)
             throw std::runtime_error("PLY: list property in vertex element of " + what_);
-        if (binary && (int64_t)(end - p) < el.count * (int64_t)el.stride())
-            throw std::runtime_error("PLY: truncated " + what_);
+        require_rows(el);
         binary_ = binary;
         count_ = el.count;
         data_ = (size_t)(p - bytes_.data());

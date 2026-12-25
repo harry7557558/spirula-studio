@@ -154,6 +154,27 @@ void test_gltf_json(const char* fmt) {
     }
 }
 
+// Counts a damaged PLY declares end in an error, not an allocation.
+void test_ply_counts() {
+    auto reads = [](const std::string& vertices, const std::string& list) {
+        const std::string path = (scratch() / "counts.ply").string();
+        std::ofstream(path, std::ios::binary)
+            << "ply\nformat ascii 1.0\nelement vertex " << vertices
+            << "\nproperty float x\nproperty float y\nproperty float z\nelement face 1\n"
+               "property list int int vertex_indices\nelement edge -1\nend_header\n"
+               "0 0 0\n1 0 0\n0 1 0\n" << list << " 0 1 2";
+        meshing::MeshData m;
+        std::string error;
+        try { return meshing::read_mesh(path, m, error) ? "ok" : "error"; }
+        catch (const std::exception&) { return "threw"; }
+    };
+    CHECK(reads("3", "3") == std::string("ok"));
+    CHECK(reads("1099511627776", "3") == std::string("error"));
+    CHECK(reads("9223372036854775807", "3") == std::string("error"));
+    CHECK(reads("-1", "3") == std::string("error"));
+    CHECK(reads("3", "2147483647") == std::string("error"));
+}
+
 // The plan is what decides where each file lands, so it is what has to be
 // right before a three-minute run writes anything.
 void test_plan() {
@@ -212,6 +233,7 @@ int main() {
         test_roundtrip(fmt, meshing::MeshColorMode::Texture);
     for (const char* fmt : {"gltf", "glb"})
         test_gltf_json(fmt);
+    test_ply_counts();
     test_plan();
     fs::remove_all(scratch());
 

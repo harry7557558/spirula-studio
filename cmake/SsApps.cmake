@@ -496,6 +496,8 @@ add_test(NAME cloud_registration_test COMMAND cloud_registration_test)
 set_tests_properties(cloud_registration_test PROPERTIES LABELS "cpu;headless" TIMEOUT 120)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME security_ply_header COMMAND security_ply_header)
+set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
