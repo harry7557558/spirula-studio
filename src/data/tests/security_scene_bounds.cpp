@@ -85,10 +85,10 @@ std::string tri_bin() {
 
 // One triangle: `accessor` and `view` are the insides of the position pair.
 std::string gltf(const std::string& accessor, const std::string& view,
-                 const std::string& image_view = "") {
+                 const std::string& image_view = "", int buffer_length = 36) {
     save("tri.bin", tri_bin());
-    std::string j = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"tri.bin\",\"byteLength\":36}],"
-                    "\"bufferViews\":[{" + view + "}" +
+    std::string j = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"tri.bin\",\"byteLength\":" +
+                    std::to_string(buffer_length) + "}],\"bufferViews\":[{" + view + "}" +
                     (image_view.empty() ? "" : ",{" + image_view + "}") + "],"
                     "\"accessors\":[{" + accessor + "}],";
     if (!image_view.empty()) j += "\"images\":[{\"bufferView\":1}],\"textures\":[{\"source\":0}],"
@@ -236,10 +236,17 @@ std::string e57_scan(int64_t count, bool zero_width, int packet_length) {
     e57::Reader reader(save("scan.e57", bytes));
     e57::Scan scan = reader.scans().at(0);
     scan.count = count;
-    if (zero_width)
-        for (e57::Field& f : scan.fields) f.kind = e57::Field::Kind::Integer, f.bits = 0, f.lo = 0;
-    reader.read_points(scan, [](const e57::Point*, size_t) {});
-    return {};
+    if (zero_width) {
+        for (e57::Field& f : scan.fields) {
+            f.kind = e57::Field::Kind::Integer;
+            f.bits = 0;
+            f.minimum = 0;
+        }
+        scan.fields.front().minimum = 1;
+    }
+    size_t decoded = 0;
+    reader.read_points(scan, [&](const e57::Point*, size_t n) { decoded += n; });
+    return decoded == uint64_t(count) ? std::string() : "wrong decoded point count";
 }
 
 }  // namespace
@@ -273,6 +280,17 @@ int main(int argc, char** argv) {
     });
 
     run("gltf_valid", true, [&] { return gltf(kAcc, kView); });
+    run("gltf_accessor_outside_view", false, [&] {
+        return refused_as("accessor runs past", [&] { return gltf(kAcc, "\"buffer\":0,\"byteLength\":24"); });
+    });
+    run("gltf_view_outside_backing_buffer", false, [&] {
+        return refused_as("bufferView runs past", [&] {
+            return gltf(kAcc, "\"buffer\":0,\"byteLength\":40", "", 40);
+        });
+    });
+    run("gltf_view_outside_declared_buffer", false, [&] {
+        return refused_as("bufferView runs past", [&] { return gltf(kAcc, kView, "", 24); });
+    });
     run("gltf_no_component_type", false, [&] {
         return gltf("\"bufferView\":0,\"count\":3,\"type\":\"VEC3\"", kView);
     });
@@ -367,11 +385,13 @@ int main(int argc, char** argv) {
     });
 
     run("e57_scan_valid", true, [&] { return e57_scan(1, false, 0); });
-    run("e57_zero_width_valid", true, [&] { return e57_scan(3, true, 0); });
+    run("e57_zero_width_valid", true, [&] { return e57_scan(100'000, true, 0); });
     run("e57_short_packet", false, [&] {
         return refused_as("too short", [&] { return e57_scan(1, false, 8); });
     });
-    run("e57_zero_width_count", false, [&] { return e57_scan(int64_t(1) << 60, true, 0); });
+    run("e57_zero_width_count", false, [&] {
+        return refused_as("decoded point limit of 1000000", [&] { return e57_scan(1'000'001, true, 0); });
+    });
 
     std::error_code ec;
     fs::remove_all(dir, ec);

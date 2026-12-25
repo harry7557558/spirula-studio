@@ -17,6 +17,8 @@ constexpr uint64_t kCrcBytes = 4;
 constexpr uint8_t kBlobSection = 0;
 constexpr uint8_t kPointsSection = 1;
 constexpr uint8_t kIndexPacket = 0, kDataPacket = 1, kEmptyPacket = 2;
+constexpr int64_t kMaxConstantScanPoints = 1'000'000;
+constexpr uint64_t kPointBatch = 1 << 16;
 
 [[noreturn]] void fail(const std::string& why) {
     throw std::runtime_error("E57: " + why);
@@ -405,10 +407,12 @@ bool Reader::read_points(const Scan& scan,
     if (!cartesian && (idx[Range] < 0 || idx[Azimuth] < 0 || idx[Elevation] < 0))
         fail("scan '" + scan.name + "' has neither cartesian nor spherical coordinates");
     const int invalid = cartesian ? idx[CartInvalid] : idx[SphInvalid];
-    // Records of no bytes are not limited by the packets, only by this.
+    // Constant records consume no packet bytes, so decoding needs its own work limit.
     if (std::all_of(scan.fields.begin(), scan.fields.end(), [](const Field& f) { return f.bits == 0; }) &&
-        scan.count > 0 && (uint64_t)scan.count > _length)
-        fail("scan '" + scan.name + "' claims more points than the file could hold");
+        scan.count > kMaxConstantScanPoints)
+        fail("scan '" + scan.name + "' has " + std::to_string(scan.count) +
+             " constant records, exceeding the decoded point limit of " +
+             std::to_string(kMaxConstantScanPoints));
 
     uint8_t h[32];
     read_logical(scan.section, h, sizeof h);
@@ -448,6 +452,11 @@ bool Reader::read_points(const Scan& scan,
                 n = std::min(n, streams[k].available(scan.fields[k].bits));
             batch.clear();
             for (uint64_t i = 0; i < n; i++) {
+                if (i != 0 && i % kPointBatch == 0) {
+                    if (!batch.empty()) sink(batch.data(), batch.size());
+                    if (cancel && cancel->load()) return false;
+                    batch.clear();
+                }
                 for (size_t k = 0; k < nf; k++) v[k] = decode(scan.fields[k], streams[k]);
                 if (invalid >= 0 && v[invalid] != 0) continue;
                 double p[3];

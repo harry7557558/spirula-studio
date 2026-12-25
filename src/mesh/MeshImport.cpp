@@ -682,16 +682,22 @@ bool gltf_read_accessor(const JsonValue& root, const GltfBuffers& bufs, int idx,
         return false;
     }
     const JsonValue& a = accs->arr[(size_t)idx];
+    auto extent = [](const JsonValue& object, const char* key, int64_t fallback = 0) {
+        const JsonValue* value = object.find(key);
+        if (!value) return fallback;
+        const double n = value->as_double(-1);
+        return n >= 0 && n < 0x1p63 && n == std::trunc(n) ? int64_t(n) : int64_t(-1);
+    };
     const JsonValue* ctv = a.find("componentType");
     const int ct = ctv ? (int)ctv->as_int(0) : 0;
-    const int64_t count = a.find("count") ? a.find("count")->as_int(0) : 0;
+    const int64_t count = extent(a, "count");
     const JsonValue* tv = a.find("type");
     comps = gltf_type_count(tv ? tv->as_string() : "");
     normalized = a.find("normalized") && a.find("normalized")->as_bool(false);
     const int csz = gltf_component_size(ct);
     if (!csz || !comps) { error = "glTF: unsupported accessor type"; return false; }
     if (a.has("sparse")) { error = "glTF: sparse accessors are not read"; return false; }
-    if (count < 0) { error = "glTF: negative accessor count"; return false; }
+    if (count < 0) { error = "glTF: invalid accessor count"; return false; }
 
     const JsonValue* bvi = a.find("bufferView");
     if (!bvi) {  // no bufferView == all zeros, per the spec
@@ -717,23 +723,28 @@ bool gltf_read_accessor(const JsonValue& root, const GltfBuffers& bufs, int idx,
         return false;
     }
     const std::string& blob = bufs.blobs[(size_t)bidx];
-    const int64_t bv_off = bv.find("byteOffset") ? bv.find("byteOffset")->as_int(0) : 0;
-    const int64_t acc_off = a.find("byteOffset") ? a.find("byteOffset")->as_int(0) : 0;
-    const int64_t stride =
-        bv.find("byteStride") ? bv.find("byteStride")->as_int(0) : 0;
-    const int64_t bv_len = bv.find("byteLength") ? bv.find("byteLength")->as_int(0) : 0;
+    const int64_t bv_off = extent(bv, "byteOffset");
+    const int64_t acc_off = extent(a, "byteOffset");
+    const int64_t stride = extent(bv, "byteStride");
+    const int64_t bv_len = extent(bv, "byteLength");
     const int64_t elem = (int64_t)csz * comps;
     const int64_t step = stride > 0 ? stride : elem;
-    const int64_t size = (int64_t)blob.size();
+    const int64_t backing_size = (int64_t)blob.size();
+    const JsonValue& buffer = root.find("buffers")->arr[(size_t)bidx];
+    const int64_t size = std::min(backing_size, extent(buffer, "byteLength", backing_size));
 
     if (bv_off < 0 || acc_off < 0 || stride < 0 || bv_len < 0) {
-        error = "glTF: negative offset, stride or length";
+        error = "glTF: invalid offset, stride or length";
         return false;
     }
-    if (bv_off > size || acc_off > size - bv_off ||
-        (count > 0 && (elem > size - bv_off - acc_off ||
-                       count - 1 > (size - bv_off - acc_off - elem) / step))) {
-        error = "glTF: accessor runs past the end of its buffer";
+    if (bv_off > size || bv_len > size - bv_off) {
+        error = "glTF: bufferView runs past the end of its buffer";
+        return false;
+    }
+    if (acc_off > bv_len ||
+        (count > 0 && (elem > bv_len - acc_off ||
+                       count - 1 > (bv_len - acc_off - elem) / step))) {
+        error = "glTF: accessor runs past the end of its bufferView";
         return false;
     }
     const int64_t base = bv_off + acc_off;
