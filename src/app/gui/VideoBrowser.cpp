@@ -603,7 +603,12 @@ void VideoBrowser::work() {
         f.frames = src.reader->frames;
         f.sizes = src.reader->sizes;
     } else {
-        probe_video_summary(src, f, _cancel);
+        try {
+            probe_video_summary(src, f, _cancel);
+        } catch (const std::exception&) {
+            f.error = dmsg::preview_frame_unreadable.get();
+            f.done = true;
+        }
     }
     f.pictures = f.sizes;
     if (src.look.packed_lenses >= 2 && !f.sizes.empty()) {
@@ -702,7 +707,12 @@ void VideoBrowser::work() {
         lk.unlock();
         Frame got;
         std::string error;
-        const Decoded how = decode(look_for(w), w, thumb, got, error);
+        Decoded how = Decoded::Failed;
+        try {
+            how = decode(look_for(w), w, thumb, got, error);
+        } catch (const std::exception&) {
+            error = dmsg::preview_frame_unreadable.get();
+        }
         lk.lock();
         _decoding = false;
         _decoding_thumb = false;

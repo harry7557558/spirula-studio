@@ -75,6 +75,7 @@ struct Source {
     virtual uint64_t size() const = 0;
     virtual bool read(uint64_t off, void* dst, size_t n) const = 0;
     bool readVec(uint64_t off, size_t n, std::vector<uint8_t>& out) const {
+        if (n > size() || off > size() - n) return false;
         out.resize(n);
         return n == 0 || read(off, out.data(), n);
     }
@@ -92,7 +93,7 @@ struct FileSource : Source {
     }
     uint64_t size() const override { return n; }
     bool read(uint64_t off, void* dst, size_t len) const override {
-        if (off + len > n) return false;
+        if (len > n || off > n - len) return false;
         f.clear();
         f.seekg((std::streamoff)off, std::ios::beg);
         f.read((char*)dst, (std::streamsize)len);
@@ -105,7 +106,7 @@ struct MemorySource : Source {
     size_t n = 0;
     uint64_t size() const override { return n; }
     bool read(uint64_t off, void* dst, size_t len) const override {
-        if (off + len > n) return false;
+        if (len > n || off > n - len) return false;
         std::memcpy(dst, p + off, len);
         return true;
     }
@@ -116,7 +117,7 @@ struct CallbackSource : Source {
     uint64_t n = 0;
     uint64_t size() const override { return n; }
     bool read(uint64_t off, void* dst, size_t len) const override {
-        if (off + len > n) return false;
+        if (len > n || off > n - len) return false;
         return len == 0 || (*fn)(off, dst, len);
     }
 };
@@ -237,7 +238,7 @@ struct Movie {
     double unixStart() const { return creation_1904 ? (double)creation_1904 - 2082844800.0 : 0.0; }
 };
 
-bool parse_trak(const uint8_t* data, size_t size, Track& tk) {
+bool parse_trak(const uint8_t* data, size_t size, uint64_t& budget, Track& tk) {
     Box mdia, minf, stbl, b;
     if (!find_box(data, size, fourcc("mdia"), mdia)) return false;
     if (find_box(data, size, fourcc("tkhd"), b) && b.payload_size >= 84) {
@@ -278,10 +279,17 @@ bool parse_trak(const uint8_t* data, size_t size, Track& tk) {
         const uint32_t count = be32(b.payload + 8);
         if (const_size == 0) {
             if (b.payload_size < 12 + 4ull * count) return false;
-            sizes.resize(count);
-            for (uint32_t i = 0; i < count; i++) sizes[i] = be32(b.payload + 12 + 4 * i);
+            sizes.reserve(count);
+            for (uint32_t i = 0; i < count; i++) {
+                const uint32_t s = be32(b.payload + 12 + 4 * i);
+                if (s > budget) break;
+                budget -= s;
+                sizes.push_back(s);
+            }
         } else {
-            sizes.assign(count, const_size);
+            // Clamped, not refused: a truncated recording still loads.
+            sizes.assign((size_t)std::min<uint64_t>(count, budget / const_size), const_size);
+            budget -= sizes.size() * (uint64_t)const_size;
         }
     }
     if (sizes.empty()) return false;
@@ -391,7 +399,7 @@ bool read_movie(const Source& src, Movie& mv, bool& is_mp4, std::string& error) 
         } else if (size == 0) {
             size = src.size() - off;
         }
-        if (size < h || off + size > src.size()) break;
+        if (size < h || size > src.size() - off) break;
         if (type == fourcc("ftyp")) is_mp4 = true;
         if (type == fourcc("meta") && size - h < (4u << 20))
             src.readVec(off + h, (size_t)(size - h), mv.file_meta);
@@ -406,6 +414,8 @@ bool read_movie(const Source& src, Movie& mv, bool& is_mp4, std::string& error) 
     }
     if (moov.empty()) return false;
 
+    // Sample bytes all tracks together may claim: they share one file.
+    uint64_t budget = src.size();
     each_box(moov.data(), moov.size(), [&](const Box& b) {
         if (b.type == fourcc("mvhd") && b.payload_size >= 20) {
             if (b.payload[0] == 1 && b.payload_size >= 32) {
@@ -419,7 +429,7 @@ bool read_movie(const Source& src, Movie& mv, bool& is_mp4, std::string& error) 
             }
         } else if (b.type == fourcc("trak")) {
             Track tk;
-            if (parse_trak(b.payload, b.payload_size, tk)) mv.tracks.push_back(std::move(tk));
+            if (parse_trak(b.payload, b.payload_size, budget, tk)) mv.tracks.push_back(std::move(tk));
         } else if (b.type == fourcc("udta")) {
             mv.udta.assign(b.payload, b.payload + b.payload_size);
             Box g;
@@ -551,19 +561,19 @@ struct GpmfAccum {
 
 void gpmf_walk(const uint8_t* p, size_t n, GpmfStream* strm,
                const std::function<void(const GpmfStream&)>& on_stream,
-               std::string& device_name) {
+               std::string& device_name, int depth = 0) {
     size_t off = 0;
     while (off + 8 <= n) {
         Klv k;
         if (!klv_read(p + off, n - off, k)) return;
         const size_t adv = 8 + k.padded();
-        if (k.type == 0) {
+        if (k.type == 0 && depth < 4) {
             if (k.key == fourcc("STRM")) {
                 GpmfStream s;
-                gpmf_walk(k.data, k.len(), &s, on_stream, device_name);
+                gpmf_walk(k.data, k.len(), &s, on_stream, device_name, depth + 1);
                 if (s.has_data) on_stream(s);
             } else {
-                gpmf_walk(k.data, k.len(), strm, on_stream, device_name);
+                gpmf_walk(k.data, k.len(), strm, on_stream, device_name, depth + 1);
             }
         } else if (k.key == fourcc("DVNM") && k.type == 'c') {
             device_name.assign((const char*)k.data, k.len());
@@ -1235,10 +1245,15 @@ std::vector<InstaRec> insta_records(const Source& src, uint64_t extra_size) {
     if (src.read(src.size() - back, r, 6) && r[1] == 0) {
         const uint64_t size = le32(r + 2);
         if (size <= src.size() - back && src.readVec(src.size() - back - size, (size_t)size, buf)) {
+            // By overlap, not id: a slotted file has several records per id.
+            std::map<uint64_t, uint64_t> taken;   // offset -> end
             for (size_t o = 0; o + 10 <= buf.size(); o += 10) {
                 const uint8_t* e = buf.data() + o;
                 const uint64_t rsize = le32(e + 2), roff = le32(e + 6);
                 if (e[0] == 0 || rsize == 0 || roff + rsize > extra_size) continue;
+                const auto after = taken.lower_bound(roff + rsize);
+                if (after != taken.begin() && std::prev(after)->second > roff) continue;
+                taken.emplace(roff, roff + rsize);
                 recs.push_back({e[0], e[1], extra_start + roff, rsize});
             }
             if (!recs.empty()) return recs;

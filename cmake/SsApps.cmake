@@ -691,6 +691,27 @@ ss_configure_app(pano360_test)
 add_test(NAME pano360_test COMMAND pano360_test)
 set_tests_properties(pano360_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
+add_executable(security_media_pano360 ${SS_SRC}/app/tests/security_media_pano360.cpp
+               ${SS_SRC}/app/Pano360.cpp ${SS_SRC}/app/SphereLenses.cpp)
+ss_configure_app(security_media_pano360)
+add_test(NAME security_media_pano360 COMMAND security_media_pano360)
+set_tests_properties(security_media_pano360 PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+add_executable(security_media_svg
+    ${SS_SRC}/app/tests/security_media_svg.cpp
+    ${SS_SRC}/app/FrameMask.cpp
+    ${SS_SRC}/app/SphereLenses.cpp
+    ${SS_SRC}/app/FrameMaskSvg.cpp
+    ${SS_SRC}/app/FrameLook.cpp)
+ss_configure_app(security_media_svg)
+add_test(NAME security_media_svg COMMAND security_media_svg)
+set_tests_properties(security_media_svg PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+if(TARGET security_media_telemetry)
+    add_test(NAME security_media_telemetry COMMAND security_media_telemetry)
+    set_tests_properties(security_media_telemetry PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+endif()
+
 # A scan written out as a dataset, then read back by the trainer's parser.
 add_executable(e57_dataset_test
     ${SS_SRC}/app/tests/e57_dataset_test.cpp

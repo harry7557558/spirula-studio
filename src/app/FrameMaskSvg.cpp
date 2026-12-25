@@ -518,6 +518,7 @@ bool parse_svg_path(const std::string& d, std::vector<SvgSubpath>& out, std::str
                 if (cur) cur->closed = true;
                 x = sx;
                 y = sy;
+                cmd = 0;   // a number cannot follow
                 break;
             default:
                 error = d;
