@@ -156,12 +156,13 @@ void test_gltf_json(const char* fmt) {
 
 // Counts a damaged PLY declares end in an error, not an allocation.
 void test_ply_counts() {
-    auto reads = [](const std::string& vertices, const std::string& list) {
+    auto reads = [](const std::string& vertices, const std::string& list,
+                    const char* extra_element = "") {
         const std::string path = (scratch() / "counts.ply").string();
         std::ofstream(path, std::ios::binary)
             << "ply\nformat ascii 1.0\nelement vertex " << vertices
             << "\nproperty float x\nproperty float y\nproperty float z\nelement face 1\n"
-               "property list int int vertex_indices\nelement edge -1\nend_header\n"
+               "property list int int vertex_indices\n" << extra_element << "end_header\n"
                "0 0 0\n1 0 0\n0 1 0\n" << list << " 0 1 2";
         meshing::MeshData m;
         std::string error;
@@ -172,6 +173,7 @@ void test_ply_counts() {
     CHECK(reads("1099511627776", "3") == std::string("error"));
     CHECK(reads("9223372036854775807", "3") == std::string("error"));
     CHECK(reads("-1", "3") == std::string("error"));
+    CHECK(reads("3", "3", "element edge -1\n") == std::string("error"));
     CHECK(reads("3", "2147483647") == std::string("error"));
 }
 
