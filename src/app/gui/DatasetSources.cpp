@@ -798,7 +798,7 @@ void GuiApp::draw_dataset_source() {
         // A scan's photographs or views join the images, so they cannot be
         // read where they are.
         photo_import_combo(&_photo_import,
-                           _sources.size() > 1 || (!_sources.empty() && _sources[0].heif) ||
+                           _sources.size() > 1 || (!_sources.empty() && _sources[0].import_only) ||
                                (!_lidar.empty() && !_lidar_in_frame));
     }
 
