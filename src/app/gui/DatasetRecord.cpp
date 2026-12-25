@@ -1,5 +1,6 @@
 #include "app/gui/DatasetRecord.h"
 
+#include "core/AtomicFile.h"
 #include "core/RelativePath.h"
 #include "data/JsonWrite.h"
 
@@ -37,23 +38,16 @@ JsonValue read_root(const std::string& workspace) {
     return {};
 }
 
-// Through a temporary and a rename, so a run killed mid-write leaves the old
-// record rather than half of a new one.
+// Atomic, so a run killed mid-write leaves the old record.
 void write_root(const std::string& workspace, const JsonValue& root) {
-    std::error_code ec;
     const fs::path file = fs::path(workspace) / kDatasetRecordFile;
-    fs::create_directories(file.parent_path(), ec);
     JsonWriter w;
     json_write(w, root);
-    const fs::path tmp = file.string() + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
-        f << w.str();
-        if (!f) return;
+    const std::string text = w.str();
+    try {
+        spirula::write_file_atomic(spirula::resolve_output_symlink(file), text.data(), text.size());
+    } catch (const std::exception&) {
     }
-    fs::rename(tmp, file, ec);
-    if (ec) fs::remove(tmp, ec);
 }
 
 JsonValue str(const std::string& s) {

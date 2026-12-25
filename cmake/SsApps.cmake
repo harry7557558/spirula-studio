@@ -500,6 +500,10 @@ add_test(NAME security_ply_header COMMAND security_ply_header)
 set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 add_test(NAME security_scene_bounds COMMAND security_scene_bounds)
 set_tests_properties(security_scene_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME splat_formats_test COMMAND splat_formats_test)
+set_tests_properties(splat_formats_test PROPERTIES LABELS "cpu;headless" TIMEOUT 300)
+add_test(NAME mesh_format_roundtrip COMMAND mesh_format_roundtrip)
+set_tests_properties(mesh_format_roundtrip PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
@@ -870,6 +874,18 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/render/ThinLens.cpp
         ${SS_SRC}/app/gui/render/Trajectory.cpp)
     ss_configure_app(render_project_test)
+    add_test(NAME render_project_test COMMAND render_project_test)
+    set_tests_properties(render_project_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+
+    add_executable(mesh_save_test
+        ${SS_SRC}/app/gui/tests/mesh_save_test.cpp
+        ${SS_SRC}/app/gui/edit/EditDoc.cpp
+        ${SS_SRC}/app/gui/edit/MeshDoc.cpp
+        ${SS_SRC}/app/gui/edit/SelectShape.cpp
+        ${SS_SRC}/app/gui/edit/Selection.cpp)
+    ss_configure_app(mesh_save_test)
+    add_test(NAME mesh_save_test COMMAND mesh_save_test)
+    set_tests_properties(mesh_save_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     add_executable(preset_roundtrip_test
         ${SS_SRC}/app/gui/tests/preset_roundtrip_test.cpp
@@ -1055,6 +1071,8 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/Pano360.cpp
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_plan_test)
+    add_test(NAME dataset_plan_test COMMAND dataset_plan_test)
+    set_tests_properties(dataset_plan_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     get_target_property(SS_BATCH_TEST_SOURCES dataset_plan_test SOURCES)
     list(REMOVE_ITEM SS_BATCH_TEST_SOURCES

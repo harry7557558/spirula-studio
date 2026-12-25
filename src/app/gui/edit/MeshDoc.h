@@ -57,6 +57,7 @@ public:
               std::atomic<int>* progress) override;
     int save_steps(int target) const override;
     int linked_count() const override { return (int)_siblings.size(); }
+    // Whether a save over the source rewrites the siblings too.
     void set_linked(bool on) override { _link = on; }
     std::string default_save_path(int target) const override;
     void revert_display() override;
@@ -90,7 +91,9 @@ private:
     std::vector<int32_t> _edges;      // vertex pairs, three per face
     std::vector<std::string> _siblings;
     std::function<void(const FaceCut&)> _preview_siblings;
-    bool _link = true;
+    // The siblings as first read; every save cuts and moves from these.
+    std::vector<meshing::MeshData> _originals;
+    bool _link = false;
     float _t2n[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
     int64_t _live_faces = 0;
     std::function<void(const meshing::MeshData&, const float*)> _show;
