@@ -126,7 +126,13 @@ void TelemetryProbe::run() {
         }
         // Outside the lock: reading a multi-gigabyte video's sample table is
         // seconds, and the panel asks about every other row while it happens.
-        TelemetryInfo info = probe(path, is_video);
+        TelemetryInfo info;
+        try {
+            info = probe(path, is_video);
+        } catch (const std::exception&) {
+            info.video = is_video;
+            info.done = true;
+        }
         std::lock_guard<std::mutex> lk(_mu);
         _known[path] = info;
     }
