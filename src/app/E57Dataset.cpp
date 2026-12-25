@@ -2,13 +2,13 @@
 
 #include "app/DepthPng.h"
 #include "app/ScanDepth.h"
+#include "core/CheckedImageWrite.h"
 #include "core/CameraModel.h"
 #include "core/HardwareThreads.h"
 #include "data/JsonWrite.h"
 #include "data/PointCloudFile.h"
 #include "data/SparseEdit.h"
 #include "external/stb_image.h"
-#include "external/stb_image_write.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/E57.h"
 #include "i18n/catalog/Lidar.h"
@@ -121,7 +121,7 @@ void write_mask(const std::vector<uint8_t>& png, const fs::path& path) {
     unsigned char* px = stbi_load_from_memory(png.data(), (int)png.size(), &w, &h, &c, 1);
     if (!px) throw std::runtime_error("E57: an image mask is not a readable PNG");
     for (int64_t i = 0; i < (int64_t)w * h; i++) px[i] = px[i] ? 255 : 0;
-    const bool ok = stbi_write_png(path.string().c_str(), w, h, 1, px, w) != 0;
+    const bool ok = spirula::write_image_checked(path, px, w, h, 1);
     stbi_image_free(px);
     if (!ok) throw std::runtime_error("cannot write " + path.string());
 }

@@ -5,6 +5,7 @@
 // tree by external/stb_image{,_write}_impl.cpp; this file takes only their
 // declarations. They pull in nothing: no libpng, no libjpeg, no ffmpeg.
 
+#include "core/CheckedImageWrite.h"
 #include "core/ColorSpace.h"
 #include "core/ImageFile.h"
 #include "core/PngWrite.h"
@@ -13,10 +14,8 @@
 #include "nn/io/Image.h"
 
 #include "external/stb_image.h"
-#include "external/stb_image_write.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -66,45 +65,13 @@ Image load_image(const std::string& path, const std::string& gamut,
     return img;
 }
 
-namespace {
-
-struct CheckedFile {
-    std::FILE* file;
-    bool ok;
-};
-
-void write_checked(void* context, void* data, int size) {
-    auto* out = static_cast<CheckedFile*>(context);
-    out->ok = out->ok && std::fwrite(data, 1, (size_t)size, out->file) == (size_t)size;
-}
-
-// stbi_write_png/jpg ignore the fwrite and fclose results and report success
-// over a truncated file, so the file side is done here.
-template <class Encode>
-bool save_checked(const std::string& path, Encode encode) {
-    CheckedFile out{std::fopen(path.c_str(), "wb"), true};
-    if (!out.file) return false;
-    const bool encoded = encode(&out) != 0;
-    if (std::fclose(out.file) == 0 && out.ok && encoded) return true;
-    std::remove(path.c_str());
-    return false;
-}
-
-}  // namespace
-
 bool save_image(const Image& image, const std::string& path, int quality) {
     if (image.empty() || image.width <= 0 || image.height <= 0) {
         NN_LOG_ERROR("save_image: empty image\n");
         return false;
     }
-    return save_checked(path, [&](CheckedFile* out) {
-        return quality >= 0 && quality <= 100
-            ? stbi_write_jpg_to_func(write_checked, out, image.width, image.height,
-                                     image.channels, image.data.data(), quality)
-            : stbi_write_png_to_func(write_checked, out, image.width, image.height,
-                                     image.channels, image.data.data(),
-                                     image.width * image.channels);
-    });
+    return spirula::write_image_checked(path, image.data.data(), image.width, image.height,
+                                        image.channels, quality);
 }
 
 bool save_gray_png(const uint8_t* data, int width, int height,
@@ -115,13 +82,8 @@ bool save_gray_png(const uint8_t* data, int width, int height,
     }
     // Sub at level 2: 6x sooner than stb's deflate and half its size on a
     // 1920x1920 mask (6 vs 38 ms, 23 vs 47 KB).
-    return save_checked(path, [&](CheckedFile* out) {
-        const std::vector<uint8_t> png =
-            png::encode(data, width, height, 1, 8, 2, png::Filter::Sub);
-        if (png.empty()) return false;
-        write_checked(out, (void*)png.data(), (int)png.size());
-        return true;
-    });
+    const std::vector<uint8_t> png = png::encode(data, width, height, 1, 8, 2, png::Filter::Sub);
+    return !png.empty() && spirula::write_bytes_checked(path, png.data(), png.size());
 }
 
 }  // namespace nn

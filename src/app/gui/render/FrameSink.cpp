@@ -5,9 +5,8 @@
 #include "app/FfmpegVideo.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/render/GifWriter.h"
+#include "core/CheckedImageWrite.h"
 #include "core/HardwareThreads.h"
-
-#include "external/stb_image_write.h"
 
 #include <algorithm>
 #include <atomic>
@@ -133,14 +132,13 @@ private:
             std::snprintf(num, sizeof num, "%05d", it.index + 1);
             file.replace(at, 4, num);
         }
-        const int ok = _jpeg
-            ? stbi_write_jpg(file.c_str(), _w, _h, _c, it.px.data(), _quality)
-            : stbi_write_png(file.c_str(), _w, _h, _c, it.px.data(), _w * _c);
+        const bool ok = spirula::write_image_checked(
+            file, it.px.data(), _w, _h, _c, _jpeg ? std::clamp(_quality, 0, 100) : -1);
         if (!ok) {
             std::lock_guard<std::mutex> lk(_err_mu);
             if (_error.empty()) _error = file;
         }
-        return ok != 0;
+        return ok;
     }
 
     std::string _path;

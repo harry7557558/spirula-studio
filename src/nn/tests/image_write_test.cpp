@@ -1,8 +1,8 @@
-// nn::save_image / save_gray_png and sam::save_mask_png must fail when the
-// file write fails, and must write the bytes their encoder makes when it does not.
-// Writes fail through a named pipe whose server closes unread on Windows, and
-// RLIMIT_FSIZE on POSIX; both let fopen succeed, as a full disk or dropped share does.
+// The checked image and byte writers must report write failures and preserve
+// their encoder's output on success. Windows uses a pipe whose server closes
+// unread to force failure after open; POSIX uses RLIMIT_FSIZE.
 
+#include "core/CheckedImageWrite.h"
 #include "core/PngWrite.h"
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
@@ -143,11 +143,23 @@ int main() {
                     "RGB PNG bytes" + at);
             require(nn::save_image(rgb, jpg.string(), 90) && read_all(jpg) == want_jpg,
                     "JPEG bytes" + at);
+            require(spirula::write_image_checked(png, rgb.data.data(), side, side, 3, -1) &&
+                        read_all(png) == want_png, "checked PNG bytes" + at);
+            require(spirula::write_image_checked(jpg, rgb.data.data(), side, side, 3, 90) &&
+                        read_all(jpg) == want_jpg, "checked JPEG bytes" + at);
+            require(spirula::write_bytes_checked(gray, want_jpg.data(), want_jpg.size()) &&
+                        read_all(gray) == want_jpg, "checked bytes" + at);
 
             const std::pair<const char*, std::function<bool(const std::string&)>> failing_saves[] = {
                 {"mask", [&](const std::string& p) { return sam::save_mask_png(mask, p); }},
                 {"PNG", [&](const std::string& p) { return nn::save_image(rgb, p, -1); }},
                 {"JPEG", [&](const std::string& p) { return nn::save_image(rgb, p, 90); }},
+                {"checkedPNG", [&](const std::string& p) {
+                     return spirula::write_image_checked(p, rgb.data.data(), side, side, 3, -1); }},
+                {"checkedJPEG", [&](const std::string& p) {
+                     return spirula::write_image_checked(p, rgb.data.data(), side, side, 3, 90); }},
+                {"bytes", [&](const std::string& p) {
+                     return spirula::write_bytes_checked(p, want_png.data(), want_png.size()); }},
             };
             for (const auto& [kind, save] : failing_saves) {
                 std::string target;

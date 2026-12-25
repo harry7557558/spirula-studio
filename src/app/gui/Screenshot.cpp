@@ -13,6 +13,7 @@
 #include "backend/api/BackendRuntime.h"
 #include "data/JsonWrite.h"
 #include "external/miniz.h"
+#include "core/CheckedImageWrite.h"
 #include "external/stb_image_write.h"
 #include "i18n/catalog/Gui.h"
 
@@ -397,9 +398,8 @@ std::string write_screenshot(ShotJob& j) {
                                  std::clamp(j.cfg.quality, 1, 100));
     if (!ok || bytes.empty()) throw std::runtime_error("encoding failed");
     embed(bytes, metadata(j), j.cfg.png);
-    std::ofstream f(out, std::ios::binary | std::ios::trunc);
-    f.write((const char*)bytes.data(), (std::streamsize)bytes.size());
-    if (!f) throw std::runtime_error("cannot write " + out.u8string());
+    if (!spirula::write_bytes_checked(out, bytes.data(), bytes.size()))
+        throw std::runtime_error("cannot write " + out.u8string());
     return out.u8string();
 }
 
