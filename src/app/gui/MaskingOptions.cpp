@@ -99,11 +99,10 @@ GuiApp::StencilTable GuiApp::stencil_table() {
     }
     t.rows = stencil_table_rows(_sources);
     const LidarJob lj = lidar_job();
-    if (!lj.scan_photos || lj.in_frame) return t;
     std::vector<std::vector<std::string>> keys;
     for (size_t i = 0; i < _lidar.size(); i++) {
         LidarInput& l = _lidar[i];
-        if (l.photos <= 0) continue;
+        if (l.photos <= 0 || !lj.takes_photos(l.path)) continue;
         t.owners.push_back({&l.stencil, &l.stencil_follow});
         t.scans.push_back(i);
         t.names.push_back(fs::path(l.path).filename().string());
@@ -219,13 +218,16 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
         // A copy: an edit below rewrites the stencil it would point into.
         const app::CameraStencil cs = row_stencil(owners, row);
         const std::string above = row.above >= 0 ? names[(size_t)row.above] : std::string();
-        // A scan's photographs are taken out of it first, into the dataset.
+        // A scan's photographs are taken out of it first: an E57's into the dataset.
         const bool can_draw =
-            !native_work_busy() && (scan ? !_workspace.empty() : p.preview_ready);
+            !native_work_busy() &&
+            (scan ? !(scan_preview_needs_workspace(t.scans[row.input - t.inputs]) && _workspace.empty())
+                  : p.preview_ready);
         auto open_panel = [&] {
             if (scan) {
                 _mask_try_scan = (int)t.scans[row.input - t.inputs];
-                open_scan_mask_preview((size_t)_mask_try_scan, row.camera);
+                _mask_try_camera = row.camera;
+                open_scan_mask_preview((size_t)_mask_try_scan, _mask_try_camera, true);
             } else {
                 _mask_try_scan = -1;
                 *p.preview_input = (int)row.input;
@@ -604,42 +606,75 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         int tried_scan = -1;
         for (size_t k = 0; k < tried.scans.size(); k++)
             if ((int)tried.scans[k] == _mask_try_scan) tried_scan = (int)k;
+        // With no input of its own, a scan's photographs are all there is to try it on.
+        if (tried_scan < 0 && tried.inputs == 0 && !tried.scans.empty()) {
+            tried_scan = 0;
+            _mask_try_scan = (int)tried.scans[0];
+        }
         const bool mask_preview_busy = native_work_busy();
+        const bool scan_no_workspace = tried_scan >= 0 &&
+                                       scan_preview_needs_workspace((size_t)_mask_try_scan) &&
+                                       _workspace.empty();
         const bool mask_preview_blocked =
-            mask_preview_busy || (tried_scan >= 0 ? _workspace.empty() : !p.preview_ready);
+            mask_preview_busy || (tried_scan >= 0 ? scan_no_workspace : !p.preview_ready);
         ImGui::BeginDisabled(mask_preview_blocked);
         if (ui::Button(dmsg::mask_try)) {
-            if (tried_scan >= 0) open_scan_mask_preview((size_t)_mask_try_scan);
+            if (tried_scan >= 0) open_scan_mask_preview((size_t)_mask_try_scan, _mask_try_camera);
             else p.open_preview();
         }
         ImGui::EndDisabled();
         ui::help_on_hover_disabled(
             mask_preview_busy ? dmsg::step_locked
-            : tried_scan >= 0 && _workspace.empty() ? dmsg::pick_input_first
+            : scan_no_workspace ? dmsg::pick_input_first
             : tried_scan < 0 && !p.preview_ready && p.preview_wait ? *p.preview_wait
                                                                    : dmsg::mask_try_help);
         // Which input it opens, and so which input a NEW click prompts; the ones
-        // already made stay with their own (MaskClick::source).
-        if (tried.names.size() > 1) {
+        // already made stay with their own (MaskClick::source). A capture is one
+        // entry for each camera it gives photographs from: each has its own lens.
+        struct TryEntry {
+            size_t owner;
+            std::string camera, name;
+        };
+        std::vector<TryEntry> entries;
+        for (size_t o = 0; o < tried.names.size(); o++) {
+            const LidarInput* scan = o < tried.inputs ? nullptr : &_lidar[tried.scans[o - tried.inputs]];
+            if (!scan || scan->cameras.empty()) {
+                entries.push_back({o, "", tried.names[o]});
+                continue;
+            }
+            for (const LidarInput::Camera& c : scan->cameras)
+                if (c.pick.taken) entries.push_back({o, c.name, tried.names[o] + " / " + c.name});
+        }
+        if (entries.size() > 1) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(px(kFieldW));
             std::vector<const char*> names;
-            for (const std::string& n : tried.names) names.push_back(n.c_str());
-            const int shown = tried_scan >= 0 ? (int)(tried.inputs + (size_t)tried_scan)
-                                              : *p.preview_input;
+            for (const TryEntry& e : entries) names.push_back(e.name.c_str());
+            const size_t owner = tried_scan >= 0 ? tried.inputs + (size_t)tried_scan
+                                                 : (size_t)std::max(*p.preview_input, 0);
+            int shown = 0;
+            for (size_t k = 0; k < entries.size(); k++)
+                if (entries[k].owner == owner &&
+                    (entries[k].camera.empty() || entries[k].camera == _mask_try_camera)) {
+                    shown = (int)k;
+                    break;
+                }
             int pick = shown;
             if (ui::ComboRaw(ui::detail::label(dmsg::mask_on_input), &pick,
                              names.data(), (int)names.size()) &&
                 pick != shown) {
                 // An open panel is showing the old input's frames and editing its
                 // stencil; point both at the new one.
-                if ((size_t)pick < tried.inputs) {
+                const TryEntry& e = entries[(size_t)pick];
+                if (e.owner < tried.inputs) {
                     _mask_try_scan = -1;
-                    *p.preview_input = pick;
+                    *p.preview_input = (int)e.owner;
                     if (_segment.is_open()) p.open_preview();
                 } else {
-                    _mask_try_scan = (int)tried.scans[(size_t)pick - tried.inputs];
-                    if (_segment.is_open()) open_scan_mask_preview((size_t)_mask_try_scan);
+                    _mask_try_scan = (int)tried.scans[e.owner - tried.inputs];
+                    _mask_try_camera = e.camera;
+                    if (_segment.is_open())
+                        open_scan_mask_preview((size_t)_mask_try_scan, _mask_try_camera);
                 }
             }
             ui::help_on_hover(dmsg::mask_on_input_help);

@@ -1100,7 +1100,10 @@ float GuiApp::batch_task_fraction(double& remaining) {
             const int at = std::clamp((int)p->current(), 0, kNumStages - 1);
             const StageProgress sp = p->stage((Stage)at);
             const float inner = sp.fraction >= 0.0f ? sp.fraction : 0.5f;
-            return std::min(1.0f, ((float)at + inner) / (float)kNumStages);
+            // A run without scan photographs never enters that first step, so it has no slot.
+            const StageStatus first = p->stage(Stage::ScanPhotos).status;
+            const int skip = first == StageStatus::Pending || first == StageStatus::Skipped ? 1 : 0;
+            return std::min(1.0f, ((float)std::max(0, at - skip) + inner) / (float)(kNumStages - skip));
         }
         case BatchStage::Train: {
             const TrainRunner::Phase phase = _runner.phase();

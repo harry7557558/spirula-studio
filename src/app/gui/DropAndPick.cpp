@@ -7,6 +7,7 @@
 #include "checkpoint/SplatFormats.h"
 #include "data/ImageDiscovery.h"
 #include "data/SparseEdit.h"
+#include "data/XbinReader.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "mesh/MeshImport.h"
@@ -150,7 +151,9 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
     std::vector<std::string> scans, clouds, rest;
     for (const std::string& p : paths) {
         const bool file = fs::is_regular_file(p, ec);
-        if (file && is_lidar_drop(p)) scans.push_back(p);
+        const std::string capture = file ? "" : spirula::xbin::capture_in_folder(p);
+        if (!capture.empty()) scans.push_back(capture);
+        else if (file && is_lidar_drop(p)) scans.push_back(p);
         else if (file && ply_is_point_cloud(p)) clouds.push_back(p);
         else rest.push_back(p);
     }

@@ -245,9 +245,10 @@ void GuiApp::sync_dataset_jobs() {
     _sfm_job.prep = prep;
     _sfm_job.lidar = lidar_job();
     // Only for scans whose photographs become inputs; read nowhere else.
-    if (_border_enable && _sfm_job.lidar.scan_photos && !_sfm_job.lidar.in_frame)
+    if (_border_enable)
         for (const LidarInput& l : _lidar)
-            if (l.photos > 0 && !l.stencil.empty()) _sfm_job.prep.scan_stencils[l.path] = l.stencil;
+            if (l.photos > 0 && !l.stencil.empty() && _sfm_job.lidar.takes_photos(l.path))
+                _sfm_job.prep.scan_stencils[l.path] = l.stencil;
 
     _colmap_job.inputs = prep.inputs;
     _colmap_job.workspace = prep.workspace;

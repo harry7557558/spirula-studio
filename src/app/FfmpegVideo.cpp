@@ -16,6 +16,23 @@ namespace app {
 using gui::command_exists;
 using gui::run_process;
 
+FfmpegSpelling ffmpeg_spelling(const std::string& ffmpeg_exe) {
+    int major = -1, minor = 0;
+    std::atomic<bool> never{false};
+    run_process({ffmpeg_exe, "-hide_banner", "-version"}, "",
+                [&](const std::string& line) {
+                    // release builds of some packagers read "n6.1.1"
+                    if (major < 0 && std::sscanf(line.c_str(), "ffmpeg version %d.%d",
+                                                 &major, &minor) < 1)
+                        std::sscanf(line.c_str(), "ffmpeg version n%d.%d", &major, &minor);
+                },
+                never);
+    FfmpegSpelling s;
+    s.fps_mode = major < 0 || major > 5 || (major == 5 && minor >= 1);
+    s.slash_file = major < 0 || major >= 7;
+    return s;
+}
+
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                         VideoFacts& out, const std::atomic<bool>& cancel) {
     out = VideoFacts{};
