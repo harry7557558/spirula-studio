@@ -401,7 +401,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
                                                                              \
     /* ==== perf -- speed and memory; none of these change the result ==== */\
     X(std::string, cache_images, "disk", "perf", "basic", "cpu|disk")        \
-    X(int, max_batch_per_epoch, 800, "perf", "basic", "")                    \
+    X(int, train_batch_size, 0, "perf", "basic", "")                         \
+    X(float, batch_reference, 800.0f, "perf", "advanced", "")                \
+    X(float, batch_exponent, 1.0f, "perf", "advanced", "")                   \
     X(float, min_renders_per_refine, 0.0f, "perf", "basic", "")              \
     X(float, render_quantile, 0.1f, "perf", "advanced", "")                  \
     X(int, max_train_batch_size, -1, "perf", "advanced", "")                 \
@@ -425,6 +427,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, features_sh_lr, 0.00025f, "rates", "basic", "")                 \
     X(bool, sh_relative_step, true, "rates", "advanced", "")                 \
     X(float, features_sb_lr, 0.0025f, "rates", "basic", "")                  \
+    X(float, late_lr_scale, 0.1f, "rates", "advanced", "")                   \
+    X(float, late_lr_start, 0.85f, "rates", "advanced", "")                  \
     X(float, background_dc_lr, 0.0025f, "rates", "advanced", "")             \
     X(float, background_sh_lr, 0.0005f, "rates", "advanced", "")             \
     X(float, background_sv_color_lr, 0.001f, "rates", "expert", "")          \

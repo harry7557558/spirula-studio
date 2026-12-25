@@ -1749,6 +1749,20 @@ SS_MSG(web_viewer_at,
 // purpose: they name command-line flags and files under docs/notes/, so they
 // are addressed to someone working on this program rather than using it.
 
+SS_MSG(batch_from_count,
+    EN("Images per step: {0}, from the image count ({1})"),
+    JA("1 ステップの画像数: {0}（画像の枚数 {1} から）"),
+    ZH_HANS("每步图像数：{0}，按图像总数（{1}）选择"),
+    ZH_HANT("每步影像數：{0}，按影像總數（{1}）選擇"),
+    KO("스텝당 이미지 수: {0}, 이미지 개수({1}) 기준"),
+    DE("Bilder pro Schritt: {0}, nach der Bildanzahl ({1})"),
+    FR("Images par étape : {0}, selon le nombre d'images ({1})"),
+    ES("Imágenes por paso: {0}, según el número de imágenes ({1})"),
+    PT("Imagens por passo: {0}, pelo número de imagens ({1})"),
+    IT("Immagini per passo: {0}, dal numero di immagini ({1})"),
+    NL("Beelden per stap: {0}, naar het aantal beelden ({1})"),
+    RU("Изображений на шаг: {0}, по числу снимков ({1})"),
+    TR("Adım başına görüntü: {0}, görüntü sayısına ({1}) göre"));
 // {0} cameras seeing a splat at the render quantile, {1} and {2} the images
 // per step before and after.
 SS_MSG(batch_from_renders,

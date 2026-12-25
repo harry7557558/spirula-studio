@@ -126,6 +126,10 @@ public:
     void request_close();
     bool wants_exit() const { return _quit; }
 
+    // What the screen is about, for the window's title: the model's file, the
+    // run or the dataset. "" when nothing is open.
+    std::string document_name();
+
     // Stop worker threads + free GL resources; call while the GL context is
     // still current.
     void shutdown();

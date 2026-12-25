@@ -289,7 +289,8 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
             return false;
         }
 
-    auto read_ok = [&] { return format == 0 ? !ascii.fail() : br.ok; };
+    bool bad_list = false;
+    auto read_ok = [&] { return !bad_list && (format == 0 ? !ascii.fail() : br.ok); };
     auto next_scalar = [&](int type) -> double {
         if (format == 0) {
             double v = 0.0;
@@ -298,10 +299,27 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
         }
         return br.read(type);
     };
+    // A list longer than the whole body is damage, not data.
+    auto list_size = [&](const PlyProp& pr) -> int64_t {
+        const double n = next_scalar(pr.count_type);
+        if (n <= (double)(buf.size() - body)) return (int64_t)std::max(n, 0.0);
+        bad_list = true;
+        return 0;
+    };
 
     for (const PlyElement& e : elements) {
         const bool is_vertex = e.name == "vertex";
         const bool is_face = e.name == "face";
+        // Rows the file can hold: an ascii value takes at least 2 bytes with its separator.
+        size_t row = 0;
+        for (const PlyProp& pr : e.props)
+            row += format == 0 ? 2 : ply_type_size(pr.is_list ? pr.count_type : pr.type);
+        const size_t left = format == 0 ? buf.size() - body + 1 : (size_t)(end - br.p);
+        const uint64_t rows = (uint64_t)std::max<int64_t>(e.count, 0);
+        if (rows > left / std::max<size_t>(row, 1)) {
+            error = "PLY body ended early (truncated file?)";
+            return false;
+        }
         PlyVertexMap vm;
         if (is_vertex) {
             vm = ply_map_vertex(e);
@@ -309,10 +327,10 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
                 error = "PLY vertex element has no x/y/z";
                 return false;
             }
-            out.V.reserve((size_t)e.count);
-            if (vm.nx >= 0) out.N.reserve((size_t)e.count);
-            if (vm.r >= 0) out.C.reserve((size_t)e.count);
-            if (vm.u >= 0) out.UV.reserve((size_t)e.count);
+            out.V.reserve((size_t)rows);
+            if (vm.nx >= 0) out.N.reserve((size_t)rows);
+            if (vm.r >= 0) out.C.reserve((size_t)rows);
+            if (vm.u >= 0) out.UV.reserve((size_t)rows);
         }
         std::vector<double> vals(e.props.size());
         if (e.props.empty() && !is_vertex) continue;
@@ -324,7 +342,7 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
                 std::vector<int> poly;
                 for (const PlyProp& pr : e.props) {
                     if (pr.is_list) {
-                        const double n = next_scalar(pr.count_type);
+                        const int64_t n = list_size(pr);
                         for (int64_t k = 0; k < n && read_ok(); ++k) {
                             double v = next_scalar(pr.type);
                             if (pr.name == "vertex_indices" ||
@@ -342,7 +360,7 @@ bool read_ply(const std::string& path, MeshData& out, std::string& error) {
             for (size_t k = 0; k < e.props.size(); ++k) {
                 const PlyProp& pr = e.props[k];
                 if (pr.is_list) {
-                    const double n = next_scalar(pr.count_type);
+                    const int64_t n = list_size(pr);
                     for (int64_t j = 0; j < n && read_ok(); ++j) next_scalar(pr.type);
                     vals[k] = 0.0;
                 } else {

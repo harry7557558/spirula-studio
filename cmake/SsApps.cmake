@@ -496,6 +496,8 @@ add_test(NAME cloud_registration_test COMMAND cloud_registration_test)
 set_tests_properties(cloud_registration_test PROPERTIES LABELS "cpu;headless" TIMEOUT 120)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME security_ply_header COMMAND security_ply_header)
+set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
@@ -649,6 +651,15 @@ target_compile_options(early_stopping_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 add_test(NAME early_stopping_test COMMAND early_stopping_test)
 set_tests_properties(early_stopping_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 15)
+
+add_executable(batch_size_test ${SS_SRC}/app/tests/batch_size_test.cpp)
+target_include_directories(batch_size_test PRIVATE ${SS_SRC})
+set_property(TARGET batch_size_test PROPERTY CXX_STANDARD 17)
+target_compile_options(batch_size_test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME batch_size_test COMMAND batch_size_test)
+set_tests_properties(batch_size_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
 
 if(NOT WIN32)
