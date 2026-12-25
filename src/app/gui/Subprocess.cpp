@@ -5,9 +5,11 @@
 #include <cctype>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
+#include <sstream>
 #include <thread>
 #include <mutex>
 
@@ -27,7 +29,6 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <cstdlib>
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
@@ -659,8 +660,18 @@ bool command_exists(const std::string& exe) {
         std::error_code ec;
         return fs::is_regular_file(exe, ec);
     }
-    char found[MAX_PATH];
-    return SearchPathA(nullptr, exe.c_str(), ".exe", MAX_PATH, found, nullptr) > 0;
+    // SearchPathA's own list has the current folder, which children may not use.
+    char own[MAX_PATH] = {}, system[MAX_PATH] = {}, windows[MAX_PATH] = {}, found[MAX_PATH];
+    GetModuleFileNameA(nullptr, own, MAX_PATH);
+    GetSystemDirectoryA(system, MAX_PATH);
+    GetWindowsDirectoryA(windows, MAX_PATH);
+    std::string dirs = std::string(own);
+    dirs = dirs.substr(0, dirs.find_last_of('\\')) + ';' + system + ';' + windows;
+    const char* env = std::getenv("PATH");
+    std::istringstream path(env ? env : "");
+    for (std::string dir; std::getline(path, dir, ';');)
+        if (!dir.empty()) dirs += ';' + dir;
+    return SearchPathA(dirs.c_str(), exe.c_str(), ".exe", MAX_PATH, found, nullptr) > 0;
 }
 
 bool open_url(const std::string& url) {

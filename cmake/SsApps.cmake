@@ -646,6 +646,20 @@ add_test(NAME subprocess_lifecycle_test COMMAND subprocess_lifecycle_test)
 set_tests_properties(subprocess_lifecycle_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 600)
 
+if(WIN32)
+    add_executable(trusted_tool_lookup_test
+        ${SS_SRC}/app/gui/tests/trusted_tool_lookup_test.cpp
+        ${SS_SRC}/app/gui/Subprocess.cpp)
+    target_include_directories(trusted_tool_lookup_test PRIVATE ${SS_SRC})
+    target_link_libraries(trusted_tool_lookup_test PRIVATE Threads::Threads)
+    set_property(TARGET trusted_tool_lookup_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(trusted_tool_lookup_test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+    add_test(NAME trusted_tool_lookup_test COMMAND trusted_tool_lookup_test)
+    set_tests_properties(trusted_tool_lookup_test PROPERTIES
+        LABELS "cpu;headless" TIMEOUT 15)
+endif()
+
 add_executable(early_stopping_test ${SS_SRC}/app/tests/early_stopping_test.cpp)
 target_include_directories(early_stopping_test PRIVATE ${SS_SRC})
 set_property(TARGET early_stopping_test PROPERTY CXX_STANDARD 17)

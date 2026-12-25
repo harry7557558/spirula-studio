@@ -82,8 +82,10 @@ public:
 
     bool open() {
 #if defined(_WIN32)
-        HMODULE lib = LoadLibraryW(L"nvml.dll");
-        if (!lib) lib = LoadLibraryW(L"C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll");
+        HMODULE lib = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!lib)
+            lib = LoadLibraryExW(L"C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll", nullptr,
+                                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         _lib = lib;
         auto sym = [&](const char* n) { return lib ? (void*)GetProcAddress(lib, n) : nullptr; };
 #else

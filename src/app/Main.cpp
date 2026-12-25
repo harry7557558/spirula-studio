@@ -36,6 +36,7 @@
 #include <exception>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #ifdef _WIN32
 #include <io.h>
 #define WIN32_LEAN_AND_MEAN
@@ -251,9 +252,38 @@ void print_licenses() {
 #endif
 }
 
+#ifdef _WIN32
+// Children inherit PATH, and a relative entry in it means the current folder.
+void keep_absolute_path_entries() {
+    const wchar_t* path = _wgetenv(L"PATH");
+    if (!path) return;
+    std::wstring kept, dir;
+    bool quoted = false;
+    for (const wchar_t* c = path;; c++) {
+        if (*c && (*c != L';' || quoted)) {
+            if (*c == L'"') quoted = !quoted;
+            dir += *c;
+            continue;
+        }
+        const size_t at = !dir.empty() && dir[0] == L'"';
+        if (std::filesystem::path(dir.substr(at)).is_absolute())
+            kept += (kept.empty() ? L"" : L";") + dir;
+        dir.clear();
+        if (!*c) break;
+    }
+    _wputenv_s(L"PATH", kept.c_str());
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // Before any child starts, and inherited by it and its cmd: a program named
+    // without a path is never taken from the current folder.
+    _putenv_s("NoDefaultCurrentDirectoryInExePath", "1");
+    keep_absolute_path_entries();
+#endif
 #ifdef __APPLE__
     // macOS 26 kills a long GPU command buffer the window server is waiting on
     // ("Impacting Interactivity"). Apple's GPU driver reads this when the first
