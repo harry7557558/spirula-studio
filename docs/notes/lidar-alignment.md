@@ -106,18 +106,23 @@ Files that are not are placed through their images, before the fit:
 
 `sparse/0/gauge.txt` says `oriented 1`, `metric 1`.
 
-**Files.** The result is built in `sparse.lidar_tmp/` and only swapped in once
-complete, so a run killed or cancelled half way
-leaves the dataset as it found it. Then the numbered models it started from
-are moved to `sparse_unaligned/` (never deleted; a rerun reads them there),
-and the result becomes `sparse/0`. A model written flat into `sparse/` (an
-export's) is read where it is and never touched; `sparse/0` goes beside it,
-and the parser prefers it. A model it cannot read (COLMAP text) is refused and
-left alone. `sparse/0/lidar_alignment.json` holds the transforms, a signature
-of the inputs (a rerun with the same ones is skipped) and a checksum of the
-`images.bin` it wrote, so a new reconstruction that overwrites `sparse/0` but
-leaves the marker is recognised. Models that share images (the mapper allows
-20) keep each image once, in the larger model. A reconstruction that fails in
+**Files.** The completed model is renamed from `sparse.lidar_tmp/` to
+`sparse/0`. Depth and normal maps are written in place and can be incomplete
+after cancellation; rerun with `--overwrite`. The numbered input models are
+moved to `sparse_unaligned/`, where a rerun reads them. If a new reconstruction
+takes their place, the older originals move to the first free `sparse_unaligned.N`.
+A run holds `sparse.lidar_lock` in the dataset; a second run on it is refused.
+A model written flat into `sparse/` (an export's) is read where it is and
+never touched; `sparse/0` goes beside it, and the parser prefers it. A model
+it cannot read (COLMAP text) is refused and left alone.
+`sparse/0/lidar_alignment.json` holds the transforms, an input signature (a
+rerun with the same inputs is skipped), and checksums of the model files
+it wrote. Touching or copying the result does not make it look like a new
+reconstruction; changing any byte of it does. If a legacy marker records only
+size and modification time, a matching size with a different time stops the
+run before it writes anything.
+Models that share images (the mapper allows 20) keep each image once, in the
+larger model. A reconstruction that fails in
 the GUI runs the step with `--scanner-poses`, so an earlier run's model is not
 taken for it. Every case above was exercised on the FJD workspace
 (kill, rerun, model replaced, text model, duplicated model, flat export).
