@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
+#include <string_view>
 #include <system_error>
 
 namespace image_discovery {
@@ -47,8 +49,29 @@ inline bool skip_hidden(std::filesystem::recursive_directory_iterator& it) {
     return true;
 }
 
+// A folder an earlier result was moved to (core/SetAside.h): <name>_previous[_<n>].
+inline bool previous_result_path(const std::filesystem::path& path) {
+    using Char = std::filesystem::path::value_type;
+    const auto file = path.filename();
+    const std::basic_string_view<Char> name(file.native());
+    for (const std::string_view base : {"images_previous", "masks_previous", "depths_previous",
+                                        "normals_previous", "models_previous"}) {
+        if (name.size() < base.size() || !std::equal(base.begin(), base.end(), name.begin()))
+            continue;
+        const auto rest = name.substr(base.size());
+        if (rest.empty() || (rest.size() > 1 && rest.front() == '_' &&
+                             std::all_of(rest.begin() + 1, rest.end(),
+                                         [](Char c) { return c >= '0' && c <= '9'; })))
+            return true;
+    }
+    return false;
+}
+
 inline bool skip_ignored(std::filesystem::recursive_directory_iterator& it) {
-    return skip_cache(it) || skip_hidden(it);
+    if (skip_cache(it) || skip_hidden(it)) return true;
+    if (!previous_result_path(it->path())) return false;
+    it.disable_recursion_pending();
+    return true;
 }
 
 template <class IsImage>

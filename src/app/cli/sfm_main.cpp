@@ -1164,8 +1164,8 @@ static int cmdMerge(int argc, char** argv) {
             return usageError("merge", "--in-place takes exactly one input directory");
         if (output.empty()) output = inputs[0];
     }
-    // Writing merged models over their own inputs is destructive (model 0 is
-    // replaced and the absorbed ones are removed), so it has to be asked for.
+    // Writing merged models where their inputs are moves the inputs to
+    // <dir>/models_previous, so it has to be asked for.
     if (!cfg.in_place)
         for (const fs::path& d : dirs)
             if (fs::exists(output) && fs::equivalent(fs::path(output), d.parent_path())) {
@@ -1232,20 +1232,6 @@ static int cmdMerge(int argc, char** argv) {
         fixGauge(models, cfg, cfg.image_dir, mo.verbose, merge_gauge, &merge_sensors);
     recolorPoints(models, cfg);
     writeModels(models, fs::path(output), mo.verbose, merge_gauge);
-    // In place, the models that were absorbed must not stay behind as stale
-    // directories claiming to be reconstructions.
-    if (cfg.in_place)
-        for (const fs::path& d : dirs) {
-            const std::string name = d.filename().string();
-            if (d.parent_path() != fs::path(output) || name.empty() ||
-                name.find_first_not_of("0123456789") != std::string::npos)
-                continue;
-            long idx = std::stol(name);
-            if (idx >= (long)models.size()) {
-                fs::remove_all(d);
-                L::out(Tag::Merge, M::merge_removed_absorbed, {d.string()});
-            }
-        }
     return merge_metric ? 0 : 4;
 }
 

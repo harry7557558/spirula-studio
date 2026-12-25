@@ -38,6 +38,13 @@ inline std::filesystem::path next_free_run_dir(const std::filesystem::path& dir)
     }
 }
 
+// A resume writes back into its own run's folder, however that is spelled.
+inline bool may_reuse_run_dir(const std::filesystem::path& out,
+                              const std::filesystem::path& run_dir) {
+    std::error_code ec;
+    return std::filesystem::equivalent(out, run_dir, ec);
+}
+
 // 10000000 -> "10M", 1504000 -> "1.504M", 250000 -> "250K". Exact, so two
 // different counts never give the same name.
 inline std::string compact_count(int64_t n) {

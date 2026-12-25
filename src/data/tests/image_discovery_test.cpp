@@ -85,6 +85,16 @@ int main() {
               ".photos/hidden.png", "images_4/own.png", "day/a.png", "day_2/b.png", "marked/c.png"},
           "unmarked <name>_<digits> folders and a marker outside one stay discoverable");
 
+    const fs::path kept = root / "kept";
+    write_image(kept / "images" / "a.png");
+    for (const char* dir : {"images_previous", "masks_previous_2", "depths_previous",
+                            "normals_previous_3"})
+        write_image(kept / dir / "a.png");
+    write_image(kept / "images_previous_trip" / "a.png");
+    check(discover(kept, true) == std::set<std::string>{"images/a.png",
+              "images_previous_trip/a.png"},
+          "earlier results are not photographs; other names are");
+
     check(image_discovery::is_hidden("._IMG_0001.HEIC") &&
               image_discovery::is_hidden(".DS_Store") &&
               image_discovery::is_hidden(".Trashes"),

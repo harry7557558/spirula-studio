@@ -1216,6 +1216,21 @@ SS_MSG(seed_cloud_nonfinite,
     RU("Начальное облако содержит неконечные координаты: {0}"),
     TR("Başlangıç bulutunda sonlu olmayan koordinatlar var: {0}"));
 
+SS_MSG(kept_previous,
+    EN("Earlier results moved to {0}"),
+    JA("以前の結果は {0} に移動しました"),
+    ZH_HANS("之前的结果已移到 {0}"),
+    ZH_HANT("之前的結果已移到 {0}"),
+    KO("이전 결과를 {0}(으)로 옮겼습니다"),
+    DE("Frühere Ergebnisse nach {0} verschoben"),
+    FR("Résultats précédents déplacés vers {0}"),
+    ES("Resultados anteriores movidos a {0}"),
+    PT("Resultados anteriores movidos para {0}"),
+    IT("Risultati precedenti spostati in {0}"),
+    NL("Eerdere resultaten verplaatst naar {0}"),
+    RU("Прежние результаты перемещены в {0}"),
+    TR("Önceki sonuçlar {0} konumuna taşındı"));
+
 }  // namespace data
 }  // namespace msg
 }  // namespace i18n

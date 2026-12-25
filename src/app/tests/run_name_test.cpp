@@ -89,6 +89,14 @@ int main() {
     fs::create_directories(root / "city_dense_10M_2");
     expect(spirula::next_free_run_dir(root / "city_dense_10M").filename().string(),
            "city_dense_10M_3", "skips one that is taken");
+    fs::create_directories(root / "other");
+    auto reusable = [&](const char* run) {
+        return std::string(spirula::may_reuse_run_dir(root / "city_dense_10M", root / run) ? "yes"
+                                                                                           : "no");
+    };
+    expect(reusable("city_dense_10M"), "yes", "a resume goes back to its own folder");
+    expect(reusable("city_dense_10M/."), "yes", "however it is spelled");
+    expect(reusable("other"), "no", "never into another run's folder");
     fs::remove_all(root);
 
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

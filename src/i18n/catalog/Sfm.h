@@ -1653,21 +1653,6 @@ SS_MSG(map_wrote_model,
     RU("Модель {0} ({1} изображений, {2} точек) записана в {3}"),
     TR("Model {0} ({1} görüntü, {2} nokta) {3} konumuna yazıldı"));
 
-SS_MSG(map_removed_stale,
-    EN("Removed {0}, a model directory left by an earlier run"),
-    JA("以前の実行が残したモデルのディレクトリ {0} を削除しました"),
-    ZH_HANS("已删除 {0}，那是上一次运行留下的模型目录"),
-    ZH_HANT("已刪除 {0}，那是上一次執行留下的模型目錄"),
-    KO("이전 실행이 남긴 모델 디렉터리 {0} 을(를) 삭제했습니다"),
-    DE("{0} entfernt -- ein Modellverzeichnis aus einem früheren Lauf"),
-    FR("{0} supprimé : un répertoire de modèle laissé par une exécution précédente"),
-    ES("Se eliminó {0}, un directorio de modelo dejado por una ejecución anterior"),
-    PT("Removido {0}, um diretório de modelo deixado por uma execução anterior"),
-    IT("Rimosso {0}, una directory di modello lasciata da un'esecuzione precedente"),
-    NL("{0} verwijderd: een modelmap uit een eerdere run"),
-    RU("Удалён {0} — каталог модели, оставшийся от прошлого запуска"),
-    TR("Önceki bir çalışmadan kalan model dizini {0} kaldırıldı"));
-
 SS_MSG(map_pp_skipped,
     EN("Camera groups: {0} -- skipping the final principal-point pass, which would move them apart"),
     JA("カメラのグループ: {0} 個。最後の主点調整は各グループを引き離すため省略します"),
@@ -2890,21 +2875,6 @@ SS_MSG(merge_survived,
     NL("verschillende beelden die de samenvoeging overleefden: {0}/{1}"),
     RU("различных изображений, переживших слияние: {0}/{1}"),
     TR("birleştirmeden sağ çıkan farklı görüntü: {0}/{1}"));
-
-SS_MSG(merge_removed_absorbed,
-    EN("removed {0}, which was absorbed"),
-    JA("吸収された {0} を取り除きました"),
-    ZH_HANS("已移除被吸收的 {0}"),
-    ZH_HANT("已移除被吸收的 {0}"),
-    KO("흡수된 {0} 을(를) 없앴습니다"),
-    DE("{0} entfernt, es wurde aufgenommen"),
-    FR("{0} supprimé, il a été absorbé"),
-    ES("se eliminó {0}, que quedó absorbido"),
-    PT("{0} removido, pois foi absorvido"),
-    IT("rimosso {0}, che è stato assorbito"),
-    NL("{0} verwijderd, het is opgenomen"),
-    RU("удалён {0}: он был поглощён"),
-    TR("emilen {0} kaldırıldı"));
 
 SS_MSG(map_camera_setup_from_db,
     EN("camera setup taken from {0}, as verification recorded it"),

@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -766,6 +768,37 @@ void test_per_camera_stencil() {
     fs::remove_all(root, ec);
 }
 
+// The stencil is never written over the photos, however the folder is spelled.
+void test_stencil_into_image_folder() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "spirula_frame_mask_test_in_place";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "images", ec);
+    const std::vector<uint8_t> grey((size_t)20 * 10, 128);
+    const fs::path photo = root / "images" / "f.png";
+    stbi_write_png(photo.string().c_str(), 20, 10, 1, grey.data(), 20);
+    auto bytes = [&] {
+        std::ifstream f(photo, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const std::string before = bytes();
+
+    app::MaskShape half;
+    half.kind = app::MaskShape::Kind::Rect;
+    half.remove = true;
+    half.cx = 0.0f; half.cy = 0.0f; half.rx = 0.5f; half.ry = 1.0f;
+    app::FrameStencilRun run;
+    run.image_dir = (root / "images").string();
+    run.mask_dir = (root / "images" / ".").string();
+    run.stencil.mask.shapes = {half};
+    std::string err;
+    const int64_t written = app::apply_frame_stencil(run, app::FrameStencilSinks{}, err);
+    check(written == -1 && !err.empty(), "stencil: the image folder as output is refused: " + err);
+    check(bytes() == before, "stencil: the photo is unchanged");
+    fs::remove_all(root, ec);
+}
+
 // One file per camera: data-camera says whose it is, a file that names a
 // camera brings its set's others, and a stencil goes to a set and back.
 void test_camera_sets() {
@@ -854,6 +887,7 @@ int main() {
     test_border_clip();
     test_border_sizes();
     test_bezier();
+    test_stencil_into_image_folder();
     test_per_camera_stencil();
     test_camera_sets();
     std::printf("%s: %d failure(s)\n", SS_FILE, g_failures);
