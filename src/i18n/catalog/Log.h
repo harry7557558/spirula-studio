@@ -2300,6 +2300,20 @@ SS_MSG(checkpoint_saved,
     NL("Controlepunt opgeslagen in: {0}"),
     RU("Контрольная точка сохранена: {0}"),
     TR("Denetim noktası şuraya kaydedildi: {0}"));
+SS_MSG(checkpoint_save_failed,
+    EN("Checkpoint at step {0} was not saved ({1}). Training continues."),
+    JA("ステップ {0} のチェックポイントを保存できませんでした（{1}）。学習は続行します。"),
+    ZH_HANS("第 {0} 步的检查点未能保存（{1}）。训练继续。"),
+    ZH_HANT("第 {0} 步的檢查點未能儲存（{1}）。訓練繼續。"),
+    KO("{0}단계의 체크포인트를 저장하지 못했습니다({1}). 학습은 계속됩니다."),
+    DE("Der Checkpoint bei Schritt {0} wurde nicht gespeichert ({1}). Das Training läuft weiter."),
+    FR("Le point de reprise de l'étape {0} n'a pas été enregistré ({1}). L'entraînement continue."),
+    ES("No se guardó el punto de control del paso {0} ({1}). El entrenamiento continúa."),
+    PT("O ponto de verificação do passo {0} não foi salvo ({1}). O treino continua."),
+    IT("Il checkpoint al passo {0} non è stato salvato ({1}). L'addestramento continua."),
+    NL("Het controlepunt bij stap {0} is niet opgeslagen ({1}). De training gaat door."),
+    RU("Контрольная точка на шаге {0} не сохранена ({1}). Обучение продолжается."),
+    TR("{0}. adımdaki denetim noktası kaydedilemedi ({1}). Eğitim sürüyor."));
 
 // Labelled rather than inflected ("Steps: 3", not "3 steps") -- see
 // src/i18n/README.md. Steps counts what THIS run did, so it pairs with a
@@ -3355,19 +3369,19 @@ SS_MSG(warn_fpbo_incompatible,
     TR("Uyarı: yığın başına en fazla {0} kamera. use_fused_proj_bwd_optim kameralar arası biriktiremez; kapatılıyor, split_batch korunuyor."));
 
 SS_MSG(warn_diverged_loss,
-    EN("warning: training diverged at step {0} (`{1}` = {2}).\n- It will not recover, and the result will render black.\n- Please report it with the run's config.json."),
-    JA("警告: ステップ {0} で学習が発散しました（`{1}` = {2}）。\n- これは元に戻らず、結果は真っ黒に描画されます。\n- 実行の config.json を添えて報告してください。"),
-    ZH_HANS("警告：训练在第 {0} 步发散（`{1}` = {2}）。\n- 它无法恢复，结果会渲染成全黑。\n- 请附上本次运行的 config.json 报告此问题。"),
-    ZH_HANT("警告：訓練在第 {0} 步發散（`{1}` = {2}）。\n- 它無法恢復，結果會算繪成全黑。\n- 請附上本次執行的 config.json 回報此問題。"),
-    KO("경고: {0}단계에서 학습이 발산했습니다(`{1}` = {2}).\n- 회복되지 않으며 결과는 검게 렌더링됩니다.\n- 실행의 config.json과 함께 보고해 주세요."),
-    DE("Warnung: Das Training ist in Schritt {0} divergiert (`{1}` = {2}).\n- Es erholt sich nicht, und das Ergebnis wird schwarz gerendert.\n- Bitte mit der config.json des Laufs melden."),
-    FR("Avertissement : l'entraînement a divergé à l'étape {0} (`{1}` = {2}).\n- Il ne s'en remettra pas et le résultat s'affichera en noir.\n- Merci de le signaler avec le config.json de l'exécution."),
-    ES("Aviso: el entrenamiento divergió en el paso {0} (`{1}` = {2}).\n- No se recuperará y el resultado se verá negro.\n- Comunícalo junto con el config.json de la ejecución."),
-    PT("Aviso: o treino divergiu no passo {0} (`{1}` = {2}).\n- Não se recupera e o resultado será renderizado preto.\n- Relate o caso junto com o config.json da execução."),
-    IT("Avviso: l'addestramento è divergito al passo {0} (`{1}` = {2}).\n- Non si riprende e il risultato verrà reso nero.\n- Segnalalo insieme al config.json dell'esecuzione."),
-    NL("Waarschuwing: de training is bij stap {0} gedivergeerd (`{1}` = {2}).\n- Het herstelt niet en het resultaat wordt zwart weergegeven.\n- Meld het met de config.json van de run."),
-    RU("Предупреждение: на шаге {0} обучение разошлось (`{1}` = {2}).\n- Оно не восстановится, а результат отрисуется чёрным.\n- Сообщите об этом, приложив config.json запуска."),
-    TR("Uyarı: eğitim {0}. adımda ıraksadı (`{1}` = {2}). Toparlanmaz ve sonuç siyah görüntülenir. Lütfen çalışmanın config.json dosyasıyla birlikte bildirin."));
+    EN("Training diverged at step {0} (`{1}` = {2}) and stopped.\n- Nothing more was saved; earlier checkpoints are unchanged.\n- Please report it with the run's config.json."),
+    JA("ステップ {0} で学習が発散し（`{1}` = {2}）、停止しました。\n- これ以降は何も保存していません。以前のチェックポイントはそのままです。\n- 実行の config.json を添えて報告してください。"),
+    ZH_HANS("训练在第 {0} 步发散（`{1}` = {2}），已停止。\n- 之后没有再保存任何内容；之前的检查点保持不变。\n- 请附上本次运行的 config.json 报告此问题。"),
+    ZH_HANT("訓練在第 {0} 步發散（`{1}` = {2}），已停止。\n- 之後沒有再儲存任何內容；先前的檢查點保持不變。\n- 請附上本次執行的 config.json 回報此問題。"),
+    KO("{0}단계에서 학습이 발산하여(`{1}` = {2}) 중지했습니다.\n- 이후에는 아무것도 저장하지 않았으며 이전 체크포인트는 그대로입니다.\n- 실행의 config.json과 함께 보고해 주세요."),
+    DE("Das Training ist in Schritt {0} divergiert (`{1}` = {2}) und wurde beendet.\n- Nichts Weiteres wurde gespeichert; frühere Checkpoints sind unverändert.\n- Bitte mit der config.json des Laufs melden."),
+    FR("L'entraînement a divergé à l'étape {0} (`{1}` = {2}) et s'est arrêté.\n- Rien d'autre n'a été enregistré ; les points de reprise antérieurs sont intacts.\n- Merci de le signaler avec le config.json de l'exécution."),
+    ES("El entrenamiento divergió en el paso {0} (`{1}` = {2}) y se detuvo.\n- No se guardó nada más; los puntos de control anteriores no han cambiado.\n- Comunícalo junto con el config.json de la ejecución."),
+    PT("O treino divergiu no passo {0} (`{1}` = {2}) e foi interrompido.\n- Nada mais foi salvo; os pontos de verificação anteriores não mudaram.\n- Relate o caso junto com o config.json da execução."),
+    IT("L'addestramento è divergito al passo {0} (`{1}` = {2}) e si è fermato.\n- Non è stato salvato altro; i checkpoint precedenti sono invariati.\n- Segnalalo insieme al config.json dell'esecuzione."),
+    NL("De training is bij stap {0} gedivergeerd (`{1}` = {2}) en is gestopt.\n- Er is niets meer opgeslagen; eerdere controlepunten zijn ongewijzigd.\n- Meld het met de config.json van de run."),
+    RU("На шаге {0} обучение разошлось (`{1}` = {2}) и остановлено.\n- Больше ничего не сохранено; прежние контрольные точки не изменены.\n- Сообщите об этом, приложив config.json запуска."),
+    TR("Eğitim {0}. adımda ıraksadı (`{1}` = {2}) ve durduruldu.\n- Başka hiçbir şey kaydedilmedi; önceki denetim noktaları değişmedi.\n- Lütfen çalışmanın config.json dosyasıyla birlikte bildirin."));
 
 
 // ===========================================================================
