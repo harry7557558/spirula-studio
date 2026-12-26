@@ -487,8 +487,8 @@ export class Renderer {
     const frame = this.sphere.frame;
     if (frame === 'upright') return [-1,0,0, 0,0,-1, 0,1,0];
     let toSky = mat3.transpose(U);
-    if (this.model?.type === 'splat' && this.model.yUp) toSky = mat3.mul([-1,0,0, 0,0,-1, 0,-1,0], toSky);
-    if (frame === 'supersplat') toSky = mat3.mul([-1,0,0, 0,0,-1, 0,1,0], toSky);
+    if (this.model?.type === 'splat' && this.model.yUp) toSky = mat3.mul([1,0,0, 0,0,-1, 0,1,0], toSky);
+    if (frame === 'supersplat') toSky = mat3.mul([1,0,0, 0,0,1, 0,1,0], toSky);
     return toSky;
   }
 
