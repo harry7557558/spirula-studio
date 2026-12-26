@@ -36,6 +36,15 @@ inline bool canWriteFeatureFile(const std::filesystem::path& path) {
     return fs::is_regular_file(status) && hasFeatureMagic(path);
 }
 
+inline bool isFeatureDirectoryLink(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    const auto status = fs::symlink_status(dir);
+#ifdef _MSVC_STL_VERSION
+    if (status.type() == fs::file_type::junction) return true;
+#endif
+    return fs::is_symlink(status);
+}
+
 inline void sweepStaleFeatures(const std::filesystem::path& dir,
                                const std::set<std::filesystem::path>& live = {}) {
     namespace fs = std::filesystem;
@@ -46,7 +55,6 @@ inline void sweepStaleFeatures(const std::filesystem::path& dir,
             stale.push_back(entry.path());
     }
     for (const fs::path& path : stale) fs::remove(path);
-    if (fs::is_directory(fs::symlink_status(dir)) && fs::is_empty(dir)) fs::remove(dir);
 }
 
 }  // namespace sfm

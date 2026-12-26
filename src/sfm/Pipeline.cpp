@@ -2048,17 +2048,19 @@ static int extractDirectoryImpl(const std::string& imagedir, const fs::path& out
     const size_t n_all = paths.size();
     std::vector<fs::path> outs(n_all);
     std::set<fs::path> live;
+    const bool replace_link = reset && isFeatureDirectoryLink(outdir);
     for (size_t k = 0; k < n_all; k++) {
         outs[k] = outdir / relativeTo(paths[k], imagedir);
         outs[k].replace_extension(".bin");
-        if (!canWriteFeatureFile(outs[k])) {
+        if (!replace_link && !canWriteFeatureFile(outs[k])) {
             L::fail(Tag::Extract, M::extract_not_feature_file, {outs[k].string()});
             return 1;
         }
         if (!reset) live.insert(outs[k]);
     }
     try {
-        sweepStaleFeatures(outdir, live);
+        if (replace_link) fs::remove(outdir);
+        else sweepStaleFeatures(outdir, live);
     } catch (const fs::filesystem_error& e) {
         L::fail(Tag::Extract, M::extract_failed_file, {e.path1().string(), e.code().message()});
         return 1;

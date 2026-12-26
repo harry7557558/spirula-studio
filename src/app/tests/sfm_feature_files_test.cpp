@@ -99,6 +99,13 @@ int main(int argc, char** argv) {
           has_bytes(output / "foreign.bin", foreign) && !fs::exists(output / "nested" / "old.bin"),
           "directory extract keeps unrelated files and removes stale features");
 
+    const fs::path empty_output = root / "empty-output";
+    write(empty_output / "old.bin", magic);
+    run("extract", images, {"-o", (empty_output / ".").string()});
+    check(rc == 1 && log.find("VK_ERROR_INCOMPATIBLE_DRIVER") != std::string::npos &&
+          fs::is_directory(empty_output) && !fs::exists(empty_output / "old.bin"),
+          "extract accepts an output ending in dot after removing its stale features");
+
     for (const auto& target : {images / ".." / "images" / ".", capture}) {
         write(shot, image);
         write(images / "existing.bin", magic);
@@ -156,7 +163,9 @@ int main(int argc, char** argv) {
           !has_bytes(extract_sig, "previous extraction settings"),
           "forced regeneration discards the old mapped feature only after validation");
 
-    const fs::path linked = root / "linked", linked_store = root / "linked-store";
+    const fs::path linked_workspace = root / "linked-workspace";
+    const fs::path linked = linked_workspace / "features", linked_store = root / "linked-store";
+    fs::create_directory(linked_workspace);
     write(linked_store / "nested" / "old.bin", magic);
     write(linked_store / "notes.txt", foreign);
     std::error_code link_ec;
@@ -178,6 +187,13 @@ int main(int argc, char** argv) {
         run("extract", images, {"-o", linked.string()});
         check(rc == 1 && fs::equivalent(linked, linked_store, link_ec),
               "an emptied linked output stays linked to its original directory");
+
+        write(linked_store / "old.bin", magic);
+        run("auto", images, {"-o", linked_workspace.string(), "--reuse-features", "redo"});
+        check(rc == 1 && log.find("VK_ERROR_INCOMPATIBLE_DRIVER") != std::string::npos &&
+              has_bytes(linked_store / "old.bin", magic) && fs::is_directory(linked) &&
+              !fs::equivalent(linked, linked_store, link_ec),
+              "forced regeneration replaces a workspace link without clearing its target");
     } else {
         std::printf("SKIP linked output: %s\n", link_ec.message().c_str());
     }

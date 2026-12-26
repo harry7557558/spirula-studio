@@ -118,7 +118,14 @@ std::string sweep_sfm_intermediates(const std::string& ws,
         if (!held || (held->workspace() != ws &&
                       !fs::equivalent(held->workspace(), dir, ec)))
             held = &own.emplace(ws);
-        sfm::sweepStaleFeatures(dir / "features");
+        const fs::path features = dir / "features";
+        if (sfm::isFeatureDirectoryLink(features)) {
+            fs::remove(features);
+        } else {
+            sfm::sweepStaleFeatures(features);
+            if (fs::is_directory(fs::symlink_status(features)) && fs::is_empty(features))
+                fs::remove(features);
+        }
         remove_tree(dir / ".progress");
         held->clear();
         fs::remove(dir / "matches.bin", ec);
