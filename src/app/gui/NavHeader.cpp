@@ -6,6 +6,7 @@
 
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
+#include "data/DatasetOwnership.h"
 #include "data/Json.h"
 #include "data/RoiDocument.h"
 #include "data/SparseEdit.h"
@@ -164,7 +165,8 @@ const GuiApp::DatasetProbe& GuiApp::train_dataset_probe() {
     std::error_code ec;
     fs::path md = fs::u8path(_cfg.mask_dir);
     if (md.is_relative()) md = fs::u8path(_cfg.data) / md;
-    _train_probe.masks = !_cfg.data.empty() && fs::is_directory(md, ec) && !fs::is_empty(md, ec);
+    _train_probe.masks = !_cfg.data.empty() && fs::is_directory(md, ec) &&
+                         !fs::is_empty(md, ec) && !dataset_ownership::only_marker(md);
     _train_probe.sparse = !_cfg.data.empty() && !spirula::resolve_sparse_dir(_cfg.data).empty();
     return _train_probe;
 }

@@ -11,6 +11,7 @@
 #include "app/gui/SfmInProcess.h"
 #include "app/gui/Ui.h"
 #include "dense/Artifact.h"
+#include "data/DatasetOwnership.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Gui.h"
@@ -340,7 +341,8 @@ unsigned GuiApp::dataset_screen_links(DatasetFolders& f) {
                     : DatasetFolders{_colmap.dataset_dir(), _colmap.image_dir(),
                                      _colmap.mask_dir(), _colmap.mask_flipped()};
         const fs::path masks = fs::path(f.dir) / f.mask_dir;
-        if (f.mask_dir.empty() || !fs::is_directory(masks, ec) || fs::is_empty(masks, ec))
+        if (f.mask_dir.empty() || !fs::is_directory(masks, ec) || fs::is_empty(masks, ec) ||
+            dataset_ownership::only_marker(masks))
             f.mask_dir.clear();
     } else {
         bool missing = (_sources.empty() && _lidar.empty()) || _workspace.empty();

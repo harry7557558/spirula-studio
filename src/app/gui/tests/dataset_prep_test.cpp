@@ -23,6 +23,9 @@
 #include "i18n/catalog/MaskEdit.h"
 #include "sfm/core/Exif.h"
 #include "sfm/core/Resume.h"
+#include "sfm/core/WorkspaceLock.h"
+#include "app/gui/Subprocess.h"
+#include "data/DatasetOwnership.h"
 
 #include <algorithm>
 #include <atomic>
@@ -389,8 +392,8 @@ void test_segment_masks_workspace() {
     check(std::find(arts.begin(), arts.end(), resume.string()) == arts.end(),
           "artifacts: a lock alone is not a clear target");
     check(std::find(arts.begin(), arts.end(),
-                    (ws / gui::kLegacyFeatureMaskDirName).string()) != arts.end(),
-          "artifacts: a legacy feature_masks/ is the run's to clear");
+                    (ws / gui::kLegacyFeatureMaskDirName).string()) == arts.end(),
+          "artifacts: unrecorded feature_masks/ stays");
 
     // a: left column ignored, top row sky, the rest kept. b has no mask.
     std::vector<uint8_t> a((size_t)W * H, app::kMaskKeep);
@@ -518,7 +521,7 @@ int files_in(const fs::path& dir) {
     std::error_code ec;
     int n = 0;
     for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-        n += it->is_regular_file(ec) ? 1 : 0;
+        n += gui::is_image_file(it->path()) && it->is_regular_file(ec) ? 1 : 0;
     return n;
 }
 
@@ -1179,7 +1182,307 @@ void test_film_reel_alternates_streams() {
     check(reel.wants(0.005, "cam0"), "cam0 resumes once silent stream retires");
 }
 
+void test_clear_imports() {
+    const auto put = [](const fs::path& dir, const char* prefix) {
+        for (int i = 0; i < 4; ++i)
+            write_jpg(dir / (std::string(prefix) + std::to_string(i) + ".jpg"), 32, 24, i);
+    };
+    for (const std::string scenario : {"move", "move_clear_copy", "move_copy", "cancel_move",
+             "plain_copy", "jpeg", "packed", "missing", "empty", "different", "edited", "late", "mask"}) {
+        const fs::path root = scratch(("clear_" + scenario).c_str());
+        const fs::path ws = root / "dataset", photos = root / "photos", masks = root / "masks";
+        const fs::path images = ws / "images";
+        const bool move = scenario.find("move") != std::string::npos;
+        gui::PrepJob job;
+        job.workspace = ws.string();
+        job.photo_import = move ? gui::PhotoImport::Move : scenario == "jpeg"
+            ? gui::PhotoImport::ConvertJpeg : gui::PhotoImport::Copy;
+        gui::PrepInput input;
+        input.path = photos.string();
+        if (scenario == "packed") {
+            for (int i = 0; i < 4; ++i)
+                write_jpg(photos / ("frame" + std::to_string(i) + ".insp"), 128, 64, i);
+            input.packed_lenses = 2;
+        } else if (scenario == "jpeg") {
+            for (int i = 0; i < 4; ++i)
+                write_png(photos / ("orig" + std::to_string(i) + ".png"), 32, 24, (uint8_t)i);
+        } else {
+            put(photos, "orig");
+        }
+        if (scenario == "mask" || scenario == "move") {
+            put(masks, "orig");
+            input.mask_dir = masks.string();
+        }
+        job.inputs = {input};
+        fs::create_directories(ws / "sparse");
+        std::ofstream(ws / "sparse" / "model") << "generated";
+        gui::StepRecord model;
+        model.present = model.complete = true;
+        model.id = "test-model";
+        gui::write_step_record(job.workspace, gui::Step::Model, model);
+        gui::RunProgress progress;
+        std::string error;
+        if (scenario == "cancel_move") {
+            gui::PrepJob copy = job;
+            copy.photo_import = gui::PhotoImport::Copy;
+            check(run_prep(copy, progress, error), "Copy creates images before the cancelled Move");
+            write_jpg(photos / "moved0.jpg", 32, 24, 91);
+            for (int i = 0; i < 256; ++i)
+                fs::create_hard_link(photos / "orig0.jpg", photos / ("z" + std::to_string(i) + ".jpg"));
+            std::atomic<bool> cancel{false}, finished{false};
+            std::thread watcher([&] {
+                while (!finished && !fs::exists(images / "moved0.jpg"))
+                    std::this_thread::yield();
+                cancel = true;
+            });
+            gui::DatasetPrep prep(&progress, {}, cancel);
+            gui::PrepResult out;
+            const bool ran = prep.run(job, out, error);
+            finished = true;
+            watcher.join();
+            check(!ran && fs::exists(images / "moved0.jpg") &&
+                      fs::exists(photos / "z99.jpg"), "Move cancelled after a transfer");
+        } else {
+            const bool ran = run_prep(job, progress, error);
+            check(ran, "prepared " + scenario + ": " + error);
+            if (scenario == "jpeg")
+                check(fs::exists(images / "orig0.jpg") && !fs::exists(images / "orig0.png"),
+                      "Clear fixture really converts PNG to JPEG");
+            if (scenario == "packed")
+                check(fs::exists(images / "cam0" / "frame0.jpg") &&
+                      fs::exists(images / "cam1" / "frame0.jpg"), "Clear fixture really splits photos");
+        }
+        std::vector<std::string> clear_log;
+        auto clear = [&](const std::vector<std::string>& shown) {
+            const sfm::resume::WorkspaceLock lock(job.workspace);
+            gui::clear_workspace_artifacts(lock, job.inputs, shown,
+                [&](const std::string& line) { clear_log.push_back(line); });
+        };
+        auto remove_originals = [&] {
+            for (const auto& file : fs::directory_iterator(photos)) fs::remove(file.path());
+        };
+        if (scenario == "missing") fs::remove_all(photos);
+        if (scenario == "empty" || scenario == "different") remove_originals();
+        if (scenario == "different") put(photos, "different");
+        if (scenario == "edited")
+            fs::last_write_time(photos / "orig0.jpg",
+                fs::last_write_time(photos / "orig0.jpg") + std::chrono::seconds(2));
+        if (scenario == "mask") fs::remove_all(masks);
+        if (scenario == "move_clear_copy")
+            clear(gui::workspace_artifacts(job.workspace, job.inputs));
+        if (scenario == "move_clear_copy" || scenario == "move_copy") {
+            put(photos, "added");
+            job.photo_import = gui::PhotoImport::Copy;
+            check(run_prep(job, progress, error), "Copy after Move: " + error);
+        }
+        const auto shown = gui::workspace_artifacts(job.workspace, job.inputs);
+        if (scenario == "late") {
+            check(std::find(shown.begin(), shown.end(), images.string()) != shown.end(),
+                  "Clear shows images while the source still exists");
+            fs::remove(photos / "orig0.jpg");
+        }
+        clear(shown);
+        if (scenario == "late")
+            check(std::find(clear_log.begin(), clear_log.end(), spirula::i18n::format(
+                  spirula::i18n::msg::log::folder_kept, {images.string()})) != clear_log.end(),
+                  "Clear reports that it kept the folder after the source disappeared");
+        const bool kept = move || scenario == "missing" || scenario == "empty" ||
+                          scenario == "different" || scenario == "edited" || scenario == "late";
+        check(!fs::exists(ws / "sparse"), "Clear removes the recorded model: " + scenario);
+        check(fs::exists(images) == kept && fs::exists(ws / gui::kDatasetRecordFile) == kept,
+              "Clear preserves images and their record only when needed: " + scenario);
+        if (kept)
+            check(fs::exists(images / (scenario == "cancel_move" ? "moved0.jpg" : "orig0.jpg")),
+                  "Clear leaves the original photo: " + scenario);
+        if (scenario == "mask" || scenario == "move")
+            check(fs::exists(ws / "masks" / "orig0.jpg"), "Clear leaves the original mask: " + scenario);
+    }
+
+    const fs::path ws = scratch("clear_unrecorded");
+    fs::create_directories(ws / "sparse");
+    fs::create_directories(ws / "colmap");
+    fs::create_directories(ws / "features");
+    for (const auto& name : {"sparse/model", "colmap/model", "database.db", "features/original.bin"})
+        std::ofstream(ws / name) << "preexisting";
+    const std::vector<gui::PrepInput> inputs;
+    const sfm::resume::WorkspaceLock lock(ws.string());
+    gui::clear_workspace_artifacts(lock, inputs, gui::workspace_artifacts(ws.string(), inputs),
+                                   [](const std::string&) {});
+    check(fs::exists(ws / "sparse" / "model") && fs::exists(ws / "colmap" / "model") &&
+                  fs::exists(ws / "database.db"), "Clear leaves model outputs without a record");
+    check(!fs::exists(ws / "features"), "Clear removes features/");
+
+    // A folder a later step rebuilds inside an owned images/ does not pin it.
+    const fs::path rebuilt = scratch("clear_rebuilt");
+    write_jpg(rebuilt / "cloud.bin", 32, 24, 1);
+    fs::create_directories(rebuilt / "ws");
+    gui::dataset_ownership::add_sources(rebuilt / "ws" / "images", {{rebuilt / "ws" / "images", {}}});
+    fs::create_directories(rebuilt / "ws" / "images" / "scan_views");
+    check(!gui::dataset_ownership::may_delete(rebuilt / "ws" / "images"), "an unmarked folder is kept");
+    gui::dataset_ownership::add_rebuilt(rebuilt / "ws" / "images", rebuilt / "ws" / "images" / "scan_views",
+                                        {rebuilt / "cloud.bin"});
+    check(gui::dataset_ownership::may_delete(rebuilt / "ws" / "images"), "rebuilt views are Spirula's");
+}
+
+void test_redo_preserves_imports() {
+    const fs::path root = scratch("redo_imports");
+    for (const std::string where : {"images", "images_skipped", "blocked", "masks"}) {
+        const fs::path ws = root / where, photos = ws / "source";
+        const char* tree = where == "blocked" ? "images" : where.c_str();
+        const fs::path leaf = fs::path("moved") / (where == "images_skipped" ? "p2.png" : "p0.png");
+        const fs::path original = ws / tree / leaf;
+        gui::PrepJob move;
+        move.workspace = ws.string();
+        move.photo_import = gui::PhotoImport::Move;
+        gui::PrepInput photo;
+        photo.path = photos.string();
+        photo.subdir = "moved";
+        for (int i = 0; i < 5; ++i) {
+            const fs::path name = "p" + std::to_string(i) + ".png";
+            if (where == "images_skipped") write_squares(photos / name, i == 2 ? 30 : 1);
+            else write_png(photos / name, 32, 24, (uint8_t)i);
+            if (where == "masks") write_png(ws / "source_masks" / name, 32, 24, 255);
+        }
+        if (where == "masks") photo.mask_dir = (ws / "source_masks").string();
+        if (where == "images_skipped") skip_blurry(move, 5.0f);
+        move.inputs = {photo};
+        gui::RunProgress prog;
+        std::string error;
+        check(run_prep(move, prog, error) && fs::exists(original) && files_in(photos) == 0,
+              "Redo fixture moves originals into " + where + ": " + error);
+
+        gui::PrepJob job;
+        job.workspace = ws.string();
+        gui::PrepInput input;
+        if (where == "masks") {
+            input.path = (ws / "images").string();
+            job.photo_import = gui::PhotoImport::InPlace;
+            job.inputs = {input};
+            job.mask_enable = job.redo_masks = true;
+            job.mask_prompt = "sky";
+            const bool ok = run_prep(job, prog, error);
+            check(!ok && fs::exists(ws / ".spirula-before-redo" / "masks" / leaf),
+                  "Redo masks keeps old masks even when there is no mask input: " + error);
+            continue;
+        }
+        const fs::path source = root / "clip.mp4";
+        if (!fs::exists(source)) {
+            if (!gui::command_exists(job.ffmpeg_exe)) {
+                std::puts("SKIP: video Clear/Redo cases require ffmpeg");
+                continue;
+            }
+            std::atomic<bool> cancel{false};
+            const int rc = gui::run_process({job.ffmpeg_exe, "-nostdin", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5", "-t", "1",
+                "-c:v", "mpeg4", source.string()}, "", {}, cancel);
+            if (rc != 0) {
+                check(false, "FFmpeg can build the video fixture");
+                continue;
+            }
+        }
+        input.path = source.string();
+        input.is_video = true;
+        job.inputs = {input};
+        job.redo_frames = job.make_frames = true;
+        job.video_fps = 5.0f;
+        job.sharp_window = 1;
+        if (where == "blocked")
+            std::ofstream(ws / ".spirula-before-redo") << "existing file";
+        const bool ok = run_prep(job, prog, error);
+        if (where == "blocked") {
+            check(!ok && fs::exists(original), "Blocked Redo preserves the original: " + error);
+            continue;
+        }
+        check(ok && fs::exists(ws / ".spirula-before-redo" / tree / leaf),
+              "Redo video preserves " + where + ": " + error);
+        const sfm::resume::WorkspaceLock lock(job.workspace);
+        gui::clear_workspace_artifacts(lock, job.inputs, gui::workspace_artifacts(job.workspace, job.inputs),
+                                       [](const std::string&) {});
+        check(!fs::exists(ws / "images") &&
+              fs::exists(ws / ".spirula-before-redo" / tree / leaf),
+              "Clear removes decoded frames, not the preserved original");
+    }
+}
+
+void test_jpeg_conversion_with_existing_png() {
+    const fs::path root = scratch("clear_jpeg_with_fallback");
+    const fs::path ws = root / "dataset", from = root / "original", replacement = root / "replacement";
+    for (int i = 0; i < 3; ++i) {
+        const std::string name = "p" + std::to_string(i) + ".png";
+        write_png(from / name, 32, 24, 0);
+        write_png(replacement / name, 32, 24, 255);
+    }
+    gui::PrepJob job;
+    job.workspace = ws.string();
+    job.photo_import = gui::PhotoImport::Copy;
+    gui::PrepInput input;
+    input.path = from.string();
+    job.inputs = {input};
+    gui::RunProgress prog;
+    std::string error;
+    check(run_prep(job, prog, error), "Copy creates PNGs before JPEG conversion");
+
+    job.photo_import = gui::PhotoImport::ConvertJpeg;
+    job.inputs.front().path = replacement.string();
+    const fs::path jpeg = ws / "images" / "p0.jpg";
+    check(run_prep(job, prog, error) && fs::exists(jpeg),
+          "JPEG conversion writes a new photo even when its fallback already exists");
+    fs::remove_all(replacement);
+    const sfm::resume::WorkspaceLock lock(job.workspace);
+    gui::clear_workspace_artifacts(lock, job.inputs, gui::workspace_artifacts(job.workspace, job.inputs),
+                                   [](const std::string&) {});
+    check(fs::exists(jpeg), "Clear keeps the JPEG whose distinct source has gone");
+}
+
+void test_alpha_conversion_preserves_masks() {
+    const fs::path root = scratch("redo_alpha_masks");
+    const fs::path ws = root / "dataset", photos = root / "photos", masks = root / "masks";
+    for (int i = 0; i < 3; ++i) {
+        const std::string stem = "p" + std::to_string(i);
+        write_png(photos / (stem + ".png"), 32, 24, (uint8_t)i);
+        write_png(masks / (stem + ".png"), 32, 24, 255);
+    }
+    gui::PrepJob job;
+    job.workspace = ws.string();
+    job.photo_import = gui::PhotoImport::Move;
+    gui::PrepInput input;
+    input.path = photos.string();
+    input.mask_dir = masks.string();
+    job.inputs = {input};
+    gui::RunProgress prog;
+    std::string error;
+    check(run_prep(job, prog, error) && !fs::exists(masks / "p0.png"),
+          "Import moves the original white masks");
+
+    const fs::path alpha = root / "alpha";
+    fs::create_directories(alpha);
+    const std::vector<uint8_t> rgba(32 * 24 * 4, 0);
+    for (int i = 0; i < 3; ++i) {
+        const fs::path p = alpha / ("p" + std::to_string(i) + ".png");
+        stbi_write_png(p.string().c_str(), 32, 24, 4, rgba.data(), 32 * 4);
+    }
+    job.inputs.front().path = alpha.string();
+    job.inputs.front().mask_dir.clear();
+    job.photo_import = gui::PhotoImport::ConvertJpeg;
+    job.redo_frames = job.redo_masks = true;
+    check(run_prep(job, prog, error), "Redo converts photos with alpha and no bundled masks");
+
+    int w = 0, h = 0;
+    std::vector<uint8_t> pixels;
+    const auto mask_is = [&](const fs::path& path, uint8_t value) {
+        return app::load_stencil(path.string(), w, h, pixels) && pixels.size() == 32 * 24 &&
+               std::all_of(pixels.begin(), pixels.end(), [value](uint8_t p) { return p == value; });
+    };
+    check(mask_is(ws / "masks" / "p0.png", 0) &&
+          mask_is(ws / ".spirula-before-redo" / "masks" / "p0.png", 255),
+          "Redo writes the new alpha mask and keeps the moved mask unchanged");
+}
+
 int main() {
+    test_clear_imports();
+    test_redo_preserves_imports();
+    test_jpeg_conversion_with_existing_png();
+    test_alpha_conversion_preserves_masks();
     test_hidden_dotfiles_ignored();
     test_film_reel_alternates_streams();
     test_photo_folder_sequences();

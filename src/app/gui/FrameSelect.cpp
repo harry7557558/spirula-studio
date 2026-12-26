@@ -122,15 +122,18 @@ void log_left_out(int blurry, int similar, const std::function<void(const std::s
 }
 
 // `from` to `to`, by copy where a rename cannot cross devices.
-void move_file(const fs::path& from, const fs::path& to) {
+bool move_file(const fs::path& from, const fs::path& to, bool overwrite = true) {
     std::error_code ec;
+    if (!overwrite && fs::symlink_status(to, ec).type() != fs::file_type::not_found) return false;
     fs::create_directories(to.parent_path(), ec);
     fs::rename(from, to, ec);
     if (ec) {
         ec.clear();
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(from, to, overwrite ? fs::copy_options::overwrite_existing : fs::copy_options::none,
+                      ec);
         if (!ec) fs::remove(from, ec);
     }
+    return !ec;
 }
 
 bool is_picture(const fs::path& p) {
@@ -423,11 +426,12 @@ int judge_image_folder(const std::string& dir, const FrameSelectOptions& options
         if (!keep && options.skipped_dir.empty()) {
             fs::remove(files[i], ec);
         } else if (!keep) {
-            at = fs::path(options.skipped_dir) / fs::relative(files[i], root, ec);
-            move_file(files[i], at);
+            const fs::path to = fs::path(options.skipped_dir) / files[i].lexically_relative(root);
+            if (move_file(files[i], to, false)) at = to;
+            else p.verdict = app::PickVerdict::Kept;
         }
         if (options.judged) options.judged(p, std::move(got[i].thumb), at.string());
-        if (keep) kept++;
+        if (p.verdict == app::PickVerdict::Kept) kept++;
         else ++(p.verdict == app::PickVerdict::Blurry ? blurry : similar);
     }
     log_left_out(blurry, similar, log);
@@ -476,20 +480,27 @@ int judge_image_sets(const std::string& dir, const std::vector<std::string>& fol
     for (size_t n = 0; n < names.size(); n++) {
         app::FramePick p = measured[n];
         p.index = (int64_t)n;
-        const bool keep = rule.judge(p) == app::PickVerdict::Kept;
+        rule.judge(p);
+        if (p.verdict != app::PickVerdict::Kept && !options.skipped_dir.empty())
+            for (const auto& folder : folders)
+                if (fs::symlink_status(fs::path(options.skipped_dir) / folder / names[n], ec).type()
+                    != fs::file_type::not_found) {
+                    p.verdict = app::PickVerdict::Kept;
+                    break;
+                }
         fs::path first = root / folders[0] / names[n];
-        for (size_t k = 0; k < lenses && !keep; k++) {
+        for (size_t k = 0; k < lenses && p.verdict != app::PickVerdict::Kept; k++) {
             const fs::path from = root / folders[k] / names[n];
             if (options.skipped_dir.empty()) {
                 fs::remove(from, ec);
                 continue;
             }
             const fs::path to = fs::path(options.skipped_dir) / folders[k] / names[n];
-            move_file(from, to);
-            if (k == 0) first = to;
+            if (!move_file(from, to, false)) p.verdict = app::PickVerdict::Kept;
+            else if (k == 0) first = to;
         }
         if (options.judged) options.judged(p, std::move(got[n * lenses].thumb), first.string());
-        if (keep) kept++;
+        if (p.verdict == app::PickVerdict::Kept) kept++;
         else ++(p.verdict == app::PickVerdict::Blurry ? blurry : similar);
     }
     log_left_out(blurry, similar, log);

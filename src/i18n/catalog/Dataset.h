@@ -1422,36 +1422,19 @@ SS_MSG(reset_section,
     TR("Baştan başla"));
 
 SS_MSG(reset_section_help,
-    EN("Throw away what this project has made, or put the options back where "
-       "they started. The photos and videos you picked are never touched."),
-    JA("このプロジェクトが作ったものを捨てるか、設定を最初の状態に戻します。"
-       "選んだ写真や動画には手を触れません。"),
-    ZH_HANS("丢掉这个项目已经生成的东西，或者把设置恢复成最初的样子。"
-            "你选的照片和视频不会被动。"),
-    ZH_HANT("丟掉這個專案已經產生的東西，或者把設定恢復成最初的樣子。"
-            "你選的照片和影片不會被動。"),
-    KO("이 프로젝트가 만든 것을 버리거나, 설정을 처음 상태로 되돌립니다. "
-       "고른 사진과 영상에는 손대지 않습니다."),
-    DE("Werfen Sie weg, was dieses Projekt erzeugt hat, oder setzen Sie die "
-       "Optionen auf den Anfang zurück. Die gewählten Fotos und Videos bleiben "
-       "unangetastet."),
-    FR("Jetez ce que ce projet a produit, ou remettez les réglages à leur "
-       "point de départ. Les photos et vidéos choisies ne sont jamais "
-       "touchées."),
-    ES("Tira lo que este proyecto ha generado, o devuelve las opciones a su "
-       "punto de partida. Las fotos y los vídeos que elegiste no se tocan "
-       "nunca."),
-    PT("Deite fora o que este projeto produziu, ou reponha as opções no ponto "
-       "de partida. As fotos e os vídeos que escolheu nunca são tocados."),
-    IT("Butta via ciò che questo progetto ha prodotto, o riporta le opzioni al "
-       "punto di partenza. Le foto e i video che hai scelto non vengono mai "
-       "toccati."),
-    NL("Gooi weg wat dit project heeft gemaakt, of zet de opties terug op hun "
-       "beginstand. De gekozen foto's en video's worden nooit aangeraakt."),
-    RU("Выбросьте то, что сделал этот проект, или верните настройки к "
-       "исходным. Выбранные фотографии и видео никогда не трогаются."),
-    TR("Bu projenin ürettiğini atın ya da seçenekleri başlangıç durumuna "
-       "döndürün. Seçtiğiniz fotoğraflara ve videolara hiç dokunulmaz."));
+    EN("Clear keeps folders that may hold the only copy of a photo or mask. Re-do moves them to .spirula-before-redo/ in the project folder."),
+    JA("写真やマスクの唯一のコピーがある可能性のあるフォルダーは、消去時に残し、やり直すときはプロジェクト内の .spirula-before-redo/ に移動します。"),
+    ZH_HANS("清除时会保留可能存有照片或蒙版唯一副本的文件夹。重做时会将其移到项目文件夹下的 .spirula-before-redo/ 中。"),
+    ZH_HANT("清除時會保留可能存有照片或遮罩唯一副本的資料夾。重做時會將其移到專案資料夾下的 .spirula-before-redo/ 中。"),
+    KO("사진이나 마스크의 유일한 사본이 있을 수 있는 폴더는 지울 때 유지하고, 다시 할 때 프로젝트 폴더의 .spirula-before-redo/로 옮깁니다."),
+    DE("Ordner mit möglicherweise einmaligen Fotos oder Masken bleiben beim Löschen erhalten. Wiederholen verschiebt sie im Projekt nach .spirula-before-redo/."),
+    FR("Si un dossier peut contenir l'unique copie d'une photo ou d'un masque, Effacer le garde et Refaire le déplace dans .spirula-before-redo/ du projet."),
+    ES("Borrar conserva las carpetas que puedan contener la única copia de una foto o máscara. Rehacer las mueve a .spirula-before-redo/ dentro del proyecto."),
+    PT("Apagar mantém pastas que possam conter a única cópia de uma foto ou máscara. Refazer move essas pastas para .spirula-before-redo/ no projeto."),
+    IT("Se una cartella può contenere l'unica copia di una foto o maschera, Cancella la conserva e Rifai la sposta in .spirula-before-redo/ nel progetto."),
+    NL("Wissen behoudt mappen met mogelijk de enige kopie van een foto of masker. Opnieuw doen verplaatst ze naar .spirula-before-redo/ in de projectmap."),
+    RU("При очистке папки с возможной единственной копией фото или маски сохраняются. При повторе они переносятся в .spirula-before-redo/ в папке проекта."),
+    TR("Silme, fotoğraf veya maskenin tek kopyasını içerebilecek klasörleri korur. Yenileme bunları proje klasöründe .spirula-before-redo/ altına taşır."));
 
 SS_MSG(clear_project,
     EN("Clear this project's data"),
@@ -1468,19 +1451,19 @@ SS_MSG(clear_project,
     TR("Bu projenin verilerini sil"));
 
 SS_MSG(clear_project_help,
-    EN("Deletes all generated output: frames, masks, features, reconstruction, depth and normals. The next run starts over."),
-    JA("生成されたフレーム、マスク、特徴点、再構成、深度、法線をすべて削除します。次回は最初から実行します。"),
-    ZH_HANS("删除全部生成结果：帧、蒙版、特征、重建、深度及法线。下次运行从头开始。"),
-    ZH_HANT("刪除全部產生結果：影格、遮罩、特徵、重建、深度及法線。下次執行從頭開始。"),
-    KO("생성된 프레임·마스크·특징·재구성·깊이·법선을 모두 삭제합니다. 다음 실행은 처음부터 시작합니다."),
-    DE("Löscht alle erzeugten Ergebnisse: Bilder, Masken, Merkmale, Rekonstruktion, Tiefe und Normalen. Der nächste Lauf beginnt von vorn."),
-    FR("Supprime tous les résultats générés : images, masques, caractéristiques, reconstruction, profondeur et normales. Le prochain traitement repart de zéro."),
-    ES("Borra todos los resultados generados: fotogramas, máscaras, características, reconstrucción, profundidad y normales. La próxima ejecución empieza de cero."),
-    PT("Apaga todos os resultados gerados: fotogramas, máscaras, características, reconstrução, profundidade e normais. A próxima execução começa do zero."),
-    IT("Elimina tutti i risultati generati: fotogrammi, maschere, caratteristiche, ricostruzione, profondità e normali. Il prossimo avvio riparte da zero."),
-    NL("Verwijdert alle gemaakte uitvoer: beelden, maskers, kenmerken, reconstructie, diepte en normalen. De volgende run begint opnieuw."),
-    RU("Удаляет все результаты: кадры, маски, признаки, реконструкцию, глубину и нормали. Следующий запуск начнётся заново."),
-    TR("Üretilen tüm kare, maske, özellik, model, derinlik ve normalleri siler. Sonraki çalıştırma baştan başlar."));
+    EN("Deletes only what Spirula made and can make again. Keeps folders that may hold the only copy of a photo or mask."),
+    JA("Spirula が作成し、再作成できるものだけを削除します。写真やマスクの唯一のコピーがある可能性のあるフォルダーは残します。"),
+    ZH_HANS("仅删除 Spirula 生成且能重新生成的内容。保留可能存有照片或蒙版唯一副本的文件夹。"),
+    ZH_HANT("只刪除 Spirula 產生且能重新產生的內容。保留可能存有照片或遮罩唯一副本的資料夾。"),
+    KO("Spirula가 만들었고 다시 만들 수 있는 항목만 삭제합니다. 사진이나 마스크의 유일한 사본이 있을 수 있는 폴더는 유지합니다."),
+    DE("Löscht nur, was Spirula erstellt hat und erneut erstellen kann. Ordner mit der möglicherweise einzigen Kopie eines Fotos oder einer Maske bleiben erhalten."),
+    FR("Supprime uniquement ce que Spirula a créé et peut recréer. Garde les dossiers pouvant contenir l'unique copie d'une photo ou d'un masque."),
+    ES("Solo borra lo que Spirula generó y puede volver a generar. Conserva las carpetas que puedan contener la única copia de una foto o máscara."),
+    PT("Apaga apenas o que o Spirula gerou e pode gerar novamente. Mantém pastas que possam conter a única cópia de uma foto ou máscara."),
+    IT("Cancella solo ciò che Spirula ha creato e può ricreare. Conserva le cartelle che potrebbero contenere l'unica copia di una foto o maschera."),
+    NL("Wist alleen wat Spirula heeft gemaakt en opnieuw kan maken. Mappen met mogelijk de enige kopie van een foto of masker blijven behouden."),
+    RU("Удаляет только то, что Spirula создала и может создать снова. Сохраняет папки, где может быть единственная копия фото или маски."),
+    TR("Yalnızca Spirula'nın oluşturduğu ve yeniden oluşturabileceği öğeleri siler. Fotoğraf veya maskenin tek kopyasını içerebilecek klasörleri korur."));
 
 SS_MSG(clear_project_title,
     EN("Clear the output folder"),
@@ -1497,27 +1480,34 @@ SS_MSG(clear_project_title,
     TR("Çıktı klasörünü boşalt"));
 
 SS_MSG(clear_project_confirm,
-    EN("These are deleted from {0}. The photos and videos you picked are not "
-       "touched."),
-    JA("{0} から次のものを削除します。選んだ写真や動画には手を触れません。"),
-    ZH_HANS("将从 {0} 中删除下面这些。你选的照片和视频不会被动。"),
-    ZH_HANT("將從 {0} 中刪除下面這些。你選的照片和影片不會被動。"),
-    KO("{0} 에서 다음을 지웁니다. 고른 사진과 영상에는 손대지 않습니다."),
-    DE("Aus {0} wird Folgendes gelöscht. Die gewählten Fotos und Videos "
-       "bleiben unangetastet."),
-    FR("Ceci est supprimé de {0}. Les photos et vidéos choisies ne sont pas "
-       "touchées."),
-    ES("Esto se borra de {0}. Las fotos y los vídeos que elegiste no se "
-       "tocan."),
-    PT("Isto é apagado de {0}. As fotos e os vídeos que escolheu não são "
-       "tocados."),
-    IT("Questo viene cancellato da {0}. Le foto e i video che hai scelto non "
-       "vengono toccati."),
-    NL("Dit wordt verwijderd uit {0}. De gekozen foto's en video's worden niet "
-       "aangeraakt."),
-    RU("Это будет удалено из {0}. Выбранные фотографии и видео не трогаются."),
-    TR("Şunlar {0} içinden silinir. Seçtiğiniz fotoğraflara ve videolara "
-       "dokunulmaz."));
+    EN("These are deleted from {0} and cannot be recovered."),
+    JA("次の項目を {0} から削除します。元に戻せません。"),
+    ZH_HANS("将从 {0} 中删除以下内容，删除后无法恢复。"),
+    ZH_HANT("將從 {0} 中刪除以下內容，刪除後無法復原。"),
+    KO("{0}에서 다음 항목을 삭제합니다. 복구할 수 없습니다."),
+    DE("Folgendes wird aus {0} gelöscht und kann nicht wiederhergestellt werden."),
+    FR("Ces éléments seront supprimés de {0} et ne pourront pas être récupérés."),
+    ES("Se borrará lo siguiente de {0} y no se podrá recuperar."),
+    PT("Os itens a seguir serão apagados de {0} e não poderão ser recuperados."),
+    IT("Questi elementi verranno eliminati da {0} e non si potranno recuperare."),
+    NL("Het volgende wordt uit {0} verwijderd en kan niet worden hersteld."),
+    RU("Следующие данные будут удалены из {0} без возможности восстановления."),
+    TR("Şunlar {0} içinden silinecek ve geri alınamayacak."));
+
+SS_MSG(clear_project_kept_images,
+    EN("Kept: images/ may hold the only copy of your photos."),
+    JA("保持: images/ に写真の唯一のコピーがある可能性があります。"),
+    ZH_HANS("已保留：images/ 中可能有您照片的唯一副本。"),
+    ZH_HANT("已保留：images/ 中可能有您照片的唯一副本。"),
+    KO("유지: images/에 사진의 유일한 사본이 있을 수 있습니다."),
+    DE("Beibehalten: images/ enthält möglicherweise die einzige Kopie Ihrer Fotos."),
+    FR("Conservé : images/ contient peut-être l'unique copie de vos photos."),
+    ES("Se conserva images/: podría contener la única copia de tus fotos."),
+    PT("Mantida: images/ pode conter a única cópia das suas fotos."),
+    IT("Conservata: images/ potrebbe contenere l'unica copia delle tue foto."),
+    NL("Behouden: images/ bevat mogelijk de enige kopie van uw foto's."),
+    RU("Сохранено: в images/ может быть единственная копия ваших фото."),
+    TR("Korundu: images/ fotoğraflarınızın tek kopyasını içeriyor olabilir."));
 
 SS_MSG(clear_project_button,
     EN("Delete"),

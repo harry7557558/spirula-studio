@@ -1,6 +1,7 @@
 #include "app/gui/LidarStep.h"
 
 #include "app/LidarDataset.h"
+#include "data/DatasetOwnership.h"
 #include "data/PointCloudFile.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
@@ -138,6 +139,8 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
         const fs::path anchors = fs::path(workspace) / "lidar" / "anchors.json";
         out.views = app::lidar::render_anchor_views(clouds, !shared, image_dir, kViewsDir,
                                                     anchors.string(), log, &cancel);
+        dataset_ownership::add_rebuilt(image_dir, fs::path(image_dir) / kViewsDir,
+                                       {clouds.begin(), clouds.end()});
     } catch (const std::exception& e) {
         error = e.what();
         return false;
