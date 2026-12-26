@@ -10,6 +10,7 @@
 #include "app/gui/edit/SplatDoc.h"
 #include "app/gui/render/ModelSource.h"
 #include "checkpoint/SplatFormats.h"
+#include "checkpoint/SplatPly.h"
 #include "core/Camera.h"
 #include "core/HostMemory.h"
 #include "backend/api/BackendRuntime.h"
@@ -293,6 +294,7 @@ void CompareView::attach(Model& m) {
     const auto moved = _saved_moves.find(m.src.file());
     m.moved = moved == _saved_moves.end() ? spirula::Sim3() : moved->second;
     m.attached = true;
+    m.up_known = false;
     // Land on whatever the panes already showing are looking at, so a model
     // added to a view in progress does not arrive facing somewhere else.
     for (auto& o : _models)
@@ -430,6 +432,7 @@ void CompareView::poll() {
     finish_auto_align();
     ensure_viewer_overlay();
     update_placements();
+    for (auto& m : _models) adopt_run_up(*m);
     for (int i = 0; i < count(); ++i) {
         auto& m = *_models[(size_t)i];
         if (m.after_compute_load && m.src.state() == SplatViewer::State::Failed) {
@@ -774,6 +777,30 @@ const ParsedDataset* CompareView::run_dataset(const std::string& model_file) {
     if (!r.done.load()) return nullptr;
     if (r.worker.joinable()) r.worker.join();
     return r.ds.get();
+}
+
+void CompareView::adopt_run_up(Model& m) {
+    if (!m.attached || m.up_known) return;
+    if (m.src.kind() != SplatViewer::Kind::Splats) { m.up_known = true; return; }
+    const std::string& file = m.src.file();
+    // A file that records its up needs no dataset read.
+    if (float u[3]; spirula::splat_ply_up(file, u)) {
+        m.up_known = true;
+        const double in_file[3] = {u[0], u[1], u[2]};
+        double in_model[3];
+        file_to_norm_of(m).rotate(in_file, in_model);
+        m.panel.set_model_up(in_model);
+        return;
+    }
+    const ParsedDataset* ds = run_dataset(file);
+    const auto it = _run_datasets.find(file);
+    if (it == _run_datasets.end() || !it->second->done.load()) return;
+    m.up_known = true;
+    if (!ds) return;
+    double in_file[3], in_model[3];
+    m.moved.rotate(it->second->up, in_file);
+    file_to_norm_of(m).rotate(in_file, in_model);
+    m.panel.set_model_up(in_model);
 }
 
 void CompareView::feed_render() {

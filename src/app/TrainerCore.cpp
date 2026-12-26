@@ -1506,6 +1506,9 @@ void TrainerSession::load_dataset() {
             cfg.point_color_transfer = "srgb";
     }
 
+    // Taken before a fixed scale resets the levelling below.
+    for (int k = 0; k < 3; k++) scene_up[k] = ds.normalized_rotation[6 + k];
+
     // Scale both cloud and cameras before baking view matrices.
     if (cfg.relative_scale.has_value()) {
         float rs = *cfg.relative_scale;
@@ -2162,7 +2165,7 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
     const CheckpointExport files{
         cfg.background_export_height, basename, cfg.export_y_up, cfg.background_export_y_up,
         roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : "",
-        cfg.export_refinement_score};
+        cfg.export_refinement_score, true, {scene_up[0], scene_up[1], scene_up[2]}};
     const std::string root = out_dir.string();
     if (periodic) {
         const auto vram = _forecast.vram(false);
@@ -2980,6 +2983,17 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
     vc.focus_pivot = nav.pivot_focus;
     vc.train_frame_scale = ds.train_frame_scale;
     vc.train_to_normalized = ds.train_to_normalized;
+    {
+        const auto& T = ds.train_to_normalized;
+        float u[3], n = 0.0f;
+        for (int r = 0; r < 3; r++) {
+            u[r] = T[r*4] * scene_up[0] + T[r*4+1] * scene_up[1] + T[r*4+2] * scene_up[2];
+            n += u[r] * u[r];
+        }
+        n = std::sqrt(n);
+        if (n > 1e-12f)
+            for (int r = 0; r < 3; r++) vc.up[r] = u[r] / n;
+    }
     vc.base_camera_size = viewer_base_camera_size;
     vc.held_out_cameras = dsparse::camera_wire(ds, ds.val_indices);
     return vc;

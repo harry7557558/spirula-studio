@@ -170,6 +170,7 @@ private:
         // Its run's training frame into the file it read (_saved_moves).
         spirula::Sim3 moved;
         bool attached = false;
+        bool up_known = false;      // its run's up handed to the panel, or none to hand
         int after_compute_load = 0;
         int nav_edits_seen = 0;      // ViewportPanel::nav_edits() at the last link
         std::string action_error;
@@ -260,6 +261,9 @@ private:
     // moved into the model's own frame: its cameras and lenses are what the
     // render offers to start from. nullptr until it is ready, or when none.
     const ParsedDataset* run_dataset(const std::string& model_file);
+    // Turntable and first person turn about the scene's up, which a model in
+    // its run's training frame need not have as +Z.
+    void adopt_run_up(Model& m);
     struct RunDataset {
         std::thread worker;
         std::atomic<bool> done{false};

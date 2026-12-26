@@ -28,6 +28,9 @@ struct SplatCloud {
     int sb_lobes = 0;                // 0 when it carries no sb_params
     std::string primitive;
     std::string region_camera_hash;
+    // The scene's up in the file's own frame (comment spirula_up), for viewers.
+    bool has_up = false;
+    float up[3] = {0, 0, 1};
     std::vector<float> means;        // [num, 3]
     std::vector<float> quats;        // [num, 4]  (w, x, y, z)
     std::vector<float> scales;       // [num, 3]  log
@@ -48,6 +51,8 @@ struct SplatCloud {
 bool is_splat_ply(const std::string& path);
 // Whether the file is stored in SuperSplat's Y-up frame, which readers undo.
 bool splat_ply_y_up(const std::string& path);
+// The scene's up the file records, unit length; false when it records none.
+bool splat_ply_up(const std::string& path, float up[3]);
 
 // Throws std::runtime_error naming the file and what was wrong with it.
 // `want_sh` false skips the f_rest and sb_params columns, which are most of
@@ -83,7 +88,8 @@ void transform_splat_ply(const std::string& source, const std::string& destinati
 // order that follows the DC.
 std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
                              const std::string& primitive = "", bool y_up = false,
-                             const std::string& region_camera_hash = "", bool refinement_score = false);
+                             const std::string& region_camera_hash = "", bool refinement_score = false,
+                             const float* up = nullptr);
 int splat_ply_row_floats(const ColorBasis& basis);
 void splat_ply_put_rest(const float* rest, const ColorBasis& basis, float* out);
 

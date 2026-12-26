@@ -646,11 +646,18 @@ const cam = {
   up()      { return quat.rotVec(this.rot, [0,1,0]); },
   forward() { return quat.rotVec(this.rot, [0,0,-1]); },
 
+  // Above the centre looking down the scene's up, then tipped toward the
+  // horizon: the native viewer's reset_pose.
   reset() {
-    const c = Scene.center();
-    this.pos = [c[0], c[1], c[2] + 1];
-    this.rot = quat.identity();
+    const c = Scene.center(), u = Nav.worldUp;
+    this.pos = v3.add(c, u);
     this.target = c.slice();
+    // The shortest turn taking the camera's back axis, +Z, onto u.
+    if (u[2] < -0.9999) this.rot = [1, 0, 0, 0];
+    else {
+      const w = 1 + u[2], n = Math.hypot(u[0], u[1], w);
+      this.rot = [-u[1] / n, u[0] / n, 0, w / n];
+    }
     Nav.orbit(0, -250);
   },
 };
@@ -736,6 +743,9 @@ const Nav = {
 
   // Speed (1.0 base; multiplied by 10^moveSpeedExp)
   _speedExp: 0,
+  // What turntable orbits about, first person turns about and E/Q move along:
+  // the scene's up from /scene, +Z until it says.
+  worldUp: [0, 0, 1],
 
   get speed() { return Math.pow(10, this._speedExp); },
 
@@ -748,7 +758,7 @@ const Nav = {
     if (this.disabled) return;
     const sensitivity = 0.005;
     const right = cam.right();
-    const up = this.mode === "trackball" ? cam.up() : [0,0,1];
+    const up = this.mode === "trackball" ? cam.up() : this.worldUp;
     const qa = quat.fromAxisAngle(up, -dx * sensitivity);
     const qb = quat.fromAxisAngle(right, -dy * sensitivity);
     cam.rot = quat.norm(quat.mul(quat.mul(qa, qb), cam.rot));
@@ -761,18 +771,29 @@ const Nav = {
   look(dx, dy) {
     if (this.disabled) return;
     const s = 0.003;
+    const dist = v3.len(v3.sub(cam.target, cam.pos));
     if (this.mode === "fps") {
       // Yaw about world up, pitch about the camera's own right: neither tilts
       // the right axis, so circling the mouse cannot build up roll. Upside
       // down, the yaw flips so the view still turns the way the drag goes.
-      const sign = v3.dot(cam.up(), [0,0,1]) < 0 ? -1 : 1;
-      cam.rot = quat.mul(quat.fromAxisAngle([0,0,1], -dx * s * sign), cam.rot);
+      const sign = v3.dot(cam.up(), this.worldUp) < 0 ? -1 : 1;
+      cam.rot = quat.mul(quat.fromAxisAngle(this.worldUp, -dx * s * sign), cam.rot);
       cam.rot = quat.norm(quat.mul(cam.rot, quat.fromAxisAngle([1,0,0], -dy * s)));
     } else {
       const qa = quat.fromAxisAngle(cam.up(), -dx * s);
       const qb = quat.fromAxisAngle(cam.right(), -dy * s);
       cam.rot = quat.norm(quat.mul(quat.mul(qa, qb), cam.rot));
     }
+    // The pivot stays ahead at its distance, so a mode change orbits what
+    // the view points at.
+    cam.target = v3.add(cam.pos, v3.scale(cam.forward(), dist));
+  },
+
+  // A plain drag: orbit or look, slower with a slower speed by its square root.
+  turn(dx, dy) {
+    const k = Math.sqrt(this.speed);
+    if (this.mode === "trackball" || this.mode === "turntable") this.orbit(dx * k, dy * k);
+    else this.look(dx * k, dy * k);
   },
 
   pan(dx, dy) {
@@ -815,7 +836,7 @@ const Nav = {
     const k = this._keys;
     const fwd = cam.forward();
     const right = cam.right();
-    const up = [0,0,1];
+    const up = this.worldUp;
     let move = [0,0,0];
     let rotate = 0.0;
     if (k["w"]||k["arrowup"]) move = v3.add(move, v3.scale(fwd, s));
@@ -854,7 +875,7 @@ const Nav = {
         const s = this.speed * dt * 1.0;
         const fwd = cam.forward();
         const right = cam.right();
-        const up = [0,0,1];
+        const up = this.worldUp;
         let move = v3.add(v3.scale(right, lx * s), v3.scale(fwd, -ly * s));
         // Triggers for up/down
         const lt = gp.buttons[6] ? gp.buttons[6].value : 0;
@@ -903,8 +924,8 @@ function mat3ToQuat(m) {
 // Hint overlay
 // ═══════════════════════════════════════════════════════
 const HINTS = {
-  turntable: "LMB Drag: Orbit  |  MMB Drag: Pan  |  Scroll: Zoom",
-  trackball: "LMB Drag: Rotate  |  RMB/MMB Drag: Pan  |  Scroll: Zoom  |  E/Q: Roll",
+  turntable: "LMB/MMB Drag: Orbit  |  RMB Drag: Pan  |  Scroll: Zoom",
+  trackball: "LMB/MMB Drag: Rotate  |  RMB Drag: Pan  |  Scroll: Zoom  |  E/Q: Roll",
   fps: "WASD/Arrows: Move  |  E/Q: Up/Down  |  LMB Drag: Look",
   fly: "WASD/Arrows: Move  |  E/Q: Roll  |  LMB Drag: Look (free roll)",
 };
@@ -954,6 +975,9 @@ async function fetchScene() {
     const j = await response.json();
     Scene.modes = j.center_modes || [];
     Scene.hasCameras = !!j.has_cameras;
+    const u = Array.isArray(j.up) && j.up.length === 3 ? j.up.map(Number) : null;
+    const n = u ? Math.hypot(u[0], u[1], u[2]) : 0;
+    Nav.worldUp = n > 1e-6 ? u.map(x => x / n) : [0, 0, 1];
     Nav.mode = j.orbit_navigation === false ? "fly" : "turntable";
     $("nav-mode").value = Nav.mode;
     showHint(hintFor(Nav.mode));
@@ -1302,17 +1326,14 @@ vp.addEventListener("pointermove", e => {
   Nav._lastY = e.clientY;
   if (dx===0 && dy===0) return;
 
-  const mode = Nav.mode;
   const isRMB = _button === 2;
-  const isMMB = _button === 1;
   const isShift = Nav._keys["shift"];
 
-  if (isMMB || isRMB || isShift) {
+  // The middle button turns, as in the native viewer.
+  if (isRMB || isShift) {
     Nav.pan(dx, dy);
-  } else if (mode === "trackball" || mode === "turntable") {
-    Nav.orbit(dx, dy);
   } else {
-    Nav.look(dx, dy);
+    Nav.turn(dx, dy);
   }
   Viewer.requestRender();
 });
