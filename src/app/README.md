@@ -116,6 +116,11 @@ Windows assigns a non-inheritable kill-on-close job atomically during creation
 and explicitly limits inherited handles. Shutdown first blocks new job admission,
 retains identity-checked handles for the job's current members, terminates the job,
 and waits for those handles to signal and the active process count to reach zero.
+
+On Windows, Spirula disables implicit working-directory lookup and passes only
+absolute `PATH` entries to its children. For a project-local helper or one in a
+folder with a semicolon in its name, set its executable path in Tool Locations
+or use an explicit path in the launch command.
 The first cancellation request retains these handles until `finish`; accounting
 alone is not a resource-release barrier. Seal/query/open/membership/termination
 failures or a five-second cleanup timeout return failure rather than success.

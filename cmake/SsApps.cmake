@@ -649,6 +649,7 @@ set_tests_properties(subprocess_lifecycle_test PROPERTIES
 if(WIN32)
     add_executable(trusted_tool_lookup_test
         ${SS_SRC}/app/gui/tests/trusted_tool_lookup_test.cpp
+        ${SS_SRC}/app/utf8.manifest
         ${SS_SRC}/app/gui/Subprocess.cpp)
     target_include_directories(trusted_tool_lookup_test PRIVATE ${SS_SRC})
     target_link_libraries(trusted_tool_lookup_test PRIVATE Threads::Threads)
@@ -658,6 +659,11 @@ if(WIN32)
     add_test(NAME trusted_tool_lookup_test COMMAND trusted_tool_lookup_test)
     set_tests_properties(trusted_tool_lookup_test PROPERTIES
         LABELS "cpu;headless" TIMEOUT 15)
+    if(SS_BUILD_SAM)
+        add_test(NAME trusted_tool_launch_test COMMAND trusted_tool_lookup_test $<TARGET_FILE:spirula>)
+        set_tests_properties(trusted_tool_launch_test PROPERTIES
+            LABELS "cpu;headless" TIMEOUT 45)
+    endif()
 endif()
 
 add_executable(early_stopping_test ${SS_SRC}/app/tests/early_stopping_test.cpp)

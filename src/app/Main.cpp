@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <filesystem>
 #ifdef _WIN32
+#include "app/WindowsSearchPath.h"
 #include <io.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>   // NOMINMAX comes from cmake/SsOptions.cmake
@@ -253,23 +254,13 @@ void print_licenses() {
 }
 
 #ifdef _WIN32
-// Children inherit PATH, and a relative entry in it means the current folder.
 void keep_absolute_path_entries() {
     const wchar_t* path = _wgetenv(L"PATH");
     if (!path) return;
-    std::wstring kept, dir;
-    bool quoted = false;
-    for (const wchar_t* c = path;; c++) {
-        if (*c && (*c != L';' || quoted)) {
-            if (*c == L'"') quoted = !quoted;
-            dir += *c;
-            continue;
-        }
-        const size_t at = !dir.empty() && dir[0] == L'"';
-        if (std::filesystem::path(dir.substr(at)).is_absolute())
-            kept += (kept.empty() ? L"" : L";") + dir;
-        dir.clear();
-        if (!*c) break;
+    std::wstring kept;
+    for (const auto entry : spirula::absolute_windows_path_entries(path)) {
+        if (!kept.empty()) kept += L';';
+        kept += entry;
     }
     _wputenv_s(L"PATH", kept.c_str());
 }
@@ -279,8 +270,7 @@ void keep_absolute_path_entries() {
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
-    // Before any child starts, and inherited by it and its cmd: a program named
-    // without a path is never taken from the current folder.
+    // Suppress the implicit working-directory search for bare program names.
     _putenv_s("NoDefaultCurrentDirectoryInExePath", "1");
     keep_absolute_path_entries();
 #endif
