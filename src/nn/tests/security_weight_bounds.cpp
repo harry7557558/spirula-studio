@@ -7,6 +7,7 @@
 #include "nn/io/Safetensors.h"
 #include "nn/io/TorchCheckpoint.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -129,8 +130,8 @@ void number(std::string& p, int n, uint64_t v) {
 }
 
 // One float initializer; external when `location` is set.
-void onnx(const std::vector<uint64_t>& dims, const std::string& location = {},
-          uint64_t length = 4, bool bare_path = false) {
+nn::OnnxFile onnx(const std::vector<uint64_t>& dims, const std::string& location = {},
+                 uint64_t length = 4, bool bare_path = false) {
     std::string t;
     for (uint64_t d : dims) number(t, 1, d);
     number(t, 2, 1);
@@ -153,14 +154,15 @@ void onnx(const std::vector<uint64_t>& dims, const std::string& location = {},
     write_file(dir / "sub" / "m.onnx", model);
     // A model named without a directory is where an absolute location would resolve.
     if (bare_path) fs::current_path(dir / "sub");
-    nn::read_onnx(bare_path ? "m.onnx" : (dir / "sub" / "m.onnx").string());
+    return nn::read_onnx(bare_path ? "m.onnx" : (dir / "sub" / "m.onnx").string());
 }
 
 }  // namespace
 
 int main(int argc, char** argv) try {
     only = argc > 2 ? argv[2] : nullptr;
-    dir = fs::temp_directory_path() / "spirula_security_weight_bounds";
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    dir = fs::temp_directory_path() / ("spirula-security-weight-bounds-" + std::to_string(nonce));
     fs::create_directories(dir / "sub");
     write_file(dir / "outside.bin", std::string(4, '\0'));
     write_file(dir / "sub" / "w.bin", std::string(4, '\0'));
@@ -208,6 +210,26 @@ int main(int argc, char** argv) try {
     rejects("onnx_parent_location", [] { onnx({1}, "../outside.bin"); });
     rejects("onnx_rooted_location", [] { onnx({1}, (dir / "outside.bin").string(), 4, true); });
     rejects("onnx_huge_length", [] { onnx({1}, "w.bin", 1ull << 62); });
+
+    if (!only || std::string(only).rfind("onnx_external_", 0) == 0) {
+        fs::create_directory(dir / "sub" / "weights");
+        write_file(dir / "sub" / "weights" / "w.bin", std::string(4, '\0'));
+        const auto model = onnx({1}, "weights/w.bin");
+        if (model.initializers.size() != 1 || model.initializers.front().data != std::vector<float>{0})
+            throw std::runtime_error("ONNX did not read valid nested external weights");
+
+        std::error_code file_link, directory_link, hard_link;
+        fs::create_symlink(dir / "outside.bin", dir / "sub" / "link.bin", file_link);
+        fs::create_directory_symlink(dir, dir / "sub" / "linked", directory_link);
+        write_file(dir / "hard-source.bin", std::string(4, '\0'));
+        fs::create_hard_link(dir / "hard-source.bin", dir / "sub" / "hard.bin", hard_link);
+#ifndef _WIN32
+        if (file_link || directory_link || hard_link) throw std::runtime_error("cannot create ONNX test links");
+#endif
+        if (!file_link) rejects("onnx_external_symlink", [] { onnx({1}, "link.bin"); });
+        if (!directory_link) rejects("onnx_external_directory_symlink", [] { onnx({1}, "linked/outside.bin"); });
+        if (!hard_link) rejects("onnx_external_hard_link", [] { onnx({1}, "hard.bin"); });
+    }
 
     fs::current_path(dir.parent_path());
     fs::remove_all(dir);

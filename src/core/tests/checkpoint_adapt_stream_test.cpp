@@ -86,9 +86,11 @@ int rejects(const char* name, const std::string& state, const ckpt::TargetLayout
     bool ok = false;
     try { ckpt::detail::adapt_checkpoint_stream(source, target, dest); }
     catch (const std::exception& e) {
-        ok = std::string(e.what()).rfind("checkpoint adapt:", 0) == 0;
+        const std::string message = e.what();
+        ok = message.rfind("checkpoint adapt:", 0) == 0 || message.rfind("checkpoint state.json:", 0) == 0;
         std::printf("     %s\n", e.what());
     }
+    ok = ok && dest.str().empty();
     std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
     return !ok;
 }
@@ -103,12 +105,23 @@ int check_bounds() {
                       nullptr, nullptr, 0, 0);
     failed += rejects("cur_past_max", R"({"max_num_splats":1,"cur_num_splats":2})",
                       target, "world.means", "<f4", 3, 4);
+    failed += rejects("same_layout_negative_count", R"({"max_num_splats":1,"cur_num_splats":-1})",
+                      target, nullptr, nullptr, 0, 0);
+    failed += rejects("non_integer_capacity", R"({"max_num_splats":1.5,"cur_num_splats":1})",
+                      target, nullptr, nullptr, 0, 0);
+    failed += rejects("unrepresentable_capacity", R"({"max_num_splats":1e100,"cur_num_splats":1})",
+                      target, nullptr, nullptr, 0, 0);
     failed += rejects("short_adam_array", two, target, "eng.g1_means", "<f4", 3, 4);
     failed += rejects("zero_item_size", two, target, "world.means", "<f0", 6, 4);
     ckpt::TargetLayout grid = target;
     grid.num_images = 1;
     grid.bilagrid_rgb = std::array<int, 3>{2, 2, 2};
-    failed += rejects("zero_bilagrid_shape", two, grid, "eng.bg.rgb.grids", "<f4", 8, 4);
+    failed += rejects("unrepresentable_bilagrid_shape",
+                      R"({"max_num_splats":1,"cur_num_splats":1,"bilagrid_rgb":{"enabled":1,"L":1e100,"H":2,"W":2}})",
+                      grid, nullptr, nullptr, 0, 0);
+    failed += rejects("zero_bilagrid_shape",
+                      R"({"max_num_splats":1,"cur_num_splats":1,"bilagrid_rgb":{"enabled":1,"L":0,"H":2,"W":2}})",
+                      grid, "eng.bg.rgb.grids", "<f4", 8, 4);
     return failed;
 }
 
@@ -144,6 +157,12 @@ int main() try {
     require(short_read.hit && rejected && dest.str().empty(), "adaptation accepted a short array read");
 
     require(ckpt::detail::adapt_checkpoint_stream(source, target, dest), "valid stream adaptation failed");
+    ckpt::TargetLayout same;
+    same.max_num_splats = 2;
+    std::istringstream unchanged_source(bytes);
+    std::ostringstream unchanged_dest;
+    require(!ckpt::detail::adapt_checkpoint_stream(unchanged_source, same, unchanged_dest) &&
+            unchanged_dest.str().empty(), "valid same-layout archive needed adaptation");
     std::istringstream adapted(dest.str());
     const auto adapted_members = ckpt::tar_index(adapted);
     require(adapted_members.size() == 2, "unexpected adapted archive layout");

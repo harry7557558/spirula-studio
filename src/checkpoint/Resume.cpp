@@ -6,6 +6,8 @@
 #include "core/CheckpointIO.h"
 
 #include <algorithm>
+#include <climits>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -72,11 +74,9 @@ ResolvedCheckpoint resolve_checkpoint(const fs::path& path) {
     fs::path latest;
     int64_t latest_step = -1;
     for (const auto& tar : candidates) {
-        JsonValue state;
-        try { state = read_state_json(tar); }
+        int64_t n;
+        try { n = read_state_int(read_state_json(tar), "step", INT_MAX); }
         catch (const std::runtime_error&) { continue; }
-        const auto* step = state.find("step");
-        const int64_t n = step ? step->as_int() : 0;
         if (n > latest_step || (n == latest_step && tar > latest)) {
             latest = tar;
             latest_step = n;
@@ -96,6 +96,15 @@ JsonValue read_state_json(const fs::path& ckpt_dir) {
     return json_parse(sj);
 }
 
+int read_state_int(const JsonValue& state, const char* key, int limit, int fallback) {
+    const auto* entry = state.find(key);
+    if (!entry) return fallback;
+    const double v = entry->num;
+    if (entry->type != JsonValue::Type::Number || !(v >= 0 && v <= limit) || std::floor(v) != v)
+        throw std::runtime_error(std::string("checkpoint state.json: ") + key + " is out of range or is not an integer");
+    return (int)v;
+}
+
 
 void check_resumable(const fs::path& ckpt_dir) {
     TarView v = open_state_tar(ckpt_dir);
@@ -107,8 +116,7 @@ void check_resumable(const fs::path& ckpt_dir) {
         if (m.name == "world.means.npy" || m.name == "world.opacities.npy")
             has_world = true;
 
-    const JsonValue* full = state.find("full_resume");
-    if ((full && full->as_int(1) == 0) || !has_world)
+    if (state.get_double("full_resume", 1) == 0 || !has_world)
         throw std::runtime_error(
             "checkpoint '" + ckpt_dir.string() + "' is NOT resumable: it was "
             "saved without save_full_checkpoint, so it holds only the "

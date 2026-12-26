@@ -1,5 +1,6 @@
 #include "nn/io/TorchCheckpoint.h"
 
+#include "core/HostMemory.h"
 #include "external/miniz.h"
 #include "nn/io/Safetensors.h"
 #include "nn/core/Error.h"
@@ -18,6 +19,7 @@ namespace {
 
 constexpr uint64_t kMetadataLimit = 64ull << 20;
 constexpr size_t kObjectLimit = 2000000;
+constexpr uint64_t kExpandedTensorExtraBytes = 64ull << 20;
 
 enum class Kind { None, Mark, Integer, Real, String, Global, Sequence, Dict, Storage, Tensor };
 
@@ -259,7 +261,10 @@ private:
         v->tensor.shape = dimensions(a[2]); v->tensor.stride = dimensions(a[3]);
         require(v->tensor.shape.size() == v->tensor.stride.size(), "tensor shape/stride rank differs");
         const uint64_t n = element_count(v->tensor.shape);
-        require(n <= v->tensor.storage_elements, "tensor is larger than its storage");
+        const uint64_t decoded_width = v->tensor.dtype == "ComplexFloatStorage" ? 8 : 4;
+        // Broadcast views may repeat values, with bounded extra materialization.
+        require(n <= v->tensor.storage_elements + kExpandedTensorExtraBytes / decoded_width,
+                "expanded checkpoint tensor exceeds the decoded size limit");
         uint64_t last = v->tensor.offset;
         for (size_t i = 0; n && i < v->tensor.shape.size(); ++i) {
             const uint64_t d = (uint64_t)v->tensor.shape[i] - 1, s = (uint64_t)v->tensor.stride[i];
@@ -612,8 +617,18 @@ OnnxTensor TorchCheckpoint::Reader::read(const std::string& name) {
     const Entry& e = checkpoint_.entry(name);
     const std::string& path = checkpoint_.path();
     const uint64_t n = element_count(e.shape);
-    NN_CHECK(n <= std::numeric_limits<size_t>::max() / sizeof(float), "%s: tensor too large for host", path.c_str());
     const uint32_t width = storage_width(e.dtype);
+    const bool complex = e.dtype == "ComplexFloatStorage";
+    const uint64_t lanes = complex ? 2 : 1;
+    const uint64_t decoded_width = lanes * sizeof(float);
+    NN_CHECK(n <= std::numeric_limits<size_t>::max() / decoded_width,
+             "%s: tensor too large for host", path.c_str());
+    if (n > e.storage_elements) {
+        const size_t budget = spirula::availableCommitBytes();
+        const uint64_t decoded_bytes = n * decoded_width;
+        NN_CHECK(!budget || (decoded_bytes <= budget && e.storage_elements <= (budget - decoded_bytes) / width),
+                 "%s: expanded tensor exceeds available host memory", path.c_str());
+    }
     std::vector<uint8_t> bytes;
     if (archive_->zip) {
         bytes = archive_->zip->read(checkpoint_.impl_->storages.at(e.storage), e.storage_elements * width, path);
@@ -628,8 +643,6 @@ OnnxTensor TorchCheckpoint::Reader::read(const std::string& name) {
     OnnxTensor out;
     out.name = name; out.shape = e.shape; out.was_f16 = e.dtype == "HalfStorage";
     // A complex tensor reads as torch.view_as_real does: a trailing [re, im] axis.
-    const bool complex = e.dtype == "ComplexFloatStorage";
-    const uint64_t lanes = complex ? 2 : 1;
     if (complex) out.shape.push_back(2);
     out.data.resize((size_t)(n * lanes));
     if (!n) return out;

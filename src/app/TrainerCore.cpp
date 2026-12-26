@@ -1921,7 +1921,7 @@ void TrainerSession::setup_engine_steps() {
         if (!cfg.resume.empty()) {
             try {
                 const JsonValue state = ckpt::read_state_json(ckpt::resolve_checkpoint(cfg.resume).tar_path);
-                if (const JsonValue* saved = state.find("step")) dm.first_step = saved->as_int();
+                if (state.has("step")) dm.first_step = ckpt::read_state_int(state, "step", INT_MAX);
             } catch (const std::exception&) {}   // restore_checkpoint reports it
         }
         for (const auto& [from, divisor] : dm.resolution_stages)
