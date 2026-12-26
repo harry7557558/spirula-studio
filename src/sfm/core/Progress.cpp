@@ -4,7 +4,7 @@
 
 #include "sfm/core/Model.h"
 
-#include "external/stb_image_write.h"
+#include "core/CheckedImageWrite.h"
 
 #include "sfm/core/Matches.h"
 
@@ -107,7 +107,7 @@ private:
                 made = parent;
             }
             const fs::path tmp = fs::path(j.dst) += ".tmp";
-            if (stbi_write_jpg(tmp.string().c_str(), j.w, j.h, 3, j.rgb.data(), 88))
+            if (spirula::write_image_checked(tmp, j.rgb.data(), j.w, j.h, 3, 88))
                 fs::rename(tmp, j.dst, ec);
             if (ec) fs::remove(tmp, ec);
             {

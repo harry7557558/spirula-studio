@@ -20,6 +20,7 @@
 #include "core/HardwareThreads.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/MaskEdit.h"
 #include "i18n/catalog/Rosbag.h"
 #include "nn/core/Log.h"
 #include "nn/Device.h"
@@ -518,10 +519,13 @@ bool extract_track(const FrameExtractJob& o, const FrameExtractSinks& sinks,
                 mj.mask = std::move(mask);
                 mj.path = (mask_dir / (std::string(stem) + ".png")).string();
                 pool.submit(std::move(mj));
-                if (o.write_overlay)
-                    sam::save_overlay_png(
-                        image, overlay,
-                        (mask_dir / (std::string(stem) + "_overlay.png")).string());
+                if (o.write_overlay) {
+                    const std::string path =
+                        (mask_dir / (std::string(stem) + "_overlay.png")).string();
+                    if (!sam::save_overlay_png(image, overlay, path))
+                        log_line(sinks, spirula::i18n::format(
+                                            spirula::i18n::msg::maskedit::err_write, {path}));
+                }
             } else {
                 log_line(sinks, "frame " + std::to_string(index) +
                                     ": masking failed: " + masker->lastError());

@@ -1,5 +1,6 @@
 // ScenePartition.cpp -- see ScenePartition.h and docs/notes/scene-partition.md.
 
+#include "core/CheckedImageWrite.h"
 #include "core/AtomicFile.h"
 #include "core/HardwareThreads.h"
 #include "core/OwnedDirectory.h"
@@ -14,7 +15,6 @@
 #include "data/MaskClasses.h"
 #include "data/VoronoiPartition.h"
 #include "external/stb_image.h"
-#include "external/stb_image_write.h"
 
 #include <algorithm>
 #include <array>
@@ -1449,6 +1449,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             boxes[(size_t)b].h[r] = 0.5 * (hi[r] - lo[r]);
         }
     }
+    std::string unwritten;
 #pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total, empty) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n_cam; i++) {
         const FrameView f = frame_view(ds, i);
@@ -1613,8 +1614,12 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         char name[32];
         std::snprintf(name, sizeof name, "%06lld.png", (long long)i);
         out[(size_t)i] = (fs::path(dir) / name).string();
-        stbi_write_png(out[(size_t)i].c_str(), gw, gh, 1, keep.data(), gw);
+        if (!spirula::write_image_checked(out[(size_t)i], keep.data(), gw, gh, 1)) {
+#pragma omp critical(region_mask_write)
+            unwritten = out[(size_t)i];
+        }
     }
+    if (!unwritten.empty()) throw std::runtime_error("cannot write " + unwritten);
     if (stats) {
         stats->masked_share = total > 0 ? masked / total : 0.0;
         stats->empty_frames = empty;
