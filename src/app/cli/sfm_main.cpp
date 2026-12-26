@@ -645,6 +645,10 @@ static int cmdExtract(int argc, char** argv) {
     }
 
     // ---- single image ----
+    if (!output.empty() && !canWriteFeatureFile(output)) {
+        L::fail(Tag::Extract, M::extract_not_feature_file, {output});
+        return 1;
+    }
     // One image has no relative path to key on, so the mask is looked up by
     // filename -- MaskIndex's basename fallback resolves it either way.
     std::string maskpath;

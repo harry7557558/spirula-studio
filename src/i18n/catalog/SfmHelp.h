@@ -590,27 +590,19 @@ SS_MSG(opt_no_manage_auto,
        "haritalayıcının ham modellerini olduğu gibi bırak."));
 
 SS_MSG(opt_extract_output,
-    EN("Output directory for a directory of images, or the .bin file for a "
-       "single image."),
-    JA("画像ディレクトリを渡した場合は出力ディレクトリ、1 枚の画像を渡した場合は "
-       ".bin ファイル。"),
-    ZH_HANS("给的是图像目录时为输出目录；给的是单张图像时为 .bin 文件。"),
-    ZH_HANT("給的是影像目錄時為輸出目錄；給的是單張影像時為 .bin 檔案。"),
-    KO("이미지 디렉터리를 주면 출력 디렉터리, 이미지 하나를 주면 .bin 파일."),
-    DE("Ausgabeverzeichnis bei einem Bildverzeichnis, oder die .bin-Datei bei "
-       "einem einzelnen Bild."),
-    FR("Dossier de sortie pour un dossier d'images, ou le fichier .bin pour une "
-       "seule image."),
-    ES("Carpeta de salida si se da una carpeta de imágenes, o el archivo .bin si "
-       "se da una sola imagen."),
-    PT("Pasta de saída para uma pasta de imagens, ou o arquivo .bin para uma só "
-       "imagem."),
-    IT("Cartella di uscita per una cartella di immagini, o il file .bin per una "
-       "sola immagine."),
-    NL("Uitvoermap bij een beeldmap, of het .bin-bestand bij één beeld."),
-    RU("Каталог вывода для каталога изображений или файл .bin для одного "
-       "изображения."),
-    TR("Görüntü dizini için çıktı dizini, tek görüntü için .bin dosyası."));
+    EN("Output directory for a directory of images, or the .bin file for a single image. Other files in the folder are kept."),
+    JA("画像フォルダーには出力フォルダー、画像 1 枚には .bin ファイルを指定します。フォルダー内の他のファイルは残ります。"),
+    ZH_HANS("图像目录对应输出目录，单张图像对应 .bin 文件。保留目录中的其他文件。"),
+    ZH_HANT("影像目錄對應輸出目錄，單張影像對應 .bin 檔案。保留目錄中的其他檔案。"),
+    KO("이미지 폴더에는 출력 폴더를, 이미지 하나에는 .bin 파일을 지정하세요. 폴더의 다른 파일은 유지됩니다."),
+    DE("Ausgabeordner für einen Bildordner oder .bin-Datei für ein einzelnes Bild. Andere Dateien im Ordner bleiben erhalten."),
+    FR("Dossier de sortie pour un dossier d'images ou fichier .bin pour une seule image. Les autres fichiers du dossier sont conservés."),
+    ES("Carpeta de salida para una carpeta de imágenes o archivo .bin para una sola imagen. Se conservan los demás archivos de la carpeta."),
+    PT("Pasta de saída para uma pasta de imagens ou arquivo .bin para uma só imagem. Os demais arquivos da pasta são mantidos."),
+    IT("Cartella di output per una cartella di immagini o file .bin per una sola immagine. Gli altri file della cartella vengono conservati."),
+    NL("Uitvoermap bij een beeldmap of .bin-bestand bij één beeld. Andere bestanden in de map blijven behouden."),
+    RU("Папка вывода для папки изображений или файл .bin для одного изображения. Остальные файлы в папке сохраняются."),
+    TR("Görüntü klasörü için çıktı klasörü, tek görüntü için .bin dosyası. Klasördeki diğer dosyalar korunur."));
 
 SS_MSG(opt_match_output,
     EN("Match database to write. Without it the run reports and writes nothing."),
