@@ -41,6 +41,7 @@ namespace {
 
 const Msg& step_name(Stage s) {
     switch (s) {
+        case Stage::ScanPhotos: return spirula::i18n::msg::lidar::step_scan_photos;
         case Stage::Frames:    return dmsg::step_frames;
         case Stage::Masks:     return dmsg::step_masks;
         case Stage::Features:  return dmsg::step_features;
@@ -421,6 +422,12 @@ void GuiApp::draw_dataset_steps() {
         if ((Stage)i == Stage::Align && _lidar.empty() &&
             dataset_steps()->stage(Stage::Align).status == StageStatus::Pending)
             continue;
+        // ... and only one whose scans carry photographs takes them out.
+        const StageStatus taken = dataset_steps()->stage(Stage::ScanPhotos).status;
+        if ((Stage)i == Stage::ScanPhotos &&
+            std::none_of(_lidar.begin(), _lidar.end(), [](const LidarInput& l) { return l.photos > 0; }) &&
+            (taken == StageStatus::Pending || taken == StageStatus::Skipped))
+            continue;
         all.push_back({(Stage)i, &step_name((Stage)i)});
     }
     draw_run_steps(*dataset_steps(), all);
@@ -728,6 +735,7 @@ int GuiApp::preview_for_stage() {
         return _track_views.any() ? 8 : 0;
     }
     switch (dataset_steps()->current()) {
+        case Stage::ScanPhotos: return 0;
         // Nothing is written while the motion is being measured, so the reel
         // has nothing to show and the curves have everything.
         case Stage::Frames:

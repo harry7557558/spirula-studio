@@ -376,6 +376,10 @@ void GuiApp::draw_new_dataset() {
     // one column or two.
     sync_run_views();
     poll_sfm_progress();
+    if (LiveModel aligned; _sfm.take_aligned_model(aligned)) {
+        show_model(std::move(aligned), "lidar-aligned");
+        _preview_last_stage = 4;
+    }
     poll_dense_progress();
     // The memory of the steps that can run out of it -- mapping and dense --
     // sits in a strip above the log, where training keeps its status.
@@ -461,6 +465,7 @@ void GuiApp::draw_new_dataset() {
     }
     _segment_was_open = _segment.is_open();
     pump_scan_photos();
+    if (!scan_photos_busy() && (!_segment.is_open() || _mask_preview_scan < 0)) drop_scan_scratch();
     if (_segment.is_open()) {
         // It edits one input's stencil, or one scan's, and shows its frames,
         // so it cannot outlive the list it was opened against.

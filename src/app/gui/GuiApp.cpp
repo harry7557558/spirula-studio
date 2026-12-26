@@ -212,6 +212,15 @@ void GuiApp::shutdown() {
     _mesh_preview_open = false;
     stop_inference_users();
     _segment.destroy_gl();
+    _segment.close();
+    _scan_photos_cancel = true;
+    if (_scan_photos.valid()) {
+        // Frames decoded but never shown are in a folder of their own.
+        const ScanPhotos got = _scan_photos.get();
+        std::error_code ec;
+        if (!got.scratch.empty() && got.scratch != _scan_scratch) fs::remove_all(got.scratch, ec);
+    }
+    drop_scan_scratch();
     // Same ordering as _compare above: destroy_gl while GL is still current.
     _mask_editor.destroy_gl();
     _mask_editor.close();

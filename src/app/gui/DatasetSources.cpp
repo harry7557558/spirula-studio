@@ -6,6 +6,7 @@
 #include "app/LogLuts.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Ui.h"
+#include "data/XbinReader.h"
 #include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
@@ -367,6 +368,10 @@ void GuiApp::clear_sources() {
 
 void GuiApp::add_existing_dataset(const std::string& dir) {
     if (dir.empty() || add_xgrids_export(dir)) return;
+    if (const std::string capture = spirula::xbin::capture_in_folder(dir); !capture.empty()) {
+        add_lidar_sources({capture});
+        return;
+    }
     add_dataset_folder(dir);
 }
 
@@ -511,26 +516,8 @@ std::string clip_clock(double s) {
     return b;
 }
 
-// The rate box's text, with the unit; "0 fps" is every frame. A row following
-// the one above shows the caret the lens column uses for the same idea.
 // The rate column beside each video, wide enough for "12.5 fps" and "N/A fps".
 constexpr float kFpsFieldW = 84.0f;
-
-std::string fps_label(float fps) {
-    char b[32];
-    std::snprintf(b, sizeof b, "%g fps", (double)std::max(fps, 0.0f));
-    return b;
-}
-
-// And back: a number is a rate, with or without the unit typed back, and 0 is
-// every frame. Nothing readable is nullopt.
-std::optional<float> parse_fps(const std::string& text) {
-    const char* first = text.c_str();
-    char* end = nullptr;
-    const double v = std::strtod(first, &end);
-    if (end == first || !(v >= 0.0)) return std::nullopt;
-    return (float)v;
-}
 
 // The row whose box holds the dataset's own rate: it has nothing above it to
 // follow, so it is never a caret.
@@ -541,6 +528,23 @@ size_t first_video_row(const std::vector<PrepInput>& sources) {
 }
 
 }  // namespace
+
+// With the unit; "0 fps" is every frame. A row following the one above shows
+// the caret the lens column uses for the same idea.
+std::string GuiApp::fps_label(float fps) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%g fps", (double)std::max(fps, 0.0f));
+    return b;
+}
+
+// A number is a rate, with or without the unit typed back. Nothing readable is nullopt.
+std::optional<float> GuiApp::parse_fps(const std::string& text) {
+    const char* first = text.c_str();
+    char* end = nullptr;
+    const double v = std::strtod(first, &end);
+    if (end == first || !(v >= 0.0)) return std::nullopt;
+    return (float)v;
+}
 
 void GuiApp::draw_dataset_source() {
     // One row per input. Several videos reconstruct as one scene -- each gets
@@ -768,7 +772,7 @@ void GuiApp::draw_dataset_source() {
     if (ui::IconTextButton(ldmsg::add_scan, Icon::Points)) {
         _pick_lidar = -1;
         open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
-                  {".e57", ".las", ".ply"}, "", /*multi_select=*/true);
+                  {".e57", ".las", ".ply", ".xbin"}, "", /*multi_select=*/true);
     }
     ui::help_on_hover(ldmsg::add_scan_help);
     if (_sources.empty() && _lidar.empty()) {

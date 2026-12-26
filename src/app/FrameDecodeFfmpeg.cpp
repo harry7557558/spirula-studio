@@ -31,30 +31,6 @@ namespace lmsg = spirula::i18n::msg::log;
 
 namespace {
 
-// -fps_mode came in ffmpeg 5.1 for -vsync, deprecated from then on, and
-// -/filter in 7.0 for -filter_script, since removed. A version this cannot
-// read is taken to be a recent build.
-struct FfmpegSpelling {
-    bool fps_mode = true, slash_file = true;
-};
-
-FfmpegSpelling ffmpeg_spelling(const std::string& exe) {
-    int major = -1, minor = 0;
-    std::atomic<bool> never{false};
-    gui::run_process({exe, "-hide_banner", "-version"}, "",
-                     [&](const std::string& line) {
-                         // release builds of some packagers read "n6.1.1"
-                         if (major < 0 && std::sscanf(line.c_str(), "ffmpeg version %d.%d",
-                                                      &major, &minor) < 1)
-                             std::sscanf(line.c_str(), "ffmpeg version n%d.%d", &major, &minor);
-                     },
-                     never);
-    FfmpegSpelling s;
-    s.fps_mode = major < 0 || major > 5 || (major == 5 && minor >= 1);
-    s.slash_file = major < 0 || major >= 7;
-    return s;
-}
-
 double span_fps(const VideoFacts& f) { return f.fps > 1.0 ? f.fps : 30.0; }
 
 // Everything before the output. Every decoded frame comes out exactly once, in

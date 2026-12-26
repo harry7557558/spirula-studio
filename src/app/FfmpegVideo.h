@@ -43,6 +43,15 @@ struct VideoFacts {
     std::vector<int> turns;
     std::string error;   // why ffmpeg itself could not be started, if it could not
 };
+
+// -fps_mode came in ffmpeg 5.1 for -vsync, deprecated from then on, and
+// -/filter in 7.0 for -filter_script, since removed. A version this cannot
+// read is taken to be a recent build.
+struct FfmpegSpelling {
+    bool fps_mode = true, slash_file = true;
+};
+FfmpegSpelling ffmpeg_spelling(const std::string& ffmpeg_exe);
+
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                         VideoFacts& out, const std::atomic<bool>& cancel);
 
