@@ -36,7 +36,9 @@
 #include <exception>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #ifdef _WIN32
+#include "app/WindowsSearchPath.h"
 #include <io.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>   // NOMINMAX comes from cmake/SsOptions.cmake
@@ -251,9 +253,27 @@ void print_licenses() {
 #endif
 }
 
+#ifdef _WIN32
+void keep_absolute_path_entries() {
+    const wchar_t* path = _wgetenv(L"PATH");
+    if (!path) return;
+    std::wstring kept;
+    for (const auto entry : spirula::absolute_windows_path_entries(path)) {
+        if (!kept.empty()) kept += L';';
+        kept += entry;
+    }
+    _wputenv_s(L"PATH", kept.c_str());
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // Suppress the implicit working-directory search for bare program names.
+    _putenv_s("NoDefaultCurrentDirectoryInExePath", "1");
+    keep_absolute_path_entries();
+#endif
 #ifdef __APPLE__
     // macOS 26 kills a long GPU command buffer the window server is waiting on
     // ("Impacting Interactivity"). Apple's GPU driver reads this when the first
