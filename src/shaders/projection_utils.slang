@@ -1509,22 +1509,15 @@ float3x3 outerProduct(float3 u) {
 // continuous near boundary to support >180deg fisheye
 [ForceInline]
 float get_sorting_depth(CameraModelType camera_model, float3 p_view) {
-    if (camera_model == CameraModelType::PINHOLE || camera_model == CameraModelType::ORTHOGRAPHIC)
-        return p_view.z;
-    // Equirectangular sees the full sphere, so sort strictly by distance
-    // (squared, monotonic) rather than the forward-biased fisheye heuristic.
-    if (camera_model == CameraModelType::EQUIRECTANGULAR)
-        return dot(p_view, p_view);
-    // float z = p_view.z;
-    // float z = max(p_view.z, sqrt(0.5f * dot(p_view, p_view)));
-    // float z = 0.5f * (p_view.z + length(p_view));
-    // float z = max(p_view.z, (1.0f / (1.0f + sqrt(2.0f))) * (p_view.z + length(p_view)));
-    // return log(z);
-    // float z = max(abs(p_view.z), 0.125*length(p_view));
     float x = p_view.x, y = p_view.y, z = p_view.z;
-    // z = sqrt(sqrt(z*z*z*z + (1.0f/512.0f) * (x*x+y*y)*(x*x+y*y)));
-    z = z*z*z*z + (1.0f/512.0f) * (x*x+y*y)*(x*x+y*y);  // doesn't matter
-    return z;
+    if (camera_model == CameraModelType::PINHOLE || camera_model == CameraModelType::ORTHOGRAPHIC)
+        return z;
+    // if (camera_model == CameraModelType::EQUIRECTANGULAR)
+    //     return dot(p_view, p_view);
+    float x2 = x*x, y2 = y*y, z2 = z*z;
+    // return x2*x2 + y2*y2 + z2*z2;
+    return x2*x2*x2 + y2*y2*y2 + z2*(z2*z2-x2*y2);
+    // return max(max(abs(x), abs(y)), abs(z));
 }
 
 
