@@ -12,6 +12,7 @@
 #include "core/WebpWriter.h"
 #include "core/tests/usd_fixtures.h"
 #include "data/JsonWrite.h"
+#include "i18n/catalog/Data.h"
 #include "mesh/MeshImport.h"
 #include "external/miniz.h"
 
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -642,6 +644,46 @@ int main() {
             check(clamped, "SOG opacity above 1 reads clamped to 1");
         } catch (const std::exception& e) {
             check(false, std::string("SOG opacity above 1: ") + e.what());
+        }
+    }
+    {
+        // A count past the file's end is named before anything is sized by it.
+        auto refused = [&](const fs::path& path, const char* count, const char* fits, const std::string& name) {
+            auto named = [&](const std::function<void()>& read) {
+                std::vector<std::string> got;
+                try { read(); } catch (const std::exception& e) {
+                    return i18n::scan(i18n::msg::data::splat_file_cut_short, e.what(), got) &&
+                           got[1] == count && got[2] == fits;
+                }
+                return false;
+            };
+            check(named([&] { read_splat(path.string()); }), name + ": load");
+            check(named([&] { read_splat_sample(path.string(), 1); }), name + ": preview");
+            check(named([&] { read_splat_chunks(path.string(), 1, [](const SplatCloud&, int64_t, int64_t) {}); }),
+                  name + ": chunks");
+            check(named([&] { splat_shape(path.string()); }), name + ": inspection");
+        };
+        const fs::path path = dir / "cut.ply";
+        write_splat(make_cloud(4, 1, "", 8), path.string(), {});
+        const auto whole = codec::read_file(path.string());
+        fs::resize_file(path, whole.size() - 1);
+        refused(path, "4", "3", "splat PLY cut short");
+        std::string text(whole.begin(), whole.end());
+        text.replace(text.find("element vertex ") + 15, 20, "04611686018427387904");
+        codec::write_file(path.string(), std::vector<uint8_t>(text.begin(), text.end()));
+        refused(path, "4611686018427387904", "4", "splat PLY with a huge count");
+
+        const fs::path ascii = dir / "cut_ascii.ply";
+        for (const char* count : {"1", "1000000000000"}) {
+            std::ofstream f(ascii, std::ios::binary);
+            f << "ply\nformat ascii 1.0\nelement vertex " << count << "\n";
+            for (const char* p : {"x", "y", "z", "opacity", "scale_0", "scale_1", "scale_2",
+                                  "rot_0", "rot_1", "rot_2", "rot_3", "f_dc_0", "f_dc_1", "f_dc_2"})
+                f << "property float " << p << "\n";
+            f << "end_header\n0 0 0 1 0 0 0 1 0 0 0 0 0 0";
+            f.close();
+            if (std::string(count) == "1") check(read_splat(ascii.string()).num == 1, "tightest ascii splat PLY reads");
+            else refused(ascii, count, "1", "ascii splat PLY with a huge count");
         }
     }
     {

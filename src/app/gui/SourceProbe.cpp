@@ -124,8 +124,12 @@ void SourceProbe::run() {
             _queue.pop_front();
             _active_cancel = request.cancel;
         }
-        SourceProbeInfo info = probe(request.path, request.ffmpeg_exe, request.video, _gate,
-                                     *request.cancel);
+        SourceProbeInfo info;
+        try {
+            info = probe(request.path, request.ffmpeg_exe, request.video, _gate, *request.cancel);
+        } catch (const std::exception&) {
+            info.done = true;
+        }
         std::lock_guard<std::mutex> lk(_mu);
         if (_active_cancel == request.cancel) _active_cancel.reset();
         if (request.generation == _generation) _known[request.key] = info;

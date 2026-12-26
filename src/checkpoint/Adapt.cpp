@@ -8,13 +8,13 @@
 #include "core/Tensor.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <numeric>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -76,6 +76,9 @@ std::map<std::string, Buffer> read_tar_npy(std::istream& in,
         if (m.name.size() < 4 ||
             m.name.compare(m.name.size() - 4, 4, ".npy") != 0) continue;
         NpyInfo info = npy_locate(in, m.data_offset, m.size);
+        const std::string& d = info.descr;
+        if (d.size() != 3 || (d[2] != '1' && d[2] != '2' && d[2] != '4' && d[2] != '8'))
+            throw std::runtime_error("checkpoint adapt: unsupported array type in " + m.name);
         Buffer b;
         b.descr = std::move(info.descr);
         b.bytes.resize((size_t)info.data_bytes);
@@ -106,7 +109,13 @@ void write_npy_member(std::ostream& out, const std::string& name,
 // cells: the cell-block layout uses bbc = 256, the per-splat-block (FPBO)
 // layout uses bbc = 256 * cells_per_splat.
 
-int64_t num_blocks(int64_t n, int64_t bbc) { return (n + bbc - 1) / bbc; }
+int64_t num_blocks(int64_t n, int64_t bbc) { return n ? (n + bbc - 1) / bbc : 0; }
+
+// state.json's counts size every read below, so each array has to back them.
+void require_bytes(const std::string& name, const Buffer& b, int64_t count, int64_t item) {
+    if (b.bytes.size() / (size_t)item < (size_t)count)
+        throw std::runtime_error("checkpoint adapt: " + name + " is shorter than state.json says");
+}
 
 template <int BITS>
 void decode_linear_t(const uint8_t* packed, const float* bounds, int64_t n,
@@ -444,33 +453,34 @@ std::vector<float> resample_grid(const float* src, int64_t n_grids,
 // state.json helpers
 // ===========================================================================
 
-struct BilagridState {
-    bool enabled = false;
-    std::array<int, 3> lhw{0, 0, 0};
-    int C = 0;
-    int value_bits = 16;
-};
+constexpr std::array<const char*, 3> kBilagridNames{"rgb", "depth", "normal"};
+constexpr int kMaxGridDimension = 1 << 15;
 
-BilagridState bilagrid_state(const JsonValue& state, const char* which) {
-    BilagridState b;
-    const JsonValue* g = state.find(std::string("bilagrid_") + which);
+CheckpointLayout::Bilagrid bilagrid_state(const JsonValue& state, size_t index) {
+    CheckpointLayout::Bilagrid b;
+    const JsonValue* g = state.find(std::string("bilagrid_") + kBilagridNames[index]);
     if (!g) return b;
-    b.enabled = g->get_double("enabled", 0) != 0;
+    b.enabled = read_state_int(*g, "enabled", 1) != 0;
     if (!b.enabled) return b;
-    b.lhw = {(int)g->get_double("L", 0), (int)g->get_double("H", 0),
-             (int)g->get_double("W", 0)};
-    b.value_bits = (int)g->get_double("value_bits", 16);
-    // Only the RGB struct carries C; depth is 2 channels and normal 3.
-    if (std::strcmp(which, "rgb") == 0)      b.C = (int)g->get_double("C", 12);
-    else if (std::strcmp(which, "depth") == 0) b.C = 2;
-    else                                      b.C = 3;
+    b.lhw = {read_state_int(*g, "L", kMaxGridDimension), read_state_int(*g, "H", kMaxGridDimension),
+             read_state_int(*g, "W", kMaxGridDimension)};
+    b.value_bits = read_state_int(*g, "value_bits", INT_MAX, 16);
+    // RGB stores its channel count; depth and normal use 2 and 3.
+    const int fixed_channels = index == 1 ? 2 : 3;
+    b.channels = index == 0 ? read_state_int(*g, "C", kMaxGridDimension, 12) : fixed_channels;
+    if (b.channels == 0 || std::find(b.lhw.begin(), b.lhw.end(), 0) != b.lhw.end())
+        throw std::runtime_error("checkpoint state.json: bilagrid shape has a zero dimension");
     return b;
 }
 
-const std::optional<std::array<int, 3>>& target_grid(const TargetLayout& t,
-                                                     std::string_view which) {
-    if (which == "rgb")   return t.bilagrid_rgb;
-    if (which == "depth") return t.bilagrid_depth;
+int64_t grid_cells(const CheckpointLayout::Bilagrid& b) {
+    if (!b.enabled) throw std::runtime_error("checkpoint adapt: missing bilagrid layout");
+    return (int64_t)b.lhw[0] * b.lhw[1] * b.lhw[2] * b.channels;
+}
+
+const std::optional<std::array<int, 3>>& target_grid(const TargetLayout& t, size_t index) {
+    if (index == 0) return t.bilagrid_rgb;
+    if (index == 1) return t.bilagrid_depth;
     return t.bilagrid_normal;
 }
 
@@ -487,8 +497,12 @@ const std::optional<std::array<int, 3>>& target_grid(const TargetLayout& t,
 // The checkpoint's calibration-warp table layout, as TargetLayout holds it.
 std::optional<std::array<int, 2>> calib_warp_layout(const JsonValue& state) {
     const JsonValue* c = state.find("calib_warp");
-    if (!c || c->get_double("enabled", 0) == 0) return std::nullopt;
-    return std::array<int, 2>{(int)c->get_double("grid", 0), (int)c->get_double("D", 0)};
+    if (!c || read_state_int(*c, "enabled", 1) == 0) return std::nullopt;
+    const int grid = read_state_int(*c, "grid", kMaxGridDimension);
+    const int channels = read_state_int(*c, "D", 4);
+    if (!grid || (channels != 2 && channels != 4))
+        throw std::runtime_error("checkpoint state.json: invalid calibration warp shape");
+    return std::array<int, 2>{grid, channels};
 }
 
 }  // namespace
@@ -498,26 +512,43 @@ std::optional<std::array<int, 2>> calib_warp_layout(const JsonValue& state) {
 // Public entry points
 // ===========================================================================
 
-bool needs_adapt(const JsonValue& state, const TargetLayout& t) {
-    if ((int64_t)state.get_double("max_num_splats", 0) != t.max_num_splats)
+CheckpointLayout read_checkpoint_layout(const JsonValue& state) {
+    if (!state.is_object()) throw std::runtime_error("checkpoint state.json: expected an object");
+    CheckpointLayout layout{};
+    layout.max_num_splats = read_state_int(state, "max_num_splats", INT32_MAX);
+    layout.cur_num_splats = read_state_int(state, "cur_num_splats", (int)layout.max_num_splats);
+    layout.num_sh = read_state_int(state, "num_sh", 1024);
+    layout.sb_lobes = read_state_int(state, "sb_lobes", layout.num_sh / 2);
+    for (size_t i = 0; i < layout.bilagrids.size(); ++i)
+        layout.bilagrids[i] = bilagrid_state(state, i);
+    layout.calib_warp = calib_warp_layout(state);
+    if (const auto* p = state.find("ppisp")) {
+        layout.ppisp = read_state_int(*p, "enabled", 1) != 0;
+        layout.ppisp_params = read_state_int(*p, "num_params", INT_MAX);
+    }
+    return layout;
+}
+
+namespace {
+
+bool needs_adapt(const CheckpointLayout& layout, const TargetLayout& t) {
+    if (layout.max_num_splats != t.max_num_splats || layout.num_sh != t.num_sh ||
+        layout.sb_lobes != t.sb_lobes || layout.ppisp != t.ppisp || layout.calib_warp != t.calib_warp)
         return true;
-    if ((int)state.get_double("num_sh", 0) != t.num_sh) return true;
-    if ((int)state.get_double("sb_lobes", 0) != t.sb_lobes) return true;
-    if ((int64_t)state.get_double("cur_num_splats", 0) > t.max_num_splats)
-        return true;
-    for (const char* which : {"rgb", "depth", "normal"}) {
-        BilagridState b = bilagrid_state(state, which);
-        const auto& tg = target_grid(t, which);
+    for (size_t i = 0; i < layout.bilagrids.size(); ++i) {
+        const auto& b = layout.bilagrids[i];
+        const auto& tg = target_grid(t, i);
         if (b.enabled != tg.has_value()) return true;
         if (b.enabled && tg && b.lhw != *tg) return true;
     }
-    const JsonValue* p = state.find("ppisp");
-    bool ck_ppisp = p && p->get_double("enabled", 0) != 0;
-    if (ck_ppisp != t.ppisp) return true;
-    if (calib_warp_layout(state) != t.calib_warp) return true;
     return false;
 }
 
+}  // namespace
+
+bool needs_adapt(const JsonValue& state, const TargetLayout& t) {
+    return needs_adapt(read_checkpoint_layout(state), t);
+}
 
 namespace {
 
@@ -533,18 +564,18 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
         if (m.name == "state.json") { state_text = tar_read_member(in, m); break; }
     if (state_text.empty())
         throw std::runtime_error("state.json missing in checkpoint TAR");
-    JsonValue state = json_parse(state_text);
+    const auto layout = read_checkpoint_layout(json_parse(state_text));
 
-    if (!needs_adapt(state, t)) return std::nullopt;
+    if (!needs_adapt(layout, t)) return std::nullopt;
 
-    const int64_t max_ck = (int64_t)state.get_double("max_num_splats", 0);
-    const int64_t cur_ck = (int64_t)state.get_double("cur_num_splats", 0);
-    const int     K_ck   = (int)state.get_double("num_sh", 0);
+    const int64_t max_ck = layout.max_num_splats;
+    const int64_t cur_ck = layout.cur_num_splats;
+    const int     K_ck   = layout.num_sh;
     const int64_t max_new = t.max_num_splats;
     const int     K_new   = t.num_sh;
-    const ColorRow row_ck{K_ck, (int)state.get_double("sb_lobes", 0)};
+    const ColorRow row_ck{K_ck, layout.sb_lobes};
     const ColorRow row_new{K_new, t.sb_lobes};
-    if (row_ck.sh() < 0 || row_new.sh() < 0)
+    if (row_new.sh() < 0)
         throw std::runtime_error("checkpoint adapt: lobe count exceeds the colour row");
     const int64_t n_img   = t.num_images;
 
@@ -566,6 +597,7 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
             "checkpoint adapt: world.opacities missing -- a checkpoint saved "
             "with save_full_checkpoint is required to resume with a different "
             "number of Gaussians.");
+    require_bytes("world.opacities", *it_op->second.plain, max_ck, 4);
     const int64_t target_cur = std::min(cur_ck, max_new);
     std::vector<int64_t> keep = keep_indices(it_op->second.plain->f32(),
                                              cur_ck, max_ck, target_cur);
@@ -577,6 +609,7 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
 
         if (cls && !cls->quant) {                       // plain per-splat float
             if (!parts.plain) continue;
+            require_bytes(base, *parts.plain, max_ck * (cls->is_sh ? 3 * K_ck : cls->ch), 4);
             if (cls->is_int) {
                 // bias_correction_steps: gather int32 rows the same way.
                 const int32_t* src = parts.plain->i32();
@@ -648,6 +681,11 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
                 return gather_rows(v.data(), cpp_ck, keep, max_new);
             };
 
+            const int64_t cell_bytes = cls->adam ? cls->bits / 4 : cls->bits / 8;
+            require_bytes(base + ".q", *parts.q, lin_ck * cell_bytes, 1);
+            require_bytes(base + ".qb", *parts.qb, num_blocks(lin_ck, bbc_ck),
+                          cls->adam ? sizeof(float4) : sizeof(float2));
+
             std::vector<uint8_t> pk;
             std::vector<float> bd;
             if (cls->adam) {
@@ -685,11 +723,13 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
             std::string rest = base.substr(7);
             size_t dot = rest.find('.');
             if (dot == std::string::npos) continue;
-            std::string which = rest.substr(0, dot);
+            const auto which = std::find(kBilagridNames.begin(), kBilagridNames.end(), rest.substr(0, dot));
+            if (which == kBilagridNames.end()) continue;
+            const size_t index = which - kBilagridNames.begin();
             std::string field = rest.substr(dot + 1);
-            const auto& tg = target_grid(t, which);
+            const auto& tg = target_grid(t, index);
             if (!tg) continue;                       // target dropped it
-            BilagridState bs = bilagrid_state(state, which.c_str());
+            const auto& bs = layout.bilagrids[index];
             const bool same = bs.lhw == *tg;
 
             if (field == "scalars") {                // per-image, shape-invariant
@@ -698,32 +738,40 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
             }
             if (field == "grids") {
                 if (!parts.plain) continue;
-                const int64_t cells = (int64_t)bs.lhw[0] * bs.lhw[1] * bs.lhw[2] * bs.C;
-                const int64_t n_grids = (int64_t)parts.plain->numel() / cells;
+                const int64_t cells = grid_cells(bs);
+                if (parts.plain->bytes.size() % (size_t)(cells * 4))
+                    throw std::runtime_error("checkpoint adapt: " + base +
+                                             " is not a whole number of grids");
+                const int64_t n_grids = (int64_t)parts.plain->bytes.size() / (cells * 4);
                 if (n_grids != n_img) image_count_error("bilagrid", n_grids, n_img);
                 emit[base] = same ? *parts.plain
                                   : from_floats(resample_grid(parts.plain->f32(),
                                                               n_grids, bs.lhw,
-                                                              bs.C, *tg));
+                                                              bs.channels, *tg));
                 continue;
             }
             if (field == "grids_q") {
                 if (!parts.q || !parts.qb) continue;
                 const int bits = bs.value_bits == 16 ? 16 : 8;
-                const int64_t cells = (int64_t)bs.lhw[0] * bs.lhw[1] * bs.lhw[2] * bs.C;
-                const int64_t n_grids =
-                    (int64_t)parts.q->bytes.size() / (cells * (bits == 16 ? 2 : 1));
+                const int64_t cells = grid_cells(bs);
+                const int64_t grid_bytes = cells * (bits == 16 ? 2 : 1);
+                if (parts.q->bytes.size() % (size_t)grid_bytes)
+                    throw std::runtime_error("checkpoint adapt: " + base +
+                                             " is not a whole number of grids");
+                const int64_t n_grids = (int64_t)parts.q->bytes.size() / grid_bytes;
                 if (n_grids != n_img) image_count_error("bilagrid", n_grids, n_img);
                 if (same) {
                     emit[base + ".q"] = *parts.q;
                     emit[base + ".qb"] = *parts.qb;
                     continue;
                 }
+                require_bytes(base + ".qb", *parts.qb, num_blocks(n_grids * cells, kBlock),
+                              sizeof(float2));
                 std::vector<float> v;
                 decode_linear(bits, parts.q->u8(), parts.qb->f32(),
                               n_grids * cells, kBlock, v);
                 std::vector<float> vr = resample_grid(v.data(), n_grids, bs.lhw,
-                                                      bs.C, *tg);
+                                                      bs.channels, *tg);
                 std::vector<uint8_t> pk;
                 std::vector<float> bd;
                 encode_linear(bits, vr, kBlock, pk, bd);
@@ -746,7 +794,7 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
 
         // --- calibration warp: kept as is, or dropped to be fitted again ---
         if (starts_with(base, "eng.calib_warp.")) {
-            const auto ck = calib_warp_layout(state);
+            const auto& ck = layout.calib_warp;
             if (!t.calib_warp || ck != t.calib_warp || !parts.plain) continue;
             const int64_t row = (int64_t)(*ck)[0] * (*ck)[0] * (*ck)[1];
             if ((int64_t)parts.plain->numel() != row * n_img) continue;
@@ -757,8 +805,7 @@ std::optional<AdaptedCheckpoint> prepare_adaptation(std::istream& in, const Targ
         // --- PPISP ---------------------------------------------------------
         if (starts_with(base, "eng.ppisp.")) {
             if (!t.ppisp || !parts.plain) continue;   // target dropped it
-            const JsonValue* pp = state.find("ppisp");
-            const int P = pp ? (int)pp->get_double("num_params", 0) : 0;
+            const int P = layout.ppisp_params;
             if (P > 0) {
                 const int64_t n_cam = (int64_t)parts.plain->numel() / P;
                 if (n_cam != n_img) image_count_error("PPISP", n_cam, n_img);

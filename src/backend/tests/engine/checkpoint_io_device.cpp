@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <sstream>
@@ -59,6 +60,22 @@ void check_truncated_load(const fs::path& root) {
     engine_save_checkpoint(root.string(), true, 97);
     const auto tar = root / "state.tar";
     require(engine_load_checkpoint(tar.string()) == 97, "valid checkpoint failed to restore its step");
+    const auto invalid = root / "invalid.tar";
+    {
+        std::ofstream out(invalid, std::ios::binary);
+        const std::string state = R"({"max_num_splats":2,"cur_num_splats":-1,"num_sh":3})";
+        ckpt::tar_write_bytes(out, "state.json", state.data(), state.size());
+        ckpt::tar_finish(out);
+        out.close();
+        require((bool)out, "failed to write invalid checkpoint fixture");
+    }
+    bool invalid_rejected = false;
+    try { engine_load_checkpoint(invalid.string()); }
+    catch (const std::runtime_error& e) {
+        invalid_rejected = std::string(e.what()).find("cur_num_splats") != std::string::npos;
+    }
+    require(invalid_rejected && engine_get_cur_num_splats() == 2,
+            "invalid metadata changed the live splat count");
     fs::resize_file(tar, fs::file_size(tar) - 1024);
     bool rejected = false;
     try { engine_load_checkpoint(tar.string()); }

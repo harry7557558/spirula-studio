@@ -5,6 +5,7 @@
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
 
+#include "checkpoint/Adapt.h"
 #include "checkpoint/BackgroundExport.h"
 #include "checkpoint/SplatPly.h"
 #include "checkpoint/SplatYUp.h"
@@ -15,6 +16,7 @@
 #include "core/SphericalVoronoi.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -110,32 +112,6 @@ static std::string _build_state_json(EngineState& s, int step, bool full) {
           << ", \"use_adagrad\": " << b(s.ppisp.use_adagrad);
     j << "}\n}\n";
     return j.str();
-}
-
-// --- Minimal extractors for our own flat state.json (top-level keys only,
-//     which are unique, so a first-match find is sufficient). ---
-static bool _json_find(const std::string& s, const std::string& key, size_t& vpos) {
-    std::string pat = "\"" + key + "\"";
-    size_t k = s.find(pat);
-    if (k == std::string::npos) return false;
-    size_t c = s.find(':', k + pat.size());
-    if (c == std::string::npos) return false;
-    vpos = c + 1;
-    while (vpos < s.size() &&
-           (s[vpos] == ' ' || s[vpos] == '\t' || s[vpos] == '\n' || s[vpos] == '\r'))
-        ++vpos;
-    return true;
-}
-static int64_t _json_int(const std::string& s, const std::string& key, int64_t def) {
-    size_t v;
-    if (!_json_find(s, key, v)) return def;
-    return (int64_t)std::strtoll(s.c_str() + v, nullptr, 10);
-}
-static std::string _json_str(const std::string& s, const std::string& key) {
-    size_t v;
-    if (!_json_find(s, key, v) || s[v] != '"') return "";
-    size_t e = s.find('"', v + 1);
-    return (e == std::string::npos) ? "" : s.substr(v + 1, e - v - 1);
 }
 
 constexpr size_t kNoRange = std::numeric_limits<size_t>::max();
@@ -575,19 +551,21 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth)
         throw std::runtime_error("engine_load_checkpoint: state.json missing in "
                                  + tarpath.string());
 
-    const int     step          = (int)_json_int(sj, "step", 0);
-    const int64_t cur_n         = _json_int(sj, "cur_num_splats", 0);
-    const int64_t max_n         = _json_int(sj, "max_num_splats", 0);
-    const int     num_sh        = (int)_json_int(sj, "num_sh", 0);
-    const int     sh_degree     = (int)_json_int(sj, "sh_degree", 0);
-    const int     sb_lobes      = (int)_json_int(sj, "sb_lobes", 0);
-    const int     packed        = (int)_json_int(sj, "packed", 0);
-    const int     sh_opt_bits   = (int)_json_int(sj, "sh_optim_bits", 32);
-    const int     sh_val_bits   = (int)_json_int(sj, "sh_value_bits", 32);
-    const int     non_sh_bits   = (int)_json_int(sj, "non_sh_optim_bits", 32);
-    const int     bias          = (int)_json_int(sj, "use_per_splat_bias_correction", 0);
-    const int     fused         = (int)_json_int(sj, "use_fused_proj_bwd_optim", 0);
-    const std::string primitive = _json_str(sj, "primitive");
+    const auto state = json_parse(sj);
+    const auto layout = ckpt::read_checkpoint_layout(state);
+    const int64_t cur_n = layout.cur_num_splats;
+    const int64_t max_n = layout.max_num_splats;
+    const int num_sh = layout.num_sh;
+    const int sb_lobes = layout.sb_lobes;
+    const int step = ckpt::read_state_int(state, "step", INT_MAX);
+    const int sh_degree = ckpt::read_state_int(state, "sh_degree", INT_MAX);
+    const bool packed = ckpt::read_state_int(state, "packed", 1) != 0;
+    const int sh_opt_bits = ckpt::read_state_int(state, "sh_optim_bits", INT_MAX, 32);
+    const int sh_val_bits = ckpt::read_state_int(state, "sh_value_bits", INT_MAX, 32);
+    const int non_sh_bits = ckpt::read_state_int(state, "non_sh_optim_bits", INT_MAX, 32);
+    const bool bias = ckpt::read_state_int(state, "use_per_splat_bias_correction", 1) != 0;
+    const bool fused = ckpt::read_state_int(state, "use_fused_proj_bwd_optim", 1) != 0;
+    const JsonValue* primitive = state.find("primitive");
 
     // Capacity must match the skeleton, or per-slot byte counts won't line up.
     if (s.max_num_splats != 0 && s.max_num_splats != max_n)
@@ -596,27 +574,27 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth)
             + std::to_string(s.max_num_splats) + " vs checkpoint "
             + std::to_string(max_n) + ")");
 
-    // Install runtime scalars + optimizer layout from the checkpoint.
-    s.cur_num_splats = cur_n;
-    s.max_num_splats = max_n;
-    DevicePool::global().set_splat_counts(cur_n, max_n);
     if (s.num_sh != 0 && (s.num_sh != num_sh || s.sb_lobes != sb_lobes))
         throw std::runtime_error(
             "engine_load_checkpoint: colour row mismatch (engine " +
             std::to_string(s.num_sh) + " coefficients, " +
             std::to_string(s.sb_lobes) + " lobes vs checkpoint " +
             std::to_string(num_sh) + ", " + std::to_string(sb_lobes) + ")");
+    // Install runtime scalars + optimizer layout from the checkpoint.
+    s.cur_num_splats = cur_n;
+    s.max_num_splats = max_n;
+    DevicePool::global().set_splat_counts(cur_n, max_n);
     s.num_sh         = num_sh;
     s.sh_degree      = sh_degree;
     s.sb_lobes       = sb_lobes;
-    s.packed         = (packed != 0);
-    if (!primitive.empty()) s.primitive = primitive;
-    s.optim.use_per_splat_bias_correction = (bias != 0);
-    s.optim.use_fused_proj_bwd_optim      = (fused != 0);
+    s.packed         = packed;
+    if (primitive && !primitive->as_string().empty()) s.primitive = primitive->as_string();
+    s.optim.use_per_splat_bias_correction = bias;
+    s.optim.use_fused_proj_bwd_optim      = fused;
 
     // Force-allocate optimizer + appearance-optimizer state so the restore
     // targets exist. No training step; no-ops for absent components.
-    engine_ensure_optim_state(sh_opt_bits, sh_val_bits, non_sh_bits, bias != 0);
+    engine_ensure_optim_state(sh_opt_bits, sh_val_bits, non_sh_bits, bias);
     _ensure_bilagrid_optim_state();
     _ensure_ppisp_optim_state();
 

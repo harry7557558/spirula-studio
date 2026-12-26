@@ -126,6 +126,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     const auto step_t0 = std::chrono::steady_clock::now();
     const double alloc_t0 = DevicePool::global().alloc_seconds();
     engine_bin_tile_claim();
+    if (!cfg.optim.use_fused_proj_bwd_optim) engine_leave_fused_path();
     engine().optim.use_fused_proj_bwd_optim = cfg.optim.use_fused_proj_bwd_optim;
     // Block-wise quantized gradient accumulation: only on the non-FPBO path
     // (FPBO already avoids fp32 grad buffers) and only when quantization is on.

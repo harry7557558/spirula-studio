@@ -579,6 +579,14 @@ public:
         }
     }
 
+    // Makes `from`'s buffers `to`'s, contents included: a relabel, not a copy.
+    void hand_over(PoolSlot from, PoolSlot to) {
+        free(to);
+        std::lock_guard<std::mutex> lock(_mu);
+        for (uint32_t sub = 0; sub <= kSubMask; ++sub)
+            std::swap(_slots[pool_key(to, sub)], _slots[pool_key(from, sub)]);
+    }
+
     // Free every acquire_dynamic slot whose name starts with `prefix`.
     //
     // The one caller is a primitive switch in the viewer: the 3DGS/Mip and

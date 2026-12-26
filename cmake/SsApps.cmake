@@ -496,6 +496,10 @@ add_test(NAME cloud_registration_test COMMAND cloud_registration_test)
 set_tests_properties(cloud_registration_test PROPERTIES LABELS "cpu;headless" TIMEOUT 120)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME security_ply_header COMMAND security_ply_header)
+set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME security_scene_bounds COMMAND security_scene_bounds)
+set_tests_properties(security_scene_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
@@ -605,6 +609,15 @@ add_executable(model_download_test
 ss_configure_app(model_download_test)
 target_link_libraries(model_download_test PRIVATE ss_license)
 
+add_test(NAME checkpoint_adapt_stream_test COMMAND checkpoint_adapt_stream_test)
+set_tests_properties(checkpoint_adapt_stream_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 30)
+
+if(TARGET security_weight_bounds)
+    add_test(NAME security_weight_bounds COMMAND security_weight_bounds)
+    set_tests_properties(security_weight_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+endif()
+
 add_executable(subprocess_lifecycle_test
     ${SS_SRC}/app/gui/tests/subprocess_lifecycle_test.cpp
     ${SS_SRC}/app/gui/Subprocess.cpp)
@@ -642,6 +655,26 @@ add_test(NAME subprocess_lifecycle_test COMMAND subprocess_lifecycle_test)
 set_tests_properties(subprocess_lifecycle_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 600)
 
+if(WIN32)
+    add_executable(trusted_tool_lookup_test
+        ${SS_SRC}/app/gui/tests/trusted_tool_lookup_test.cpp
+        ${SS_SRC}/app/utf8.manifest
+        ${SS_SRC}/app/gui/Subprocess.cpp)
+    target_include_directories(trusted_tool_lookup_test PRIVATE ${SS_SRC})
+    target_link_libraries(trusted_tool_lookup_test PRIVATE Threads::Threads)
+    set_property(TARGET trusted_tool_lookup_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(trusted_tool_lookup_test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+    add_test(NAME trusted_tool_lookup_test COMMAND trusted_tool_lookup_test)
+    set_tests_properties(trusted_tool_lookup_test PROPERTIES
+        LABELS "cpu;headless" TIMEOUT 15)
+    if(SS_BUILD_SAM)
+        add_test(NAME trusted_tool_launch_test COMMAND trusted_tool_lookup_test $<TARGET_FILE:spirula>)
+        set_tests_properties(trusted_tool_launch_test PROPERTIES
+            LABELS "cpu;headless" TIMEOUT 45)
+    endif()
+endif()
+
 add_executable(early_stopping_test ${SS_SRC}/app/tests/early_stopping_test.cpp)
 target_include_directories(early_stopping_test PRIVATE ${SS_SRC})
 set_property(TARGET early_stopping_test PROPERTY CXX_STANDARD 17)
@@ -650,6 +683,26 @@ target_compile_options(early_stopping_test PRIVATE
 add_test(NAME early_stopping_test COMMAND early_stopping_test)
 set_tests_properties(early_stopping_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
+
+add_executable(batch_size_test ${SS_SRC}/app/tests/batch_size_test.cpp)
+target_include_directories(batch_size_test PRIVATE ${SS_SRC})
+set_property(TARGET batch_size_test PROPERTY CXX_STANDARD 17)
+target_compile_options(batch_size_test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME batch_size_test COMMAND batch_size_test)
+set_tests_properties(batch_size_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 15)
+
+if(SS_BUILD_SFM)
+    add_executable(sfm_feature_files_test ${SS_SRC}/app/tests/sfm_feature_files_test.cpp)
+    target_include_directories(sfm_feature_files_test PRIVATE ${SS_SRC})
+    target_compile_definitions(sfm_feature_files_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(sfm_feature_files_test PRIVATE ss_inference_worker)
+    set_property(TARGET sfm_feature_files_test PROPERTY CXX_STANDARD 17)
+    add_dependencies(sfm_feature_files_test spirula)
+    add_test(NAME sfm_feature_files_test COMMAND sfm_feature_files_test $<TARGET_FILE:spirula>)
+    set_tests_properties(sfm_feature_files_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+endif()
 
 if(NOT WIN32)
     add_executable(http_server_test
@@ -690,6 +743,27 @@ add_executable(pano360_test ${SS_SRC}/app/tests/pano360_test.cpp ${SS_SRC}/app/P
 ss_configure_app(pano360_test)
 add_test(NAME pano360_test COMMAND pano360_test)
 set_tests_properties(pano360_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+
+add_executable(security_media_pano360 ${SS_SRC}/app/tests/security_media_pano360.cpp
+               ${SS_SRC}/app/Pano360.cpp ${SS_SRC}/app/SphereLenses.cpp)
+ss_configure_app(security_media_pano360)
+add_test(NAME security_media_pano360 COMMAND security_media_pano360)
+set_tests_properties(security_media_pano360 PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+add_executable(security_media_svg
+    ${SS_SRC}/app/tests/security_media_svg.cpp
+    ${SS_SRC}/app/FrameMask.cpp
+    ${SS_SRC}/app/SphereLenses.cpp
+    ${SS_SRC}/app/FrameMaskSvg.cpp
+    ${SS_SRC}/app/FrameLook.cpp)
+ss_configure_app(security_media_svg)
+add_test(NAME security_media_svg COMMAND security_media_svg)
+set_tests_properties(security_media_svg PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+if(TARGET security_media_telemetry)
+    add_test(NAME security_media_telemetry COMMAND security_media_telemetry)
+    set_tests_properties(security_media_telemetry PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+endif()
 
 # A scan written out as a dataset, then read back by the trainer's parser.
 add_executable(e57_dataset_test

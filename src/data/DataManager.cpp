@@ -2112,11 +2112,6 @@ void DataManagerImpl::build_train_schedule_locked() {
     _train_sched_cursor = 0;
     if (_train_groups.empty()) return;
 
-    // Target images per optimizer step. Derived (on the Python side) from
-    // max_batch_per_epoch as round(N / max_batch_per_epoch), so a full pass
-    // over the schedule is ~max_batch_per_epoch steps regardless of how the
-    // images are distributed across resolution groups. B == 1 => one image
-    // per step (no packing, no grad accumulator; FPBO path).
     const int B = std::max(1, _cfg.train_batch_size);
 
     // Fresh shuffle of every group for this epoch.

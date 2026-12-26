@@ -316,6 +316,19 @@ bool LabelField::read(const char* data, size_t size, size_t& consumed, LabelFiel
     at += out.seeds.size() * sizeof(float);
     std::memcpy(out.nodes.data(), data + at, out.nodes.size() * sizeof(float));
     at += out.nodes.size() * sizeof(float);
+    // query() trusts these: leaves stay in the seeds, inner nodes form a tree.
+    std::vector<bool> claimed((size_t)nn);
+    for (uint64_t i = 0; i < nn; i++) {
+        const uint64_t first = bits_of(out.nodes[(size_t)i * 8 + 3]);
+        const uint64_t count = bits_of(out.nodes[(size_t)i * 8 + 7]);
+        if (count > 0) {
+            if (first + count > ns) return false;
+            continue;
+        }
+        if (first <= i || first + 1 >= nn || claimed[(size_t)first] || claimed[(size_t)first + 1])
+            return false;
+        claimed[(size_t)first] = claimed[(size_t)first + 1] = true;
+    }
     consumed = at;
     return true;
 }

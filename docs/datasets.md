@@ -1613,7 +1613,8 @@ flagged invalid (`cartesianInvalidState` / `sphericalInvalidState` non-zero),
 and points at exactly the scanner's origin, which writers use for empty cells,
 are dropped. Colour is normalised by the scan's `colorLimits`, or failing that
 by the field's own range; a scan with no colour is seeded grey from its
-intensity.
+intensity. A scan whose fields are all constant is limited to 1,000,000
+records because those records consume no bytes in the point stream.
 
 ### Which images become cameras
 

@@ -95,6 +95,7 @@ void fixtures(const std::filesystem::path& path) {
     f.tensor("transpose", "FloatStorage", "0", 8, 1, {2, 3}, {1, 2});
     f.tensor("shared", "FloatStorage", "0", 8, 4, {3}, {1});
     f.tensor("broadcast", "FloatStorage", "0", 8, 2, {3}, {0});
+    f.tensor("expanded", "FloatStorage", "0", 8, 2, {3, 4}, {0, 0});
     f.tensor("scalar", "FloatStorage", "0", 8, 7, {}, {});
     f.tensor("empty", "FloatStorage", "0", 8, 8, {0}, {1});
     f.storage<uint16_t>("1", {0x3c00, 0xc000, 0x3800});
@@ -118,10 +119,11 @@ void fixtures(const std::filesystem::path& path) {
     for (int compression : {0, 6}) {
         f.write(path, compression);
         nn::TorchCheckpoint reader(path.string());
-        check(reader.names().size() == 14, compression ? "compressed ZIP state dictionary" : "stored ZIP state dictionary");
+        check(reader.names().size() == 15, compression ? "compressed ZIP state dictionary" : "stored ZIP state dictionary");
         check(equal(reader.read("transpose"), {1, 3, 5, 2, 4, 6}), "offset and transposed strides");
         check(equal(reader.read("shared"), {4, 5, 6}), "shared storage view");
         check(equal(reader.read("broadcast"), {2, 2, 2}), "zero-stride view");
+        check(equal(reader.read("expanded"), std::vector<float>(12, 2)), "broadcast view larger than storage");
         check(equal(reader.read("scalar"), {7}) && reader.read("empty").data.empty(), "scalar and empty tensors");
         check(equal(reader.read("half"), {1, -2, 0.5f}) && reader.read("half").was_f16, "float16 conversion");
         check(equal(reader.read("bfloat"), {1, -2, 0.5f}), "bfloat16 conversion");
