@@ -609,6 +609,15 @@ add_executable(model_download_test
 ss_configure_app(model_download_test)
 target_link_libraries(model_download_test PRIVATE ss_license)
 
+add_test(NAME checkpoint_adapt_stream_test COMMAND checkpoint_adapt_stream_test)
+set_tests_properties(checkpoint_adapt_stream_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 30)
+
+if(TARGET security_weight_bounds)
+    add_test(NAME security_weight_bounds COMMAND security_weight_bounds)
+    set_tests_properties(security_weight_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+endif()
+
 add_executable(subprocess_lifecycle_test
     ${SS_SRC}/app/gui/tests/subprocess_lifecycle_test.cpp
     ${SS_SRC}/app/gui/Subprocess.cpp)

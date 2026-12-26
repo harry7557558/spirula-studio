@@ -158,14 +158,20 @@ void fold_batchnorm(std::map<std::string, nn::OnnxTensor>& t, const char* path) 
         const nn::OnnxTensor& m = t.at(bn + ".running_mean");
         const nn::OnnxTensor& v = t.at(bn + ".running_var");
         const int64_t out = w->second.shape[0];
-        NN_CHECK((int64_t)g.data.size() == out, "'%s': BatchNorm '%s' is %zu wide, its conv %lld",
-                 path, bn.c_str(), g.data.size(), (long long)out);
+        NN_CHECK(out > 0 && w->second.data.size() % (size_t)out == 0,
+                 "'%s': conv '%s' has no output channels", path, conv.c_str());
+        for (const nn::OnnxTensor* a : {&g, &b, &m, &v})
+            NN_CHECK((int64_t)a->data.size() == out,
+                     "'%s': BatchNorm '%s' is %zu wide, its conv %lld", path, bn.c_str(),
+                     a->data.size(), (long long)out);
         nn::OnnxTensor& bias = t[conv + ".bias"];
         if (bias.data.empty()) {
             bias.name = conv + ".bias";
             bias.shape = {out};
             bias.data.assign((size_t)out, 0.0f);
         }
+        NN_CHECK((int64_t)bias.data.size() == out, "'%s': bias of '%s' is %zu wide, not %lld",
+                 path, conv.c_str(), bias.data.size(), (long long)out);
         const size_t per = w->second.data.size() / (size_t)out;
         for (int64_t o = 0; o < out; ++o) {
             const double s = g.data[(size_t)o] / std::sqrt((double)v.data[(size_t)o] + kEps);

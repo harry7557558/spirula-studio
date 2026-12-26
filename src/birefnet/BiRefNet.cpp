@@ -68,12 +68,14 @@ struct Loader {
     // w' = w * g / sqrt(var + eps), b' = (b - mean) * g / sqrt(var + eps) + beta.
     void conv_bn(const std::string& conv, const std::string& bn, const std::string& dst) {
         nn::OnnxTensor w = read(conv + ".weight");
-        const int64_t co = w.shape[0], per = w.numel() / co;
+        const int64_t co = channels(conv, w), per = w.numel() / co;
         std::vector<float> b((size_t)co, 0.0f);
         if (file.has(conv + ".bias")) b = read(conv + ".bias").data;
         const std::vector<float> g = read(bn + ".weight").data, be = read(bn + ".bias").data,
                                  mu = read(bn + ".running_mean").data,
                                  var = read(bn + ".running_var").data;
+        for (const auto* a : std::initializer_list<const std::vector<float>*>{&b, &g, &be, &mu, &var})
+            check_width(bn, *a, co);
         for (int64_t o = 0; o < co; ++o) {
             const float s = g[(size_t)o] / std::sqrt(var[(size_t)o] + 1e-5f);
             for (int64_t i = 0; i < per; ++i) w.data[(size_t)(o * per + i)] *= s;
@@ -83,9 +85,23 @@ struct Loader {
         store.stage(dst + ".b", {co}, std::move(b), false);
     }
 
+    static int64_t channels(const std::string& conv, const nn::OnnxTensor& w) {
+        NN_CHECK(w.shape.size() == 4 && w.shape[0] > 0 && w.numel() > 0,
+                 "birefnet: %s.weight is %s, not a convolution", conv.c_str(),
+                 w.shapeString().c_str());
+        return w.shape[0];
+    }
+
+    static void check_width(const std::string& name, const std::vector<float>& a, int64_t co) {
+        NN_CHECK((int64_t)a.size() == co, "birefnet: %s holds %zu values for %lld channels",
+                 name.c_str(), a.size(), (long long)co);
+    }
+
     void conv(const std::string& src, const std::string& dst) {
-        put(dst + ".w", read(src + ".weight"), true);
-        put(dst + ".b", read(src + ".bias"), false);
+        nn::OnnxTensor w = read(src + ".weight"), b = read(src + ".bias");
+        check_width(src + ".bias", b.data, channels(src, w));
+        put(dst + ".w", std::move(w), true);
+        put(dst + ".b", std::move(b), false);
     }
 
     // BasicDecBlk with its ASPPDeformable. conv1 of the ASPP reads the concat
@@ -110,7 +126,9 @@ struct Loader {
                                  be = read(a + ".bn1.bias").data,
                                  mu = read(a + ".bn1.running_mean").data,
                                  var = read(a + ".bn1.running_var").data;
-        const int64_t co = c1.shape[0], ci = c1.shape[1], part = ci / 5;
+        const int64_t co = channels(a + ".conv1", c1), ci = c1.shape[1], part = ci / 5;
+        NN_CHECK(c1.shape[2] == 1 && c1.shape[3] == 1, "birefnet: %s.conv1 is not 1x1", a.c_str());
+        for (const auto* v : {&g, &be, &mu, &var}) check_width(a + ".bn1", *v, co);
         NN_CHECK(part * 5 == ci, "birefnet: %s.conv1 reads %lld channels, not 5 x 256",
                  a.c_str(), (long long)ci);
         std::vector<float> bias((size_t)co);
@@ -169,6 +187,7 @@ void Model::load(const std::string& path) {
 
     const nn::OnnxTensor table =
         file.read("bb.layers.0.blocks.0.attn.relative_position_bias_table");
+    NN_CHECK(!table.shape.empty(), "'%s': the position bias table is a scalar", path.c_str());
     const int side = (int)std::lround(std::sqrt((double)table.shape[0]));
     const int window = (side + 1) / 2;
     auto has = [&](const std::string& n) { return file.has(n); };
@@ -197,7 +216,8 @@ void Model::load(const std::string& path) {
     // -- so the 240-channel 1024x1024 concat (960 MB) never exists.
     {
         const nn::OnnxTensor co1 = l.read("decoder.conv_out1.0.weight");
-        const float co1_b = l.read("decoder.conv_out1.0.bias").data[0];
+        const std::vector<float> co1b = l.read("decoder.conv_out1.0.bias").data;
+        Loader::check_width("decoder.conv_out1.0.bias", co1b, 1);
         const int64_t na = ch[3] / 2, nb = ch[3] / 8;
         NN_CHECK(co1.numel() == na + nb, "birefnet: conv_out1 reads %lld channels, not %lld",
                  (long long)co1.numel(), (long long)(na + nb));
@@ -206,11 +226,12 @@ void Model::load(const std::string& path) {
         l.conv("decoder.ipt_blk1.conv1", "ipt1.c1");
         const nn::OnnxTensor c2 = l.read("decoder.ipt_blk1.conv_out.weight");   // [nb, 64, 3, 3]
         const std::vector<float> c2b = l.read("decoder.ipt_blk1.conv_out.bias").data;
-        NN_CHECK(c2.shape[0] == nb, "birefnet: ipt_blk1 emits %lld channels, not %lld",
+        NN_CHECK(Loader::channels("decoder.ipt_blk1.conv_out", c2) == nb, "birefnet: ipt_blk1 emits %lld channels, not %lld",
                  (long long)c2.shape[0], (long long)nb);
+        Loader::check_width("decoder.ipt_blk1.conv_out.bias", c2b, nb);
         const int64_t per = c2.numel() / nb;
         std::vector<float> fw((size_t)per, 0.0f);
-        float fb = co1_b;
+        float fb = co1b[0];
         for (int64_t o = 0; o < nb; ++o) {
             const float a = co1.data[(size_t)(na + o)];
             for (int64_t i = 0; i < per; ++i) fw[(size_t)i] += a * c2.data[(size_t)(o * per + i)];
