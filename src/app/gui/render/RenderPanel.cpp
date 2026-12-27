@@ -984,6 +984,86 @@ void RenderSession::draw_motion_section(float full) {
     ui::TextDisabled(msg::motion_length, {std::string(len), seconds(_project.duration())});
 }
 
+void RenderSession::begin_precision(unsigned id, double value) {
+    _precision_id = id;
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "%.15g", value);
+    _precision_text = buf;
+    _precision_focus = true;
+}
+
+bool RenderSession::precision_field(double& value, double fps, double low, double high) {
+    if (_precision_focus) ImGui::SetKeyboardFocusHere();
+    const bool enter = ui::InputTextRaw("##precision", &_precision_text,
+        ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool cancel = ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool outside = !_precision_focus && !ImGui::IsItemHovered() && ImGui::IsMouseClicked(0);
+    _precision_focus = false;
+    double parsed = 0;
+    const bool valid = parse_transition_value(_precision_text, fps, low, high, parsed);
+    if (!valid) {
+        const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddRect(a, b, IM_COL32(255, 100, 90, 255));
+        ImGui::BeginTooltip();
+        char range[80];
+        std::snprintf(range, sizeof range, "%.9g ... %.9g", low, high);
+        ui::TextRaw(range);
+        ImGui::EndTooltip();
+    }
+    if (cancel || outside || (enter && valid)) _precision_id = 0;
+    if (!cancel && valid && (enter || outside)) {
+        value = parsed;
+        return true;
+    }
+    if (enter && !valid) _precision_focus = true;
+    return false;
+}
+
+bool RenderSession::transition_slider(const char* id, double& value, float lo, float hi,
+                                      const char* fmt, double reset, double low, double high, double fps) {
+    const auto widget = ImGui::GetID(id);
+    if (_precision_id == widget) {
+        ImGui::PushID(id);
+        const bool changed = precision_field(value, fps, low, high);
+        ImGui::PopID();
+        return changed;
+    }
+    // Keep the first click visible while a second click can still open precision entry.
+    auto& state = *ImGui::GetStateStorage();
+    ImGui::PushID(id);
+    const auto pending = ImGui::GetID("##pending");
+    const auto candidate = ImGui::GetID("##candidate");
+    ImGui::PopID();
+    const float until = state.GetFloat(pending, -1);
+    float current = until >= 0 ? state.GetFloat(candidate) : (float)value;
+    const bool changed = ui::SliderFloatRaw(id, &current, lo, hi, fmt, ImGuiSliderFlags_NoInput);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+        state.SetFloat(pending, -1);
+        begin_precision(widget, value);
+        return false;
+    }
+    if (ImGui::IsItemClicked(1)) {
+        state.SetFloat(pending, -1);
+        value = reset;
+        return true;
+    }
+    if (changed && ImGui::IsItemClicked(0)) {
+        state.SetFloat(candidate, current);
+        state.SetFloat(pending, (float)ImGui::GetTime() + ImGui::GetIO().MouseDoubleClickTime);
+        return false;
+    }
+    if (until >= 0 && !ImGui::IsMouseDragging(0) && ImGui::GetTime() < until) {
+        state.SetFloat(candidate, current);
+        return false;
+    }
+    if (until >= 0) state.SetFloat(pending, -1);
+    if ((changed || until >= 0) && current >= low && current <= high) {
+        value = current;
+        return true;
+    }
+    return false;
+}
+
 // Under a shot, what its transition can be told: a colour, a direction, a
 // strength. Nothing for the few that need nothing.
 void RenderSession::draw_transition_settings(Transition kind, float param[2], float colour[3],
@@ -994,7 +1074,17 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
     auto slider = [&](const char* id, float* v, float lo, float hi, const char* fmt, const Msg& name) {
         ImGui::SetNextItemWidth(w);
         ::gui::form_label(name.get());
-        changed = ui::SliderFloatRaw(id, v, lo, hi, fmt) || changed;
+        float defaults[2]{}, rgb[3]{};
+        bool cam = false;
+        transition_defaults(kind, defaults, rgb, cam);
+        const int index = v == param ? 0 : 1;
+        const bool fraction = index == 1 && (kind == Transition::Rain || kind == Transition::Scatter);
+        const double maximum = fraction ? 1 : kind == Transition::Wipe && !index ? 360 : 100;
+        double number = *v;
+        if (transition_slider(id, number, lo, hi, fmt, defaults[index], 0, maximum, 0)) {
+            *v = (float)number;
+            changed = true;
+        }
     };
     auto tint = [&]() {
         ::gui::form_label(msg::tp_colour.get());
@@ -1423,11 +1513,11 @@ void RenderSession::draw_effects_section(float full) {
         ui::help_on_hover(msg::shot_move_help);
         if (s.transition != Transition::Cut) {
             ImGui::SameLine();
-            float d = (float)s.duration;
+            const double end = i + 1 < nshots ? _project.shots[(size_t)i + 1].start : _project.duration();
             ImGui::SetNextItemWidth(px(kCompactFieldW));
             ::gui::form_label(msg::shot_transition_time.get());
-            if (ui::SliderFloatRaw("##dur", &d, 0.1f, 6.0f, "%.1f s")) {
-                s.duration = d;
+            if (transition_slider("##dur", s.duration, 0.1f, 6.0f, "%.3g s", 1, 0,
+                                  std::min(3600.0, end - s.start), _project.output.fps)) {
                 project_changed();
             }
             ImGui::PushID("in");
@@ -1458,20 +1548,23 @@ void RenderSession::draw_effects_section(float full) {
             ui::help_on_hover(last ? msg::shot_exit_last_help : msg::shot_exit_help);
             if (e.own) {
                 if (e.transition != Transition::Cut) {
-                    float d = (float)e.duration;
+                    const double space = last ? _project.duration() + e.offset - s.start
+                        : _project.duration() - _project.shots[(size_t)i + 1].start - e.offset;
                     ImGui::SetNextItemWidth(px(110.0f));
                     ::gui::form_label(msg::shot_transition_time.get());
-                    if (ui::SliderFloatRaw("##xdur", &d, 0.1f, 6.0f, "%.1f s")) {
-                        e.duration = d;
+                    if (transition_slider("##xdur", e.duration, 0.1f, 6.0f, "%.3g s", 1, 0,
+                                          std::min(3600.0, space), _project.output.fps)) {
                         project_changed();
                     }
                     ImGui::SameLine();
                 }
-                float off = (float)e.offset;
+                const double length = e.transition == Transition::Cut ? 0 : e.duration;
+                const double anchor = last ? _project.duration() - length : _project.shots[(size_t)i + 1].start;
                 ImGui::SetNextItemWidth(px(110.0f));
                 ::gui::form_label(msg::shot_exit_offset.get());
-                if (ui::SliderFloatRaw("##xoff", &off, -6.0f, last ? 0.0f : 6.0f, "%+.1f s")) {
-                    e.offset = off;
+                if (transition_slider("##xoff", e.offset, -6.0f, last ? 0.0f : 6.0f, "%+.3g s", 0,
+                                      std::max(-3600.0, s.start - anchor), last ? 0.0 :
+                                      std::min(3600.0, _project.duration() - anchor - length), _project.output.fps)) {
                     project_changed();
                 }
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);

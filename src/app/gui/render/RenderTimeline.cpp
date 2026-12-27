@@ -127,6 +127,8 @@ void RenderSession::draw_timeline() {
     const float w = ImGui::GetContentRegionAvail().x;
     const float h = px(66.0f);
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + w, a.y + h);
+    const unsigned editor = ImGui::GetID("##transitionTime");
+    if (_precision_id == editor) ImGui::SetNextItemAllowOverlap();
     ui::InvisibleButtonRaw("##track", ImVec2(w, h),
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
@@ -275,7 +277,26 @@ void RenderSession::draw_timeline() {
 
     // Input: a key is picked and dragged in time; anywhere else scrubs.
     const double frame = 1.0 / fps;
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && shot_hot >= 0) {
+    const bool double_lane = in_lane && ImGui::IsMouseDoubleClicked(0);
+    if (double_lane) {
+        const double at = t_of(mouse.x);
+        int incoming = -1, outgoing = -1;
+        for (int i = 0; i < (int)shots.size(); ++i) {
+            const Shot& sh = shots[(size_t)i];
+            if (sh.transition != Transition::Cut && at >= sh.start && at <= sh.start + sh.duration)
+                incoming = i;
+            if (sh.exit.own && sh.exit.transition != Transition::Cut &&
+                at >= exit_start(i) && at <= exit_start(i) + sh.exit.duration) outgoing = i;
+        }
+        _precision_exit = outgoing >= 0 && (incoming < 0 || mouse.y < (lane0 + lane1) * 0.5f);
+        _precision_shot = _precision_exit ? outgoing : incoming;
+        if (_precision_shot >= 0) {
+            const Shot& sh = shots[(size_t)_precision_shot];
+            begin_precision(editor, _precision_exit ? sh.exit.duration : sh.duration);
+            _drag_shot = -1;
+            _scrubbing = false;
+        }
+    } else if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && shot_hot >= 0) {
         _drag_shot = shot_hot;
         _drag_shot_part = shot_part;
         const Shot& sh = shots[(size_t)shot_hot];
@@ -374,7 +395,7 @@ void RenderSession::draw_timeline() {
         _drag_shot = -1;
         _scrubbing = false;
     }
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hot < 0 && shot_hot < 0)
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hot < 0 && shot_hot < 0 && !double_lane)
         add_key(std::round(t_of(mouse.x) / frame) * frame, true);
     if (hovered && hot >= 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
         if (!selected(hot)) select_only(hot);
@@ -395,6 +416,26 @@ void RenderSession::draw_timeline() {
         ImGui::EndPopup();
     }
     ui::help_on_hover(msg::tl_track_help, {ctrl_key_label()});
+    if (_precision_id == editor && _precision_shot >= 0 && _precision_shot < (int)shots.size()) {
+        const size_t i = (size_t)_precision_shot;
+        Shot& sh = _project.shots[i];
+        const bool last = i + 1 == shots.size();
+        const double next = last ? T : shots[i + 1].start;
+        const double start = _precision_exit ? exit_start((int)i) : sh.start;
+        const double space = !_precision_exit ? next - sh.start :
+                             last ? T + sh.exit.offset - sh.start : T - start;
+        const ImVec2 cursor = ImGui::GetCursorScreenPos();
+        const float width = std::min(px(148.0f), w);
+        ImGui::SetCursorScreenPos(ImVec2(std::clamp(x_of(start), a.x, std::max(a.x, b.x - width)),
+                                         lane0 - ImGui::GetFrameHeight()));
+        ImGui::SetNextItemWidth(width);
+        ImGui::PushID("timeline");
+        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0, std::min(3600.0, space)))
+            project_changed();
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(cursor);
+        ImGui::Dummy(ImVec2(0, 0));
+    }
 }
 
 // The camera's own view, where it can be adjusted directly. What

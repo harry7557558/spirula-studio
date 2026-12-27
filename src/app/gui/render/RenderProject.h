@@ -148,6 +148,7 @@ struct Shot {
 // `t`'s settings as they look best untouched, and the same for a shot's
 // way in and its way out.
 void transition_defaults(Transition t, float param[2], float colour[3], bool& camera);
+bool parse_transition_value(std::string text, double fps, double low, double high, double& value);
 void shot_defaults(Shot& s);
 void exit_defaults(ShotExit& e);
 
