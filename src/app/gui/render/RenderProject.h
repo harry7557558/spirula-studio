@@ -111,6 +111,9 @@ enum class Transition {
     Sweep, Grow, Dust, Spiral, Scatter, Rain, Dissolve, Ripple
 };
 constexpr int kNumTransitions = 14;
+constexpr double kMinTransitionZoom = 0.05;
+constexpr double kMaxTransitionZoom = 2.0;
+constexpr double kMinTransitionSoftness = 0.002;
 inline bool transition_in_3d(Transition t) { return t >= Transition::Sweep; }
 // The 3D ones with a way to go, which can take it from the camera: down the
 // screen, round its middle, rather than along the world's up.
@@ -148,6 +151,7 @@ struct Shot {
 // `t`'s settings as they look best untouched, and the same for a shot's
 // way in and its way out.
 void transition_defaults(Transition t, float param[2], float colour[3], bool& camera);
+bool parse_transition_value(std::string text, double fps, double low, double high, double& value);
 void shot_defaults(Shot& s);
 void exit_defaults(ShotExit& e);
 

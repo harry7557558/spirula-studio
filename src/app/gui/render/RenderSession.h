@@ -310,7 +310,7 @@ private:
     void draw_motion_section(float full);
     void draw_effects_section(float full);
     void draw_transition_settings(Transition kind, float param[2], float colour[3],
-                                  bool& camera, float full);
+                                  bool& camera, float full, bool exiting);
     void draw_project_section(float full);
     // `done`: a job finished, which the status line shows in green.
     void note(const std::string& s, bool done = false);
@@ -442,8 +442,16 @@ private:
     // Timeline.
     int _drag_key = -1;
     double _drag_key_from = 0.0;
-    // A shot's start, its arrival's end, or its own way out's start or end
-    // (0..3), in hand.
+    unsigned _precision_id = 0;
+    std::string _precision_text;
+    bool _precision_focus = false;
+    int _precision_shot = -1;
+    bool _precision_exit = false;
+    void begin_precision(unsigned id, double value);
+    bool precision_field(double& value, double fps, double low, double high);
+    bool transition_slider(const char* id, double& value, double lo, double hi, const char* format,
+                           double reset, double low, double high, double fps);
+    // A shot's start, its arrival's end, or its own way out's start or end (0..3).
     int _drag_shot = -1;
     int _drag_shot_part = 0;
     double _drag_shot_from = 0.0;

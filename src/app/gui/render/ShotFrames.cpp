@@ -175,19 +175,20 @@ void Builder::side_effect(FrameSpec& f, LayerSpec& l, Transition kind, double u,
             l.mask_out = !in;
             l.mask_dir[0] = (float)std::cos(ang);
             l.mask_dir[1] = (float)-std::sin(ang);
-            l.mask_soft = std::max(param[1], 0.002f);
+            l.mask_soft = std::max<float>(param[1], kMinTransitionSoftness);
             break;
         }
         case Transition::Iris:
             l.mask = 2;
             l.mask_t = (float)(in ? shown : smooth(u));
             l.mask_out = !in;
-            l.mask_soft = std::max(param[1], 0.002f);
+            l.mask_soft = std::max<float>(param[1], kMinTransitionSoftness);
             break;
         case Transition::Zoom: {
             // Arriving from far and smeared, or rushing past the camera; in
             // sight for all but the far end of it.
-            const double z = std::clamp(param[0], 0.05f, 2.0f), r = 1.0 - v;
+            const double z = std::clamp<float>(param[0], kMinTransitionZoom, kMaxTransitionZoom);
+            const double r = 1.0 - v;
             l.zoom = (float)(in ? 1.0 / (1.0 + 2.0 * z * r * r) : 1.0 + 2.0 * z * r * r);
             l.zoom_blur = (float)(z * r);
             l.opacity = (float)smooth(std::clamp(v / 0.45, 0.0, 1.0));
@@ -293,20 +294,20 @@ FrameSpec Builder::build(double t, int W, int H, bool photo) {
                 f.mix = (float)u;
                 f.wipe_dir[0] = (float)std::cos(ang);
                 f.wipe_dir[1] = (float)-std::sin(ang);
-                f.soft = std::max(sh.param[1], 0.002f);
+                f.soft = std::max<float>(sh.param[1], kMinTransitionSoftness);
                 break;
             }
             case Transition::Iris:
                 f.a.source = A;
                 f.mask = 2;
                 f.mix = su;
-                f.soft = std::max(sh.param[1], 0.002f);
+                f.soft = std::max<float>(sh.param[1], kMinTransitionSoftness);
                 break;
             case Transition::Zoom:
                 f.a.source = A;
                 f.mode = 2;
                 f.mix = (float)u;
-                f.zoom = std::clamp(sh.param[0], 0.05f, 2.0f);
+                f.zoom = std::clamp<float>(sh.param[0], kMinTransitionZoom, kMaxTransitionZoom);
                 break;
             case Transition::Grow:
                 f.a.source = A;

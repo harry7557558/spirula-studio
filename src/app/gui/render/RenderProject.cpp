@@ -9,10 +9,13 @@
 #include "data/JsonWrite.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -688,6 +691,43 @@ std::string project_to_json(const RenderProject& p) {
     w.end();
     w.end();
     return w.str();
+}
+
+bool parse_transition_value(std::string text, double fps, double low, double high, double& value) {
+    if (text.empty() || low > high || !std::isfinite(fps) || fps < 0) return false;
+    const bool negative = text.front() == '-';
+    if (negative || text.front() == '+') text.erase(0, 1);
+    if (text.empty() || text.front() == '-' || text.front() == '+') return false;
+    double result = 0;
+    if (fps > 0 && text.find(':') != std::string::npos) {
+        int parts[4]{};
+        const char* cursor = text.data();
+        const char* end = cursor + text.size();
+        for (int i = 0; i < 4; ++i) {
+            if (cursor == end || *cursor == '-') return false;
+            auto parsed = std::from_chars(cursor, end, parts[i]);
+            if (parsed.ec != std::errc{}) return false;
+            cursor = parsed.ptr;
+            if (i < 3 && (cursor == end || *cursor++ != ':')) return false;
+        }
+        if (cursor != end || parts[1] >= 60 || parts[2] >= 60 || parts[3] >= fps) return false;
+        result = parts[0] * 3600.0 + parts[1] * 60.0 + parts[2] + parts[3] / fps;
+    } else {
+        const bool frames = fps > 0 && text.back() == 'f';
+        if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
+        std::istringstream input(text);
+        input.imbue(std::locale::classic());
+        if (!(input >> std::noskipws >> result) || !input.eof()) return false;
+        if (result == 0 && text.find_first_of("123456789") < text.find_first_of("eE")) return false;
+        if (frames) {
+            if (std::floor(result) != result) return false;
+            result /= fps;
+        }
+    }
+    if (negative) result = -result;
+    if (!std::isfinite(result) || result < low || result > high) return false;
+    value = result;
+    return true;
 }
 
 RenderProject project_from_json(const std::string& text) {
