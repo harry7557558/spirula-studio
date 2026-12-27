@@ -126,12 +126,15 @@ public:
     // Playing back, exporting or refining a pane: the window keeps drawing.
     bool animating() const {
         if (_render.animating() || _align_busy.load()) return true;
+        if (_inspection && (_inspection->src.state() == SplatViewer::State::Loading ||
+                            _inspection->panel.refining())) return true;
         for (const auto& m : _models)
             if (m->panel.refining()) return true;
         return false;
     }
     bool render_work_active() const {
         if (_render.animating()) return true;
+        if (_inspection && _inspection->panel.render_work_active()) return true;
         for (const auto& m : _models)
             if (m->panel.render_work_active()) return true;
         return false;
@@ -276,6 +279,9 @@ private:
     int _edit_index = -1;
     render::RenderSession _render;
     int _render_index = -1;
+    std::unique_ptr<Model> _inspection;
+    void release_inspection();
+    void draw_inspection(const std::string& path, ImVec2 avail);
     bool _render_when_ready = false;
     std::string _render_project;
     // The render panel is the one showing, when both are open on a pane.

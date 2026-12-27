@@ -18,6 +18,7 @@
 #include "app/gui/render/FrameSink.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/ModelSource.h"
 #include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
@@ -63,6 +64,7 @@ struct SourceInfo {
 class RenderSession : public ViewportInteractor {
 public:
     RenderSession();
+    void set_render_engine(std::mutex* engine) { _pool.engine = engine; }
     ~RenderSession() override;
 
     // Take over `panel`, the primary model's pane. With no project yet, one
@@ -87,6 +89,7 @@ public:
         _pick = std::move(f);
     }
     void picked(Pick kind, const std::string& path);
+    void drop_model(const std::string& path);
     // Asked of the owner: go to the editor with this pane.
     void set_switch_to_edit(std::function<void()> f) { _to_edit = std::move(f); }
     void set_leave(std::function<void()> f) { _on_leave = std::move(f); }
@@ -113,6 +116,11 @@ public:
     // The camera's own view, in the pane's space or on its own.
     enum class PreviewMode { Corner = 0, Beside, Through };
     PreviewMode preview_mode() const { return _preview_mode; }
+    void workspace_view(ViewportPanel& panel, const spirula::Sim3& file_to_view);
+    std::string workspace_path() const {
+        if (_solo_edit || _solo < 0 || _solo >= (int)_project.sources.size()) return {};
+        return _project.sources[(size_t)_solo].path;
+    }
     // Side by side: the camera's share of the width, which a splitter drags.
     float& beside_share() { return _beside_share; }
     void draw_preview_pane();
@@ -373,6 +381,10 @@ private:
     bool _loop = true;
 
     // Preview.
+    ModelPool _pool;
+    bool streaming() const { return _project.library || _project.sources.size() > 4; }
+    int _relink = -1;
+    std::string _library_filter;
     FrameRenderer _frames;
     PreviewMode _preview_mode = PreviewMode::Corner;
     float _preview_scale = 0.5f;         // of the output size, capped
@@ -385,6 +397,13 @@ private:
     float _pip_pane_w = 0.0f;
     bool over_pip() const;
     std::string _preview_key;
+    spirula::Sim3 _workspace_placement;
+    bool _workspace_ready = false;
+    bool _use_workspace = true;
+    int _solo = -1;
+    bool _solo_edit = false;
+    double _solo_time = 0.0;
+    void solo_model(int index, bool edit = false);
     bool _preview_wanted = true;
     int _preview_w = 0, _preview_h = 0;
     // An autofocus's track, planned for revision `_track_rev`; and whether the

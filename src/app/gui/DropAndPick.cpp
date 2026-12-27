@@ -277,6 +277,12 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
             if (!fs::is_regular_file(p, ec) || !is_viewable_file(p)) break;
             models.push_back(p);
         }
+        if (_compare.rendering() >= 0 && !models.empty() && models.size() == paths.size() &&
+            !_compare.render().exporting()) {
+            for (const auto& path : models)
+                _compare.render().drop_model(path);
+            return;
+        }
         if (models.size() == paths.size() && models.size() > 1 &&
             !native_work_busy()) {
             open_splat(models[0]);
@@ -519,7 +525,7 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             _compare.render().picked(gui::render::RenderSession::Pick::Output, path);
             break;
         case PickAction::RenderAddModel:
-            add_splat(path);
+            _compare.render().picked(gui::render::RenderSession::Pick::AddModel, path);
             break;
         case PickAction::RenderBackground:
             _compare.render().picked(gui::render::RenderSession::Pick::Background, path);

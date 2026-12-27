@@ -24,6 +24,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include "core/AtomicFile.h"
 #include <string>
 #include <vector>
 
@@ -293,6 +295,32 @@ void test_json_and_moves() {
     }
     check(rigid, "transform_project moves the whole path rigidly");
 
+    {
+        RenderProject library;
+        library.library = true;
+        library.sources.resize(100);
+        library.assign_source_ids();
+        library.shots.resize(1);
+        library.shots.front().source = 99;
+        library.keys.resize(1);
+        library.keys.front().looks.push_back({99, SourceStyle{}});
+        const int id = library.sources.back().id;
+        library.sources.back().path = "replacement.ply";
+        auto json = project_to_json(library);
+        const auto restored = project_from_json(json);
+        check(restored.sources.size() == 100 && restored.sources.back().id == id &&
+              restored.shots.front().source == 99 && restored.keys.front().looks.front().source == 99,
+              "stable library identities survive relinking and round trip");
+        auto pos = json.find("\"source\": 99");
+        if (pos != std::string::npos) json.replace(pos, 12, "\"source\": 11");
+        check(pos != std::string::npos && project_from_json(json).shots.front().source == 99,
+              "stable ID takes priority over legacy position");
+        library.sources.back().id = library.sources.front().id;
+        bool duplicate = false;
+        try { project_from_json(project_to_json(library)); } catch (const std::exception&) { duplicate = true; }
+        check(duplicate, "duplicate model identity rejected");
+    }
+
     // A model saved moved gets moved copies beside it; the originals stay.
     const fs::path dir = fs::temp_directory_path() / "spirula_render_project_test";
     fs::remove_all(dir);
@@ -332,6 +360,60 @@ void test_json_and_moves() {
         const Shot back = load_project(file.string()).shots.front();
         check(back.duration == 15 && back.param[0] == 12 && back.param[1] == 7 &&
               back.exit.duration == 3600 && back.exit.offset == -3600, "custom transition round trip");
+        auto read = [&] {
+            std::ifstream input(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(input), {});
+        };
+        save_project(p, file.string());
+        save_project(p, file.string());
+        const auto good = read();
+        RenderProject enhanced = p;
+        enhanced.library = true;
+        bool blocked = false;
+        try { save_project(enhanced, file.string()); } catch (const std::exception&) { blocked = true; }
+        save_project(enhanced, (dir / "enhanced.json").string());
+        check(blocked && read() == good && load_project((dir / "enhanced.json").string()).library,
+              "v2 requires a new destination and keeps the v1 recovery copy");
+#ifdef _WIN32
+        HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        bool locked = false;
+        try { save_project(RenderProject{}, file.string()); } catch (const std::exception&) { locked = true; }
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        check(lock != INVALID_HANDLE_VALUE && locked && read() == good, "locked project survives replacement failure");
+#endif
+        bool failed = false;
+        try {
+            spirula::AtomicOutputFile out(file, 0);
+            out.stream() << "incomplete";
+            out.stream().setstate(std::ios::badbit);
+            out.close_checked();
+            out.commit();
+        } catch (const std::exception&) { failed = true; }
+        check(failed && read() == good, "failed stream leaves previous project intact");
+        {
+            spirula::AtomicOutputFile out(file, 0);
+            out.stream() << "interrupted";
+        }
+        check(read() == good, "abandoned write leaves previous project intact");
+        const std::string future = R"({"format":"spirula-render","version":99})";
+        std::ofstream(file) << future;
+        failed = false;
+        try { load_project(file.string()); } catch (const std::exception&) { failed = true; }
+        check(failed, "future version is rejected");
+        failed = false;
+        try {
+            project_from_json(R"({"format":"spirula-render","version":2,"timeline":)"
+                              R"({"length":4,"fps":24,"review":["bad",1],"export":[0,0]}})");
+        } catch (const std::exception&) { failed = true; }
+        check(failed, "unsupported timeline data is rejected");
+        const std::string extra = R"({"format":"spirula-render","version":1,"output":{"future":42}})";
+        std::ofstream(file) << extra;
+        failed = false;
+        try { save_project(p, file.string()); } catch (const std::exception&) { failed = true; }
+        check(failed && read() == extra, "unknown nested fields require Save As");
+        save_project(load_project(file.string()), (dir / "copy.json").string());
+        check(read() == extra, "Save As keeps the original");
     }
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
@@ -556,6 +638,41 @@ void test_looks() {
     const RenderProject q = project_from_json(project_to_json(p));
     check(q.keys.size() == 3 && q.keys[2].looks.size() == 1 && q.keys[2].looks[0].style == l.style,
           "a keyframe's looks survive the JSON round trip");
+    check(!q.enhanced() && !q.sources[0].style.subpixel && a.splat_scale == 1.0f &&
+          a.splat_opacity == 1.0f, "legacy looks retain their original footprint and opacity");
+    auto edited = p;
+    auto& look = edited.keys[2].looks[0].style;
+    look.splat_scale = 2.0f;
+    look.splat_opacity = 0.0f;
+    check(edited.enhanced(), "keyed splat edits alone require an enhanced copy");
+    edited.look_at(0, 1.0, times, a, b, mix);
+    check(a.splat_scale == 1.25f && b.splat_scale == a.splat_scale &&
+          a.splat_opacity == 0.75f && b.splat_opacity == a.splat_opacity,
+          "splat size and opacity interpolate across keys");
+    edited.sources[0].style.subpixel = true;
+    const auto saved = project_from_json(project_to_json(edited));
+    check(saved.library && saved.sources[0].style.subpixel &&
+          saved.keys[2].looks[0].style == look, "subpixel points and splat edits round trip");
+    auto placed = p;
+    placed.sources[0].placement.s = 0.25;
+    placed.sources[0].placement.t[2] = 17.5;
+    const auto moved = project_from_json(project_to_json(placed));
+    check(moved.library && moved.sources[0].placement.s == 0.25 &&
+          moved.sources[0].placement.t[2] == 17.5 && moved.keys[1].pos[0] == p.keys[1].pos[0],
+          "workspace framing survives save without moving camera keys");
+    auto& style = placed.sources[0].style;
+    style.splat_scale = 0;
+    style.splat_opacity = 1.5f;
+    style.point_px = 85.125f;
+    style.sphere_radius = 0;
+    check(project_from_json(project_to_json(placed)).sources[0].style == style,
+          "typed zero and above-slider model properties survive save");
+    style.splat_scale = 12.125f;
+    style.point_px = 0;
+    style.sphere_radius = 2;
+    style.splat_opacity = 0;
+    check(project_from_json(project_to_json(placed)).sources[0].style == style,
+          "zero point size and above-slider splat size survive save");
     p.keys[1].looks.push_back({3, l.style});
     check(project_from_json(project_to_json(p)).keys[1].looks.empty(),
           "a look for a model the project does not have is dropped on reading");

@@ -10,6 +10,7 @@
 #include "app/gui/ViewportPanel.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
+#include "i18n/catalog/RenderSources.h"
 
 #include "imgui.h"
 
@@ -107,7 +108,8 @@ void RenderSession::draw_timeline() {
     for (int i = 0; i < 3; i++) {
         if (i) ImGui::SameLine();
         const bool on = (int)_preview_mode == i;
-        if (ui::KeyButton(*modes[i], 0.0f, nullptr, on) && !on) {
+        if (ui::KeyButton(*modes[i], 0.0f, nullptr, on) && (!on || (_solo >= 0 && !_solo_edit))) {
+            if (!_solo_edit) solo_model(-1);
             _preview_mode = (PreviewMode)i;
             _preview_key.clear();
         }
@@ -475,6 +477,13 @@ void RenderSession::draw_preview_pane() {
     dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 255));
     if (_frames.texture())
         dl->AddImage((ImTextureID)(intptr_t)_frames.texture(), a, b, ImVec2(0, 1), ImVec2(1, 0));
+    if (streaming() && _pool.waiting) {
+        dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 155));
+        const char* label = _status_err ? msg::model_unloaded.get() : gmsg::viewer_loading.get();
+        const ImVec2 size = ImGui::CalcTextSize(label);
+        dl->AddText(ImVec2(a.x + (dw - size.x) * 0.5f, a.y + (dh - size.y) * 0.5f),
+                    IM_COL32_WHITE, label);
+    }
     dl->AddRect(a, b, IM_COL32(90, 220, 255, 160));
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();

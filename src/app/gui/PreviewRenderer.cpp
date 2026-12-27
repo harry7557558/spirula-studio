@@ -145,13 +145,15 @@ void main() {
     float z = (dist - u_zrange.x) / (u_zrange.y - u_zrange.x) * 2.0 - 1.0;
     if (clipped && u_model != 4) z = 3.0;
     v_col = (u_color.a > 0.0) ? u_color : vec4(a_aux, 1.0);
+    // Keep a rasterizable footprint and scale its coverage by projected area.
+    if (u_points > 0 && u_psize < 1.0) v_col.a = u_psize * u_psize;
     v_view = v;
     v_world = p;
     // A soft point's half-maximum spans the size asked for, as wide as a
     // hard one looks: exp(-4 r^2) halves at r = 0.42 of the sprite's radius.
     gl_PointSize = u_pradius > 0.0
         ? clamp(u_pradius * u_s.x * u_vp.x / (u_model == 4 ? 1.0 : dist), 1.0, 256.0)
-        : u_points == 3 ? min(u_psize * 2.4, 256.0) : u_psize;
+        : u_points == 3 ? min(max(u_psize, 1.0) * 2.4, 256.0) : u_psize;
     gl_PointSize = clamp(gl_PointSize * fxs, 1.0, 256.0);
     // Whole-segment equirect seam kill (see the comment above kProj). Both
     // vertices of a segment compute the same flag, so it interpolates flat.
@@ -194,11 +196,11 @@ void main() {
         if (shape != 0 && r2 > 1.0) discard;
         // A transition's opacity: a soft point fades, a hard one is there
         // or not, each at its own moment.
-        if (v_fxa <= 0.0 || (shape != 2 && v_fxa < v_fxr)) discard;
+        if (v_col.a <= 0.0 || v_fxa <= 0.0 || (shape != 2 && v_fxa < v_fxr)) discard;
         vec3 col = clip_colour(v_col.rgb, v_world);
         if (shape == 2) {
             // Premultiplied, for the blend the cloud is drawn with.
-            float a = exp(-4.0 * r2) * v_fxa;
+            float a = exp(-4.0 * r2) * v_fxa * v_col.a;
             frag = vec4(col * a, a);
         } else if (shape == 3) {
             float nz = sqrt(max(1.0 - r2, 0.0));
@@ -206,7 +208,7 @@ void main() {
             gl_FragDepth = gl_FragCoord.z -
                 0.5 * u_pradius * nz / (u_zrange.y - u_zrange.x);
         } else {
-            frag = vec4(col, 1.0);
+            frag = vec4(col * v_col.a, v_col.a);
         }
         return;
     }
@@ -1306,12 +1308,12 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
     // Point cloud (aux = vertex color; a_delta disabled -> seam kill no-op).
     // A soft point is blended rather than depth-written: splats of it
     // overlap, and a hard edge from the depth test is what it is avoiding.
-    const bool soft = st.point_shape == 2;
+    const bool blend_points = st.point_shape == 2 || st.point_px < 1.0f;
     glEnable(GL_PROGRAM_POINT_SIZE);
     glx::Uniform1i(_u_points, st.point_shape + 1);
-    glx::Uniform1f(_u_psize, std::max(st.point_px, 1.0f));
+    glx::Uniform1f(_u_psize, st.point_px);
     glx::Uniform1f(_u_pradius, st.point_shape == 3 ? st.point_radius : 0.0f);
-    if (soft) {
+    if (blend_points) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
@@ -1329,7 +1331,7 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
         glDrawArrays(GL_POINTS, 0, count);
         begin += count;
     }
-    if (soft) {
+    if (blend_points) {
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
     }
