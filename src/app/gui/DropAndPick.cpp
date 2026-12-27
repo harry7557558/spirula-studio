@@ -496,7 +496,7 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             break;
         case PickAction::EditSaveFile:
         case PickAction::EditSaveFolder:
-            _compare.edit().save_to(_edit_save_target, path);
+            _compare.edit().save_copy_to(_edit_save_target, path);
             break;
         case PickAction::ExportOutput:
             _export.picked(path);

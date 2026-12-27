@@ -873,6 +873,7 @@ void GuiApp::draw_edit_exit_modal() {
     e.draw_dense_choice();
     ImGui::BeginDisabled(!e.can_save_in_place());
     if (ui::Button(emsg::save_over)) {
+        doc->set_linked(false);
         e.save_in_place();
         ImGui::CloseCurrentPopup();
         request_close();

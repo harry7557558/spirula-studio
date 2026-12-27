@@ -300,7 +300,10 @@ void test_json_and_moves() {
     fs::create_directories(dir / "new");
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
+    const fs::path mine = dir / "old" / "renders" / "shot.json.tmp";
+    { std::FILE* f = std::fopen(mine.string().c_str(), "wb"); std::fputs("mine", f); std::fclose(f); }
     save_project(p, (dir / "old" / "renders" / "shot.json").string());
+    check(fs::exists(mine) && fs::file_size(mine) == 4, "saving a project leaves a .tmp of the same name alone");
     // Named after a model from a dataset folder named `.scan`, beside a sidecar.
     save_project(p, (dir / "old" / "renders" / ".scan_1.json").string());
     { std::FILE* f = std::fopen((dir / "old" / "renders" / "._shot.json").string().c_str(), "wb"); std::fputs("AppleDouble", f); std::fclose(f); }

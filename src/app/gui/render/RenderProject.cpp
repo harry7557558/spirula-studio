@@ -3,6 +3,7 @@
 #include "app/gui/render/RenderProject.h"
 #include "app/gui/render/Panorama.h"
 
+#include "core/AtomicFile.h"
 #include "data/CameraMath.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
@@ -858,23 +859,9 @@ RenderProject load_project(const std::string& path) {
 
 void save_project(const RenderProject& p, const std::string& path) {
     const fs::path target = fs::u8path(path);
-    std::error_code ec;
-    if (target.has_parent_path()) fs::create_directories(target.parent_path(), ec);
-    // Written beside and renamed over, so a full disk cannot leave half a file
-    // where the last good project was.
-    const fs::path tmp = target.string() + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) throw std::runtime_error("cannot write " + path);
-        f << project_to_json(p);
-        if (!f) throw std::runtime_error("cannot write " + path);
-    }
-    fs::rename(tmp, target, ec);
-    if (ec) {
-        fs::remove(target, ec);
-        fs::rename(tmp, target, ec);
-        if (ec) throw std::runtime_error("cannot write " + path + ": " + ec.message());
-    }
+    const std::string text = project_to_json(p);
+    if (!spirula::write_file_atomic(spirula::resolve_output_symlink(target), text.data(), text.size()))
+        throw std::runtime_error("cannot write " + path);
 }
 
 std::string default_project_dir(const std::string& model_path) {

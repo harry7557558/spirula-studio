@@ -703,6 +703,20 @@ int main() {
               "a dot-named model is found beside its AppleDouble sidecar");
     }
 
+    {
+        // A save puts a new file in place; the old one is never written into.
+        const fs::path target = dir / "replace.ply", link = dir / "replace.link";
+        write_splat_ply(cloud, target.string());
+        fs::create_hard_link(target, link);
+        auto bytes = [](const fs::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const std::string old = bytes(target);
+        write_splat_ply(make_cloud(7, 1, "", 3), target.string());
+        check(bytes(link) == old && bytes(target) != old, "ply save replaces the file");
+    }
+
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
