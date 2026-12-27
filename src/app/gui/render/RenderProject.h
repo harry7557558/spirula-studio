@@ -111,6 +111,9 @@ enum class Transition {
     Sweep, Grow, Dust, Spiral, Scatter, Rain, Dissolve, Ripple
 };
 constexpr int kNumTransitions = 14;
+constexpr double kMinTransitionZoom = 0.05;
+constexpr double kMaxTransitionZoom = 2.0;
+constexpr double kMinTransitionSoftness = 0.002;
 inline bool transition_in_3d(Transition t) { return t >= Transition::Sweep; }
 // The 3D ones with a way to go, which can take it from the camera: down the
 // screen, round its middle, rather than along the world's up.

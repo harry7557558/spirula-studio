@@ -307,6 +307,16 @@ void test_json_and_moves() {
         check(!parse("nan") && !parse("inf") && !parse("45ff") && !parse("1.2f") &&
               !parse("00:00:01:30") && !parse("3600.01") && !parse("-3601") &&
               parse("3600") && value == 3600, "transition time limits and malformed input");
+        check(parse("+2.5e-1s") && value == 0.25 && parse("-15f") && value == -0.5 &&
+              !parse(" 1") && !parse("1 ") && !parse("1,5") && !parse("0x1p0") && !parse("++1") &&
+              !parse("1e999") && !parse("1e-999") && value == -0.5,
+              "transition decimals use a dot and consume the whole input");
+        auto zoom = [&](const char* text) {
+            return parse_transition_value(text, 0, kMinTransitionZoom, kMaxTransitionZoom, value);
+        };
+        check(zoom("0.05") && value == kMinTransitionZoom && zoom("2") &&
+              value == kMaxTransitionZoom && !zoom("0.049") && !zoom("2.01") &&
+              !zoom("100") && !zoom("1s"), "transition zoom input matches the rendered range");
         const auto file = dir / "safe.json";
         RenderProject custom = p;
         custom.shots.assign(1, Shot{});

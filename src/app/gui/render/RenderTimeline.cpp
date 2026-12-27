@@ -162,6 +162,16 @@ void RenderSession::draw_timeline() {
     const std::vector<Shot>& shots = _project.shots;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const bool in_lane = hovered && mouse.y >= lane0 - px(3.0f) && mouse.y <= lane1 + px(3.0f);
+    const bool pick_transition = hovered && mouse.y >= lane0 && mouse.y <= lane1 &&
+                                 ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    int transition_shot = -1;
+    bool transition_exit = false;
+    auto exit_start = [&](int i) {
+        const ShotExit& e = shots[(size_t)i].exit;
+        const double dur = e.transition == Transition::Cut ? 0.0 : e.duration;
+        return i + 1 < (int)shots.size() ? shots[(size_t)i + 1].start + e.offset
+                                         : T - dur + e.offset;
+    };
     auto shot_col = [&](int i, int alpha) {
         if (i < 0) return IM_COL32(40, 40, 44, alpha);
         const int src = shots[(size_t)i].source;
@@ -174,7 +184,9 @@ void RenderSession::draw_timeline() {
         const float step_px = std::max(1.0f, px(2.0f));
         const float lh = lane1 - lane0;
         for (float x = x_of(0.0); x < x_of(T); x += step_px) {
-            const ShotMix m = shot_mix(shots, t_of(x + 0.5f * step_px), T);
+            const float x1 = std::min(x + step_px, x_of(T));
+            const double at = t_of((x + x1) * 0.5f);
+            const ShotMix m = shot_mix(shots, at, T);
             auto shown = [&](int i, double u, bool arriving) {
                 if (i < 0) return 0.0;
                 const Transition k = arriving ? shots[(size_t)i].transition
@@ -184,25 +196,32 @@ void RenderSession::draw_timeline() {
             };
             const double vin = shown(m.in, m.u_in, true);
             const double vout = m.own ? shown(m.out, m.u_out, false) : (m.out >= 0 ? 1.0 - vin : 0.0);
-            const float x1 = std::min(x + step_px, x_of(T));
+            const float out_bottom = lane0 + (float)vout * lh;
+            const float in_top = lane1 - (float)vin * lh;
             if (vout > 0.0)
-                dl->AddRectFilled(ImVec2(x, lane0), ImVec2(x1, lane0 + (float)vout * lh),
-                                  shot_col(m.out, 255));
+                dl->AddRectFilled(ImVec2(x, lane0), ImVec2(x1, out_bottom), shot_col(m.out, 255));
             if (vin > 0.0)
-                dl->AddRectFilled(ImVec2(x, lane1 - (float)vin * lh), ImVec2(x1, lane1),
-                                  shot_col(m.in, 255));
+                dl->AddRectFilled(ImVec2(x, in_top), ImVec2(x1, lane1), shot_col(m.in, 255));
+            if (pick_transition && mouse.x >= x && mouse.x < x1) {
+                // Incoming paint covers outgoing paint where the two overlap.
+                if (vin > 0.0 && mouse.y >= in_top) {
+                    if (m.u_in < 1.0) transition_shot = m.in;
+                } else if (vout > 0.0 && mouse.y < out_bottom) {
+                    if (!m.own) {
+                        transition_shot = m.in;
+                    } else if (shots[(size_t)m.out].exit.transition != Transition::Cut &&
+                               m.u_out < 1.0 && at >= exit_start(m.out)) {
+                        transition_shot = m.out;
+                        transition_exit = true;
+                    }
+                }
+            }
         }
     }
     // The handles: 0 a shot's start, 1 its arrival's end, 2 and 3 its own
     // way out's start and end. In that order of reach when they meet, the
     // start before the way out that begins with it.
     int shot_hot = -1, shot_part = 0;
-    auto exit_start = [&](int i) {
-        const ShotExit& e = shots[(size_t)i].exit;
-        const double dur = e.transition == Transition::Cut ? 0.0 : e.duration;
-        return i + 1 < (int)shots.size() ? shots[(size_t)i + 1].start + e.offset
-                                         : T - dur + e.offset;
-    };
     const float grab = px(5.0f);
     auto handle = [&](int i, int part, double t_at, ImU32 col) {
         const float x = x_of(std::clamp(t_at, 0.0, T));
@@ -277,25 +296,13 @@ void RenderSession::draw_timeline() {
 
     // Input: a key is picked and dragged in time; anywhere else scrubs.
     const double frame = 1.0 / fps;
-    const bool double_lane = in_lane && ImGui::IsMouseDoubleClicked(0);
-    if (double_lane) {
-        const double at = t_of(mouse.x);
-        int incoming = -1, outgoing = -1;
-        for (int i = 0; i < (int)shots.size(); ++i) {
-            const Shot& sh = shots[(size_t)i];
-            if (sh.transition != Transition::Cut && at >= sh.start && at <= sh.start + sh.duration)
-                incoming = i;
-            if (sh.exit.own && sh.exit.transition != Transition::Cut &&
-                at >= exit_start(i) && at <= exit_start(i) + sh.exit.duration) outgoing = i;
-        }
-        _precision_exit = outgoing >= 0 && (incoming < 0 || mouse.y < (lane0 + lane1) * 0.5f);
-        _precision_shot = _precision_exit ? outgoing : incoming;
-        if (_precision_shot >= 0) {
-            const Shot& sh = shots[(size_t)_precision_shot];
-            begin_precision(editor, _precision_exit ? sh.exit.duration : sh.duration);
-            _drag_shot = -1;
-            _scrubbing = false;
-        }
+    if (transition_shot >= 0) {
+        _precision_exit = transition_exit;
+        _precision_shot = transition_shot;
+        const Shot& sh = shots[(size_t)transition_shot];
+        begin_precision(editor, transition_exit ? sh.exit.duration : sh.duration);
+        _drag_shot = -1;
+        _scrubbing = false;
     } else if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && shot_hot >= 0) {
         _drag_shot = shot_hot;
         _drag_shot_part = shot_part;
@@ -395,7 +402,8 @@ void RenderSession::draw_timeline() {
         _drag_shot = -1;
         _scrubbing = false;
     }
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hot < 0 && shot_hot < 0 && !double_lane)
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hot < 0 && shot_hot < 0 &&
+        transition_shot < 0)
         add_key(std::round(t_of(mouse.x) / frame) * frame, true);
     if (hovered && hot >= 0 && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
         if (!selected(hot)) select_only(hot);
@@ -430,7 +438,8 @@ void RenderSession::draw_timeline() {
                                          lane0 - ImGui::GetFrameHeight()));
         ImGui::SetNextItemWidth(width);
         ImGui::PushID("timeline");
-        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0, std::min(3600.0, space)))
+        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0,
+                            std::clamp(space, 0.0, 3600.0)))
             project_changed();
         ImGui::PopID();
         ImGui::SetCursorScreenPos(cursor);

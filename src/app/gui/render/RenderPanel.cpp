@@ -12,6 +12,7 @@
 #include "checkpoint/BackgroundExport.h"
 #include "data/DatasetParser.h"
 #include "data/ImageDiscovery.h"
+#include "data/JsonWrite.h"
 #include "i18n/catalog/EditTransform.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
@@ -986,9 +987,7 @@ void RenderSession::draw_motion_section(float full) {
 
 void RenderSession::begin_precision(unsigned id, double value) {
     _precision_id = id;
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.15g", value);
-    _precision_text = buf;
+    _precision_text = json_number_exact(value);
     _precision_focus = true;
 }
 
@@ -1011,7 +1010,7 @@ bool RenderSession::precision_field(double& value, double fps, double low, doubl
         ImGui::EndTooltip();
     }
     if (cancel || outside || (enter && valid)) _precision_id = 0;
-    if (!cancel && valid && (enter || outside)) {
+    if (!cancel && valid && (enter || outside) && parsed != value) {
         value = parsed;
         return true;
     }
@@ -1019,7 +1018,7 @@ bool RenderSession::precision_field(double& value, double fps, double low, doubl
     return false;
 }
 
-bool RenderSession::transition_slider(const char* id, double& value, float lo, float hi,
+bool RenderSession::transition_slider(const char* id, double& value, double lo, double hi,
                                       const char* fmt, double reset, double low, double high, double fps) {
     const auto widget = ImGui::GetID(id);
     if (_precision_id == widget) {
@@ -1036,7 +1035,22 @@ bool RenderSession::transition_slider(const char* id, double& value, float lo, f
     ImGui::PopID();
     const float until = state.GetFloat(pending, -1);
     float current = until >= 0 ? state.GetFloat(candidate) : (float)value;
-    const bool changed = ui::SliderFloatRaw(id, &current, lo, hi, fmt, ImGuiSliderFlags_NoInput);
+    double drag_low = std::max(lo, low), drag_high = std::min(hi, high);
+    if (drag_low > drag_high) {
+        drag_low = low;
+        drag_high = high;
+    }
+    const bool unavailable = low > high;
+    ImGuiSliderFlags flags = ImGuiSliderFlags_NoInput;
+    if (fps > 0) flags |= ImGuiSliderFlags_NoRoundToFormat;
+    ImGui::BeginDisabled(unavailable);
+    const bool changed = ui::SliderFloatRaw(id, &current, (float)drag_low, (float)drag_high,
+                                           fmt, flags);
+    ImGui::EndDisabled();
+    if (unavailable) {
+        state.SetFloat(pending, -1);
+        return false;
+    }
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
         state.SetFloat(pending, -1);
         begin_precision(widget, value);
@@ -1044,7 +1058,9 @@ bool RenderSession::transition_slider(const char* id, double& value, float lo, f
     }
     if (ImGui::IsItemClicked(1)) {
         state.SetFloat(pending, -1);
-        value = reset;
+        const double next = std::clamp(reset, low, high);
+        if (value == next) return false;
+        value = next;
         return true;
     }
     if (changed && ImGui::IsItemClicked(0)) {
@@ -1057,31 +1073,29 @@ bool RenderSession::transition_slider(const char* id, double& value, float lo, f
         return false;
     }
     if (until >= 0) state.SetFloat(pending, -1);
-    if ((changed || until >= 0) && current >= low && current <= high) {
-        value = current;
-        return true;
-    }
-    return false;
+    if (!changed && until < 0) return false;
+    const double next = current <= (float)drag_low ? drag_low :
+                        current >= (float)drag_high ? drag_high : current;
+    if (next == value) return false;
+    value = next;
+    return true;
 }
 
 // Under a shot, what its transition can be told: a colour, a direction, a
 // strength. Nothing for the few that need nothing.
 void RenderSession::draw_transition_settings(Transition kind, float param[2], float colour[3],
-                                             bool& camera, float full) {
+                                             bool& camera, float full, bool exiting) {
     const float w = full * 0.5f;
     bool changed = false;
     ImGui::Indent();
-    auto slider = [&](const char* id, float* v, float lo, float hi, const char* fmt, const Msg& name) {
+    float defaults[2]{}, rgb[3]{};
+    bool cam = false;
+    transition_defaults(kind, defaults, rgb, cam);
+    auto slider = [&](const char* id, float* v, double lo, double hi, const char* fmt, const Msg& name) {
         ImGui::SetNextItemWidth(w);
         ::gui::form_label(name.get());
-        float defaults[2]{}, rgb[3]{};
-        bool cam = false;
-        transition_defaults(kind, defaults, rgb, cam);
-        const int index = v == param ? 0 : 1;
-        const bool fraction = index == 1 && (kind == Transition::Rain || kind == Transition::Scatter);
-        const double maximum = fraction ? 1 : kind == Transition::Wipe && !index ? 360 : 100;
-        double number = *v;
-        if (transition_slider(id, number, lo, hi, fmt, defaults[index], 0, maximum, 0)) {
+        double number = *v == (float)lo ? lo : *v == (float)hi ? hi : *v;
+        if (transition_slider(id, number, lo, hi, fmt, defaults[v - param], lo, hi, 0)) {
             *v = (float)number;
             changed = true;
         }
@@ -1093,14 +1107,14 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
     switch (kind) {
         case Transition::Dip: tint(); break;
         case Transition::Wipe:
-            slider("##p0", &param[0], 0.0f, 360.0f, "%.0f\xc2\xb0", msg::tp_direction);
-            slider("##p1", &param[1], 0.0f, 0.3f, "%.2f", msg::tp_softness);
+            slider("##p0", &param[0], 0.0, 360.0, "%.0f\xc2\xb0", msg::tp_direction);
+            slider("##p1", &param[1], kMinTransitionSoftness, 0.3, "%.3f", msg::tp_softness);
             break;
         case Transition::Iris:
-            slider("##p1", &param[1], 0.0f, 0.3f, "%.2f", msg::tp_softness);
+            slider("##p1", &param[1], kMinTransitionSoftness, 0.3, "%.3f", msg::tp_softness);
             break;
         case Transition::Zoom:
-            slider("##p0", &param[0], 0.1f, 1.5f, "%.2f", msg::tp_strength);
+            slider("##p0", &param[0], kMinTransitionZoom, kMaxTransitionZoom, "%.2f", msg::tp_strength);
             break;
         case Transition::Sweep: {
             bool down = param[0] >= 0.5f;
@@ -1108,7 +1122,7 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
                 param[0] = down ? 1.0f : 0.0f;
                 changed = true;
             }
-            slider("##p1", &param[1], 0.0f, 1.0f, "%.2f", msg::tp_glow);
+            slider("##p1", &param[1], 0.0, 1.0, "%.2f", msg::tp_glow);
             tint();
             break;
         }
@@ -1120,27 +1134,29 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
                 param[0] = (float)mode;
                 changed = true;
             }
-            slider("##p1", &param[1], 0.0f, 1.0f, "%.2f", msg::tp_turbulence);
+            slider("##p1", &param[1], 0.0, 1.0, "%.2f", msg::tp_turbulence);
             break;
         }
         case Transition::Spiral:
-            slider("##p0", &param[0], 0.25f, 4.0f, "%.2f", msg::tp_turns);
-            slider("##p1", &param[1], 0.0f, 3.0f, "%.2f", msg::tp_spread);
+            slider("##p0", &param[0], 0.25, 4.0, "%.2f", msg::tp_turns);
+            slider("##p1", &param[1], 0.0, 3.0, "%.2f", msg::tp_spread);
             break;
         case Transition::Scatter:
-            slider("##p0", &param[0], 0.2f, 3.0f, "%.2f", msg::tp_distance);
-            slider("##p1", &param[1], 0.0f, 1.0f, "%.2f", msg::tp_randomness);
+            slider("##p0", &param[0], 0.2, 3.0, "%.2f", msg::tp_distance);
+            slider("##p1", &param[1], 0.0, 1.0, "%.2f", msg::tp_randomness);
             break;
         case Transition::Rain:
-            slider("##p0", &param[0], 0.2f, 3.0f, "%.2f", msg::tp_height);
-            slider("##p1", &param[1], 0.0f, 1.0f, "%.2f", msg::tp_stagger);
+            if (!exiting) {
+                slider("##p0", &param[0], 0.2, 3.0, "%.2f", msg::tp_height);
+                slider("##p1", &param[1], 0.0, 1.0, "%.2f", msg::tp_stagger);
+            }
             break;
         case Transition::Dissolve:
-            slider("##p0", &param[0], 0.0f, 1.0f, "%.2f", msg::tp_sparkle);
+            slider("##p0", &param[0], 0.0, 1.0, "%.2f", msg::tp_sparkle);
             break;
         case Transition::Ripple:
-            slider("##p0", &param[0], 0.0f, 1.0f, "%.2f", msg::tp_height);
-            slider("##p1", &param[1], 0.05f, 1.0f, "%.2f", msg::tp_width);
+            slider("##p0", &param[0], 0.0, 1.0, "%.2f", msg::tp_height);
+            slider("##p1", &param[1], 0.05, 1.0, "%.2f", msg::tp_width);
             break;
         default:
             break;
@@ -1516,12 +1532,12 @@ void RenderSession::draw_effects_section(float full) {
             const double end = i + 1 < nshots ? _project.shots[(size_t)i + 1].start : _project.duration();
             ImGui::SetNextItemWidth(px(kCompactFieldW));
             ::gui::form_label(msg::shot_transition_time.get());
-            if (transition_slider("##dur", s.duration, 0.1f, 6.0f, "%.3g s", 1, 0,
-                                  std::min(3600.0, end - s.start), _project.output.fps)) {
+            if (transition_slider("##dur", s.duration, 0.0, 6.0, "%.3g s", 1, 0,
+                                  std::clamp(end - s.start, 0.0, 3600.0), _project.output.fps)) {
                 project_changed();
             }
             ImGui::PushID("in");
-            draw_transition_settings(s.transition, s.param, s.colour, s.camera, full);
+            draw_transition_settings(s.transition, s.param, s.colour, s.camera, full, false);
             ImGui::PopID();
         }
         // How it goes: as the next arrives, or its own way; the last one,
@@ -1552,8 +1568,8 @@ void RenderSession::draw_effects_section(float full) {
                         : _project.duration() - _project.shots[(size_t)i + 1].start - e.offset;
                     ImGui::SetNextItemWidth(px(110.0f));
                     ::gui::form_label(msg::shot_transition_time.get());
-                    if (transition_slider("##xdur", e.duration, 0.1f, 6.0f, "%.3g s", 1, 0,
-                                          std::min(3600.0, space), _project.output.fps)) {
+                    if (transition_slider("##xdur", e.duration, 0.0, 6.0, "%.3g s", 1, 0,
+                                          std::clamp(space, 0.0, 3600.0), _project.output.fps)) {
                         project_changed();
                     }
                     ImGui::SameLine();
@@ -1569,7 +1585,7 @@ void RenderSession::draw_effects_section(float full) {
                 }
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);
                 ImGui::PushID("out");
-                draw_transition_settings(e.transition, e.param, e.colour, e.camera, full);
+                draw_transition_settings(e.transition, e.param, e.colour, e.camera, full, true);
                 ImGui::PopID();
             }
             ImGui::Unindent();

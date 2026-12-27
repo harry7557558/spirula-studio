@@ -14,6 +14,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -695,7 +697,7 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     if (text.empty() || low > high || !std::isfinite(fps) || fps < 0) return false;
     const bool negative = text.front() == '-';
     if (negative || text.front() == '+') text.erase(0, 1);
-    if (text.empty() || text.front() == '-') return false;
+    if (text.empty() || text.front() == '-' || text.front() == '+') return false;
     double result = 0;
     if (fps > 0 && text.find(':') != std::string::npos) {
         int parts[4]{};
@@ -713,9 +715,10 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     } else {
         const bool frames = fps > 0 && text.back() == 'f';
         if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
-        const char* end = text.data() + text.size();
-        auto parsed = std::from_chars(text.data(), end, result);
-        if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+        std::istringstream input(text);
+        input.imbue(std::locale::classic());
+        if (!(input >> std::noskipws >> result) || !input.eof()) return false;
+        if (result == 0 && text.find_first_of("123456789") < text.find_first_of("eE")) return false;
         if (frames) {
             if (std::floor(result) != result) return false;
             result /= fps;
