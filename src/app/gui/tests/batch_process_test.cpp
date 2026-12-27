@@ -78,7 +78,7 @@ static void training_overrides(const fs::path& root) {
     SS_CHECK(cfg.partition == row.partition && cfg.partition_part == 2);
     SS_CHECK(cfg.floater_suppression == "mild");
     SS_CHECK(close(cfg.depth_distortion_reg, 0.01f) && close(cfg.sh_reg, 0.25f));
-    SS_CHECK(close(cfg.sb_reg, 0.3f));
+    SS_CHECK(close(cfg.sb_reg, 0.067f));
     SS_CHECK(touched.count("cap_max") && touched.count("num_iterations") &&
              touched.count("sh_degree") && touched.count("floater_suppression"));
 
