@@ -481,10 +481,28 @@ void GuiApp::draw_train_mask_mode(float width) {
     ui::help_on_hover_disabled(msg::opt_mask_mode_help);
 }
 
+// Whether the loaded dataset has segments a skybox would train on, which is
+// what train_settle_background asks before it keeps a transparency draw.
+bool GuiApp::segments_train_background() {
+    const TrainRunner::Phase ph = _runner.phase();
+    auto* s = _runner.session();
+    if (!s || ph == TrainRunner::Phase::Loading || ph == TrainRunner::Phase::LoadError ||
+        s->cfg.data != _cfg.data)
+        return false;
+    const bool files = !s->ds.mask_filenames.empty(), alpha = !s->alpha_images.empty();
+    if (!files && !alpha) return false;
+    TrainConfig c = _cfg;
+    // As TrainerCore resolves auto: cut out when the only masks are alpha.
+    if (c.mask_mode == "auto" && !c.apply_loss_for_mask.has_value())
+        c.apply_loss_for_mask = alpha && !files;
+    return train_mask_preserves_background(c);
+}
+
 // Under a transparency draw, background_mode shows on segments only: say so
 // when the dataset and the mask mode leave none. Decodes at most three masks.
 void GuiApp::draw_background_warning() {
-    if (_cfg.background_mode != "color" || _cfg.background_transparency_suppression == "none")
+    if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none" ||
+        (_cfg.background_mode == "skybox" && !segments_train_background()))
         return;
     const TrainRunner::Phase ph = _runner.phase();
     auto* s = _runner.session();
@@ -792,7 +810,7 @@ void GuiApp::draw_basic_options() {
         ui::help_on_hover_disabled(fld::background_color_help);
         ImGui::Unindent();
     }
-    if (_cfg.background_mode != "skybox")   // train_settle_background
+    if (_cfg.background_mode != "skybox" || segments_train_background())
         macro_option("background_transparency_suppression",
                      _cfg.background_transparency_suppression,
                      fld::background_transparency_suppression,

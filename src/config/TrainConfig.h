@@ -777,10 +777,11 @@ inline std::string validation_variant(const TrainConfig& c) {
     return al ? (cc ? "alcc_" : "al_") : (cc ? "cc_" : "");
 }
 
-// A skybox turns the transparency draw off, whatever a preset or the user set:
-// the draw covers the sky wherever it is drawn, so the sky would not train.
-inline void train_settle_background(TrainConfig& c) {
-    if (c.background_mode == "skybox") c.background_transparency_suppression = "none";
+// The transparency draw hides a skybox everywhere but on segments. Where no
+// segment would train it, the draw goes off, whatever a preset or the user set.
+inline void train_settle_background(TrainConfig& c, bool has_masks) {
+    if (c.background_mode == "skybox" && !(has_masks && train_mask_preserves_background(c)))
+        c.background_transparency_suppression = "none";
 }
 
 // background_mode once also held the suppression draws, and `sh` for skybox.

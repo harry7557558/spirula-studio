@@ -259,9 +259,23 @@ static void background_options() {
         TrainConfig c;
         c.background_mode = mode;
         c.background_transparency_suppression = "random";
-        train_settle_background(c);
+        train_settle_background(c, false);
         check((c.background_transparency_suppression == "none") == (c.background_mode == "skybox"),
-              "a skybox, and only a skybox, turns the transparency draw off");
+              "without masks a skybox, and only a skybox, turns the transparency draw off");
+    }
+    const struct { const char* mask_mode; bool masks, preserve, kept; } draws[] = {
+        {"segment", true, true, true},   {"segment_and_ignore", true, true, true},
+        {"segment", false, true, false}, {"segment", true, false, false},
+        {"ignore", true, true, false},   {"off", true, true, false}};
+    for (const auto& d : draws) {
+        TrainConfig c;
+        c.background_mode = "skybox";
+        c.background_transparency_suppression = "noise";
+        c.mask_mode = d.mask_mode;
+        if (!d.preserve) c.preserve_background = false;
+        train_settle_background(c, d.masks);
+        check((c.background_transparency_suppression == "noise") == d.kept,
+              "a skybox keeps the transparency draw only with segments that train it");
     }
 
     cfg.mask_mode = "ignore";

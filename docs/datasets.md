@@ -286,10 +286,12 @@ and normals are never read on a segment.
 `background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
 a background that changes every step behind everything else -- kept and
 ignored pixels -- so half-transparent splats cost more; a segment keeps
-`background_mode`. A skybox turns it off, whatever the preset or the setting
-says: the draw would cover the sky and keep it from training. `pseudorandom` suppresses harder than `noise`, `random`
-more gently. The viewer has no mask: `rgb` shows the draw as flat grey, or
-`background_mode` when the run trains segments, and `rgb_raw` the step's draw.
+`background_mode`. A skybox therefore needs segments that train it
+(`preserve_background`) to be used with a draw; without them the draw is turned
+off, whatever the preset or the setting says, since it would hide the skybox.
+`pseudorandom` suppresses harder than `noise`, `random` more gently. The viewer
+has no mask: `rgb` shows the draw as flat grey, or `background_mode` when the
+run trains segments, and `rgb_raw` the step's draw.
 
 The decoded mask is a byte of flags per pixel: bit 0 says the colour is
 supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a

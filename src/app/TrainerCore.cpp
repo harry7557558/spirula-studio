@@ -1779,7 +1779,7 @@ void TrainerSession::setup_engine() {
 }
 
 void TrainerSession::setup_engine_steps() {
-    train_settle_background(cfg);
+    train_settle_background(cfg, has_mask);
 #ifndef SS_BACKEND_VULKAN
     check_cuda_runtime();
 #endif
@@ -2163,11 +2163,12 @@ void TrainerSession::restore_checkpoint() {
         cfg.background_sv_cells = bg_cells;
     }
     // The checkpoint may have brought a skybox the settings did not ask for.
-    train_settle_background(cfg);
+    train_settle_background(cfg, has_mask);
     if (cfg.background_mode == "skybox") {
         const ColorResolution color = resolve_color(cfg);
-        engine_init_background_suppression(BackgroundSuppression::None, (int)color.splat_transfer,
-                                           color.splat_linear);
+        engine_init_background_suppression(
+            background_suppression_from_name(cfg.background_transparency_suppression),
+            (int)color.splat_transfer, color.splat_linear);
     }
     log(lfmt(lmsg::resumed_from, {r.tar_path.string(), (long long)start_step}));
 }
