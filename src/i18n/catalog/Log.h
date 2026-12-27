@@ -1222,35 +1222,42 @@ SS_MSG(photo_kept_unconverted,
     RU("{0} скопирован без изменений, а не перекодирован."),
     TR("{0} yeniden kodlanmak yerine olduğu gibi kopyalandı."));
 
-SS_MSG(heif_exif_left_behind,
-    EN("HEIC photos converted by ffmpeg: {0}. ffmpeg leaves their EXIF behind, "
-       "so the reconstruction has no focal length or GPS from them."),
-    JA("ffmpeg で変換した HEIC 写真: {0}。ffmpeg は EXIF を引き継がないため、"
-       "再構成にはそれらの焦点距離も GPS もありません。"),
-    ZH_HANS("用 ffmpeg 转换的 HEIC 照片：{0}。ffmpeg 不会保留它们的 EXIF，"
-            "因此重建时没有这些照片的焦距和 GPS。"),
-    ZH_HANT("用 ffmpeg 轉換的 HEIC 照片：{0}。ffmpeg 不會保留它們的 EXIF，"
-            "因此重建時沒有這些照片的焦距和 GPS。"),
-    KO("ffmpeg 으로 변환한 HEIC 사진: {0}. ffmpeg 은 EXIF 를 옮기지 않으므로 "
-       "재구성에는 이 사진들의 초점 거리와 GPS 가 없습니다."),
-    DE("Mit ffmpeg umgewandelte HEIC-Fotos: {0}. ffmpeg übernimmt ihre "
-       "EXIF-Daten nicht, der Rekonstruktion fehlen daher ihre Brennweite und "
-       "ihr GPS."),
-    FR("Photos HEIC converties par ffmpeg : {0}. ffmpeg ne reprend pas leurs "
-       "EXIF : la reconstruction n'a ni leur focale ni leur GPS."),
-    ES("Fotos HEIC convertidas con ffmpeg: {0}. ffmpeg no conserva su EXIF, así "
-       "que la reconstrucción no tiene su distancia focal ni su GPS."),
-    PT("Fotos HEIC convertidas pelo ffmpeg: {0}. O ffmpeg não conserva o EXIF "
-       "delas, por isso a reconstrução fica sem a distância focal e o GPS."),
-    IT("Foto HEIC convertite con ffmpeg: {0}. ffmpeg non ne conserva l'EXIF, "
-       "quindi la ricostruzione non ha la loro focale né il GPS."),
-    NL("HEIC-foto's omgezet door ffmpeg: {0}. ffmpeg neemt hun EXIF niet mee, "
-       "dus de reconstructie heeft hun brandpuntsafstand en GPS niet."),
-    RU("Фото HEIC, преобразованные ffmpeg: {0}. ffmpeg не переносит их EXIF, "
-       "поэтому у реконструкции нет их фокусного расстояния и GPS."),
-    TR("ffmpeg ile dönüştürülen HEIC fotoğraflar: {0}. ffmpeg EXIF bilgilerini "
-       "taşımıyor; bu yüzden yeniden yapılandırmada odak uzaklıkları ve GPS "
-       "yok."));
+SS_MSG(photos_without_exif,
+    EN("Photos without EXIF after ffmpeg converted them: {0}. The reconstruction "
+       "has no focal length or GPS from them. ffmpeg 8.1 or newer keeps it for "
+       "JPEG XL and AVIF."),
+    JA("ffmpeg での変換後に EXIF がない写真: {0}。再構成にはそれらの焦点距離も "
+       "GPS もありません。JPEG XL と AVIF では ffmpeg 8.1 以降なら保持されます。"),
+    ZH_HANS("经 ffmpeg 转换后没有 EXIF 的照片：{0}。重建时没有这些照片的焦距和 GPS。"
+            "对于 JPEG XL 和 AVIF，ffmpeg 8.1 或更新的版本会保留 EXIF。"),
+    ZH_HANT("經 ffmpeg 轉換後沒有 EXIF 的照片：{0}。重建時沒有這些照片的焦距和 GPS。"
+            "對於 JPEG XL 和 AVIF，ffmpeg 8.1 或更新的版本會保留 EXIF。"),
+    KO("ffmpeg 변환 후 EXIF 가 없는 사진: {0}. 재구성에는 이 사진들의 초점 거리와 "
+       "GPS 가 없습니다. JPEG XL 과 AVIF 는 ffmpeg 8.1 이상에서 유지됩니다."),
+    DE("Fotos ohne EXIF nach der Umwandlung durch ffmpeg: {0}. Der "
+       "Rekonstruktion fehlen ihre Brennweite und ihr GPS. Bei JPEG XL und AVIF "
+       "behält ffmpeg ab Version 8.1 die EXIF-Daten."),
+    FR("Photos sans EXIF après conversion par ffmpeg : {0}. La reconstruction "
+       "n'a ni leur focale ni leur GPS. Pour JPEG XL et AVIF, ffmpeg 8.1 ou plus "
+       "récent les conserve."),
+    ES("Fotos sin EXIF tras convertirlas ffmpeg: {0}. La reconstrucción no tiene "
+       "su distancia focal ni su GPS. Con JPEG XL y AVIF, ffmpeg 8.1 o posterior "
+       "lo conserva."),
+    PT("Fotos sem EXIF depois da conversão pelo ffmpeg: {0}. A reconstrução fica "
+       "sem a distância focal e o GPS delas. Em JPEG XL e AVIF, o ffmpeg 8.1 ou "
+       "mais recente conserva-o."),
+    IT("Foto senza EXIF dopo la conversione con ffmpeg: {0}. La ricostruzione "
+       "non ha la loro focale né il GPS. Per JPEG XL e AVIF, ffmpeg 8.1 o "
+       "successivo lo conserva."),
+    NL("Foto's zonder EXIF na omzetting door ffmpeg: {0}. De reconstructie heeft "
+       "hun brandpuntsafstand en GPS niet. Bij JPEG XL en AVIF behoudt ffmpeg "
+       "8.1 of nieuwer die."),
+    RU("Фото без EXIF после преобразования в ffmpeg: {0}. У реконструкции нет их "
+       "фокусного расстояния и GPS. Для JPEG XL и AVIF их сохраняет ffmpeg 8.1 "
+       "или новее."),
+    TR("ffmpeg sonrası EXIF içermeyen fotoğraflar: {0}. Yeniden yapılandırmada "
+       "odak uzaklıkları ve GPS yok. ffmpeg 8.1 veya yenisi bunları JPEG XL ve "
+       "AVIF için korur."));
 
 // {1} the reason, English: ffmpeg's last line or the decoder's message.
 SS_MSG(err_heif_convert_failed,
@@ -1269,38 +1276,38 @@ SS_MSG(err_heif_convert_failed,
     TR("{0} JPEG'e dönüştürülemedi: {1}"));
 
 SS_MSG(err_heif_in_dataset_folder,
-    EN("{0} holds HEIC photos and is also this dataset's own images folder, so "
+    EN("{0} holds HEIC/JXL/AVIF photos and is also this dataset's own images folder, so "
        "their JPEGs have nowhere to go. Choose another output folder."),
-    JA("{0} には HEIC 写真があり、このデータセット自身の画像フォルダーでもある"
+    JA("{0} には HEIC/JXL/AVIF 写真があり、このデータセット自身の画像フォルダーでもある"
        "ため、変換した JPEG の置き場所がありません。別の出力フォルダーを選んで"
        "ください。"),
-    ZH_HANS("{0} 里有 HEIC 照片，同时它又是这个数据集自己的图像文件夹，转换出的 "
+    ZH_HANS("{0} 里有 HEIC/JXL/AVIF 照片，同时它又是这个数据集自己的图像文件夹，转换出的 "
             "JPEG 无处存放。请选择另一个输出文件夹。"),
-    ZH_HANT("{0} 裡有 HEIC 照片，同時它又是這個資料集自己的影像資料夾，轉換出的 "
+    ZH_HANT("{0} 裡有 HEIC/JXL/AVIF 照片，同時它又是這個資料集自己的影像資料夾，轉換出的 "
             "JPEG 無處存放。請選擇另一個輸出資料夾。"),
-    KO("{0} 에는 HEIC 사진이 있고 이 데이터셋 자신의 이미지 폴더이기도 해서, "
+    KO("{0} 에는 HEIC/JXL/AVIF 사진이 있고 이 데이터셋 자신의 이미지 폴더이기도 해서, "
        "변환한 JPEG 를 둘 곳이 없습니다. 다른 출력 폴더를 고르세요."),
-    DE("{0} enthält HEIC-Fotos und ist zugleich der eigene Bildordner dieses "
+    DE("{0} enthält HEIC/JXL/AVIF-Fotos und ist zugleich der eigene Bildordner dieses "
        "Datensatzes, daher gibt es keinen Platz für ihre JPEGs. Wählen Sie einen "
        "anderen Ausgabeordner."),
-    FR("{0} contient des photos HEIC et est aussi le dossier d'images propre à "
-       "ce jeu de données : leurs JPEG n'ont nulle part où aller. Choisissez un "
-       "autre dossier de sortie."),
-    ES("{0} contiene fotos HEIC y es también la carpeta de imágenes propia de "
+    FR("{0} contient des photos HEIC/JXL/AVIF et est aussi le dossier d'images "
+       "de ce jeu de données : leurs JPEG n'ont nulle part où aller. Choisissez "
+       "un autre dossier de sortie."),
+    ES("{0} contiene fotos HEIC/JXL/AVIF y es también la carpeta de imágenes propia de "
        "este conjunto de datos, así que sus JPEG no tienen dónde ir. Elige otra "
        "carpeta de salida."),
-    PT("{0} contém fotos HEIC e é também a pasta de imagens do próprio conjunto "
+    PT("{0} contém fotos HEIC/JXL/AVIF e é também a pasta de imagens do próprio conjunto "
        "de dados, por isso os JPEG delas não têm para onde ir. Escolha outra "
        "pasta de saída."),
-    IT("{0} contiene foto HEIC ed è anche la cartella delle immagini di questo "
+    IT("{0} contiene foto HEIC/JXL/AVIF ed è anche la cartella delle immagini di questo "
        "set di dati, quindi i loro JPEG non hanno dove andare. Scelga un'altra "
        "cartella di destinazione."),
-    NL("{0} bevat HEIC-foto's en is ook de eigen beeldenmap van deze dataset, "
+    NL("{0} bevat HEIC/JXL/AVIF-foto's en is ook de eigen beeldenmap van deze dataset, "
        "dus hun JPEG's kunnen nergens heen. Kies een andere uitvoermap."),
-    RU("В {0} есть фото HEIC, и это же собственная папка изображений набора "
+    RU("В {0} есть фото HEIC/JXL/AVIF, и это же собственная папка изображений набора "
        "данных, так что их JPEG некуда положить. Выберите другую выходную "
        "папку."),
-    TR("{0} HEIC fotoğraflar içeriyor ve aynı zamanda bu veri kümesinin kendi "
+    TR("{0} HEIC/JXL/AVIF fotoğraflar içeriyor ve aynı zamanda bu veri kümesinin kendi "
        "görüntü klasörü; bu yüzden JPEG'lerinin gidecek yeri yok. Başka bir "
        "çıktı klasörü seçin."));
 
@@ -1331,6 +1338,21 @@ SS_MSG(err_ffmpeg_heif_too_old,
        "7.0 или новее умеет."),
     TR("ffmpeg '{0}' {1} sürümünde ve bir HEIC fotoğrafını karolarından "
        "birleştiremiyor. 7.0 veya daha yeni bir sürüm bunu yapabiliyor."));
+
+SS_MSG(err_ffmpeg_no_decoder,
+    EN("ffmpeg '{0}' has no {1} decoder. A full build of ffmpeg has one."),
+    JA("ffmpeg '{0}' には {1} デコーダーがありません。フル版の ffmpeg にはあります。"),
+    ZH_HANS("ffmpeg '{0}' 没有 {1} 解码器。完整版 ffmpeg 带有该解码器。"),
+    ZH_HANT("ffmpeg '{0}' 沒有 {1} 解碼器。完整版 ffmpeg 帶有該解碼器。"),
+    KO("ffmpeg '{0}' 에는 {1} 디코더가 없습니다. 전체 빌드 ffmpeg 에는 있습니다."),
+    DE("ffmpeg '{0}' hat keinen {1}-Decoder. Ein vollständiger ffmpeg-Build hat einen."),
+    FR("ffmpeg '{0}' n'a pas de décodeur {1}. Une version complète de ffmpeg en a un."),
+    ES("ffmpeg '{0}' no tiene decodificador de {1}. Una versión completa de ffmpeg sí."),
+    PT("O ffmpeg '{0}' não tem descodificador de {1}. Uma versão completa do ffmpeg tem."),
+    IT("ffmpeg '{0}' non ha un decodificatore {1}. Una versione completa di ffmpeg sì."),
+    NL("ffmpeg '{0}' heeft geen {1}-decoder. Een volledige build van ffmpeg wel."),
+    RU("В ffmpeg '{0}' нет декодера {1}. В полной сборке ffmpeg он есть."),
+    TR("ffmpeg '{0}' içinde {1} kod çözücüsü yok. Tam ffmpeg derlemesinde var."));
 
 SS_MSG(packed_shape_as_dual,
     EN("{0} is {1}x{2}, neither 2:1 nor 1:1; it is read as two fisheye images "

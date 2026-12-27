@@ -121,7 +121,7 @@ inline size_t tiffTypeSize(uint16_t t) {
     switch (t) {
         case 1: case 2: case 6: case 7: return 1;   // BYTE, ASCII, SBYTE, UNDEFINED
         case 3: case 8: return 2;                   // SHORT, SSHORT
-        case 4: case 9: case 11: return 4;          // LONG, SLONG, FLOAT
+        case 4: case 9: case 11: case 13: return 4; // LONG, SLONG, FLOAT, IFD
         case 5: case 10: case 12: return 8;         // RATIONAL, SRATIONAL, DOUBLE
         default: return 0;
     }
@@ -143,7 +143,7 @@ inline bool tiffValue(const TiffReader& r, size_t entry, double& out) {
             return q != nullptr;
         }
         case 3: out = r.u16(vo); return true;
-        case 4: out = r.u32(vo); return true;
+        case 4: case 13: out = r.u32(vo); return true;   // ffmpeg points at IFDs with 13
         case 9: out = (int32_t)r.u32(vo); return true;
         case 5: {
             uint32_t num = r.u32(vo), den = r.u32(vo + 4);
@@ -345,6 +345,27 @@ inline std::vector<uint8_t> readApp1Segment(const std::string& path, const char*
 // when there is none.
 inline std::vector<uint8_t> readExifSegment(const std::string& path) {
     return detail::readApp1Segment(path, "Exif\0\0", 6);
+}
+
+// A PNG's eXIf chunk in the same form; empty when none comes before the pixels.
+inline std::vector<uint8_t> readPngExif(const std::string& path) {
+    std::vector<uint8_t> out;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return out;
+    uint8_t h[8];
+    bool more = std::fread(h, 1, 8, f) == 8 && std::memcmp(h, "\x89PNG\r\n\x1a\n", 8) == 0;
+    while (more && std::fread(h, 1, 8, f) == 8 && std::memcmp(h + 4, "IDAT", 4) != 0) {
+        const uint32_t n = (uint32_t)h[0] << 24 | (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
+        if (std::memcmp(h + 4, "eXIf", 4) == 0 && n <= 65535) {
+            out = {'E', 'x', 'i', 'f', 0, 0};
+            out.resize(6 + (size_t)n);
+            if (std::fread(out.data() + 6, 1, n, f) != n) out.clear();
+            break;
+        }
+        more = n < 0x7fffffffu - 4 && std::fseek(f, (long)n + 4, SEEK_CUR) == 0;
+    }
+    fclose(f);
+    return out;
 }
 
 // A JPEG's XMP packet, the text after the namespace header; empty when there

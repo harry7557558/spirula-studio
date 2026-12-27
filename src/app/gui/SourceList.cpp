@@ -159,7 +159,7 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
         if (s.packed_lenses >= 2) s.rig = kRigOwn;
         // Insta360 photos can be stitched, as their videos are.
         if (s.packed_lenses >= 2) s.pano360_fit.fisheye = packed_photo_stitch(first_packed_photo(s.path));
-        s.heif = folder_has_heif(s.path);
+        s.import_only = folder_has_import_only(s.path);
     }
     s.camera_model = default_lens(s);
     return s;
@@ -375,14 +375,14 @@ std::string workspace_base(const std::vector<PrepInput>& sources, bool& exact) {
             base = session.string() + "_dataset";
         } else if (sources[0].is_video) {
             base = (p.parent_path() / (p.stem().string() + "_dataset")).string();
-        } else if (named_images(p) && !sources[0].heif) {
+        } else if (named_images(p) && !sources[0].import_only) {
             // A dataset folder: images/ (and masks/) are already where every
             // parser looks for them, so the reconstruction belongs beside them
             // as sparse/ -- in that folder, not in a copy of it with a suffix.
             base = p.parent_path().string();
             exact = true;
         } else if (named_images(p)) {
-            // ... unless they are HEIC, whose JPEGs need an images/ of their own.
+            // ... unless they become JPEGs, which need an images/ of their own.
             base = p.parent_path().string() + "_dataset";
         } else {
             base = sources[0].path + "_dataset";

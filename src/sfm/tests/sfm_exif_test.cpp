@@ -34,7 +34,8 @@ namespace {
 
 // A little-endian TIFF block: IFD0 with Orientation and an Exif sub-IFD
 // pointer, the sub-IFD carrying FocalLengthIn35mmFilm and the pixel size.
-std::vector<uint8_t> make_tiff(int orientation, int px_w, int px_h, int f35) {
+std::vector<uint8_t> make_tiff(int orientation, int px_w, int px_h, int f35,
+                               unsigned pointer_type = 4) {
     std::vector<uint8_t> b;
     auto u16 = [&b](unsigned v) {
         b.push_back((uint8_t)v);
@@ -56,7 +57,7 @@ std::vector<uint8_t> make_tiff(int orientation, int px_w, int px_h, int f35) {
     const uint32_t sub = ifd0 + 2 + n0 * 12 + 4;
     u16((unsigned)n0);
     entry(0x0112, 3, (uint32_t)orientation);
-    entry(0x8769, 4, sub);
+    entry(0x8769, pointer_type, sub);
     u32(0);                       // no IFD1
     u16(3);
     entry(0xA405, 3, (uint32_t)f35);       // FocalLengthIn35mmFilm
@@ -146,6 +147,21 @@ void write_jpeg_with_exif(const std::string& path, const std::vector<uint8_t>& t
     out.write((const char*)f.data(), (std::streamsize)f.size());
 }
 
+// The chunks readPngExif walks, lengths right and CRCs zero.
+void write_png_with_exif(const std::string& path, const std::vector<uint8_t>& tiff) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << "\x89PNG\r\n\x1a\n";
+    auto chunk = [&out](const char* type, const std::vector<uint8_t>& body) {
+        for (int s = 24; s >= 0; s -= 8) out.put((char)(body.size() >> s));
+        out.write(type, 4);
+        out.write((const char*)body.data(), (std::streamsize)body.size());
+        out.write("\0\0\0\0", 4);
+    };
+    chunk("IHDR", std::vector<uint8_t>(13));
+    chunk("eXIf", tiff);
+    chunk("IDAT", {});
+}
+
 }  // namespace
 
 static void check_up_matches_turn();
@@ -182,6 +198,15 @@ static int cmdExifTest(int, char**) {
     check(e.pixel_width == 3000 && e.pixel_height == 4000,
           "cleared: the other tags are untouched");
     std::remove(path.c_str());
+
+    // ---- a PNG's eXIf chunk, in the same form as the JPEG's segment ----
+    const std::string png = "sfm_exif_test.tmp.png";
+    write_png_with_exif(png, make_tiff(6, 4000, 3000, 24, 13));
+    seg = readPngExif(png);
+    check(seg.size() > 6 && parseExifTiff(seg.data() + 6, seg.size() - 6).focal_35mm == 24,
+          "a PNG's eXIf reads back, its sub-IFD pointer of type IFD");
+    check(readPngExif(path).empty(), "a file that is not there has none");
+    std::remove(png.c_str());
 
     // ---- GPS: a position, and the zeros a camera writes without a fix ----
     std::vector<uint8_t> fix = make_gps_tiff(43.25, 79.5);

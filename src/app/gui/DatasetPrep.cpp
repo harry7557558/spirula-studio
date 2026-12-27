@@ -115,7 +115,7 @@ bool is_image_file(const fs::path& p) {
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
            e == ".tif" || e == ".tiff" || e == ".bmp" || e == ".exr" ||
-           e == ".insp" || is_heif_path(p.string());
+           e == ".insp" || is_import_only_photo(p.string());
 }
 
 spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel) {
@@ -1220,13 +1220,13 @@ std::string capture_session_of(const std::string& video, size_t* videos) {
     return {};
 }
 
-bool folder_has_heif(const std::string& dir) {
+bool folder_has_import_only(const std::string& dir) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return false;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end;
          it.increment(ec)) {
         if (image_discovery::skip_ignored(it)) continue;
-        if (it->is_regular_file(ec) && is_heif_path(it->path().string())) return true;
+        if (it->is_regular_file(ec) && is_import_only_photo(it->path().string())) return true;
     }
     return false;
 }
@@ -2093,7 +2093,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
     // Asked of the disk rather than trusted: a folder that gained a HEIC since
     // it was added would otherwise be read in place.
     for (PrepInput& in : job.inputs)
-        if (!in.is_video) in.heif = folder_has_heif(in.path);
+        if (!in.is_video) in.import_only = folder_has_import_only(in.path);
     if (job.source_identity.empty() && !snapshot_frame_sources(job, error)) return false;
     std::vector<bool> kept_frames(job.inputs.size(), false);
     if (job.resume && !job.redo_frames) {
@@ -2125,7 +2125,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
 #ifdef SS_BUILD_SAM
     bool wants_frame_device = false;
     for (const PrepInput& in : job.inputs)
-        if (in.is_video || (in.heif && !job.force_external_decode)) {
+        if (in.is_video || (in.import_only && !job.force_external_decode)) {
             wants_frame_device = true;
             break;
         }
@@ -3620,7 +3620,7 @@ bool heif_to_jpeg(const fs::path& from, const fs::path& to, bool builtin,
     return true;
 }
 
-// Decode, turn by `orientation`, then JPEG. Alpha is a cut-out, not decoration,
+// Decode to 8 bits, turn by `orientation`, then JPEG. Alpha is a cut-out, not decoration,
 // so it becomes `mask_to` gated at 128 (opaque = keep). The mask is written
 // FIRST: a resumed run reads the photo's existence as proof the pair is complete.
 bool convert_to_jpeg(const fs::path& from, const fs::path& to,
@@ -3629,7 +3629,7 @@ bool convert_to_jpeg(const fs::path& from, const fs::path& to,
     const std::string src = from.string();
     int w = 0, h = 0, ch = 0;
     if (!stbi_info(src.c_str(), &w, &h, &ch)) return false;
-    if (ch < 1 || ch > 4 || stbi_is_16_bit(src.c_str())) return false;
+    if (ch < 1 || ch > 4) return false;
     const bool alpha = ch == 2 || ch == 4;
     // Nowhere to put the cut-out: copying keeps it, re-encoding would lose it.
     if (alpha && mask_to.empty()) return false;
@@ -3675,9 +3675,9 @@ bool convert_to_jpeg(const fs::path& from, const fs::path& to,
         fs::create_directories(mask_to.parent_path(), ec);
         ok = stbi_write_png(mask_to.string().c_str(), dw, dh, 1, mask.data(), dw) != 0;
     }
-    if (ok)
-        ok = write_jpeg_with_exif(to, dw, dh, color, rgb,
-                                  sfm::readExifSegment(src));
+    std::vector<uint8_t> exif = sfm::readExifSegment(src);
+    if (exif.empty()) exif = sfm::readPngExif(src);
+    if (ok) ok = write_jpeg_with_exif(to, dw, dh, color, rgb, std::move(exif));
     stbi_image_free(px);
     // A half-written pair is worse than none: the next run would keep it.
     if (!ok) {
@@ -3687,6 +3687,25 @@ bool convert_to_jpeg(const fs::path& from, const fs::path& to,
     }
     wrote_mask = alpha;
     return true;
+}
+
+// A JPEG XL or AVIF photo, by way of ffmpeg's PNG of it.
+bool ffmpeg_photo_to_jpeg(const fs::path& from, const fs::path& to, const fs::path& mask_to,
+                          const std::string& ffmpeg_exe, const std::atomic<bool>& cancel,
+                          bool& wrote_mask, bool& no_exif, std::string& error) {
+    fs::path png = to;
+    png += ".png.part";
+    if (!ffmpeg_photo_to_png(ffmpeg_exe, from.string(), png.string(), !mask_to.empty(),
+                             cancel, error))
+        return false;
+    no_exif = sfm::readPngExif(png.string()).empty();
+    const bool ok = convert_to_jpeg(png, to, mask_to, 1, wrote_mask);
+    std::error_code ec;
+    fs::remove(png, ec);
+    if (!ok)
+        error = fmt(lmsg::err_heif_convert_failed,
+                    {from.string(), "cannot write " + to.string()});
+    return ok;
 }
 
 // `from`'s lenses in frame order, one file each in `to` (empty skips the lens),
@@ -3742,7 +3761,7 @@ struct PhotoMove {
     // `stitch`, one per view of the stitch.
     std::vector<fs::path> split;
     bool stitch = false;
-    bool heif = false;     // converted to `to` whatever the import mode
+    bool import_only = false;   // converted to `to` whatever the import mode
 };
 
 // A packed photo folder stitched: per frame size, the views and their maps
@@ -3874,18 +3893,16 @@ std::vector<PhotoMove> plan_photo_moves(const std::vector<fs::path>& files,
             plan.push_back(std::move(m));
             continue;
         }
-        if (is_heif_path(f.string())) {
+        if (is_import_only_photo(f.string())) {
             // Converted whatever the import mode, for the same reason.
-            fs::path cand = m.to.parent_path() / (rel.stem().string() + ".jpg");
+            const std::string stem = rel.stem().string();
+            fs::path cand = m.to.parent_path() / (stem + ".jpg");
             if (taken.count(cand))
-                cand = m.to.parent_path() / (rel.stem().string() + "_heic.jpg");
+                cand = m.to.parent_path() / (stem + "_" + lower_ext(f.string()).substr(1) + ".jpg");
             taken.insert(cand);
             m.to = cand;
-            m.heif = true;
-            plan.push_back(std::move(m));
-            continue;
-        }
-        if (convert && jpeg_candidate_ext(f)) {
+            m.import_only = true;
+        } else if (convert && jpeg_candidate_ext(f)) {
             const fs::path cand =
                 m.to.parent_path() / (m.to.stem().string() + ".jpg");
             if (taken.insert(cand).second) {
@@ -3899,9 +3916,9 @@ std::vector<PhotoMove> plan_photo_moves(const std::vector<fs::path>& files,
             m.convert = m.orientation != 1;
         }
         // Only a format that can carry alpha needs a name held for its mask.
-        if (m.convert && !mask_root.empty() && !is_jpeg_ext(f)) {
+        if ((m.convert || m.import_only) && !mask_root.empty() && !is_jpeg_ext(f)) {
             const fs::path cand =
-                mask_root / rel.parent_path() / (rel.stem().string() + ".png");
+                mask_root / rel.parent_path() / (m.to.stem().string() + ".png");
             if (mask_taken.insert(cand).second) m.mask_to = cand;
         }
         plan.push_back(std::move(m));
@@ -3926,7 +3943,7 @@ std::string photo_behind(const std::string& given, const fs::path& rel) {
 struct GatherTally {
     std::atomic<int> converted{0}, linked{0}, copied{0}, moved{0}, kept{0};
     std::atomic<int> masked{0};
-    std::atomic<int> heif_by_ffmpeg{0};
+    std::atomic<int> no_exif{0};
     std::atomic<int64_t> done{0};
 };
 
@@ -4224,7 +4241,7 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
         std::error_code same_ec;
         if (fs::exists(t.to, same_ec) &&
             fs::equivalent(t.from, t.to, same_ec) && !same_ec) {
-            if (t.photos && in.heif) {
+            if (t.photos && in.import_only) {
                 error = fmt(lmsg::err_heif_in_dataset_folder, {t.to.string()});
                 return false;
             }
@@ -4256,7 +4273,7 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
         // brought, which is the answer its owner already gave and which this
         // loop fills after the photos.
         const fs::path derived_masks =
-            convert && !with_masks ? fs::path(masks) : fs::path();
+            t.photos && !with_masks ? fs::path(masks) : fs::path();
         std::vector<std::string> shape_notes;
         // A stitched folder's photos become its views; its masks stay as named.
         std::vector<std::string> view_dirs;
@@ -4270,10 +4287,11 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
             plan_photo_moves(files, t.from, t.to, derived_masks, convert, in.active_lens, shape_notes,
                              stitch ? &view_dirs : nullptr);
         for (const std::string& n : shape_notes) log(n, /*detail=*/false);
-        bool any_split = false, any_heif = false;
+        bool any_split = false, any_import_only = false, any_heif = false;
         for (const PhotoMove& m : plan) {
             any_split = any_split || !m.split.empty();
-            any_heif = any_heif || m.heif;
+            any_import_only = any_import_only || m.import_only;
+            any_heif = any_heif || is_heif_path(m.from.string());
         }
         // Asked only now: the answer creates the inference context, which run()
         // froze a device for because this input holds HEIC.
@@ -4322,14 +4340,19 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
                     failure = fmt(lmsg::err_packed_split_failed, {m.from.string()});
                 return false;
             }
-            if (m.heif) {
-                bool by_ffmpeg = false;
+            if (m.import_only) {
+                bool no_exif = false, wrote_mask = false;
                 std::string note, why;
-                const bool ok = heif_to_jpeg(m.from, m.to, heif_builtin, job.ffmpeg_exe,
-                                             _cancel, by_ffmpeg, note, why);
+                const bool ok =
+                    is_heif_path(m.from.string())
+                        ? heif_to_jpeg(m.from, m.to, heif_builtin, job.ffmpeg_exe,
+                                       _cancel, no_exif, note, why)
+                        : ffmpeg_photo_to_jpeg(m.from, m.to, m.mask_to, job.ffmpeg_exe,
+                                               _cancel, wrote_mask, no_exif, why);
                 if (ok) {
                     tally.converted++;
-                    if (by_ffmpeg) tally.heif_by_ffmpeg++;
+                    if (no_exif) tally.no_exif++;
+                    if (wrote_mask) tally.masked++;
                 }
                 std::lock_guard<std::mutex> lk(notes_mu);
                 if (!note.empty() && notes.size() < 20) notes.push_back(note);
@@ -4338,8 +4361,8 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
             }
             if (m.convert) {
                 bool wrote_mask = false;
-                if (convert_to_jpeg(m.from, m.to, m.mask_to, m.orientation,
-                                    wrote_mask)) {
+                if (!stbi_is_16_bit(m.from.string().c_str()) &&
+                    convert_to_jpeg(m.from, m.to, m.mask_to, m.orientation, wrote_mask)) {
                     tally.converted++;
                     if (wrote_mask) tally.masked++;
                     return true;
@@ -4393,7 +4416,7 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
         // decoded frame that glibc faults in on every call: 24 MB at 4K, ~320 MB .insp.
         const unsigned cores = spirula::hardware_threads();
         const int threads =
-            convert || any_split || any_heif
+            convert || any_split || any_import_only
                 ? (int)std::clamp<unsigned>(cores ? cores : 1u, 1u, any_split ? 4u : 8u)
                 : 1;
         std::atomic<int> live{0};
@@ -4465,7 +4488,7 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
         if (move)
             log(fmt(lmsg::moved_kept,
                     {(long long)tally.moved.load(), (long long)tally.kept.load()}));
-        else if (convert || any_heif)
+        else if (convert || any_import_only)
             log(fmt(lmsg::converted_copied_kept,
                     {(long long)tally.converted.load(),
                      (long long)(tally.linked.load() + tally.copied.load()),
@@ -4475,9 +4498,8 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
                     {(long long)tally.linked.load(),
                      (long long)tally.copied.load(),
                      (long long)tally.kept.load()}));
-        if (tally.heif_by_ffmpeg.load() > 0)
-            log(fmt(lmsg::heif_exif_left_behind,
-                    {(long long)tally.heif_by_ffmpeg.load()}),
+        if (tally.no_exif.load() > 0)
+            log(fmt(lmsg::photos_without_exif, {(long long)tally.no_exif.load()}),
                 /*detail=*/false);
         if (tally.masked.load() > 0) {
             log(fmt(lmsg::masks_from_alpha,

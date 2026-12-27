@@ -14,6 +14,7 @@
 #include "app/gui/FilmReel.h"
 #include "app/gui/HeifPhoto.h"
 #include "app/gui/PickSheet.h"
+#include "app/gui/Subprocess.h"
 #include "app/gui/mask/MaskLayer.h"
 #include "core/Sha256.h"
 #include "core/SourcePath.h"
@@ -460,16 +461,16 @@ void test_model_masking_needs_segmentation() {
 
 }  // namespace
 
-// A HEIC folder is never read in place, and a run with nothing that can read
-// it names the decoder it needed and leaves no half-written JPEG behind.
-void test_heif_folder() {
-    const fs::path root = scratch("heif");
+// A HEIC, JPEG XL or AVIF folder is never read in place, and a run with nothing
+// that can read it names the decoder it needed and leaves no half-written JPEG.
+void test_import_only_folder(const std::string& name) {
+    const fs::path root = scratch("import_only");
     const fs::path photos = root / "photos", ws = root / "dataset";
     for (int i = 0; i < 3; i++) write_jpg(photos / (std::string(1, (char)('a' + i)) + ".jpg"), 16, 12, i);
-    check(!gui::folder_has_heif(photos.string()), "a folder of JPEGs holds no HEIC");
-    std::ofstream(photos / "d.HEIC", std::ios::binary) << "not a photo";
-    check(gui::folder_has_heif(photos.string()) && gui::is_image_file(photos / "d.HEIC"),
-          "a .HEIC is a photo, whatever its case");
+    check(!gui::folder_has_import_only(photos.string()), "a folder of JPEGs is read in place");
+    std::ofstream(photos / name, std::ios::binary) << "not a photo";
+    check(gui::folder_has_import_only(photos.string()) && gui::is_image_file(photos / name),
+          name + " is a photo, whatever its case");
 
     gui::PrepJob job;
     job.workspace = ws.string();
@@ -477,11 +478,11 @@ void test_heif_folder() {
     job.ffmpeg_exe = (root / "no-such-ffmpeg").string();
     gui::PrepInput in;
     in.path = photos.string();
-    in.heif = true;
+    in.import_only = true;
     job.inputs = {in};
     check(!gui::reads_photos_in_place(job.inputs, job.photo_import),
-          "a HEIC folder is not read in place");
-    job.inputs[0].heif = false;   // run() asks the disk itself
+          "a folder with " + name + " is not read in place");
+    job.inputs[0].import_only = false;   // run() asks the disk itself
     gui::RunProgress prog;
     std::string err;
     const bool ran = run_prep(job, prog, err);
@@ -520,6 +521,62 @@ int files_in(const fs::path& dir) {
     for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
         n += it->is_regular_file(ec) ? 1 : 0;
     return n;
+}
+
+// A cut-out in either format becomes a JPEG and a mask whatever the import
+// mode, and one cut short fails the run instead of hanging it.
+void test_ffmpeg_photos() {
+    const fs::path root = scratch("ffmpeg_photos");
+    const int W = 64, H = 48;
+    std::vector<uint8_t> px((size_t)W * H * 4, 200);
+    for (size_t i = 0; i < (size_t)W * H; i++) px[i * 4 + 3] = i % W < W / 2 ? 0 : 255;
+    const std::string cut = (root / "cut.png").string();
+    stbi_write_png(cut.c_str(), W, H, 4, px.data(), W * 4);
+    const std::vector<std::pair<std::string, std::vector<std::string>>> formats{
+        {"jxl", {"-c:v", "libjxl"}},
+        {"avif", {"-filter_complex", "format=yuva420p,split[c][b];[b]alphaextract[a]",
+                  "-map", "[c]", "-map", "[a]", "-c:v", "libaom-av1", "-still-picture", "1"}}};
+    std::atomic<bool> cancel{false};
+    for (const auto& [ext, encoder] : formats) {
+        const fs::path photos = root / ext / "photos", ws = root / ext / "dataset";
+        const fs::path photo = photos / ("cut." + ext);
+        std::error_code ec;
+        fs::create_directories(photos, ec);
+        std::vector<std::string> argv{"ffmpeg", "-nostdin", "-v", "error", "-i", cut};
+        argv.insert(argv.end(), encoder.begin(), encoder.end());
+        argv.push_back(photo.string());
+        if (!gui::command_exists("ffmpeg") ||
+            gui::run_process(argv, "", [](const std::string&) {}, cancel) != 0) {
+            std::printf("SKIP this ffmpeg writes no %s\n", ext.c_str());
+            continue;
+        }
+        for (const char* name : {"cut.jpg", "a.jpg"}) write_jpg(photos / name, 16, 12, 0);
+        gui::PrepJob job;
+        job.workspace = ws.string();
+        job.photo_import = gui::PhotoImport::InPlace;
+        gui::PrepInput in;
+        in.path = photos.string();
+        job.inputs = {in};
+        gui::RunProgress prog;
+        std::string err;
+        const bool ran = run_prep(job, prog, err);
+        check(ran, ext + ": the run converts it: " + err);
+        int w = 0, h = 0;
+        std::vector<uint8_t> rgb, mask;
+        const std::string stem = "cut_" + ext;
+        check(app::load_rgb((ws / "images" / (stem + ".jpg")).string(), w, h, rgb) && w == W && h == H,
+              ext + ": beside a cut.jpg it takes its own name");
+        check(app::load_stencil((ws / "masks" / (stem + ".png")).string(), w, h, mask) &&
+                  w == W && h == H && at(mask, W, 4, 4) == 0 && at(mask, W, W - 4, 4) == 255,
+              ext + ": its alpha became the mask of that name");
+        check(files_in(ws / "images") == 3, ext + ": no temporary file is left");
+
+        fs::resize_file(photo, fs::file_size(photo) * 2 / 3);
+        job.workspace = (root / ext / "cut_short").string();
+        const bool ran_short = run_prep(job, prog, err);
+        check(!ran_short && err.find(photo.filename().string()) != std::string::npos,
+              ext + ": one cut short stops the run and is named: " + err);
+    }
 }
 
 // Photographs moved from another drive are copied, and the copies are dated
@@ -1125,12 +1182,12 @@ void test_hidden_dotfiles_ignored() {
     std::ofstream(only_hidden / ".DS_Store", std::ios::binary) << "Finder";
     check(!gui::is_image_file(only_hidden / "._IMG_0001.HEIC"),
           "AppleDouble HEIC sidecar is not an image file");
-    check(!gui::is_heif_path((only_hidden / "._IMG_0001.HEIC").string()),
+    check(!gui::is_import_only_photo((only_hidden / "._IMG_0001.HEIC").string()),
           "AppleDouble HEIC sidecar is not a HEIF file");
     check(!gui::is_video_path((only_hidden / "._clip.mp4").string()),
           "AppleDouble video sidecar is not a video file");
     check(!gui::folder_has_images(only_hidden.string()) &&
-              !gui::folder_has_heif(only_hidden.string()),
+              !gui::folder_has_import_only(only_hidden.string()),
           "folder with only AppleDouble and .DS_Store files has no images or HEIC");
 
     const fs::path photos = root / "photos";
@@ -1195,7 +1252,8 @@ int main() {
     test_nested_input_stencils();
     test_segment_masks_workspace();
     test_model_masking_needs_segmentation();
-    test_heif_folder();
+    for (const char* name : {"d.HEIC", "d.jxl", "d.AVIF"}) test_import_only_folder(name);
+    test_ffmpeg_photos();
     test_skipped_photos();
     test_move_across_drives();
     test_frames_reel_counts_images();
