@@ -144,7 +144,7 @@ void GuiApp::adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag:
     for (size_t k = 0; k < folders.size(); k++)
         if (stated_fisheye(lenses[k])) fisheyes.push_back(folders[k]);
     if (fisheyes.empty()) return;
-    _border_enable = true;
+    if (_ds_presets.builtin != "360-camera") _border_enable = true;
     if (!s.stencil.empty()) return;
     if (fisheyes.size() == folders.size()) s.stencil.detect_border = true;
     else
@@ -208,7 +208,7 @@ void GuiApp::pump_source_probes() {
         pano_changed = pano_changed || packed != s.packed_lenses;
         if (detected_packed && packed != s.packed_lenses) {
             // What add_sources does for a fisheye file it knows by its name.
-            _border_enable = true;
+            if (_ds_presets.builtin != "360-camera") _border_enable = true;
             if (s.stencil.empty()) s.stencil.detect_border = true;
         }
         if (s.lut_detected != info.lut) {
@@ -318,12 +318,11 @@ bool GuiApp::add_sources(const std::vector<std::string>& paths, bool replace) {
         _sources.push_back(make_source(path, _use_found_masks));
         _source_path_edits.push_back(_sources.back().path);
     }
-    // A 360 camera's own files always carry the lens border, so they tick the
-    // box themselves -- only on arrival, so unticking it sticks.
+    // Seed a lens circle for new fisheyes. The 360 preset owns the checkbox.
     for (size_t i = first_new; i < _sources.size(); i++) {
         PrepInput& in = _sources[i];
         if (!has_fisheye_lens(in)) continue;
-        _border_enable = true;
+        if (_ds_presets.builtin != "360-camera") _border_enable = true;
         if (in.stencil.empty()) in.stencil.detect_border = true;
     }
     std::vector<bool> fisheye;

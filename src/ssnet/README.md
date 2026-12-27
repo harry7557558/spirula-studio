@@ -10,10 +10,23 @@ An id downloads its pack from a release of
 hash draws a warning once and is used as it is. The weights are Apache-2.0, part
 of them started from LingBot-Vision's backbone (`spirula --licenses`).
 
-| id | task | pack | on device | outputs | GPU ms, 1008x653 / 960² (RTX 5070) |
-|---|---|---|---|---|---|
-| `spirula-geometry-base` | geometry | 156 MB | 183 MB | rays, normal, logd, sky, see_through, valid | 72 / 104 |
-| `spirula-masks-small` | masks | 46 MB | 54 MB | person, vehicle, animal, sky, water, glass, mirror, screen, valid | 58 / 84 |
+Every id downloads release v2026.12.27. The hashes of v2026.12.15 and
+v2026.12.25, whose packs were geometry base and masks small, still name those
+two ids, so a file of theirs chosen with `spirula weights` draws no warning.
+
+| id | GUI name | pack | on device | GPU ms, 1008x653 / 960² (RTX 5070) |
+|---|---|---|---|---|
+| `spirula-geometry-base` | Spirula base, the default | 156 MB | 183 MB | 72 / 104 |
+| `spirula-geometry-small` | Spirula small | 46 MB | 54 MB | 58 / 84 |
+| `spirula-masks-base` | Spirula mask base, the 360 camera preset's | 156 MB | 183 MB | 72 / 104 |
+| `spirula-masks-small` | Spirula mask small | 46 MB | 54 MB | 58 / 84 |
+
+Geometry packs output rays, normal, logd, sky, see_through and valid; masks
+packs person, vehicle, animal, sky, water, glass, mirror, screen and valid.
+Base is a ViT-B encoder and small a ViT-S, with the same decoder, so a size
+costs the same in every release. v2026.12.27 trains its DPT heads from
+scratch, on the synthetic data and labels v2026.12.25 was fine-tuned on
+(see-through areas relabelled for splatting).
 
 A pack's metadata names its task, size, the format version this reader accepts
 (3) and its output channels; `ssnet::identify` reads only the table of
@@ -107,7 +120,11 @@ The GUI offers no text for it: "What to remove" ticks person, vehicle, animal
 and border (person and border by default), and Advanced ticks the five
 reconstruction-only classes (`MaskSettings::classes`, `feature_classes`;
 `as_classes()` is what a run and the preview get). A preset's SAM prompt is
-left alone, so switching back to SAM restores it.
+left alone, so switching back to SAM restores it. The 360 camera dataset
+preset masks with `spirula-masks-base` and leaves "Remove fixed areas" off,
+the border class doing what the fitted lens circle did; only a panorama with a
+lens switched off turns it back on, its black half known
+(`dataset_adapt_preset`). Every other preset keeps SAM 2.1 and the circle.
 
 ## Testing
 
@@ -122,4 +139,6 @@ Against the reference PyTorch forward in FP32 (TF32 off), from the dumped
 input: per-channel mean relative error 1.6e-4 to 3.2e-3 at 389x260 and at most
 9e-4 at 1008x653; sky and valid logits agree in sign on every pixel, the other
 channels on at least 99.97%; `log_scale` within 6e-4 and the masked median
-within 1e-4.
+within 1e-4. The v2026.12.27 geometry and masks base and geometry small packs,
+and v2026.12.25's geometry base, at 1008x653: mean relative error at most
+3.2e-4 on every channel and `log_scale` within 2.4e-4.

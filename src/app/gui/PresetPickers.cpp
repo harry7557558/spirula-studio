@@ -324,6 +324,7 @@ void GuiApp::apply_dataset_settings(const DatasetSettings& in) {
     _mask_memory_frames = s.sfm.prep.mask_memory_frames;
     _mask_features = s.sfm.mask_features;
     _geometry = s.sfm.geometry;
+    pick_geometry_model(_geometry, known_geometry_model(_geometry.model));
     _dense = s.sfm.dense;
     _dense_config_error.clear();
     resolve_source_lenses(_sources, _sfm_job, _colmap_job);
@@ -356,7 +357,7 @@ void GuiApp::apply_dataset_builtin(const std::string& name) {
     DatasetSettings s;
     apply_capture_defaults(_sources, s.sfm, s.colmap);
     if (!dataset_apply_preset(s, use)) return;
-    dataset_adapt_preset(use, _sources, s.sfm, s.colmap, _ffmpeg_exe);
+    dataset_adapt_preset(use, _sources, s.sfm, s.colmap, s.border_enable, _ffmpeg_exe);
     apply_dataset_settings(s);
     _ds_presets.file.clear();
     _ds_presets.builtin = use;
@@ -371,8 +372,9 @@ void GuiApp::apply_dataset_builtin(const std::string& name) {
 void GuiApp::reapply_dataset_builtin() {
     if (!_ds_presets.file.empty() || _ds_presets.builtin.empty()) return;
     DatasetSettings s = capture_dataset_settings();
-    if (dataset_apply_preset(s, _ds_presets.builtin)) apply_dataset_settings(s);
-    dataset_adapt_preset(_ds_presets.builtin, _sources, _sfm_job, _colmap_job,
+    if (dataset_apply_preset(s, _ds_presets.builtin, DatasetPresetApply::RefreshCapture))
+        apply_dataset_settings(s);
+    dataset_adapt_preset(_ds_presets.builtin, _sources, _sfm_job, _colmap_job, _border_enable,
                          _ffmpeg_exe);
 }
 

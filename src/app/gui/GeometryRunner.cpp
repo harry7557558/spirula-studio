@@ -25,6 +25,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -61,6 +62,8 @@ const std::vector<GeometryModel>& geometry_models() {
     static const std::vector<GeometryModel> kModels = {
         {"spirula-geometry-base", &dmsg::geom_model_spirula_b,
          &dmsg::geom_model_spirula_b_blurb, ssnet::kGeometryBaseFile.bytes},
+        {"spirula-geometry-small", &dmsg::geom_model_spirula_s,
+         &dmsg::geom_model_spirula_s_blurb, ssnet::kGeometrySmallFile.bytes},
         {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb, 0},
         {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
         {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
@@ -72,6 +75,29 @@ const std::vector<GeometryModel>& geometry_models() {
          kMarigoldBytes},
     };
     return kModels;
+}
+
+std::string known_geometry_model(const std::string& id) {
+    for (const GeometryModel& m : geometry_models())
+        if (id == m.id) return id;
+    // A path stays, for the run to report when it is missing.
+    std::string ext = fs::path(id).extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    const bool path = id.find_first_of("/\\") != std::string::npos || ext == ".pt" ||
+                      ext == ".pth" || ext == ".safetensors" || ext == ".onnx" || ext == ".sswp";
+    return path ? id : geometry_models().front().id;
+}
+
+std::string geometry_file_missing(const std::string& id) {
+    for (const GeometryModel& m : geometry_models())
+        if (id == m.id) return {};
+    std::error_code ec;
+    return fs::is_regular_file(id, ec) ? std::string() : id;
+}
+
+void pick_geometry_model(GeometryJob& g, const std::string& id) {
+    if (g.max_size == geometry_default_size(g.model)) g.max_size = geometry_default_size(id);
+    g.model = id;
 }
 
 #ifdef SS_TOOL_GEOMETRY

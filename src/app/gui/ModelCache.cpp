@@ -58,6 +58,13 @@ std::string cache_file(const char* name) {
     return (fs::path(app::cache_dir()) / "models" / name).string();
 }
 
+// A Spirula masks pack, downloaded from its release.
+ModelEntry class_pack(const char* id, const nn::FetchFile& f, const spirula::i18n::Msg& label,
+                      const spirula::i18n::Msg& blurb) {
+    return {id, f.file, &label, &blurb, f.bytes, true, MaskModelKind::Classes, f.url, nullptr,
+            f.sha256};
+}
+
 }  // namespace
 
 std::string human_bytes(uint64_t b) {
@@ -72,10 +79,10 @@ const std::vector<ModelEntry>& model_catalog() {
     // all, the class pack only its class names. Blurbs give speed ratios, not milliseconds, which are one machine's;
     // src/sam/README.md has the table.
     static const std::vector<ModelEntry> kCatalog = {
-        {"spirula-masks-small", ssnet::kMasksSmallFile.file, &dmsg::model_spirula_masks_label,
-         &dmsg::model_spirula_masks_blurb, ssnet::kMasksSmallFile.bytes, true,
-         MaskModelKind::Classes, ssnet::kMasksSmallFile.url, nullptr,
-         ssnet::kMasksSmallFile.sha256},
+        class_pack("spirula-masks-base", ssnet::kMasksBaseFile,
+                   dmsg::model_spirula_masks_base_label, dmsg::model_spirula_masks_base_blurb),
+        class_pack("spirula-masks-small", ssnet::kMasksSmallFile,
+                   dmsg::model_spirula_masks_label, dmsg::model_spirula_masks_blurb),
         {"sam3-q4_0", "sam3-q4_0.ggml",
          &dmsg::model_sam3_label, &dmsg::model_sam3_blurb,
          0, true, MaskModelKind::Sam, nullptr, nullptr, nullptr, true},

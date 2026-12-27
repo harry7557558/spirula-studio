@@ -12020,6 +12020,43 @@ SS_MSG(geom_model_spirula_b_blurb,
     TR("156 MB, görüntü başına yaklaşık 0,2 sn. Varsayılan: balık gözü ve bozuk "
        "kareleri olduğu gibi okur; metrik derinlik, gökyüzü referanssız."));
 
+SS_MSG(geom_model_spirula_s,
+    EN("Spirula small"),
+    JA("Spirula スモール"), ZH_HANS("Spirula 小"), ZH_HANT("Spirula 小"),
+    KO("Spirula 스몰"),     DE("Spirula klein"),
+    FR("Spirula petit"),    ES("Spirula pequeño"),
+    PT("Spirula pequeno"),  IT("Spirula piccolo"),
+    NL("Spirula klein"),    RU("Spirula малая"),
+    TR("Spirula küçük"));
+
+SS_MSG(geom_model_spirula_s_blurb,
+    EN("46 MB, about a fifth faster than base. Reads fisheye and distorted frames "
+       "as they are; metric depth, and the sky as no ground truth."),
+    JA("46 MB。ベースより約 2 割速くなります。魚眼や歪んだフレームをそのまま読みます。"
+       "深度は実寸で、空は「正解なし」になります。"),
+    ZH_HANS("46 MB，比中号约快两成。直接读取鱼眼和畸变画面；深度为真实尺度，"
+            "天空写成“无真值”。"),
+    ZH_HANT("46 MB，比中號約快兩成。直接讀取魚眼和畸變畫面；深度為真實尺度，"
+            "天空寫成「無真值」。"),
+    KO("46 MB, 베이스보다 약 20% 빠릅니다. 어안과 왜곡된 프레임을 그대로 읽습니다. "
+       "깊이는 실측 단위이고 하늘은 정답 없음입니다."),
+    DE("46 MB, etwa ein Fünftel schneller als mittel. Liest Fischaugen- und "
+       "verzeichnete Bilder direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
+    FR("46 Mo, environ un cinquième plus rapide que moyen. Lit les images fisheye et "
+       "déformées telles quelles ; profondeur métrique, ciel sans vérité."),
+    ES("46 MB, un quinto más rápido que medio. Lee cuadros de ojo de pez y "
+       "distorsionados tal cual; profundidad métrica y el cielo sin verdad."),
+    PT("46 MB, cerca de um quinto mais rápido que médio. Lê quadros olho-de-peixe e "
+       "distorcidos como estão; profundidade métrica e o céu sem verdade."),
+    IT("46 MB, circa un quinto più veloce del medio. Legge fotogrammi fisheye e "
+       "distorti così come sono; profondità metrica, il cielo senza verità."),
+    NL("46 MB, ongeveer een vijfde sneller dan middel. Leest fisheye- en vervormde "
+       "beelden zoals ze zijn; metrische diepte, de lucht zonder referentie."),
+    RU("46 МБ, примерно на пятую часть быстрее средней. Берёт «рыбий глаз» и "
+       "искажённые кадры как есть; метрическая глубина, небо без эталона."),
+    TR("46 MB, ortadan yaklaşık beşte bir hızlı. Balık gözü ve bozuk kareleri olduğu "
+       "gibi okur; metrik derinlik, gökyüzü referanssız."));
+
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
     JA("MoGe-2 ベース"), ZH_HANS("MoGe-2 中"), ZH_HANT("MoGe-2 中"),
@@ -12317,6 +12354,34 @@ SS_MSG(geom_model_first,
     NL("het geometriemodel is nog niet gedownload"),
     RU("модель геометрии ещё не скачана"),
     TR("geometri modeli henüz indirilmedi"));
+
+SS_MSG(geom_file_first,
+    EN("the geometry model file was not found"),
+    JA("ジオメトリのモデルのファイルが見つかりません"),
+    ZH_HANS("找不到几何模型文件"), ZH_HANT("找不到幾何模型檔案"),
+    KO("기하 모델 파일을 찾을 수 없습니다"),
+    DE("die Datei des Geometriemodells wurde nicht gefunden"),
+    FR("le fichier du modèle de géométrie est introuvable"),
+    ES("no se encuentra el archivo del modelo de geometría"),
+    PT("o arquivo do modelo de geometria não foi encontrado"),
+    IT("il file del modello di geometria non è stato trovato"),
+    NL("het bestand van het geometriemodel is niet gevonden"),
+    RU("файл модели геометрии не найден"),
+    TR("geometri modeli dosyası bulunamadı"));
+
+SS_MSG(geom_file_missing,
+    EN("Model file not found: {0}"),
+    JA("モデルのファイルが見つかりません: {0}"),
+    ZH_HANS("找不到模型文件：{0}"), ZH_HANT("找不到模型檔案：{0}"),
+    KO("모델 파일을 찾을 수 없습니다: {0}"),
+    DE("Modelldatei nicht gefunden: {0}"),
+    FR("Fichier du modèle introuvable : {0}"),
+    ES("No se encuentra el archivo del modelo: {0}"),
+    PT("Arquivo do modelo não encontrado: {0}"),
+    IT("File del modello non trovato: {0}"),
+    NL("Modelbestand niet gevonden: {0}"),
+    RU("Файл модели не найден: {0}"),
+    TR("Model dosyası bulunamadı: {0}"));
 
 SS_MSG(geom_write_normals,
     EN("Normal maps"),
@@ -12709,19 +12774,19 @@ SS_MSG(preset_ds_360,
     TR("360 kamera"));
 
 SS_MSG(preset_ds_360_help,
-    EN("For consumer 360° cameras: fisheye lenses, or panorama for 2:1 frames. Masks out people and bags, including the camera operator."),
-    JA("一般向け360度カメラ用です。魚眼、または2:1画像ならパノラマを使い、撮影者を含む人物やバッグをマスクします。"),
-    ZH_HANS("适用于消费级 360° 相机：鱼眼镜头，2:1 帧则用全景模型。排除人物、包袋及拍摄者。"),
-    ZH_HANT("適用於消費級 360° 相機：魚眼鏡頭，2:1 影格則用全景模型。排除人物、包袋及拍攝者。"),
-    KO("일반 360° 카메라용입니다. 어안 또는 2:1 프레임에 파노라마를 사용하고 촬영자를 포함한 사람과 가방을 마스킹합니다."),
-    DE("Für Consumer-360°-Kameras: Fischauge oder Panorama bei 2:1-Bildern. Maskiert Menschen und Taschen einschließlich des Kameraträgers."),
-    FR("Pour caméras 360° grand public : fisheye ou panorama pour les images 2:1. Masque personnes et sacs, y compris l’opérateur."),
-    ES("Para cámaras 360° de consumo: ojo de pez o panorama para fotogramas 2:1. Enmascara personas y bolsas, incluido quien lleva la cámara."),
-    PT("Para câmaras 360° de consumo: olho de peixe ou panorama para fotogramas 2:1. Mascara pessoas e sacos, incluindo quem leva a câmara."),
-    IT("Per camere 360° consumer: fisheye o panorama per fotogrammi 2:1. Maschera persone e borse, incluso l’operatore."),
-    NL("Voor consumenten-360°-camera’s: fisheye of panorama bij 2:1-beelden. Maskeert mensen en tassen, inclusief de cameradrager."),
-    RU("Для бытовых камер 360°: рыбий глаз или панорама для кадров 2:1. Маскирует людей и сумки, включая оператора."),
-    TR("Tüketici 360° kameraları için: balıkgözü, 2:1 karelerde panorama. Kamerayı taşıyan dâhil insanları ve çantaları maskeler."));
+    EN("For consumer 360° cameras: fisheye lenses, or panorama for 2:1 frames. Masks out people, the camera operator included, and the lens border."),
+    JA("一般向け360度カメラ用です。魚眼、または2:1画像ならパノラマを使い、撮影者を含む人物とレンズの外をマスクします。"),
+    ZH_HANS("适用于消费级 360° 相机：鱼眼镜头，2:1 帧则用全景模型。排除人物（含拍摄者）和镜头以外。"),
+    ZH_HANT("適用於消費級 360° 相機：魚眼鏡頭，2:1 影格則用全景模型。排除人物（含拍攝者）和鏡頭以外。"),
+    KO("일반 360° 카메라용입니다. 어안 또는 2:1 프레임에 파노라마를 사용하고 촬영자를 포함한 사람과 렌즈 바깥을 마스킹합니다."),
+    DE("Für Consumer-360°-Kameras: Fischauge oder Panorama bei 2:1-Bildern. Maskiert Menschen einschließlich des Kameraträgers und den Linsenrand."),
+    FR("Pour caméras 360° grand public : fisheye ou panorama pour les images 2:1. Masque les personnes, y compris l’opérateur, et le hors-objectif."),
+    ES("Para cámaras 360° de consumo: ojo de pez o panorama para fotogramas 2:1. Enmascara personas, incluido quien lleva la cámara, y el borde de la lente."),
+    PT("Para câmaras 360° de consumo: olho de peixe ou panorama para fotogramas 2:1. Mascara pessoas, incluindo quem leva a câmara, e a borda da lente."),
+    IT("Per camere 360° consumer: fisheye o panorama per fotogrammi 2:1. Maschera le persone, incluso l’operatore, e il bordo dell’obiettivo."),
+    NL("Voor consumenten-360°-camera’s: fisheye of panorama bij 2:1-beelden. Maskeert mensen, inclusief de cameradrager, en de lensrand."),
+    RU("Для бытовых камер 360°: рыбий глаз или панорама для кадров 2:1. Маскирует людей, включая оператора, и край объектива."),
+    TR("Tüketici 360° kameraları için: balıkgözü, 2:1 karelerde panorama. Kamerayı taşıyan dâhil insanları ve lens kenarını maskeler."));
 
 SS_MSG(preset_ds_internet,
     EN("Photos from everywhere"),
@@ -12934,48 +12999,98 @@ SS_MSG(model_birefnet_lite_blurb,
     TR("Küçük BiRefNet: iki kat hızlı, kenarları biraz daha az kesin. 178 MB, "
        "MIT."));
 
+SS_MSG(model_spirula_masks_base_label,
+    EN("Spirula mask base"),
+    JA("Spirula マスク ベース"),
+    ZH_HANS("Spirula 蒙版 中"),
+    ZH_HANT("Spirula 遮罩 中"),
+    KO("Spirula 마스크 베이스"),
+    DE("Spirula-Maske mittel"),
+    FR("Spirula masque moyen"),
+    ES("Spirula máscara media"),
+    PT("Spirula máscara média"),
+    IT("Spirula maschera media"),
+    NL("Spirula-masker middel"),
+    RU("Spirula маска средняя"),
+    TR("Spirula maske orta"));
+
+SS_MSG(model_spirula_masks_base_blurb,
+    EN("156 MB, what the 360 camera preset uses. Masks people, vehicles, animals, sky, "
+       "water, glass, mirrors, screens and what is outside the lens; no clicks."),
+    JA("156 MB。360 度カメラのプリセットが使います。人、乗り物、動物、空、水、ガラス、"
+       "鏡、画面、レンズの外をマスクします。クリックは使いません。"),
+    ZH_HANS("156 MB，360 相机预设使用它。遮出人、车辆、动物、天空、水、玻璃、镜子、"
+            "屏幕和镜头以外；不用点击。"),
+    ZH_HANT("156 MB，360 相機預設使用它。遮出人、車輛、動物、天空、水、玻璃、鏡子、"
+            "螢幕和鏡頭以外；不用點擊。"),
+    KO("156 MB, 360 카메라 프리셋이 씁니다. 사람, 차량, 동물, 하늘, 물, 유리, 거울, "
+       "화면, 렌즈 바깥을 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("156 MB, von der Vorgabe 360-Kamera genutzt. Maskiert Menschen, Fahrzeuge, Tiere, "
+       "Himmel, Wasser, Glas, Spiegel, Bildschirme und das außerhalb der Linse; ohne Klicks."),
+    FR("156 Mo, utilisé par le préréglage Caméra 360. Masque personnes, véhicules, "
+       "animaux, ciel, eau, verre, miroirs, écrans et le hors-objectif ; sans clics."),
+    ES("156 MB, lo usa el preajuste Cámara 360. Enmascara personas, vehículos, "
+       "animales, cielo, agua, cristal, espejos, pantallas y el exterior de la lente; "
+       "sin clics."),
+    PT("156 MB, o que a predefinição Câmara 360 usa. Mascara pessoas, veículos, animais, "
+       "céu, água, vidro, espelhos, ecrãs e o que fica fora da lente; sem cliques."),
+    IT("156 MB, usato dal preset Fotocamera 360. Maschera persone, veicoli, animali, "
+       "cielo, acqua, vetro, specchi, schermi e ciò che è fuori dall’obiettivo; senza clic."),
+    NL("156 MB, gebruikt door de voorinstelling 360-camera. Maskeert mensen, voertuigen, "
+       "dieren, lucht, water, glas, spiegels, schermen en wat buiten de lens valt; "
+       "zonder klikken."),
+    RU("156 МБ, её берёт пресет «Камера 360». Маскирует людей, транспорт, животных, "
+       "небо, воду, стекло, зеркала, экраны и то, что за краем объектива; без кликов."),
+    TR("156 MB, 360 kamera ön ayarının kullandığı. İnsanları, araçları, hayvanları, "
+       "gökyüzünü, suyu, camı, aynaları, ekranları ve lensin dışını maskeler; tıklama yok."));
+
 SS_MSG(model_spirula_masks_label,
-    EN("Spirula masks (fixed classes)"),
-    JA("Spirula マスク（固定クラス）"),
-    ZH_HANS("Spirula 蒙版（固定类别）"),
-    ZH_HANT("Spirula 遮罩（固定類別）"),
-    KO("Spirula 마스크(고정 클래스)"),
-    DE("Spirula-Masken (feste Klassen)"),
-    FR("Masques Spirula (classes fixes)"),
-    ES("Máscaras Spirula (clases fijas)"),
-    PT("Máscaras Spirula (classes fixas)"),
-    IT("Maschere Spirula (classi fisse)"),
-    NL("Spirula-maskers (vaste klassen)"),
-    RU("Маски Spirula (фиксированные классы)"),
-    TR("Spirula maskeleri (sabit sınıflar)"));
+    EN("Spirula mask small"),
+    JA("Spirula マスク スモール"),
+    ZH_HANS("Spirula 蒙版 小"),
+    ZH_HANT("Spirula 遮罩 小"),
+    KO("Spirula 마스크 스몰"),
+    DE("Spirula-Maske klein"),
+    FR("Spirula masque petit"),
+    ES("Spirula máscara pequeña"),
+    PT("Spirula máscara pequena"),
+    IT("Spirula maschera piccola"),
+    NL("Spirula-masker klein"),
+    RU("Spirula маска малая"),
+    TR("Spirula maske küçük"));
 
 SS_MSG(model_spirula_masks_blurb,
-    EN("46 MB. Masks people, vehicles, animals, sky, water, glass, mirrors, screens "
-       "and what is outside the lens, each frame on its own; no clicks."),
-    JA("46 MB。人、乗り物、動物、空、水、ガラス、鏡、画面、レンズの外を"
-       "フレームごとに単独でマスクします。クリックは使いません。"),
-    ZH_HANS("46 MB。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和镜头以外，"
-            "逐帧独立处理；不用点击。"),
-    ZH_HANT("46 MB。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和鏡頭以外，"
-            "逐幀獨立處理；不用點擊。"),
-    KO("46 MB. 사람, 차량, 동물, 하늘, 물, 유리, 거울, 화면, 렌즈 바깥을 "
-       "프레임마다 따로 마스크합니다. 클릭은 쓰지 않습니다."),
-    DE("46 MB. Maskiert Menschen, Fahrzeuge, Tiere, Himmel, Wasser, Glas, Spiegel, "
-       "Bildschirme und das außerhalb der Linse, jedes Bild für sich; ohne Klicks."),
-    FR("46 Mo. Masque personnes, véhicules, animaux, ciel, eau, verre, miroirs, "
-       "écrans et le hors-objectif, image par image ; sans clics."),
-    ES("46 MB. Enmascara personas, vehículos, animales, cielo, agua, cristal, espejos, "
-       "pantallas y lo que queda fuera de la lente, cuadro a cuadro; sin clics."),
-    PT("46 MB. Mascara pessoas, veículos, animais, céu, água, vidro, espelhos, ecrãs "
-       "e o que fica fora da lente, quadro a quadro; sem cliques."),
-    IT("46 MB. Maschera persone, veicoli, animali, cielo, acqua, vetro, specchi, schermi "
-       "e ciò che è fuori dall’obiettivo, fotogramma per fotogramma; senza clic."),
-    NL("46 MB. Maskeert mensen, voertuigen, dieren, lucht, water, glas, spiegels, "
-       "schermen en wat buiten de lens valt, elk beeld apart; zonder klikken."),
-    RU("46 МБ. Маскирует людей, транспорт, животных, небо, воду, стекло, зеркала, "
-       "экраны и то, что за краем объектива, каждый кадр отдельно; без кликов."),
-    TR("46 MB. İnsanları, araçları, hayvanları, gökyüzünü, suyu, camı, aynaları, "
-       "ekranları ve lensin dışını, her kareyi ayrı maskeler; tıklama yok."));
+    EN("46 MB, about a fifth faster than base. Masks people, vehicles, animals, sky, "
+       "water, glass, mirrors, screens and what is outside the lens; no clicks."),
+    JA("46 MB。ベースより約 2 割速くなります。人、乗り物、動物、空、水、ガラス、鏡、"
+       "画面、レンズの外をマスクします。クリックは使いません。"),
+    ZH_HANS("46 MB，比中号约快两成。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和"
+            "镜头以外；不用点击。"),
+    ZH_HANT("46 MB，比中號約快兩成。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和"
+            "鏡頭以外；不用點擊。"),
+    KO("46 MB, 베이스보다 약 20% 빠릅니다. 사람, 차량, 동물, 하늘, 물, 유리, 거울, "
+       "화면, 렌즈 바깥을 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("46 MB, etwa ein Fünftel schneller als mittel. Maskiert Menschen, Fahrzeuge, "
+       "Tiere, Himmel, Wasser, Glas, Spiegel, Bildschirme und das außerhalb der Linse; "
+       "ohne Klicks."),
+    FR("46 Mo, environ un cinquième plus rapide que moyen. Masque personnes, véhicules, "
+       "animaux, ciel, eau, verre, miroirs, écrans et le hors-objectif ; sans clics."),
+    ES("46 MB, un quinto más rápido que medio. Enmascara personas, vehículos, "
+       "animales, cielo, agua, cristal, espejos, pantallas y el exterior de la lente; "
+       "sin clics."),
+    PT("46 MB, cerca de um quinto mais rápido que médio. Mascara pessoas, veículos, "
+       "animais, céu, água, vidro, espelhos, ecrãs e o que fica fora da lente; sem "
+       "cliques."),
+    IT("46 MB, circa un quinto più veloce del medio. Maschera persone, veicoli, animali, "
+       "cielo, acqua, vetro, specchi, schermi e ciò che è fuori dall’obiettivo; senza clic."),
+    NL("46 MB, ongeveer een vijfde sneller dan middel. Maskeert mensen, voertuigen, "
+       "dieren, lucht, water, glas, spiegels, schermen en wat buiten de lens valt; "
+       "zonder klikken."),
+    RU("46 МБ, примерно на пятую часть быстрее средней. Маскирует людей, транспорт, "
+       "животных, небо, воду, стекло, зеркала, экраны и то, что за краем объектива; "
+       "без кликов."),
+    TR("46 MB, ortadan yaklaşık beşte bir hızlı. İnsanları, araçları, hayvanları, "
+       "gökyüzünü, suyu, camı, aynaları, ekranları ve lensin dışını maskeler; tıklama yok."));
 
 SS_MSG(mask_subject_note,
     EN("This model finds the main subject of each frame by itself: no prompt and no "

@@ -245,7 +245,7 @@ bool is_dataset_preset_name(const std::string& name) {
 }
 
 
-bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
+bool dataset_apply_preset(DatasetSettings& s, const std::string& name, DatasetPresetApply mode) {
     if (name == "general") {
         // The base settings, so that picking it is a reset rather than a
         // change: what a freshly opened capture would have had.
@@ -257,6 +257,7 @@ bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
         // capture whose own frames measure 2:1.
         s.sfm.camera_model = "thin-prism-fisheye";
         s.colmap.camera_model = "THIN_PRISM_FISHEYE";
+        if (mode == DatasetPresetApply::RefreshCapture) return true;
         // Whoever holds a 360 camera is in every frame of it, and so are
         // whatever they carry and their shadow.
         s.sfm.prep.mask_enable = true;
@@ -267,10 +268,13 @@ bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
         s.mask.negative_prompt = "painting; statue; poster";
         // Clouds yield feature points that drift.
         s.mask.feature_prompt = "sky; cloud";
+        // The class model finds the lens border in every frame, so the fitted
+        // circle is off; SAM's prompts above stay for switching back to it.
+        s.mask_model_id = "spirula-masks-base";
         s.mask.classes = "person; border";
         s.mask.feature_classes = "sky";
         s.sfm.mask_features = true;
-        s.border_enable = true;
+        s.border_enable = false;
         return true;
     }
     if (name == "internet-photos") {
