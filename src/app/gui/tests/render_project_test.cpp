@@ -293,6 +293,36 @@ void test_json_and_moves() {
     }
     check(rigid, "transform_project moves the whole path rigidly");
 
+    {
+        RenderProject path = p;
+        auto& k = path.keys.front();
+        k.aim = true;
+        k.roll = 17;
+        k.target[0] = 3;
+        k.lens.projection = Projection::Orthographic;
+        k.lens.ortho_distance = 4;
+        path.dof.point[1] = 2;
+        update_aim(k, path.up);
+        const auto original = path;
+        const double shift[3] = {1, -2, 3}, pivot[3] = {1, 0, 2}, axis[3] = {1, 0, 0};
+        const auto change = spirula::Sim3::translation(shift) *
+            spirula::Sim3::rotation_about(axis, 0.7, pivot) * spirula::Sim3::scale_about(2, pivot);
+        transform_project(path, change);
+        const auto saved = project_from_json(project_to_json(path));
+        double expected[3];
+        change.apply(original.dof.point, expected);
+        check(dist3(expected, saved.dof.point) < 1e-8, "path similarity carries focus");
+        change.rotate(original.up, expected);
+        check(dist3(expected, saved.up) < 1e-8, "path similarity rotates project up");
+        change.apply(original.keys.front().target, expected);
+        check(dist3(expected, saved.keys.front().target) < 1e-8 && saved.keys.front().roll == 17 &&
+              saved.keys.front().lens.ortho_distance == 8, "path target, roll and orthographic scale survive save");
+        bool same_times = true;
+        for (size_t i = 0; i < path.keys.size(); ++i)
+            same_times = same_times && saved.keys[i].time == original.keys[i].time;
+        check(same_times, "path similarity preserves all timestamps");
+    }
+
     // A model saved moved gets moved copies beside it; the originals stay.
     const fs::path dir = fs::temp_directory_path() / "spirula_render_project_test";
     fs::remove_all(dir);

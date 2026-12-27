@@ -434,6 +434,11 @@ private:
     // The key the lens section shows, held while playing.
     int _lens_key = 0;
 
+    struct PathEdit {
+        double move[3]{}, degrees[3]{}, scale = 1;
+        int pivot = 0;
+    } _path_edit;
+
     // Timeline.
     int _drag_key = -1;
     double _drag_key_from = 0.0;

@@ -315,6 +315,7 @@ const Trajectory& RenderSession::trajectory() {
 }
 
 void RenderSession::reset_history() {
+    _path_edit = {};
     _hist.assign(1, Step{project_to_json(_project), &msg::hist_start, _src_uid});
     _head = 0;
 }
