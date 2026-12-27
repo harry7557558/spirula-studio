@@ -182,9 +182,8 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
             if (g_stop) return kStopped;
     }
     std::unique_ptr<FrameSink> sink = open_output_sink(p, e, frames);
-    const double first = p.keys.front().time;
     auto time_of = [&](int i) {
-        return photo ? photo_time : std::min(first + i / std::max(o.fps, 1.0), p.duration());
+        return photo ? photo_time : p.sample_time(i);
     };
     auto give_up = [&](Pass why) {
         sink->cancel();
@@ -265,7 +264,7 @@ int run(const Options& opt) {
         return 2;
     }
     const bool photo = o.kind == OutputKind::Photo;
-    if (!photo && p.duration() <= p.keys.front().time) {
+    if (!photo && p.range_end(false) <= p.range_start(false)) {
         std::fprintf(stderr, "%s\n", msg::need_two_keys.get());
         return 2;
     }

@@ -268,7 +268,63 @@ std::string resolve_primitive(const std::string& want, const std::string& traine
 // Project
 // ===========================================================================
 
-double RenderProject::duration() const {
+double RenderProject::duration() const { return std::max(timeline.length, motion_end()); }
+
+double RenderProject::range_start(bool review) const {
+    const auto* range = review ? timeline.review : timeline.output;
+    return range[1] > range[0] ? std::min(duration(), range[0]) : keys.empty() ? 0 : keys.front().time;
+}
+
+double RenderProject::range_end(bool review) const {
+    const auto* range = review ? timeline.review : timeline.output;
+    return range[1] > range[0] ? std::min(duration(), range[1]) : duration();
+}
+
+double RenderProject::sample_time(int frame) const {
+    return std::min(range_start(false) + frame / std::max(output.fps, 1.0), range_end(false));
+}
+
+bool RenderProject::resize_timeline(double seconds, Resize mode) {
+    if (!(seconds > 0 && seconds <= 86400)) return false;
+    const double before = duration();
+    if (mode == Resize::Extend) {
+        if (seconds < motion_end()) return false;
+        if (seconds == before) return true;
+        for (const auto& shot : shots) if (shot.start > seconds) return false;
+    } else if (mode == Resize::Retime) {
+        if (before <= 0) return false;
+        const double factor = seconds / before;
+        for (const auto& shot : shots)
+            if (shot.duration * factor > 3600 || (shot.exit.own &&
+                (shot.exit.duration * factor > 3600 || std::abs(shot.exit.offset * factor) > 3600))) return false;
+        for (auto& key : keys) key.time *= factor;
+        for (auto& shot : shots) {
+            shot.start *= factor;
+            shot.duration *= factor;
+            if (shot.exit.own) {
+                shot.exit.duration *= factor;
+                shot.exit.offset *= factor;
+            }
+        }
+        if (end > 0) end *= factor;
+        for (double& t : timeline.review) t *= factor;
+        for (double& t : timeline.output) t *= factor;
+    } else {
+        if (!keys.empty() && seconds < keys.front().time) return false;
+        while (!keys.empty() && keys.back().time > seconds) keys.pop_back();
+        while (!shots.empty() && shots.back().start > seconds) shots.pop_back();
+        if (looped() && seconds <= keys.back().time + 1e-6) motion.loop = false;
+        if (looped() && motion_end() > seconds) end = seconds;
+    }
+    for (auto* range : {timeline.review, timeline.output}) {
+        range[1] = std::min(range[1], seconds);
+        if (range[0] >= range[1]) range[0] = range[1] = 0;
+    }
+    timeline.length = seconds;
+    return true;
+}
+
+double RenderProject::motion_end() const {
     const double t = keys.empty() ? 0.0 : keys.back().time;
     if (!looped()) return t;
     if (end > t + 1e-6) return end;
@@ -289,7 +345,7 @@ Lens RenderProject::lens_at(int i) const {
     // A loop glides back to the first key's lens.
     double tb = 0.0;
     if (b < n) tb = keys[(size_t)b].time;
-    else if (looped()) { b = 0; tb = duration(); }
+    else if (looped()) { b = 0; tb = motion_end(); }
     else return la;
     const Lens& lb = keys[(size_t)b].lens;
     if (lb.projection != la.projection) return la;
@@ -571,7 +627,15 @@ std::string project_to_json(const RenderProject& p) {
     JsonWriter w;
     w.object();
     w.field("format", kFormat);
-    w.field("version", kVersion);
+    w.field("version", p.timeline.enabled() ? 2 : kVersion);
+    if (p.timeline.enabled()) {
+        w.key("timeline").object();
+        w.key("length").raw(json_number_exact(p.timeline.length));
+        w.key("fps").raw(json_number_exact(p.timeline.fps));
+        write_vec(w, "review", p.timeline.review, 2);
+        write_vec(w, "export", p.timeline.output, 2);
+        w.end();
+    }
     write_vec(w, "up", p.up, 3);
     write_vecf(w, "background", p.background, 3);
     w.field("backdrop", kBackdropNames[std::clamp(p.backdrop, 0, kNumBackdrops - 1)]);
@@ -715,6 +779,8 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     } else {
         const bool frames = fps > 0 && text.back() == 'f';
         if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
+        // MSVC streams also accept hexadecimal floats.
+        if (text.find_first_not_of("0123456789.eE+-") != std::string::npos) return false;
         std::istringstream input(text);
         input.imbue(std::locale::classic());
         if (!(input >> std::noskipws >> result) || !input.eof()) return false;
@@ -734,7 +800,26 @@ RenderProject project_from_json(const std::string& text) {
     const JsonValue root = json_parse(text);
     if (!root.is_object() || get_str(root, "format") != kFormat)
         throw std::runtime_error("not a render project");
+    const double version = root.has("version") ? get_num(root, "version", -1) : kVersion;
+    if (version != kVersion && version != 2)
+        throw std::runtime_error("unsupported render project version");
     RenderProject p;
+    if (version == 2) {
+        const auto* time = root.find("timeline");
+        if (!time || !time->is_object()) throw std::runtime_error("missing timeline");
+        auto& t = p.timeline;
+        // Missing or non-numeric endpoints must not silently become zero.
+        t.review[0] = t.review[1] = t.output[0] = t.output[1] = -1;
+        t.length = get_num(*time, "length", -1);
+        t.fps = get_num(*time, "fps", -1);
+        if (t.length < 0 || t.length > 86400 || (t.fps != 0 && (t.fps < 1 || t.fps > 240)) ||
+            !read_vec(*time, "review", t.review, 2) || !read_vec(*time, "export", t.output, 2))
+            throw std::runtime_error("invalid timeline");
+        for (const auto* range : {t.review, t.output})
+            if (!(range[0] >= 0 && range[1] <= 86400 &&
+                  (range[1] > range[0] || (range[0] == 0 && range[1] == 0))))
+                throw std::runtime_error("invalid time range");
+    }
     read_vec(root, "up", p.up, 3);
     read_vecf(root, "background", p.background, 3);
     // Before `backdrop`, black meant the sky and any other colour that colour.
@@ -889,16 +974,43 @@ RenderProject project_from_json(const std::string& text) {
     return p;
 }
 
-RenderProject load_project(const std::string& path) {
+// Compare before editing, while array entries still belong to their original objects.
+static bool loses_fields(const JsonValue& input, const JsonValue& saved) {
+    for (const auto& [name, child] : input.obj) {
+        const auto* next = saved.find(name);
+        if (!next || loses_fields(child, *next)) return true;
+    }
+    if (input.arr.size() > saved.arr.size()) return true;
+    for (size_t i = 0; i < input.arr.size(); ++i)
+        if (loses_fields(input.arr[i], saved.arr[i])) return true;
+    return false;
+}
+
+static std::string read_project_text(const std::string& path) {
     std::ifstream f(fs::u8path(path), std::ios::binary);
     if (!f) throw std::runtime_error("cannot open " + path);
     std::string text((std::istreambuf_iterator<char>(f)),
                      std::istreambuf_iterator<char>());
-    return project_from_json(text);
+    return text;
+}
+
+RenderProject load_project(const std::string& path, bool* needs_copy) {
+    const auto text = read_project_text(path);
+    RenderProject p = project_from_json(text);
+    if (needs_copy) *needs_copy = loses_fields(json_parse(text), json_parse(project_to_json(p)));
+    return p;
 }
 
 void save_project(const RenderProject& p, const std::string& path) {
     const fs::path target = fs::u8path(path);
+    if (fs::exists(target)) {
+        bool needs_copy = false;
+        const auto previous = load_project(path, &needs_copy);
+        if (p.timeline.enabled() && !previous.timeline.enabled())
+            throw std::runtime_error("enhanced timeline requires Save As to a new file");
+        if (needs_copy)
+            throw std::runtime_error("unrecognized fields would be lost. Use Save As with a new name");
+    }
     const std::string text = project_to_json(p);
     if (!spirula::write_file_atomic(spirula::resolve_output_symlink(target), text.data(), text.size()))
         throw std::runtime_error("cannot write " + path);
@@ -957,7 +1069,9 @@ int copy_moved_projects(const std::string& from_model, const std::string& to_mod
     for (const auto& e : fs::directory_iterator(src, ec)) {
         if (e.path().extension() != ".json") continue;
         try {
-            RenderProject p = load_project(e.path().string());
+            bool needs_copy = false;
+            RenderProject p = load_project(e.path().string(), &needs_copy);
+            if (needs_copy) continue;
             // Its poses are in the placement it was laid out against; the new
             // file's coordinates are the original's moved by `move`.
             transform_project(p, move * p.placement.inverse());

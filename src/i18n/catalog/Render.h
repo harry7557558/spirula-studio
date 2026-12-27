@@ -4507,6 +4507,21 @@ SS_MSG(project_saved,
     RU("Проект камеры сохранён в {0}"),
     TR("Kamera projesi kaydedildi: {0}"));
 
+SS_MSG(project_copy_required,
+    EN("Unknown fields will be omitted. Use Save As to keep the original."),
+    JA("不明な項目は除外されます。別名で保存してください。"),
+    ZH_HANS("将忽略未知字段。请另存为以保留原文件。"),
+    ZH_HANT("將略過未知欄位。請另存新檔以保留原檔。"),
+    KO("알 수 없는 필드는 제외됩니다. 다른 이름으로 저장하세요."),
+    DE("Unbekannte Felder entfallen. Bitte unter neuem Namen speichern."),
+    FR("Champs inconnus omis. Enregistrez sous un autre nom."),
+    ES("Se omitirán campos desconocidos. Guarde con otro nombre."),
+    PT("Campos desconhecidos serão omitidos. Salve com outro nome."),
+    IT("Campi sconosciuti omessi. Salva con un altro nome."),
+    NL("Onbekende velden vervallen. Sla op onder een andere naam."),
+    RU("Неизвестные поля будут пропущены. Сохраните под другим именем."),
+    TR("Bilinmeyen alanlar atlanacak. Farklı kaydedin."));
+
 SS_MSG(project_opened,
     EN("Opened the camera project {0}"),
     JA("カメラプロジェクトを開きました: {0}"),

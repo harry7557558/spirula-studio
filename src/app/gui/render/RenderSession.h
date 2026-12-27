@@ -437,6 +437,9 @@ private:
     // Timeline.
     int _drag_key = -1;
     double _drag_key_from = 0.0;
+    double _requested_end = 0, _edge_from = 0, _drag_span = 0;
+    bool _resize_warning = false;
+    std::string _duration_text;
     unsigned _precision_id = 0;
     std::string _precision_text;
     bool _precision_focus = false;

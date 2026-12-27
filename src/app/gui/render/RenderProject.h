@@ -260,7 +260,19 @@ struct RenderProject {
     // carried across the difference.
     spirula::Sim3 placement;
 
+    struct Timeline {
+        double length = 0, fps = 0;
+        double review[2]{}, output[2]{};
+        bool enabled() const { return length || fps || review[1] || output[1]; }
+    } timeline;
+    double motion_end() const;
     double duration() const;
+    double edit_fps() const { return timeline.fps > 0 ? timeline.fps : output.fps; }
+    double range_start(bool review) const;
+    double range_end(bool review) const;
+    double sample_time(int frame) const;
+    enum class Resize { Extend, Trim, Retime };
+    bool resize_timeline(double seconds, Resize mode);
     bool looped() const { return motion.loop && keys.size() >= 2; }
     // The lens at key `i`: its own, or glided in time between the keys
     // around it that have one (held past the last, and across a change of
@@ -302,7 +314,7 @@ void fit_output_path(Output& o);
 std::string project_to_json(const RenderProject& p);
 // Throws std::runtime_error on a file that is not a project.
 RenderProject project_from_json(const std::string& text);
-RenderProject load_project(const std::string& path);
+RenderProject load_project(const std::string& path, bool* needs_copy = nullptr);
 void save_project(const RenderProject& p, const std::string& path);
 
 // The folder a project for a model is suggested into: `renders/` beside the

@@ -24,6 +24,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include "core/AtomicFile.h"
 #include <string>
 #include <vector>
 
@@ -293,6 +295,44 @@ void test_json_and_moves() {
     }
     check(rigid, "transform_project moves the whole path rigidly");
 
+    {
+        RenderProject timeline = p;
+        timeline.motion.loop = false;
+        const double before = timeline.duration();
+        const auto original = timeline.keys;
+        const auto stop = Trajectory(timeline).at(before);
+        using Mode = RenderProject::Resize;
+        check(timeline.resize_timeline(before * 2, Mode::Extend) &&
+              timeline.keys.size() == original.size() && timeline.motion_end() == before &&
+              timeline.duration() == before * 2, "extension leaves camera timing intact");
+        const auto extended = project_to_json(timeline);
+        check(!timeline.resize_timeline(0, Mode::Trim) && !timeline.resize_timeline(86401, Mode::Retime) &&
+              project_to_json(timeline) == extended, "invalid duration leaves the project unchanged");
+        const auto held = Trajectory(timeline).at(before * 1.5);
+        check(dist3(stop.pos, held.pos) < 1e-9 && qsame(stop.rot, held.rot) > 0.999999,
+              "extension holds final pose");
+        timeline.timeline.fps = 24;
+        timeline.timeline.review[1] = before;
+        timeline.timeline.output[0] = 1;
+        timeline.timeline.output[1] = before * 2;
+        timeline.output.fps = 60;
+        auto saved = project_from_json(project_to_json(timeline));
+        check(saved.edit_fps() == 24 && saved.range_end(true) == before &&
+              saved.sample_time(30) == 1.5 && saved.range_end(false) == before * 2,
+              "review and export ranges and rates survive independently");
+        check(!saved.resize_timeline(before / 2, Mode::Extend) && saved.motion_end() == before,
+              "shortening never silently trims keys");
+        check(saved.resize_timeline(before, Mode::Retime) && saved.motion_end() == before / 2 &&
+              saved.range_start(false) == 0.5, "explicit retime scales content and ranges");
+        check(saved.resize_timeline(before / 4, Mode::Trim) && saved.motion_end() <= before / 4,
+              "explicit trim removes later keys");
+        timeline.motion.loop = true;
+        timeline.end = before + 1;
+        const auto seam = Trajectory(timeline).at(before + 1);
+        check(dist3(seam.pos, timeline.keys.front().pos) < 1e-8 && timeline.duration() == before * 2,
+              "extending a loop keeps the closing segment in place");
+    }
+
     // A model saved moved gets moved copies beside it; the originals stay.
     const fs::path dir = fs::temp_directory_path() / "spirula_render_project_test";
     fs::remove_all(dir);
@@ -332,6 +372,60 @@ void test_json_and_moves() {
         const Shot back = load_project(file.string()).shots.front();
         check(back.duration == 15 && back.param[0] == 12 && back.param[1] == 7 &&
               back.exit.duration == 3600 && back.exit.offset == -3600, "custom transition round trip");
+        auto read = [&] {
+            std::ifstream input(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(input), {});
+        };
+        save_project(p, file.string());
+        save_project(p, file.string());
+        const auto good = read();
+        RenderProject enhanced = p;
+        enhanced.timeline.length = 20;
+        bool blocked = false;
+        try { save_project(enhanced, file.string()); } catch (const std::exception&) { blocked = true; }
+        save_project(enhanced, (dir / "enhanced.json").string());
+        check(blocked && read() == good && load_project((dir / "enhanced.json").string()).duration() == 20,
+              "v2 requires a new destination and keeps the v1 recovery copy");
+#ifdef _WIN32
+        HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        bool locked = false;
+        try { save_project(RenderProject{}, file.string()); } catch (const std::exception&) { locked = true; }
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        check(lock != INVALID_HANDLE_VALUE && locked && read() == good, "locked project survives replacement failure");
+#endif
+        bool failed = false;
+        try {
+            spirula::AtomicOutputFile out(file, 0);
+            out.stream() << "incomplete";
+            out.stream().setstate(std::ios::badbit);
+            out.close_checked();
+            out.commit();
+        } catch (const std::exception&) { failed = true; }
+        check(failed && read() == good, "failed stream leaves previous project intact");
+        {
+            spirula::AtomicOutputFile out(file, 0);
+            out.stream() << "interrupted";
+        }
+        check(read() == good, "abandoned write leaves previous project intact");
+        const std::string future = R"({"format":"spirula-render","version":99})";
+        std::ofstream(file) << future;
+        failed = false;
+        try { load_project(file.string()); } catch (const std::exception&) { failed = true; }
+        check(failed, "future version is rejected");
+        failed = false;
+        try {
+            project_from_json(R"({"format":"spirula-render","version":2,"timeline":)"
+                              R"({"length":4,"fps":24,"review":["bad",1],"export":[0,0]}})");
+        } catch (const std::exception&) { failed = true; }
+        check(failed, "a malformed review range is rejected");
+        const std::string extra = R"({"format":"spirula-render","version":1,"output":{"future":42}})";
+        std::ofstream(file) << extra;
+        failed = false;
+        try { save_project(p, file.string()); } catch (const std::exception&) { failed = true; }
+        check(failed && read() == extra, "unknown nested fields require Save As");
+        save_project(load_project(file.string()), (dir / "copy.json").string());
+        check(read() == extra, "Save As keeps the original");
     }
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
