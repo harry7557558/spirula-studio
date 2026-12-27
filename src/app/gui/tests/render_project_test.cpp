@@ -298,6 +298,31 @@ void test_json_and_moves() {
     fs::remove_all(dir);
     fs::create_directories(dir / "old" / "renders");
     fs::create_directories(dir / "new");
+    {
+        double value = 0;
+        auto parse = [&](const char* text) { return parse_transition_value(text, 30, -3600, 3600, value); };
+        check(parse("2.5s") && value == 2.5 && parse("45f") && value == 1.5 &&
+              parse("00:00:03:15") && value == 3.5 && parse("-10") && value == -10 &&
+              parse("1f") && value == 1.0/30 && parse("0") && value == 0, "transition units");
+        check(!parse("nan") && !parse("inf") && !parse("45ff") && !parse("1.2f") &&
+              !parse("00:00:01:30") && !parse("3600.01") && !parse("-3601") &&
+              parse("3600") && value == 3600, "transition time limits and malformed input");
+        const auto file = dir / "safe.json";
+        RenderProject custom = p;
+        custom.shots.assign(1, Shot{});
+        Shot& sh = custom.shots.front();
+        sh.transition = Transition::Spiral;
+        sh.param[0] = 12;
+        sh.param[1] = 7;
+        sh.duration = 15;
+        sh.exit.own = true;
+        sh.exit.duration = 3600;
+        sh.exit.offset = -3600;
+        save_project(custom, file.string());
+        const Shot back = load_project(file.string()).shots.front();
+        check(back.duration == 15 && back.param[0] == 12 && back.param[1] == 7 &&
+              back.exit.duration == 3600 && back.exit.offset == -3600, "custom transition round trip");
+    }
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     const fs::path mine = dir / "old" / "renders" / "shot.json.tmp";

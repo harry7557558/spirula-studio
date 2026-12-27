@@ -439,6 +439,15 @@ private:
     double _drag_key_from = 0.0;
     // A shot's start, its arrival's end, or its own way out's start or end
     // (0..3), in hand.
+    unsigned _precision_id = 0;
+    std::string _precision_text;
+    bool _precision_focus = false;
+    int _precision_shot = -1;
+    bool _precision_exit = false;
+    void begin_precision(unsigned id, double value);
+    bool precision_field(double& value, double fps, double low, double high);
+    bool transition_slider(const char* id, double& value, float lo, float hi, const char* format,
+                           double reset, double low, double high, double fps);
     int _drag_shot = -1;
     int _drag_shot_part = 0;
     double _drag_shot_from = 0.0;
