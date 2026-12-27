@@ -10,6 +10,7 @@
 #include "data/Json.h"
 #include "mesh/MeshExport.h"
 #include "mesh/MeshImport.h"
+#include "mesh/MeshOutputFiles.h"
 
 #include <cmath>
 #include <cstdio>
@@ -222,6 +223,39 @@ void test_failed_sidecar() {
     CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 3);
 }
 
+void test_failed_main_publish() {
+    const auto mode = meshing::MeshColorMode::None;
+    const fs::path dir = scratch() / "publish";
+    const fs::path base = dir / "mesh";
+    const fs::path main = dir / "mesh.gltf", bin = dir / "mesh.bin";
+    const fs::path old_main = dir / "mesh.original", new_sidecar = dir / "mesh.png";
+    meshing::write_mesh(tetra(mode), mode, meshing::parse_one_mesh_format("gltf"), base.string(), false);
+    const std::string old_bin = bytes_of(bin);
+    {
+        meshing::MeshOutputFiles files;
+        files.add(main) << "new mesh";
+        files.add(bin) << "shorter buffer";
+        files.add(new_sidecar) << "new texture";
+        // Block the final rename after staging, on every supported filesystem.
+        fs::rename(main, old_main);
+        fs::create_directory(main);
+        bool threw = false;
+        try { files.publish(); }
+        catch (const std::exception&) { threw = true; }
+        CHECK(threw);
+        CHECK(bytes_of(bin) == old_bin);
+        CHECK(!fs::exists(new_sidecar));
+        CHECK(fs::is_directory(main));
+    }
+    fs::remove(main);
+    fs::rename(old_main, main);
+    meshing::MeshData saved;
+    std::string error;
+    CHECK(meshing::read_mesh(main.string(), saved, error));
+    CHECK(saved.F == tetra(mode).F);
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 2);
+}
+
 void test_materials() {
     auto load = [](const fs::path& path) {
         meshing::MeshData m;
@@ -319,6 +353,7 @@ int main() {
     for (const char* fmt : {"obj", "gltf", "glb"})
         test_replaces(fmt, meshing::MeshColorMode::Texture);
     test_failed_sidecar();
+    test_failed_main_publish();
     test_materials();
     fs::remove_all(scratch());
 

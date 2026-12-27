@@ -389,11 +389,18 @@ void MeshDoc::save(int target, const std::string& path,
     const std::vector<SaveTarget> targets = save_targets();
     const int t = std::clamp(target, 0, (int)targets.size() - 1);
     const std::vector<uint8_t>& keep = alive_of(0);
+    meshing::MeshFormatSpec spec = meshing::parse_one_mesh_format(targets[(size_t)t].ext);
+    const std::string base = meshing::mesh_output_strip_ext(path);
+    const std::string output = base + "." + spec.fmt;
     std::error_code ec;
-    const bool in_place = path == source_path() ||
-                          std::filesystem::equivalent(path, source_path(), ec);
+    const bool in_place = output == source_path() ||
+                          std::filesystem::equivalent(output, source_path(), ec);
     if (in_place && _m.multi_material)
         throw std::runtime_error(msg::save_over_data_loss.get());
+    for (const std::string& sibling : _siblings)
+        if (output == sibling || std::filesystem::equivalent(output, sibling, ec))
+            throw std::runtime_error(spirula::i18n::format(
+                msg::save_copy_name_taken, {std::filesystem::path(output).filename().u8string()}));
 
     // Drop the faces a deleted vertex took with it, then the vertices nothing
     // refers to any more -- a file full of orphans is not what was asked for.
@@ -428,15 +435,12 @@ void MeshDoc::save(int target, const std::string& path,
         mode = meshing::MeshColorMode::Texture;
     else if (!out.C.empty())
         mode = meshing::MeshColorMode::Vertex;
-    meshing::MeshFormatSpec spec =
-        meshing::parse_one_mesh_format(targets[(size_t)t].ext);
     if (!meshing::check_export_support(spec, mode).empty()) {
         mode = out.C.empty() ? meshing::MeshColorMode::None
                              : meshing::MeshColorMode::Vertex;
         if (!meshing::check_export_support(spec, mode).empty())
             mode = meshing::MeshColorMode::None;
     }
-    const std::string base = meshing::mesh_output_strip_ext(path);
     // A copy with the source's folder and stem would share its sidecars.
     const bool beside = !in_place && std::filesystem::equivalent(
         base + std::filesystem::path(source_path()).extension().string(), source_path(), ec);

@@ -715,7 +715,11 @@ bool EditSession::can_save_copy() const {
 
 void EditSession::save_in_place() {
     if (!_doc) return;
-    save_to(_save_target, _doc->default_save_path(_save_target));
+    save_to(_save_target, _doc->default_save_path(_save_target), false);
+}
+
+void EditSession::save_copy_to(int target, const std::string& path) {
+    save_to(target, path, true);
 }
 
 void EditSession::ask_save_copy() {
@@ -736,15 +740,14 @@ void EditSession::ask_save_copy() {
 
 // On a worker, because one linked mesh is several hundred-megabyte files and
 // a window that stops answering is one the desktop offers to kill.
-void EditSession::save_to(int target, const std::string& path) {
+void EditSession::save_to(int target, const std::string& path, bool copy) {
     if (!_doc || path.empty() || busy()) return;
     if (_save_worker.joinable()) _save_worker.join();
     _save_error.clear();
     _save_path = path;
     _save_placement = _doc->file_placement();
     _doc->set_move_dense(_move_dense && ImGui::GetFrameCount() - _dense_asked_frame <= 1);
-    // A copy never reaches the siblings, so it must not count them.
-    if (path != _doc->default_save_path(target)) _doc->set_linked(false);
+    if (copy) _doc->set_linked(false);
     _save_done = 0;
     _save_total = std::max(1, _doc->save_steps(target));
     _save_busy = true;

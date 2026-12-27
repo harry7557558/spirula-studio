@@ -5,10 +5,10 @@
  * shared code is the vendored stb_image_write PNG encoder.
  */
 
-#include "core/AtomicFile.h"
 #include "data/JsonWrite.h"
 #include "mesh/MeshExport.h"
 #include "mesh/MeshLog.h"
+#include "mesh/MeshOutputFiles.h"
 
 #include <filesystem>
 
@@ -18,7 +18,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <deque>
+#include <iterator>
+#include <mutex>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -33,6 +34,68 @@
 namespace meshing {
 
 namespace mmsg = spirula::i18n::msg::mesh;
+namespace fs = std::filesystem;
+
+MeshOutputFiles::Output::Output(const fs::path& path)
+    : destination(fs::absolute(spirula::resolve_output_symlink(path))), staged(destination) {}
+
+MeshOutputFiles::Output::~Output() {
+    std::error_code ec;
+    if (!backup_dir.empty() && !keep_backup) fs::remove_all(backup_dir, ec);
+}
+
+void MeshOutputFiles::Output::back_up() {
+    if (!fs::exists(destination)) return;
+    if (!fs::is_regular_file(destination))
+        throw std::runtime_error("mesh sidecar is not a regular file: " + destination.u8string());
+    backup_dir = spirula::reserve_file_directory(destination);
+    const fs::path backup = backup_dir / destination.filename();
+    std::error_code ec;
+    fs::create_hard_link(destination, backup, ec);
+    if (ec) fs::copy_file(destination, backup);
+}
+
+void MeshOutputFiles::Output::restore() {
+    if (backup_dir.empty()) fs::remove(destination);
+    else spirula::replace_file(backup_dir / destination.filename(), destination);
+}
+
+std::ostream& MeshOutputFiles::add(const fs::path& path) {
+    return files_.emplace_back(path).staged.stream();
+}
+
+void MeshOutputFiles::publish() {
+    for (auto& file : files_) file.staged.close_checked();
+    if (files_.empty()) return;
+
+    static std::mutex publish_mutex;
+    const std::lock_guard<std::mutex> lock(publish_mutex);
+    for (auto file = std::next(files_.begin()); file != files_.end(); ++file)
+        file->back_up();
+
+    // Keep the old sidecars available until the main file points to the new ones.
+    auto file = files_.rbegin();
+    try {
+        for (; file != files_.rend(); ++file) file->staged.commit();
+    } catch (const std::exception& error) {
+        std::string recovery_errors;
+        for (auto published = file.base(); published != files_.end(); ++published) {
+            published->keep_backup = true;
+            try {
+                published->restore();
+                published->keep_backup = false;
+            } catch (const std::exception& restore_error) {
+                recovery_errors += "\nCannot restore " + published->destination.u8string() +
+                                   ": " + restore_error.what();
+                if (!published->backup_dir.empty())
+                    recovery_errors += "\nPrevious file: " +
+                                       (published->backup_dir / published->destination.filename()).u8string();
+            }
+        }
+        if (recovery_errors.empty()) throw;
+        throw std::runtime_error(error.what() + recovery_errors);
+    }
+}
 
 namespace {
 
@@ -65,22 +128,6 @@ void ensure_parent_dirs(const std::string& path) {
     }
 }
 
-// The files of one mesh, staged until all are written. The mesh file is added
-// first and published last, after the sidecars it names.
-class StagedOutputs {
-public:
-    std::ostream& add(const std::string& path) {
-        return files_.emplace_back(spirula::resolve_output_symlink(path)).stream();
-    }
-    void publish() {
-        for (auto& f : files_) f.close_checked();
-        for (auto f = files_.rbegin(); f != files_.rend(); ++f) f->commit();
-    }
-
-private:
-    std::deque<spirula::AtomicOutputFile> files_;
-};
-
 // sRGB (display, [0,1]) -> linear. glTF COLOR_0 is a linear multiplier, so
 // the baked display-referred colors are linearized on export.
 inline float srgb_to_linear(float c) {
@@ -105,7 +152,7 @@ std::vector<unsigned char> encode_tex_mem(const MeshData& mesh,
 }
 
 void write_tex_file(const MeshData& mesh, const MeshFormatSpec& spec,
-                    StagedOutputs& files, const std::string& path) {
+                    MeshOutputFiles& files, const std::string& path) {
     const std::vector<unsigned char> img = encode_tex_mem(mesh, spec);
     files.add(path).write((const char*)img.data(), img.size());
 }
@@ -127,7 +174,7 @@ void check_mesh(const MeshData& mesh, MeshColorMode mode) {
 // ---------------------------------------------------------------------------
 
 void write_ply_file(const MeshData& mesh, MeshColorMode mode,
-                    StagedOutputs& files, const std::string& base) {
+                    MeshOutputFiles& files, const std::string& base) {
     const bool has_n = mesh.N.size() == mesh.V.size();
     const bool has_c = mode == MeshColorMode::Vertex;
     std::ostream& f = files.add(base + ".ply");
@@ -172,7 +219,7 @@ void write_ply_file(const MeshData& mesh, MeshColorMode mode,
 // the whole format. The facet normal is the one the file stores.
 // ---------------------------------------------------------------------------
 
-void write_stl_file(const MeshData& mesh, StagedOutputs& files,
+void write_stl_file(const MeshData& mesh, MeshOutputFiles& files,
                     const std::string& base) {
     std::ostream& f = files.add(base + ".stl");
     char header[80] = {};
@@ -212,7 +259,7 @@ void write_stl_file(const MeshData& mesh, StagedOutputs& files,
 // ---------------------------------------------------------------------------
 
 void write_obj_file(const MeshData& mesh, MeshColorMode mode,
-                    const MeshFormatSpec& spec, StagedOutputs& files,
+                    const MeshFormatSpec& spec, MeshOutputFiles& files,
                     const std::string& base) {
     const bool has_uv = mode == MeshColorMode::Texture;
     const bool has_n = mesh.N.size() == mesh.V.size();
@@ -287,7 +334,7 @@ std::string gltf_uri_name(const std::string& name) {
 }
 
 void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
-                     const MeshFormatSpec& spec, StagedOutputs& files,
+                     const MeshFormatSpec& spec, MeshOutputFiles& files,
                      const std::string& base, bool glb) {
     const std::string name = std::filesystem::path(base).filename().u8string();
     const std::string uri_name = glb ? std::string() : gltf_uri_name(name);
@@ -701,7 +748,7 @@ void write_mesh(const MeshData& mesh, MeshColorMode mode,
     ensure_parent_dirs(base_path);
 
     const std::string& fmt = spec.fmt;
-    StagedOutputs files;
+    MeshOutputFiles files;
     if (fmt == "ply")       write_ply_file(mesh, mode, files, base_path);
     else if (fmt == "obj")  write_obj_file(mesh, mode, spec, files, base_path);
     else if (fmt == "stl")  write_stl_file(mesh, files, base_path);

@@ -94,6 +94,12 @@ void test_copy(const fs::path& dir) {
     doc.save(kPly, (dir / "copy.ply").string(), nullptr);
     check(load(dir / "copy.ply").F.size() == 1, "a copy holds the edit");
     check(run.siblings() == siblings && bytes_of(run.ply) == source, "a copy changes no other file");
+    check(refuses(doc, kGlb, run.glb) && run.siblings() == siblings && bytes_of(run.ply) == source,
+          "a copy cannot replace a linked output");
+    check(refuses(doc, kGlb, dir / "." / run.glb.filename()) && run.siblings() == siblings,
+          "an alternate path to a linked output is also refused");
+    check(refuses(doc, kGlb, dir / "m") && run.siblings() == siblings,
+          "the generated file name cannot replace a linked output");
 }
 
 void test_in_place(const fs::path& dir) {
