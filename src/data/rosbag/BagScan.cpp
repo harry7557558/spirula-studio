@@ -500,11 +500,13 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
                     return true;
                 }
                 if (t.frame_id.empty()) t.frame_id = h.frame_id;
-                // The first sweeps say what the points carry: one may be empty.
-                if (lidar_seen[msg.conn] < 5 && (!t.lidar_timed || t.lidar_points == 0)) {
-                    lidar_seen[msg.conn]++;
+                // The first sweeps say what the points carry, but for the empty
+                // ones: a drone's LiDAR sees nothing until it has left the ground.
+                if (lidar_seen[msg.conn] < 5 && (!t.lidar_timed || t.lidar_points < 64)) {
                     LidarSweep sw;
-                    if (decode_lidar(c, msg.data, msg.size, 0.1, layouts[msg.conn], sw)) {
+                    const bool read = decode_lidar(c, msg.data, msg.size, 0.1, layouts[msg.conn], sw);
+                    if (!read || sw.points.size() >= 64) lidar_seen[msg.conn]++;
+                    if (read) {
                         t.lidar_points = std::max(t.lidar_points, (uint32_t)sw.points.size());
                         t.lidar_timed = t.lidar_timed || sw.timed;
                         t.lidar_fields = layouts[msg.conn].fields;

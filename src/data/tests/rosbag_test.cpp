@@ -696,6 +696,43 @@ void f32(Bytes& b, float v) {
 
 // A PointCloud2 whose points carry nanosecond offsets and a ring, and a Livox
 // message, each decoded into a sweep of timed points.
+// 100 points, one in ten a second return; all at the origin when it `sees` nothing.
+Bytes livox_msg(uint32_t seq, int64_t ns, bool sees) {
+    Bytes v;
+    ros1_header(v, seq, ns, "livox_frame");
+    le64(v, (uint64_t)ns);
+    le32(v, 100);
+    v.push_back(0);
+    v.insert(v.end(), 3, 0);
+    le32(v, 100);
+    for (uint32_t i = 0; i < 100; i++) {
+        le32(v, i * 1000000u);
+        f32(v, sees ? 3.0f : 0.0f);
+        f32(v, sees ? 0.1f * (float)i : 0.0f);
+        f32(v, sees ? 0.2f : 0.0f);
+        v.push_back(80);
+        v.push_back(i % 10 == 9 ? 0x20 : 0x00);
+        v.push_back((uint8_t)(i % 4));
+    }
+    return v;
+}
+
+// A drone's LiDAR sees nothing until it has left the ground: still one to follow.
+void check_blind_start(const fs::path& dir) {
+    Recording r;
+    r.types = {{"/livox/lidar", "livox_ros_driver/CustomMsg"}};
+    for (uint32_t k = 0; k < 40; k++) {
+        const int64_t ns = 5000000000LL + 100000000LL * k;
+        r.msgs.push_back({"/livox/lidar", ns, livox_msg(k, ns, k >= 20)});
+    }
+    rb::Bag bag;
+    rb::BagScan scan;
+    std::string err;
+    check(bag.open(write_ros1(r, dir / "blind.bag", 7), err) && rb::scan_bag(bag, scan, err), "lidar: a blind start is read " + err);
+    const int at = rb::default_lidar(scan);
+    check(at >= 0 && scan.topics[(size_t)at].lidar_points == 90, "lidar: one that sees nothing at first is found");
+}
+
 void check_lidar() {
     rb::Connection c;
     c.topic = "/points";
@@ -784,23 +821,7 @@ void check_lidar() {
 
     rb::Connection lc = c;
     lc.type = rb::normalize_type("livox_ros_driver/CustomMsg");
-    Bytes v;
-    ros1_header(v, 3, 6000000000LL, "livox_frame");
-    le64(v, 6000000000ULL);
-    le32(v, 100);
-    v.push_back(0);
-    v.insert(v.end(), 3, 0);
-    le32(v, 100);
-    for (uint32_t i = 0; i < 100; i++) {
-        le32(v, i * 1000000u);
-        f32(v, 3.0f);
-        f32(v, 0.1f * (float)i);
-        f32(v, 0.2f);
-        v.push_back(80);
-        // Every tenth is a second return, which is dropped.
-        v.push_back(i % 10 == 9 ? 0x20 : 0x00);
-        v.push_back((uint8_t)(i % 4));
-    }
+    const Bytes v = livox_msg(3, 6000000000LL, true);
     rb::LidarLayout none;
     check(rb::lidar_type(lc.type) && rb::decode_lidar(lc, v.data(), v.size(), 0.1, none, sweep) &&
               sweep.declared == 100 && sweep.points.size() == 90,
@@ -822,6 +843,7 @@ int main() {
     check_codecs();
     check_name_and_attitude();
     check_lidar();
+    check_blind_start(dir);
     if (const char* root = spirula::env("TEST_ROSBAG_DIR")) check_conformance(root);
     fs::remove_all(dir, ec);
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

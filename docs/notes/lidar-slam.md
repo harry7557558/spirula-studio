@@ -1,7 +1,7 @@
 # LiDAR SLAM: following a bag's raw scans
 
-Written 2026-12-18, the camera and IMU placement, the levelling pass and the
-loop registration 2026-12-20. Status:
+Written 2026-12-18, the camera and IMU placement 2026-12-20, the levelling
+pass and the loops as they are now 2026-12-27. Status:
 **implemented** for ROS bags (`spirula sam extract <bag>`, `spirula lidar
 <dataset> --cloud <bag>`, the dataset screen). This note
 is the design, what each part measured, and what is still open. Using the
@@ -96,8 +96,14 @@ fails instead of writing a cloud.
 The map is every point kept so far, searched through `KdForest`: static
 kd-trees over consecutive runs of one growing array, merged as they fill, so
 there is no voxel size to choose and a 2 m room costs what a 300 m street
-does. Each map point also remembers the submap that first saw it (a new one
-every 12 m or 30 s), which is what lets a closed loop move it.
+does. Each map point also remembers the submap that first saw it.
+
+**Distances on the path are in depths of view**, not metres: each metre
+counts for one over the median range of the returns there (`SweepState::views`).
+A submap is four of them and a keyframe is kept every 0.18, or 20 degrees:
+11 m and half a metre in a corridor, 360 m and 16 m from a drone 90 m up.
+Everything in section 7 is measured the same way, so a room and the same room
+ten times as large are closed alike (the test does both).
 
 **Every sweep is fitted to the whole map**, not to a recent window. A place
 come back to is therefore matched as soon as the gate (3 m) reaches it, and
@@ -203,74 +209,126 @@ poses is two sheets.
 
 ## 7. Level, and loops
 
-**Level.** +Z is up. Rather than taking gravity as the filter ended with it,
-`pullOver` solves for gravity and a constant accelerometer bias over the whole
-track: between three sweeps a second apart, the IMU's change of speed is what
-it read, less the bias, plus gravity's pull. A synthetic recording that
-starts while accelerating (no still second to read up from) came out 0.6-0.9
-degrees off level after 30 s by the filter's own gravity, and under 0.01
-degrees this way.
+**Level** (`sfm/lidar/Level.*`). +Z is up. Rather than taking gravity as the
+filter ended with it, `pullOver` solves for its direction and a constant
+accelerometer bias over the whole track: between three sweeps some way apart,
+the IMU's change of speed is what it read, less the bias, plus gravity's
+pull. How far apart follows from the sweeps' own fit (about a second at 3 cm):
+what a sweep's place is out by then reads as the same small lean. Gravity's
+strength is given. Left free, a LiDAR that rides level on a track that leans
+has a bias along its own z take gravity's place, for the two turn alike. A
+synthetic recording that starts while accelerating (no still second to read
+up from) came out 0.6-0.9 degrees off level after 30 s by the filter's own
+gravity, and under 0.01 degrees this way.
 
 That is one up for the whole recording. Sweeps are fitted to the map, and
 down a corridor the map says nothing of which way is down: it leans a little
 more with every metre, and the filter's gravity follows it. On the corridor
 bag the floor came back 2.5 m above itself after 500 m. `leanOver` reads the
-same rows again with gravity's direction free at knots some seconds apart (a
-walk of 0.2 degrees a root second, one bias throughout): how far the track's
-up leans from the accelerometer's, along the recording. `levelTrack` turns
-each submap upright where that lean is surer than it is small (four sigma,
-0.3 degrees) and chains them again through the pose graph below, before the
-loops are looked for: places come back level, which is what the bird's-eye
-search assumes. `SS_LIDAR_NO_LEVEL=1` leaves it out.
+same rows again with gravity's direction free where each submap begins, one
+bias throughout, a lean changing as readily as the track may turn over a
+submap. `levelTrack` turns each submap upright where that lean is surer than
+it is small (four sigma, 0.3 degrees) and chains them again through the graph
+below, before the loops are looked for: places come back level, which is what
+the bird's-eye search assumes. `SS_LIDAR_NO_LEVEL=1` leaves it out.
 
-**Loops.** `closeLoops` (`sfm/lidar/Loops.*`) registers the places the track
-came back to and corrects it where they disagree:
+**The graph** (`sfm/lidar/PoseGraph.*`) has a turn and a shift for each
+submap. What holds one to the next is not one stiffness every way: each sweep
+keeps the information of its fit (`SweepState::info`), so a link gives along a
+corridor, where hardly a surface faced the LiDAR, and holds across it. Two
+constants set the scale, against Oxford Spires' reference: a fit is out by
+0.25% of the depth of view for every depth travelled, and a submap's error
+is half the last one's again (tilt and turn grow 1.7 times for each doubling
+of the path there, not 1.4). It is solved by a sparse Cholesky in 6 x 6 blocks
+(`BlockCholesky.h`), which also gives how unsure any submap is of any other,
+by direction:
 
-1. Keyframes (a thinned sweep every 0.5 m, 20 degrees or 2 s) make a small
-   cloud per submap, with normals.
-2. Candidates are submaps at least 20 m of path apart whose keyframes pass
-   within 5 m plus 1.5% of the path between, where the loops closed so far
-   have moved them.
-3. Each is registered from where the track has it first (a point-to-plane
-   ICP over all six freedoms). Only when that does not hold is it looked for:
-   a bird's-eye search by the upright surfaces over yaw and shift, as far
-   as the drift allowed for, with floors and ceilings saying how high one
-   lies over the other.
+| submaps | dense factorization, before | order, factor, all variances |
+|---|---|---|
+| 400 | 1.35 s | 3 ms |
+| 1000 | | 8 ms |
+| 4000 | | 55 ms |
+
+**Loops.** `closeLoops` (`sfm/lidar/Loops.*`, `Places.*`) registers the
+places the track came back to and corrects it where they disagree:
+
+1. Keyframes make a small cloud per submap, with normals.
+2. Candidates are submaps at least six depths of view of path apart that
+   pass within 1.8 depths of each other, plus four sigma of what the graph is
+   unsure of between them. That tightens as loops close. A tenth of a depth a
+   submap is added for a slip, which no fit tells of: turning about in a
+   narrow dead end the corridor bag jumps 1.4 m.
+3. Each is registered from where the track has it (a point-to-plane ICP over
+   all six freedoms). Unless that shares a good part, it is also looked for: a
+   bird's-eye search by the upright surfaces over yaw and shift, within the
+   same four sigma, with floors and ceilings saying how high one lies over
+   the other. The ten best places are each fitted, and the fits, not the
+   search's coarse cells, say which it is. Another as good somewhere else
+   refuses it, unless they all lie on one line.
 4. A registration is believed only if enough is shared, it is as tight as
-   the track's own fits, and restarts from either side of the weak direction
-   land in the same place. Where the walls all run one way (a corridor) it
-   is kept for the five freedoms it pins, and says nothing along them.
-5. A pose graph over the submaps (a rotation and a shift each; the path's
-   own steps, the loops, and gravity holding tilt) spreads the correction,
-   and each sweep takes its submap's. It is solved again after every loop
-   that moves the track, so the next place is looked for from where the
-   last one left it; then every other two that now lie over each other are
-   registered once more, as they are.
+   the track's own fits, and restarts from either side land in the same
+   place. From the air there is hardly a wall; roofs and slopes will do when
+   restarts from all four sides come back.
+5. Where the walls all run one way it is kept for the five freedoms it pins.
+   It is then tried again with one and two submaps more on either side, until
+   the corridor's end comes into view and says where along it.
+6. The graph is solved after every loop that moves the track, so the next
+   place is looked for from where the last one left it; one that contradicts
+   the others is undone. Then every other two that now lie over each other
+   are registered once more.
+7. The ones undone are heard again together. Where the track itself slipped,
+   every loop past the slip contradicts it and none is believed alone; if two
+   that share no submap agree, and two more are won than lost, all are taken.
 
-**The track is left alone when the loops only confirm it**: when no believed
-registration is out by more than the sweeps' own fit, applying it would add
-the registrations' noise to a track that is already consistent.
+**What stays loose is said.** A place come back to that may still be out
+along its walls by more than a tenth of the depth of view (two sigma) is
+counted in `SlamStats::loops_loose` and logged with how far. On a synthetic
+corridor without an end, walked there and back, 1.1 m of error remains along
+it and 1.7 m is reported.
 
-| bag | path | levelled by | loops believed | most out by | moved by |
-|---|---|---|---|---|---|
-| church walk, Livox | 415 m | 0.3 deg | 43 of 85 | 13.8 cm | 0.32 m |
-| office floor, Livox | 152 m | 0.6 deg | 13 of 27 | 9.3 cm | 0.10 m |
-| outdoors, Livox | 354 m | | 82 of 113 | 6.6 cm | 0.06 m |
-| corridors, Livox | 498 m | 2.8 deg | 19 of 57 | 6.3 m | 8.5 m |
-| dome interior, Livox | 667 m | | 133 of 218 | 14.8 cm | 0.10 m |
-| Oxford Spires new-college-01 | 226 m | 0.8 deg | 13 of 16 | 9.4 cm | 0.11 m |
+| bag | path | submaps | levelled by | loops | most out by | moved by | takes |
+|---|---|---|---|---|---|---|---|
+| church walk, Livox | 413 m | 13 | 0.4 deg | 11 of 18 | 6 cm | 0.10 m | 0.5 s |
+| office floor, Livox | 152 m | 13 | 0.8 deg | 6 of 15 | 4 cm | 0.10 m | 0.5 s |
+| outdoors, Livox | 353 m | 18 | | 31 of 34 | 5 cm | 0.05 m | 0.7 s |
+| corridors, Livox | 498 m | 50 | 2.8 deg | 32 of 106 | 5.3 m | 9.0 m | 3.7 s |
+| dome interior, Livox | 663 m | 29 | 0.4 deg | 82 of 131 | 10 cm | 0.19 m | 2.8 s |
+| Oxford Spires new-college-01 | 226 m | 12 | 0.9 deg | 9 of 16 | 7 cm | 0.09 m | 0.3 s |
+| MARS-LVIG HKairport_GNSS03, a drone | 2094 m | 8 | 15 deg | 4 of 21 | 1.3 m | 1.7 m | 0.2 s |
 
-The corridors are the case to get right. Look-alike stretches there once
-gave six false loops, one 2.9 m out; refusing every corridor registration
-gave none, and left the 2.5 m. Levelled first and registered as above, 19
-hold, the largest correction is 8.5 m, and the sensor passes a place again
-0.10 m from the height it had there (median; 2.54 m before), which is how
-it was carried: the floor is one layer.
+The corridors are the case to get right. Registered with one stiffness every
+way and limits in metres, 19 loops held and both ends of the walk lay on the
+right walls, 5 m apart along them: every wall agreed, and nothing said so. The
+map also had one corridor twice, 4 m apart. Now both ends and both passes of
+that corridor lie on each other, and the keyframes fill 658,000 cells of 10 cm
+instead of 714,000. Of that the last step, hearing the undone loops together,
+is worth 2 m: eight of thirteen were right, and each had been refused alone.
+
+What it does not do:
+
+- The tip of the dead end there, where the track slips, is still about 1 m out.
+- What is said to be loose is only what the walls leave open. A slip that no
+  loop bridges is not known to be there, so the 0.25 m reported for the
+  corridors does not cover that 1 m.
+- A large slip is not always bridged. On a synthetic walk 5 degrees and 1.6 m
+  were put right to 2 cm where they fell in one place of the corridor, and
+  left the end 2.5 m out where they fell in another.
+- It stands on two constants there: at `slip` 0.0018 or `jump` 0.05, down from
+  0.0025 and 0.1, that corridor stays 2 m apart along itself. Above, up to
+  0.0035 and 0.15, it does not.
+- Tried and left out: letting go of the one link that slipped. A synthetic
+  walk came out exact but for the submap with the slip in it; the corridors
+  came out no sharper, no squarer, and with one submap smeared.
+
+The drone's track is within 0.44 m RMS of its RTK over the 250 s it is in the
+air (0.51 m before). Taking off and landing over bare tarmac nothing holds it
+sideways, and it is up to 33 m out there with loops or without; the 15 degrees
+are the filter's start on the ground.
 
 To see it correct a real drift, the fit was restricted to the last 30 m of
-path (`SS_LIDAR_WINDOW=30`). On Oxford Spires the end of the loop then comes
-back 0.67 m out; closing brings the error against the dataset's reference
-trajectory from 0.203 m RMS to 0.092 m (measured before the levelling pass).
+path (`SS_LIDAR_WINDOW=30`). On Oxford Spires the error against the dataset's
+reference trajectory is then 0.201 m RMS as the filter leaves it, and 0.059 m
+levelled and closed.
 
 ## 8. With a camera
 
@@ -412,7 +470,7 @@ Dev switches (environment): `SS_LIDAR_SWEEP_LOG=<file>` (the filter sweep by
 sweep, and timings to stderr), `SS_LIDAR_LOOP_LOG=1` (each registration and
 why it was not believed), `SS_LIDAR_SHAPE_LOG=1`, `SS_LIDAR_RIG_LOG=1`,
 `SS_LIDAR_WINDOW=<metres>`, `SS_LIDAR_NO_LOOPS=1`, `SS_LIDAR_NO_LEVEL=1`,
-`SS_LIDAR_LEVEL_LOG=1` (the lean knot by knot), `SS_LIDAR_LATE=1`,
+`SS_LIDAR_LEVEL_LOG=1` (the lean submap by submap), `SS_LIDAR_LATE=1`,
 `SS_LIDAR_IMU_SHIFT_MS=<ms>`, `SS_LIDAR_IMU_DRIFT_PPM=<ppm>`,
 `SS_LIDAR_RIG_SHIFT_S=<s>`, `SS_LIDAR_NO_TF=1` (the bag's transforms are not
 read), `SS_LIDAR_NO_SIGHT=1` (cameras are placed and decoded and add nothing
@@ -427,13 +485,14 @@ to the fits).
 | corridors, 500 s | 5002 | 16 s | 41 s | 9.3 M | 16 mm |
 | Oxford Spires new-college-01, 208 s | 2083 | 69 s | 90 s | 7.4 M | 18 mm |
 
-Levelling and the loops take under 3 s on any of them. The corridors'
+Levelling and the loops take under 4 s on any of them. The corridors'
 patches were 12 mm thick while the map was in two layers; one layer of
 walls seen from both ends of a 500 m walk is 16 mm.
 
-Oxford Spires against the dataset's reference trajectory: 0.062 m RMS over
-223 m (median 0.050, worst 0.158); 0.105 m before the levelling pass and
-the loops as they are now.
+Oxford Spires against the dataset's reference trajectory: 0.068 m RMS over
+223 m (median 0.056, worst 0.171), 0.105 m without levelling or loops. The
+version of 2026-12-20 had 0.063; the difference is mostly sideways, at the
+start and the end of the walk, and no constant here moves it.
 
 One rig (a walk round a church, two fisheye cameras at 2 Hz, a Mid-360
 and its IMU; 2026-12-20). The start is 80 s and takes 5 s to follow twice;
@@ -512,6 +571,10 @@ By shape, no shared picture:
   measured.
 - **Yaw and distance along a long corridor** drift as before where no place
   is come back to: the levelling pass corrects tilt only.
+- **Places recognised in the pictures** would hold a corridor along its
+  walls, by its doors and posters. None of the bags at hand can test it: of
+  the five with a camera (church, Oxford, R3LIVE, FAST-LIVO, MARS-LVIG) none
+  has a loop the LiDAR leaves loose, and the corridors have no camera.
 - **No IMU** on a spinning LiDAR turned quickly.
 - **The cloud is averaged, not cleaned**: no outlier pass, and moving things
   seen twice stay.

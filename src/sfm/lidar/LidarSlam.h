@@ -62,6 +62,10 @@ struct SlamStats {
     int submaps = 0, loops = 0, loops_tried = 0;
     // The most a place come back to was out by, and the furthest closing moved a sweep.
     double loop_shift = 0, loop_turn = 0, loop_moved = 0;
+    // Places come back to that nothing holds along a corridor, and by how much
+    // the worst may still be out, metres.
+    int loops_loose = 0;
+    double loose_by = 0;
     double levelled = 0;           // radians, the most a submap leaned from the IMU's up; 0 when left
     double path = 0;               // metres
     double duration = 0;           // seconds of recording followed

@@ -49,9 +49,14 @@ struct SweepState {
     int sighted = 0;             // residuals a camera riding along added to the fit
     float rms = 0;               // metres, of the matched
     float depth = 0, near_depth = 0;   // the returns' median range and lower quartile
+    float scale = 0;             // metres: `depth` smoothed, what distances here are measured by
+    // J'WJ of the fit a return, of the turn and the place in the LiDAR's axes
+    // (its lower triangle, row by row): small along what it hardly saw.
+    float info[21] = {};
     bool tracked = false;
     int submap = 0;
     double path = 0;             // metres travelled so far
+    double views = 0;            // ... and in depths of view: each metre over `scale` there
 };
 
 // Where the LiDAR was at any instant of the recording.
@@ -97,8 +102,10 @@ struct OdometryOptions {
     // jitter are the LiDAR's to correct.
     double gyro_noise = 1e-2, accel_noise = 0.15;     // rad/s, m/s^2 per sqrt(Hz)
     double gyro_walk = 2e-4, accel_walk = 2e-3;
-    // A new submap every so many metres or seconds.
-    double submap_path = 12.0, submap_seconds = 30.0;
+    // Path is measured in depths of view, a room's and a flight's alike: a new
+    // submap every so many, a keyframe every such share of one or such a turn.
+    double submap_views = 4.0;
+    double key_views = 0.18, key_turn = 0.35;
     // A fit looks only at what was mapped within this much path behind it, and
     // a place come back to is closed by Loops.h; 0 fits to all of the map.
     double window = 0.0;
@@ -122,7 +129,7 @@ struct OdometryMap {
         size_t first_sweep = 0, last_sweep = 0;
         Mat3 R = mat3Identity();    // its frame in the world: the LiDAR at its first sweep
         Vec3 p;
-        double path = 0;
+        double path = 0, views = 0;   // of the track where it opened
     };
     std::vector<Submap> submaps;
     size_t size() const { return submap.size(); }
@@ -164,12 +171,6 @@ public:
     const std::vector<Keyframe>& keys() const { return keys_; }
     // Up as the filter ended with it, in the world frame.
     Vec3 up() const;
-    // The map's world points again from its submaps' frames (after they moved).
-    void rebuildMap();
-    // Which submaps a fit may use; empty = all. Indexed by submap.
-    void setEligible(std::vector<uint8_t> eligible) { eligible_ = std::move(eligible); }
-    // The filter's state moved rigidly: x' = R x + t (after a loop closed).
-    void moveState(const Mat3& R, const Vec3& t);
     // Must outlive the sweeps added after it.
     void setRider(Rider* rider) { rider_ = rider; }
     // The IMU against the LiDAR and the clocks' lag as the filter has them
@@ -208,7 +209,7 @@ private:
                     const Mat3& R, const Vec3& p, std::vector<Plane>& planes) const;
     void pushMotion(const Vec3& w, const Vec3& a);
     bool fit(const std::vector<float>& pts, const std::vector<float>& range, const Vec3& rate,
-             std::vector<Plane>& planes, int& matched, float& rms);
+             std::vector<Plane>& planes, SweepState& out);
     void insert(const std::vector<float>& pts, const std::vector<float>& range,
                 const std::vector<Plane>& planes, bool all);
 
@@ -223,19 +224,18 @@ private:
     bool started_ = false;
     Track track_;
     OdometryMap map_;
-    std::vector<uint8_t> eligible_;
+    std::vector<uint8_t> eligible_;   // submaps a fit may use, under `window`; empty = all
     Rider* rider_ = nullptr;
     int seen_rows_ = 0;           // the rider's residuals in the last fit
     Spacing thin_{0.06f, 0.1f, 2.0f};
     KdTree scratch_;
     double gate_boost_ = 1.0;     // widens the residual gate while predictions are poor
-    double path_ = 0;
+    double path_ = 0, views_ = 0;
+    float scale_ = 0;
     Vec3 path_anchor_{0, 0, 0};
-    double submap_t_ = 0;
     std::vector<Keyframe> keys_;
-    Mat3 key_R_ = mat3Identity();   // where the last one was kept, and when
+    Mat3 key_R_ = mat3Identity();   // where the last one was kept
     Vec3 key_p_{0, 0, 0};
-    double key_t_ = -1e30;
 };
 
 }  // namespace sfm::lidar

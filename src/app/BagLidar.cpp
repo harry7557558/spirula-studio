@@ -290,6 +290,7 @@ bool follow_bag_lidar(BagLidarRun& run, const BagRide* ride, const BagLidarSinks
     }
     if (st.levelled > 0) log(format(L::slam_levelled, {num(st.levelled * 57.29577951308232, 1)}));
     if (st.loop_moved > 0) log(format(L::slam_loops, {(long long)st.loops, num(st.loop_moved, 2)}));
+    if (st.loops_loose > 0) log(format(L::slam_loose, {(long long)st.loops_loose, num(st.loose_by, 1)}));
     if (out.options.dense) log(format(L::slam_cloud, {(long long)st.cloud_points}));
     if (view && view->live)
         view->live->finish(out, [&](int64_t k, sfm::Vec3& c) {
@@ -708,9 +709,9 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
         const sfm::lidar::SlamStats& st = pass.slam.stats;
         std::fprintf(stderr, "lidar pass: mount %.1f s, follow %.1f s, loops %.1f s, cloud %.1f s; mount %.2f deg, lag %.4f s, drift %.0f ppm\n",
                      st.mount_seconds, st.follow_seconds, st.loop_seconds, st.cloud_seconds, st.mount_deg, st.lag, st.drift * 1e6);
-        std::fprintf(stderr, "loops: submaps %d, tried %d, closed %d; worst %.3f m %.3f deg; moved %.3f m; levelled %.2f deg\n",
+        std::fprintf(stderr, "loops: submaps %d, tried %d, closed %d; worst %.3f m %.3f deg; moved %.3f m; loose %d by %.2f m; levelled %.2f deg\n",
                      st.submaps, st.loops_tried, st.loops, st.loop_shift, st.loop_turn * 57.29578, st.loop_moved,
-                     st.levelled * 57.29578);
+                     st.loops_loose, st.loose_by, st.levelled * 57.29578);
         for (const sfm::lidar::SweepState& s : tr.sweeps) {
             const sfm::lidar::MotionSample& m0 = tr.motion[s.motion];
             const sfm::lidar::MotionSample& m1 = tr.motion[s.motion + s.motions - 1];

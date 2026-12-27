@@ -1610,6 +1610,21 @@ SS_MSG(slam_loops,
     RU("Замкнуто петель: {0}   Наибольшая поправка: {1} м"),
     TR("Kapatılan döngü: {0}   En büyük düzeltme: {1} m"));
 
+SS_MSG(slam_loose,
+    EN("Loops loose along a corridor: {0}   Possible error: {1} m"),
+    JA("廊下方向に決まらないループ: {0}   誤差の可能性: {1} m"),
+    ZH_HANS("沿走廊方向未固定的回环：{0}   可能误差：{1} m"),
+    ZH_HANT("沿走廊方向未固定的迴環：{0}   可能誤差：{1} m"),
+    KO("복도 방향으로 고정되지 않은 루프: {0}   가능한 오차: {1} m"),
+    DE("Entlang eines Flurs lose Schleifen: {0}   Möglicher Fehler: {1} m"),
+    FR("Boucles libres le long d'un couloir : {0}   Erreur possible : {1} m"),
+    ES("Bucles sueltos a lo largo de un pasillo: {0}   Error posible: {1} m"),
+    PT("Laços soltos ao longo de um corredor: {0}   Erro possível: {1} m"),
+    IT("Anelli liberi lungo un corridoio: {0}   Errore possibile: {1} m"),
+    NL("Lussen los langs een gang: {0}   Mogelijke fout: {1} m"),
+    RU("Петли, не закреплённые вдоль коридора: {0}   Возможная ошибка: {1} м"),
+    TR("Koridor boyunca gevşek döngü: {0}   Olası hata: {1} m"));
+
 SS_MSG(slam_cloud,
     EN("Cloud points: {0}"),
     JA("点群の点数: {0}"),

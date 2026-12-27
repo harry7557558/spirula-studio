@@ -2,19 +2,24 @@
 // sensor carried through it, with an IMU. Checks the neighbour search and the
 // thinning, the followed track and its cloud against the truth, an IMU turned
 // against the LiDAR, a camera's place on the rig by its poses and by what it
-// saw of the mapped surface, a drifted track's loops closed, a model placed in
-// a cloud by its shape alone, and a camera track the LiDAR posed through its
-// file. Prints FAIL lines and returns the count.
+// saw of the mapped surface, a drifted track's loops closed (rooms, corridors)
+// and its lean taken out, a model placed in a cloud by its shape alone, and a
+// camera track the LiDAR posed through its file. Prints FAIL lines and returns
+// the count.
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "sfm/core/Pose.h"
+#include "sfm/lidar/BlockCholesky.h"
+#include "sfm/lidar/Dense.h"
 #include "sfm/lidar/EyeFit.h"
 #include "sfm/lidar/KdForest.h"
+#include "sfm/lidar/Level.h"
 #include "sfm/lidar/LidarSlam.h"
 #include "sfm/lidar/Loops.h"
 #include "sfm/lidar/RigFit.h"
@@ -573,78 +578,419 @@ void testEye() {
     check(fit.arm_sigma < 0.02 && fit.turn_sigma < 0.002, "the fit is unsure of a camera it saw plenty with");
 }
 
-void testLoops() {
-    std::printf("loops of a drifted track\n");
-    // Two laps of the room; the second finds the track turned and shifted from the first.
-    const int laps = 2, per_lap = 120, n = laps * per_lap;
-    std::mt19937 rng(11);
-    std::normal_distribution<double> noise(0.0, 0.01);
+// Where a ray from `o` along `d` ends, and the surface's normal there.
+using Ray = std::function<double(const Vec3& o, const Vec3& d, Vec3& n)>;
+
+double castRoom(const Vec3& o, const Vec3& d, Vec3& n) {
+    const double r = cast(o, d);
+    double off = 0;
+    if (!faceAt(o + d * r, n, off)) n = {0, 0, 1};
+    return r;
+}
+
+// A building as the boxes of air in it: a ray leaves one for the next until
+// there is none, at a wall.
+Ray building(std::vector<Box> air) {
+    return [air = std::move(air)](const Vec3& o, const Vec3& d, Vec3& n) {
+        const double dd[3] = {d.x, d.y, d.z};
+        double t = 0;
+        for (int step = 0; step < 100; step++) {
+            const Vec3 x = o + d * (t + 1e-6);
+            const double xx[3] = {x.x, x.y, x.z};
+            double on = -1;
+            int face = 0;
+            for (const Box& b : air) {
+                const double lo[3] = {b.lo.x, b.lo.y, b.lo.z}, hi[3] = {b.hi.x, b.hi.y, b.hi.z};
+                bool in = true;
+                double leave = 1e30;
+                int by = 0;
+                for (int c = 0; c < 3; c++) {
+                    in = in && xx[c] > lo[c] && xx[c] < hi[c];
+                    if (std::fabs(dd[c]) < 1e-12) continue;
+                    const double at = ((dd[c] > 0 ? hi[c] : lo[c]) - xx[c]) / dd[c];
+                    if (at < leave) leave = at, by = c;
+                }
+                if (in && leave > on) on = leave, face = by;
+            }
+            if (on < 0) break;
+            t += on + 1e-6;
+            n = {face == 0 ? 1.0 : 0.0, face == 1 ? 1.0 : 0.0, face == 2 ? 1.0 : 0.0};
+        }
+        return t;
+    };
+}
+
+// A walk and what a drifting track made of it, one sweep a step.
+struct Walk {
     Track track;
-    track.imu = track.upright = true;
     std::vector<Keyframe> keys;
     std::vector<OdometryMap::Submap> submaps;
     std::vector<Vec3> truth;
-    double path = 0;
-    Vec3 before{0, 0, 0};
-    for (int k = 0; k < n; k++) {
-        const double a = 2 * 3.14159265358979 * k / per_lap;
-        const Vec3 p{4.5 * std::cos(a), 3.0 * std::sin(a), 1.3};
-        const Mat3 R = turnZ(a + 1.5707963);
+    std::vector<Mat3> truth_R;
+    // The furthest the track is from the truth, held at the first sweep.
+    double off() const {
+        double w = 0;
+        const Mat3 D = mul(track.sweepR(0), transpose(truth_R[0]));
+        for (size_t k = 0; k < truth.size(); k++)
+            w = std::max(w, (track.sweepP(k) - track.sweepP(0) - mul(D, truth[k] - truth[0])).norm());
+        return w;
+    }
+    // The furthest two visits of one place lie apart, `later` sweeps on or more.
+    double apart(size_t later) const {
+        double w = 0;
+        for (size_t k = later; k < truth.size(); k++) {
+            size_t at = 0;
+            for (size_t j = 0; j + later <= k; j++)
+                if ((truth[j] - truth[k]).norm() < (truth[at] - truth[k]).norm()) at = j;
+            const Vec3 way = truth[k] - truth[at];
+            if (way.norm() < 0.02 * track.sweeps[k].scale + 0.1)
+                w = std::max(w, (track.sweepP(k) - track.sweepP(at) - way).norm());
+        }
+        return w;
+    }
+};
+
+// `slip(k, dR, dp)` is what the track gets wrong of step k, in the LiDAR's
+// axes. Everything is `size` times as large, sensor and slips too.
+Walk walkAlong(const std::vector<Vec3>& path, const std::vector<double>& heading, const Ray& ray, double range,
+               const std::function<void(int, Mat3&, Vec3&)>& slip, double size = 1.0) {
+    Walk w;
+    std::mt19937 rng(11);
+    std::normal_distribution<double> noise(0.0, 0.01 * size);
+    w.track.imu = w.track.upright = true;
+    double walked = 0, views = 0;
+    for (size_t k = 0; k < path.size(); k++) {
+        const Vec3 p = path[k];
+        const Mat3 R = turnZ(heading[k]);
+        SweepState s;
+        s.t0 = 0.1 * (double)k;
+        s.t1 = s.t0 + 0.1;
+        std::vector<float> xyz, ranges;
+        double info[36] = {0};
+        for (int i = 0; i < 900; i++) {
+            Vec3 d = unitDirection(rng), n;
+            if (d.z < -0.5) d.z = -d.z;
+            const double r = ray(p, mul(R, d), n);
+            if (r > range) continue;
+            const Vec3 x = d * (r * size + noise(rng));
+            for (double v : {x.x, x.y, x.z}) xyz.push_back((float)v);
+            ranges.push_back((float)(r * size));
+            const Vec3 nl = mul(transpose(R), n), turn = x.cross(nl);
+            const double J[6] = {turn.x, turn.y, turn.z, nl.x, nl.y, nl.z};
+            for (int u = 0; u < 6; u++)
+                for (int v = 0; v < 6; v++) info[u * 6 + v] += J[u] * J[v];
+        }
+        std::nth_element(ranges.begin(), ranges.begin() + (std::ptrdiff_t)(ranges.size() / 2), ranges.end());
+        s.depth = s.scale = ranges[ranges.size() / 2];
+        for (int u = 0, at = 0; u < 6; u++)
+            for (int v = 0; v <= u; v++, at++) s.info[at] = (float)(info[u * 6 + v] / (double)ranges.size());
+        s.R = R;
+        s.p = p * size;
+        if (k > 0) {
+            const SweepState& b = w.track.sweeps.back();
+            const Mat3 back = transpose(w.truth_R.back());
+            Mat3 dR = mul(back, R);
+            Vec3 dp = mul(back, p - path[k - 1]);
+            walked += dp.norm() * size;
+            views += dp.norm() * size / s.scale;
+            slip((int)k, dR, dp);
+            s.R = mul(b.R, dR);
+            s.p = b.p + mul(b.R, dp * size);
+        }
+        s.tracked = true;
+        s.points = s.matched = (int)ranges.size();
+        s.rms = (float)(0.012 * size);
+        s.path = walked;
+        s.views = views;
+        if (w.submaps.empty() || views - w.submaps.back().views > OdometryOptions().submap_views)
+            w.submaps.push_back({k, k, s.R, s.p, walked, views});
+        w.submaps.back().last_sweep = k;
+        s.submap = (int)w.submaps.size() - 1;
+        w.track.sweeps.push_back(s);
+        w.truth.push_back(p * size);
+        w.truth_R.push_back(R);
         Keyframe key;
         key.sweep = (uint32_t)k;
-        for (int i = 0; i < 900; i++) {
-            Vec3 d = unitDirection(rng);
-            if (d.z < -0.5) d.z = -d.z;
-            const Vec3 x = d * (cast(p, mul(R, d)) + noise(rng));
-            for (double v : {x.x, x.y, x.z}) key.xyz.push_back((float)v);
-        }
-        keys.push_back(std::move(key));
-        if (k > 0) path += (p - before).norm();
-        before = p;
-        // What the track made of it: out by more and more as it went.
-        const double f = (double)k / n;
-        const Mat3 D = so3Exp(Vec3{0.004 * f, -0.003 * f, 0.03 * f});
-        SweepState s;
-        s.t0 = 0.1 * k;
-        s.t1 = 0.1 * k + 0.1;
-        s.R = mul(D, R);
-        s.p = mul(D, p) + Vec3{0.5, -0.3, 0.12} * f;
-        s.tracked = true;
-        s.matched = 900;
-        s.rms = 0.012f;
-        s.path = path;
-        if (k % 15 == 0) submaps.push_back({(size_t)k, (size_t)k, s.R, s.p, path});
-        s.submap = (int)submaps.size() - 1;
-        submaps.back().last_sweep = (size_t)k;
-        track.sweeps.push_back(s);
-        truth.push_back(p);
+        key.xyz = std::move(xyz);
+        w.keys.push_back(std::move(key));
     }
-    auto worst = [&](bool closed) {
-        // Against the truth, held at the first sweep.
-        double w = 0;
-        const Vec3 off = track.sweeps[0].p - truth[0];
-        for (int k = 0; k < n; k++)
-            w = std::max(w, ((closed ? track.sweepP((size_t)k) : track.sweeps[(size_t)k].p) - off - truth[(size_t)k]).norm());
-        return w;
+    return w;
+}
+
+// Straight lines between `corners`, a step of `step` at a time, looking ahead
+// and turning at each corner.
+void route(const std::vector<Vec3>& corners, double step, std::vector<Vec3>& path, std::vector<double>& heading) {
+    for (size_t c = 0; c + 1 < corners.size(); c++) {
+        const Vec3 d = corners[c + 1] - corners[c];
+        const double to = std::atan2(d.y, d.x);
+        if (!heading.empty()) {
+            double turn = to - heading.back();
+            while (turn > 3.14159265358979) turn -= 6.28318530717959;
+            while (turn < -3.14159265358979) turn += 6.28318530717959;
+            const double from = heading.back();
+            for (int i = 1; i <= 8; i++) {
+                path.push_back(corners[c]);
+                heading.push_back(from + turn * i / 8.0);
+            }
+        }
+        const int n = (int)(d.norm() / step);
+        for (int i = path.empty() ? 0 : 1; i <= n; i++) {
+            path.push_back(corners[c] + d * ((double)i / n));
+            heading.push_back(to);
+        }
+    }
+}
+
+void testLoops() {
+    std::printf("loops of a drifted track\n");
+    // Two laps of the room, a little turned and stretched as it goes.
+    std::vector<Vec3> path;
+    std::vector<double> heading;
+    const int per_lap = 120;
+    for (int k = 0; k < 2 * per_lap; k++) {
+        const double a = 2 * 3.14159265358979 * k / per_lap;
+        path.push_back({4.5 * std::cos(a), 3.0 * std::sin(a), 1.3});
+        heading.push_back(a + 1.5707963);
+    }
+    const auto slip = [](int, Mat3& dR, Vec3& dp) {
+        dR = mul(dR, turnZ(0.00015));
+        dp = dp * 1.006 + Vec3{0, 0, 0.0004};
     };
-    // The same place a lap apart, as the track has it.
-    auto apart = [&]() {
-        double w = 0;
-        for (int k = 0; k + per_lap < n; k++)
-            w = std::max(w, (track.sweepP((size_t)k) - track.sweepP((size_t)(k + per_lap))).norm());
-        return w;
+    // As large again ten times over, and with nothing to say which way is up.
+    double moved = 0;
+    for (int kind = 0; kind < 3; kind++) {
+        const double size = kind == 1 ? 10.0 : 1.0;
+        Walk w = walkAlong(path, heading, castRoom, 100.0, slip, size);
+        if (kind == 2) w.track.imu = w.track.upright = false;
+        const auto apart = [&] { return w.apart(60) / size; };
+        const double before = w.off() / size, before_apart = apart();
+        const LoopStats st = closeLoops(w.track, w.submaps, w.keys, {});
+        std::printf("  %s: %zu submaps, loops %d of %d tried; laps apart %.3f -> %.3f; off the truth %.3f -> %.3f\n",
+                    kind == 0 ? "a room" : kind == 1 ? "ten times the room" : "no IMU", w.submaps.size(), st.closed, st.tried,
+                    before_apart, apart(), before, w.off() / size);
+        check(st.closed >= 1, "no loop was closed");
+        check(!w.track.closed_p.empty(), "the track was not moved");
+        check(apart() < 0.06, "the laps still lie apart");
+        check(w.off() / size < 0.6 * before, "closing did not bring the track nearer the truth");
+        check(st.loose == 0, "a room's loops are held all round");
+        if (kind == 0) moved = st.moved;
+        if (kind == 1) check(std::fabs(st.moved / size - moved) < 0.2 * moved, "a larger room is closed another way");
+    }
+}
+
+void testCorridors() {
+    std::printf("corridors, whose walls say nothing of where along them\n");
+    // A ring of plain corridors, seen no further than a stretch of it, walked
+    // until the corner the first lap turned at comes into view again.
+    const Ray ring = building({{{0, 0, 0}, {44, 2, 2.6}}, {{42, 0, 0}, {44, 26, 2.6}}, {{0, 24, 0}, {44, 26, 2.6}},
+                               {{0, 0, 0}, {2, 26, 2.6}}});
+    std::vector<Vec3> path;
+    std::vector<double> heading;
+    route({{18, 1, 1.3}, {43, 1, 1.3}, {43, 25, 1.3}, {1, 25, 1.3}, {1, 1, 1.3}, {43, 1, 1.3}, {43, 8, 1.3}}, 0.15, path, heading);
+    // Along the far side it reads long: that is where nothing holds it.
+    Walk w = walkAlong(path, heading, ring, 7.0, [](int k, Mat3& dR, Vec3& dp) {
+        dR = mul(dR, turnZ(2e-5));
+        if (k > 350 && k < 600) dp.x *= 1.03;
+    });
+    double before = w.off(), before_apart = w.apart(400);
+    LoopStats st = closeLoops(w.track, w.submaps, w.keys, {});
+    std::printf("  ring: %zu submaps, loops %d of %d; laps apart %.3f -> %.3f m, off the truth %.3f -> %.3f m; loose %d by %.2f m\n",
+                w.submaps.size(), st.closed, st.tried, before_apart, w.apart(400), before, w.off(), st.loose, st.loose_by);
+    check(st.closed >= 1, "no loop of the ring was closed");
+    check(w.apart(400) < 0.35 * before_apart, "the ring was not closed along its corridor");
+    check(w.apart(400) < std::max(0.1, st.loose_by), "the ring is said to be held better than it is");
+    check(w.off() < 0.7 * before, "closing did not bring the ring nearer the truth");
+
+    // There and back in a corridor without an end: only across it can be held.
+    const Ray endless = building({{{-200, 0, 0}, {200, 2, 2.6}}});
+    path.clear();
+    heading.clear();
+    route({{0, 0.9, 1.3}, {36, 0.9, 1.3}, {0, 1.1, 1.3}}, 0.15, path, heading);
+    const auto longer = [](int k, Mat3&, Vec3& dp) {
+        if (k < 240) dp = Vec3{dp.x * 1.03, dp.y + 0.0006, dp.z};
     };
-    const double before_err = worst(false), before_apart = apart();
-    LoopOptions opt;
-    opt.min_path = 8.0;
-    const LoopStats st = closeLoops(track, submaps, keys, opt);
-    const double after_err = worst(true), after_apart = apart();
-    std::printf("  loops %d of %d tried, most out by %.3f m; laps apart %.3f -> %.3f m; off the truth %.3f -> %.3f m\n",
-                st.closed, st.tried, st.worst_shift, before_apart, after_apart, before_err, after_err);
-    check(st.closed >= 4, "few loops were closed");
-    check(!track.closed_p.empty(), "the track was not moved");
-    check(after_apart < 0.05, "the laps still lie apart");
-    check(after_err < 0.5 * before_err, "closing did not bring the track nearer the truth");
+    w = walkAlong(path, heading, endless, 7.0, longer);
+    st = closeLoops(w.track, w.submaps, w.keys, {});
+    const Vec3 end = w.track.sweepP(path.size() - 1) - w.track.sweepP(0) - (path.back() - path[0]);
+    std::printf("  endless: loops %d of %d, the end off by %.2f m along and %.3f m across; loose %d by %.2f m\n", st.closed,
+                st.tried, end.x, end.y, st.loose, st.loose_by);
+    check(st.closed >= 1, "the walls were not used across the corridor");
+    check(std::fabs(end.y) < 0.06, "the corridor was not closed across");
+    check(st.loose >= 1, "nothing says the corridor is loose along its walls");
+    check(st.loose_by > 0.6 * std::fabs(end.x), "it is said to be held better than it is");
+
+    // The same with a door every 2.5 m, half of that out: as likely one door
+    // as the next, and to be taken for neither.
+    std::vector<Box> doors{{{-200, 0, 0}, {200, 2, 2.6}}};
+    for (int i = -20; i < 40; i++) doors.push_back({{2.5 * i, 1.9, 0}, {2.5 * i + 0.9, 2.5, 2.1}});
+    w = walkAlong(path, heading, building(doors), 7.0, [](int k, Mat3&, Vec3& dp) {
+        if (k < 240) dp.x *= 1.0347;
+    });
+    before = w.off();
+    st = closeLoops(w.track, w.submaps, w.keys, {});
+    std::printf("  doors: loops %d of %d, off the truth %.3f -> %.3f m; loose %d by %.2f m\n", st.closed, st.tried, before,
+                w.off(), st.loose, st.loose_by);
+    check(w.off() < 1.2 * before, "one door was taken for the next");
+}
+
+void testSlip() {
+    std::printf("a track that slips once, on the way back\n");
+    // Rooms of all sizes off a corridor. At (24, 1) it jumps by five degrees
+    // and 1.6 m, which no fit tells of: each loop past it alone is refused.
+    std::vector<Box> rooms{{{0, 0, 0}, {60, 2, 2.6}}};
+    const double at[] = {1.0, 6.5, 13.0, 17.5, 25.0, 31.5, 41.0, 45.5, 53.0}, wide[] = {2.5, 4.0, 1.5, 3.0, 4.5, 2.0, 3.0, 5.0, 2.5};
+    for (int i = 0; i < 9; i++)
+        rooms.push_back({{at[i], i % 2 ? 1.9 : -1.5 - 0.3 * i, 0}, {at[i] + wide[i], i % 2 ? 3.5 + 0.25 * i : 0.1, 2.6}});
+    std::vector<Vec3> path;
+    std::vector<double> heading;
+    route({{1, 0.9, 1.3}, {58, 0.9, 1.3}, {1, 1.1, 1.3}}, 0.15, path, heading);
+    int turned = 0;
+    for (int k = (int)path.size() - 1; k > 0 && !turned; k--)
+        if (path[(size_t)k].x > 24) turned = k;
+    Walk w = walkAlong(path, heading, building(rooms), 7.0, [&](int k, Mat3& dR, Vec3& dp) {
+        if (k != turned) return;
+        dR = mul(dR, turnZ(0.087));
+        dp = dp + Vec3{1.5, 0.6, 0};
+    });
+    const auto end_off = [&] { return (w.track.sweepP(path.size() - 1) - w.track.sweepP(0) - (path.back() - path[0])).norm(); };
+    const double before = w.off(), end = end_off();
+    LoopStats st = closeLoops(w.track, w.submaps, w.keys, {});
+    std::printf("  slip: %zu submaps, loops %d of %d; off the truth %.3f -> %.3f m, at the end %.3f -> %.3f m\n", w.submaps.size(),
+                st.closed, st.tried, before, w.off(), end, end_off());
+    check(end > 1.5 && end_off() < 0.15, "the slip was not taken out");
+    check(w.off() < 0.5 * before, "taking the slip out bent the rest");
+
+    // Two halves alike, and only passed once each: nothing to close, whatever agrees.
+    std::vector<Box> twins{{{0, 0, 0}, {80, 2, 2.6}}};
+    for (int half = 0; half < 2; half++)
+        for (int i = 0; i < 6; i++)
+            twins.push_back({{40.0 * half + at[i], i % 2 ? 1.9 : -1.5 - 0.3 * i, 0},
+                             {40.0 * half + at[i] + wide[i], i % 2 ? 3.5 + 0.25 * i : 0.1, 2.6}});
+    path.clear();
+    heading.clear();
+    route({{1, 0.9, 1.3}, {79, 0.9, 1.3}}, 0.15, path, heading);
+    w = walkAlong(path, heading, building(twins), 7.0, [](int, Mat3&, Vec3& dp) { dp.x *= 1.004; });
+    const double alone = w.off();
+    st = closeLoops(w.track, w.submaps, w.keys, {});
+    std::printf("  twins: loops %d of %d; off the truth %.3f -> %.3f m\n", st.closed, st.tried, alone, w.off());
+    check(w.off() < 1.2 * alone, "one half was taken for the other");
+}
+
+void testLevel() {
+    std::printf("a track that leans more and more\n");
+    // Round the room for two minutes; the accelerometer feels which way is down.
+    Walk w;
+    std::vector<ImuSample> imu;
+    const double turn = 2 * 3.14159265358979 / 30.0;
+    const auto place = [&](double t) { return Vec3{4.5 * std::cos(turn * t), 3.0 * std::sin(turn * t), 1.3}; };
+    const auto pull = [&](double t) { return Vec3{-4.5 * std::cos(turn * t), -3.0 * std::sin(turn * t), 0} * (turn * turn); };
+    const auto facing = [&](double t) { return turnZ(turn * t + 1.5707963); };
+    std::mt19937 rng(4);
+    std::normal_distribution<double> noise(0.0, 1.0);
+    for (double t = 0; t < 120.0; t += 0.005)
+        imu.push_back({t, Vec3{0, 0, turn}, mul(transpose(facing(t)), pull(t) + Vec3{0, 0, kG}) +
+                                                Vec3{noise(rng), noise(rng), noise(rng)} * 0.05});
+    std::vector<Vec3> path;
+    std::vector<double> heading;
+    for (int k = 0; k < 1200; k++) {
+        path.push_back(place(0.1 * k + 0.1));
+        heading.push_back(turn * (0.1 * k + 0.1) + 1.5707963);
+    }
+    const Vec3 lean{0.03, 0.012, 0};   // radians by the end
+    w = walkAlong(path, heading, castRoom, 100.0, [&](int k, Mat3& dR, Vec3&) {
+        const Mat3 R = w.truth_R.empty() ? turnZ(heading[(size_t)k]) : w.truth_R.back();
+        dR = mul(dR, so3Exp(mul(transpose(R), lean * (1.0 / 1200))));
+    });
+    for (size_t k = 0; k < w.track.sweeps.size(); k++) {
+        SweepState& s = w.track.sweeps[k];
+        const Mat3 D = mul(s.R, transpose(w.truth_R[k]));
+        for (double t : {s.t0, s.t1}) {
+            MotionSample m;
+            m.t = t;
+            m.R = mul(D, facing(t));
+            m.p = s.p + mul(D, place(t) - path[k]);
+            m.v = mul(D, Vec3{-4.5 * std::sin(turn * t), 3.0 * std::cos(turn * t), 0} * turn);
+            m.w = {0, 0, turn};
+            m.a = mul(D, pull(t));
+            w.track.motion.push_back(m);
+        }
+        s.motion = (uint32_t)(2 * k);
+        s.motions = 2;
+        s.p_imu = {0, 0, 0};
+    }
+    const Vec3 down = pullOver(w.track, imu, Vec3{0, 0, -9.0});
+    const std::vector<Tilt> tilts = leanOver(w.track, w.submaps, imu, down.norm());
+    const auto worst = [&] {
+        double most = 0;
+        for (size_t k = 0; k < path.size(); k++) most = std::max(most, std::acos(std::min(1.0, w.track.sweepR(k)[8])));
+        return most * 57.29578;
+    };
+    const double before = worst(), before_off = w.off();
+    const double taken = levelTrack(w.track, w.submaps, tilts) * 57.29578;
+    std::printf("  gravity %.3f m/s^2; leaning %.2f -> %.2f deg, %.2f taken out; off the truth %.3f -> %.3f m\n", down.norm(),
+                before, worst(), taken, before_off, w.off());
+    check(std::fabs(down.norm() - kG) < 0.05, "gravity is not what it was");
+    check(tilts.size() == w.submaps.size() + 1, "not every submap was levelled");
+    check(worst() < 0.25 * before, "the track still leans");
+    check(w.off() < 0.5 * before_off, "levelling did not bring the track nearer the truth");
+}
+
+void testGraph() {
+    std::printf("the sparse solver against the dense one\n");
+    std::mt19937 rng(3);
+    std::normal_distribution<double> g(0.0, 1.0);
+    const int n = 14, d = n * 6;
+    std::vector<std::pair<int, int>> pairs;
+    for (int i = 0; i + 1 < n; i++) pairs.push_back({i, i + 1});
+    for (int i = 5; i < n; i += 2) pairs.push_back({i, i - 5});
+    BlockCholesky<6> sparse(n, pairs);
+    std::vector<double> dense((size_t)d * d, 0.0), inverse((size_t)d * d);
+    const auto put = [&](int a, int b, const double* M) {
+        sparse.add(a, b, M);
+        for (int r = 0; r < 6; r++)
+            for (int c = 0; c < 6; c++) {
+                dense[(size_t)((a * 6 + r) * d + b * 6 + c)] += M[r * 6 + c];
+                if (a != b) dense[(size_t)((b * 6 + c) * d + a * 6 + r)] += M[r * 6 + c];
+            }
+    };
+    for (const auto& [a, b] : pairs) {
+        // Of a term both blocks share, J'J.
+        double J[2][36], M[36];
+        for (auto& block : J)
+            for (double& v : block) v = g(rng);
+        for (int u = 0; u < 2; u++)
+            for (int v = u; v < 2; v++) {
+                for (int r = 0; r < 6; r++)
+                    for (int c = 0; c < 6; c++) {
+                        M[r * 6 + c] = 0;
+                        for (int k = 0; k < 6; k++) M[r * 6 + c] += J[u][k * 6 + r] * J[v][k * 6 + c];
+                    }
+                put(u ? b : a, v ? b : a, M);
+            }
+    }
+    double eye[36] = {0};
+    for (int i = 0; i < 6; i++) eye[i * 7] = 0.3;
+    for (int i = 0; i < n; i++) put(i, i, eye);
+    std::vector<double> x((size_t)d), rhs((size_t)d);
+    for (double& v : rhs) v = g(rng);
+    x = rhs;
+    check(sparse.factor(), "the matrix was not factored");
+    sparse.solve(x, 1);
+    double left = 0, apart = 0;
+    for (int r = 0; r < d; r++) {
+        double sum = -rhs[(size_t)r];
+        for (int c = 0; c < d; c++) sum += dense[(size_t)(r * d + c)] * x[(size_t)c];
+        left = std::max(left, std::fabs(sum));
+    }
+    check(spdInverse(d, dense.data(), inverse.data()), "the dense solver failed");
+    const std::vector<double> blocks = sparse.inverseDiagonal();
+    for (int i = 0; i < n; i++)
+        for (int r = 0; r < 6; r++)
+            for (int c = 0; c < 6; c++)
+                apart = std::max(apart, std::fabs(blocks[(size_t)(i * 36 + r * 6 + c)] -
+                                                  inverse[(size_t)((i * 6 + r) * d + i * 6 + c)]));
+    std::printf("  left over %.1e, its inverse %.1e apart\n", left, apart);
+    check(left < 1e-9 && apart < 1e-9, "the sparse solver differs");
 }
 
 // Points on the scene's surfaces, about `n` of them.
@@ -800,7 +1146,11 @@ int run(int, char**) {
     testRig();
     testRay();
     testEye();
+    testGraph();
     testLoops();
+    testCorridors();
+    testSlip();
+    testLevel();
     testShape();
     testTrackFile();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

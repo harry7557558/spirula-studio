@@ -403,7 +403,7 @@ void Odometry::findPlanes(const std::vector<float>& pts, const std::vector<float
 }
 
 bool Odometry::fit(const std::vector<float>& pts, const std::vector<float>& range, const Vec3& rate,
-                   std::vector<Plane>& planes, int& matched, float& rms) {
+                   std::vector<Plane>& planes, SweepState& out) {
     const size_t n = range.size();
     const State prior = x_;
     std::vector<double> Pinv((size_t)N * N), A((size_t)N * N), Lw((size_t)N * N);
@@ -420,8 +420,9 @@ bool Odometry::fit(const std::vector<float>& pts, const std::vector<float>& rang
     // The sweep's end read later on the IMU's clock than it was propagated to:
     // the LiDAR is that much further along its turn.
     double lag = 0;
-    matched = 0;
-    rms = 0;
+    out.matched = 0;
+    out.rms = 0;
+    double seen_info[36] = {};
     for (int it = 0; it < opt_.iterations; it++) {
         const Mat3 R = mul(x_.R, so3Exp(rate * lag));
         const Vec3 p = x_.p + x_.v * lag;
@@ -463,8 +464,25 @@ bool Odometry::fit(const std::vector<float>& pts, const std::vector<float>& rang
             x_ = prior;
             return false;
         }
-        matched = used;
-        rms = used ? (float)std::sqrt(sum2 / used) : 0.0f;
+        out.matched = used;
+        out.rms = used ? (float)std::sqrt(sum2 / used) : 0.0f;
+        // Of the pose alone, a return: the place's part turned into the LiDAR's axes.
+        for (int a = 0; a < 6; a++)
+            for (int b = 0; b < 6; b++)
+                seen_info[a * 6 + b] = (H[std::min(a, b) * kSeen + std::max(a, b)] + Hs[a * 6 + b] / inv_var) /
+                                       std::max(1, used);
+        Mat3 lo, mid;
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++) {
+                lo[(size_t)(a * 3 + b)] = seen_info[(a + 3) * 6 + b + 3];
+                mid[(size_t)(a * 3 + b)] = seen_info[(a + 3) * 6 + b];
+            }
+        lo = mul(mul(Rt, lo), R);
+        mid = mul(Rt, mid);
+        for (int a = 0, at = 0; a < 6; a++)
+            for (int b = 0; b <= a; b++, at++)
+                out.info[at] = (float)(a < 3 ? seen_info[a * 6 + b]
+                                             : b < 3 ? mid[(size_t)((a - 3) * 3 + b)] : lo[(size_t)((a - 3) * 3 + b - 3)]);
         double d[N];
         const Vec3 parts[8] = {so3Log(mul(transpose(prior.R), x_.R)), x_.p - prior.p, x_.v - prior.v,
                                x_.bg - prior.bg, x_.ba - prior.ba, x_.g - prior.g,
@@ -629,14 +647,14 @@ bool Odometry::add(const Sweep& sweep) {
         out.depth = sorted[sorted.size() / 2];
         std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 4, sorted.end());
         out.near_depth = sorted[sorted.size() / 4];
+        scale_ = scale_ > 0 ? scale_ + 0.1f * (out.depth - scale_) : out.depth;
     }
     const Mat3 R_pred = x_.R;
     const Vec3 p_pred = x_.p;
     std::vector<Plane> planes;
     if (!started_) {
         started_ = true;
-        map_.submaps.push_back({0, 0, x_.R, x_.p, 0.0});
-        submap_t_ = t1;
+        map_.submaps.push_back({0, 0, x_.R, x_.p, 0.0, 0.0});
         path_anchor_ = x_.p;
         insert(pts, range, planes, true);
         out.tracked = true;
@@ -646,15 +664,12 @@ bool Odometry::add(const Sweep& sweep) {
             for (size_t i = 0; i + 1 < map_.submaps.size(); i++)
                 eligible_[i] = path_ - map_.submaps[i + 1].path <= opt_.window;
         }
-        out.tracked = fit(pts, range, rate, planes, out.matched, out.rms);
+        out.tracked = fit(pts, range, rate, planes, out);
         if (out.tracked) {
             // A new submap opens before its first points go in.
             const OdometryMap::Submap& sm = map_.submaps.back();
-            if ((size_t)k - sm.first_sweep >= 5 &&
-                (path_ - sm.path > opt_.submap_path || t1 - submap_t_ > opt_.submap_seconds)) {
-                map_.submaps.push_back({(size_t)k, (size_t)k, x_.R, x_.p, path_});
-                submap_t_ = t1;
-            }
+            if ((size_t)k - sm.first_sweep >= 5 && views_ - sm.views > opt_.submap_views)
+                map_.submaps.push_back({(size_t)k, (size_t)k, x_.R, x_.p, path_, views_});
             insert(pts, range, planes, false);
         }
     }
@@ -673,16 +688,20 @@ bool Odometry::add(const Sweep& sweep) {
     // How far the prediction was out sets how wide the next gate opens.
     const double dev = out.fix_p.norm() + 5.0 * out.fix_r.norm();
     gate_boost_ = std::min(6.0, std::max({1.0, 0.8 * gate_boost_, dev / 0.05}));
-    if ((x_.p - path_anchor_).norm() > 0.05) {
-        path_ += (x_.p - path_anchor_).norm();
+    const double step = (x_.p - path_anchor_).norm(), scale = std::max(0.1f, scale_);
+    if (step > 0.02 * scale) {
+        path_ += step;
+        views_ += step / scale;
         path_anchor_ = x_.p;
     }
     out.path = path_;
+    out.views = views_;
+    out.scale = (float)scale;
     out.submap = (int)map_.submaps.size() - 1;
     map_.submaps.back().last_sweep = (size_t)k;
-    // Half a metre, a sixth of a turn or two seconds on: a place worth keeping.
-    if (out.tracked && ((x_.p - key_p_).norm() > 0.5 || so3Log(mul(transpose(key_R_), x_.R)).norm() > 0.35 ||
-                        t1 - key_t_ > 2.0)) {
+    // Far enough on, or turned enough, to see something of its own.
+    if (out.tracked && (keys_.empty() || (x_.p - key_p_).norm() > opt_.key_views * scale ||
+                        so3Log(mul(transpose(key_R_), x_.R)).norm() > opt_.key_turn)) {
         Keyframe key;
         key.sweep = (uint32_t)k;
         const size_t step = std::max<size_t>(1, range.size() / 1500);
@@ -691,7 +710,6 @@ bool Odometry::add(const Sweep& sweep) {
         keys_.push_back(std::move(key));
         key_R_ = x_.R;
         key_p_ = x_.p;
-        key_t_ = t1;
     }
     out.sighted = seen_rows_;
     if (rider_) rider_->settle(track_, k, map_, opt_.map);
@@ -738,26 +756,6 @@ double Odometry::clockDrift() const {
 Vec3 Odometry::up() const {
     if (!has_imu_ || x_.g.norm() < 1.0) return {0, 0, 1};
     return x_.g.normalized() * -1.0;
-}
-
-void Odometry::rebuildMap() {
-    for (size_t i = 0; i < map_.size(); i++) {
-        const OdometryMap::Submap& sm = map_.submaps[map_.submap[i]];
-        const Vec3 xw = mul(sm.R, Vec3{map_.local[i * 3], map_.local[i * 3 + 1], map_.local[i * 3 + 2]}) + sm.p;
-        map_.xyz[i * 3] = (float)xw.x;
-        map_.xyz[i * 3 + 1] = (float)xw.y;
-        map_.xyz[i * 3 + 2] = (float)xw.z;
-    }
-    map_.forest.clear();
-    map_.forest.grow(map_.xyz.data(), (uint32_t)map_.size());
-}
-
-void Odometry::moveState(const Mat3& R, const Vec3& t) {
-    x_.R = mul(R, x_.R);
-    x_.p = mul(R, x_.p) + t;
-    x_.v = mul(R, x_.v);
-    x_.g = mul(R, x_.g);
-    path_anchor_ = mul(R, path_anchor_) + t;
 }
 
 }  // namespace sfm::lidar
