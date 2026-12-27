@@ -49,9 +49,9 @@ struct GeometryJob {
     std::string image_exposure;
 };
 
-// One checkpoint the screen offers, each family's largest last. Index 0 is the
-// default: Spirula geometry, which is downloaded, metric, rejects the sky and
-// reads fisheye frames as they are.
+// One checkpoint the screen offers. Index 0 is the default: Spirula base, which
+// is downloaded, metric, rejects the sky and reads fisheye frames as they are;
+// Spirula small follows it, then each other family, its largest last.
 struct GeometryModel {
     const char* id;               // what --model spells
     const spirula::i18n::Msg* label;
@@ -59,7 +59,15 @@ struct GeometryModel {
     uint64_t bytes;               // what is downloaded; 0 for a file the user brings
 };
 const std::vector<GeometryModel>& geometry_models();
+// What a saved choice runs: a listed id or a weights file's path as it is, any
+// other id (a newer build's, which the list cannot show) the default, index 0.
+std::string known_geometry_model(const std::string& id);
+// A size the user typed stays; one at the old model's default follows the pick.
+void pick_geometry_model(GeometryJob& g, const std::string& id);
 bool geometry_model_cached(const std::string& id);
+// The path a model setting names when no file is there, else empty: no
+// download brings it, so the screen says so instead of offering one.
+std::string geometry_file_missing(const std::string& id);
 // The size the model runs at unless the user typed one (app::default_geometry_size).
 int geometry_default_size(const std::string& id);
 std::string geometry_weights_revision(const std::string& id);

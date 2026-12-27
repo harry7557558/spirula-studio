@@ -80,7 +80,7 @@ public:
         _on_saved = std::move(f);
     }
     // The owner's answer, once the user has chosen.
-    void save_to(int target, const std::string& path);
+    void save_copy_to(int target, const std::string& path);
     // Save over what the document came from, which is what the panel's Save
     // button and the quit dialog both mean.
     void save_in_place();
@@ -152,6 +152,8 @@ public:
     int work_total() const { return _save_total.load(); }
 
 private:
+    void save_to(int target, const std::string& path, bool copy);
+
     // ---- placing the model (EditTransform.cpp) ----
     enum class Pivot { Origin = 0, Median, Mean, Selection };
     enum class Pick { None = 0, Ground, Corner, Origin };

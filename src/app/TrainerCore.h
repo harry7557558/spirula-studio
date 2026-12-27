@@ -5,6 +5,7 @@
 // setup_engine() resets it before starting another run.
 
 #include "app/SystemRecorder.h"
+#include "app/BatchSize.h"
 #include "app/TrainPerfLog.h"
 #include "app/TrainForecast.h"
 #include "engine/Engine.h"
@@ -185,6 +186,7 @@ struct TrainerProgress {
     // aside for -- what the run costs, not what the kernels cost.
     double step_latency = 0.0;
     int64_t num_splats = 0;
+    int batch_size = 1;        // images the step is set to use
     std::map<std::string, float> losses;
     bool  has_validation = false;
     float val_psnr = 0.0f;
@@ -445,6 +447,8 @@ private:
     void observe_memory(int step, int64_t splats_ran);
     TrainForecast _forecast;
     int _batches_per_epoch = 1;
+    int plan_batch_size(int64_t num_train);
+    std::atomic<int> _batch_size{1};
     int _resolution_divisor = 0;   // of the last step; 0 before the first
     std::vector<std::pair<int, int>> _resolution_stages;   // (first step, divisor)
     TrainPerfLog _perf;            // log_performance, SS_TRAIN_PERF

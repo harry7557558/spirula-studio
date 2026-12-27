@@ -6,8 +6,12 @@
 #if defined(_WIN32)
 #include <pdh.h>
 #include <pdhmsg.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "uuid.lib")
 #else
 #include <dlfcn.h>
 #include <unistd.h>
@@ -82,8 +86,21 @@ public:
 
     bool open() {
 #if defined(_WIN32)
-        HMODULE lib = LoadLibraryW(L"nvml.dll");
-        if (!lib) lib = LoadLibraryW(L"C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvml.dll");
+        HMODULE lib = nullptr;
+        wchar_t system[MAX_PATH];
+        const UINT size = GetSystemDirectoryW(system, MAX_PATH);
+        if (size && size < MAX_PATH)
+            lib = LoadLibraryExW((fs::path(system) / L"nvml.dll").c_str(), nullptr,
+                                 LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!lib) {
+            PWSTR program_files = nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &program_files))) {
+                const auto file = fs::path(program_files) / L"NVIDIA Corporation\\NVSMI\\nvml.dll";
+                lib = LoadLibraryExW(file.c_str(), nullptr,
+                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            }
+            CoTaskMemFree(program_files);
+        }
         _lib = lib;
         auto sym = [&](const char* n) { return lib ? (void*)GetProcAddress(lib, n) : nullptr; };
 #else

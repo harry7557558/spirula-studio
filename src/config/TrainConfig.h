@@ -6,7 +6,9 @@
 // Row: X(type, member, default, section, tier, choices).
 // Vector types use aliases so their commas cannot split macro arguments.
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -222,6 +224,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
                                                                              \
     /* ==== detail -- how many splats there are and where they go ==== */    \
     X(std::string, quality, "medium", "detail", "basic", "low|medium|high|ultra") \
+    X(std::string, speed, "quality", "detail", "basic", "quality|balanced|fast|ultrafast") \
     X(int, cap_max, 1000000, "detail", "basic", "")                          \
     X(std::string, distraction_robustness, "off", "detail", "basic", "off|mild|strong") \
     X(float, min_init_fraction, 0.1f, "detail", "basic", "")                 \
@@ -257,6 +260,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, max_split_fraction, 0.1f, "detail", "advanced", "")             \
     X(float, densify_min_split_opacity, 0.05f, "detail", "advanced", "")     \
     X(bool, split_weight_by_renders, false, "detail", "advanced", "")        \
+    X(bool, reset_split_parent, false, "detail", "advanced", "")             \
+    X(float, min_relocate_fraction, 0.02f, "detail", "advanced", "")    \
     X(float, dead_after_epochs, 2.0f, "detail", "advanced", "")              \
     X(float, max_screen_size, 0.3f, "detail", "basic", "")                   \
     X(float, max_screen_size_clip_hardness, 1.5f, "detail", "basic", "")     \
@@ -401,7 +406,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
                                                                              \
     /* ==== perf -- speed and memory; none of these change the result ==== */\
     X(std::string, cache_images, "disk", "perf", "basic", "cpu|disk")        \
-    X(int, max_batch_per_epoch, 800, "perf", "basic", "")                    \
+    X(int, train_batch_size, 0, "perf", "basic", "")                         \
+    X(float, batch_reference, 800.0f, "perf", "advanced", "")                \
+    X(float, batch_exponent, 1.0f, "perf", "advanced", "")                   \
     X(float, min_renders_per_refine, 0.0f, "perf", "basic", "")              \
     X(float, render_quantile, 0.1f, "perf", "advanced", "")                  \
     X(int, max_train_batch_size, -1, "perf", "advanced", "")                 \
@@ -425,6 +432,11 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, features_sh_lr, 0.00025f, "rates", "basic", "")                 \
     X(bool, sh_relative_step, true, "rates", "advanced", "")                 \
     X(float, features_sb_lr, 0.0025f, "rates", "basic", "")                  \
+    X(float, late_lr_scale, 0.1f, "rates", "advanced", "")                   \
+    X(float, late_lr_start, 0.85f, "rates", "advanced", "")                  \
+    X(float, rate_boost, 1.0f, "rates", "advanced", "")                      \
+    X(int, rate_boost_steps, 0, "rates", "advanced", "")                     \
+    X(float, schedule_scale, 1.0f, "rates", "advanced", "")                  \
     X(float, background_dc_lr, 0.0025f, "rates", "advanced", "")             \
     X(float, background_sh_lr, 0.0005f, "rates", "advanced", "")             \
     X(float, background_sv_color_lr, 0.001f, "rates", "expert", "")          \
@@ -471,6 +483,79 @@ struct TrainConfig {
     X(random_init_center) X(random_init_spread) X(random_init_std) \
     X(roi_region) \
     /* end */
+
+
+// ===========================================================================
+// Schedule scale -- step counts are stated for a full-length run
+// ===========================================================================
+
+// The step counts schedule_scale plays faster or slower. Validation, saving
+// and the hand-written "step:value" schedules keep the steps they name.
+#define SS_SCHEDULE_STEP_FIELDS(X) \
+    X(refine_every) X(refine_start_iter) X(refine_stop_num_iter) X(refine_stop_iter) \
+    X(distortion_reg_warmup) X(alpha_reg_warmup) X(median_warmup) \
+    X(pca_reg_start_iter) X(erank_reg_warmup) X(erank_reg_s3_warmup) \
+    X(bilagrid_lr_warmup) X(bilagrid_depth_lr_warmup) X(bilagrid_normal_lr_warmup) \
+    X(ppisp_lr_warmup) X(calib_warp_start_iter) X(background_noise_warmup) \
+    X(sh_degree_warmup_every) \
+    /* end */
+
+// Refining more often than this costs time without placing splats better.
+inline constexpr int kMinRefineEvery = 10;
+
+// Applies schedule_scale to the step counts of `c`, once, for the run that
+// uses it. Where the refine interval hits its floor, each round grows by the
+// rounds it stands for, so cap_max is reached at the same share of the run.
+inline void train_scale_schedule(TrainConfig& c) {
+    const float s = c.schedule_scale;
+    if (!(s > 0.0f) || s == 1.0f) return;
+    const float every = (float)c.refine_every * s;
+#define SS_SCALE_STEPS(f) \
+    if (c.f > 0) c.f = std::max(1, (int)std::lround((float)c.f * s));
+    SS_SCHEDULE_STEP_FIELDS(SS_SCALE_STEPS)
+#undef SS_SCALE_STEPS
+    c.long_axis_split_opacity_k[2] *= s;
+    if (c.refine_every > 0 && c.refine_every < kMinRefineEvery) {
+        const float rounds = (float)kMinRefineEvery / every;
+        c.refine_every = kMinRefineEvery;
+        c.growth_factor = std::pow(c.growth_factor, rounds);
+        c.max_split_fraction = std::min(c.max_split_fraction * rounds, 1.0f);
+    }
+}
+
+// Puts back the fields train_scale_schedule() changed, as `from` has them:
+// config.json keeps what was set, and a resumed run scales it again.
+inline void train_unscale_schedule(TrainConfig& c, const TrainConfig& from) {
+#define SS_COPY_STEPS(f) c.f = from.f;
+    SS_SCHEDULE_STEP_FIELDS(SS_COPY_STEPS)
+#undef SS_COPY_STEPS
+    c.long_axis_split_opacity_k = from.long_axis_split_opacity_k;
+    c.growth_factor = from.growth_factor;
+    c.max_split_fraction = from.max_split_fraction;
+}
+
+// What a --speed level sets. The short levels differ in length alone, so a
+// step count raised by hand gives what the next level would. A schedule that
+// follows the run length instead scored no better and worse on sparse seeds.
+struct TrainSpeed {
+    float run_share, schedule_scale, rate_boost, boost_share;
+    bool reset_split_parent;
+};
+inline TrainSpeed train_speed(const std::string& speed) {
+    // The boost holds for the longest of them, then fades: see rate_boost_steps.
+    constexpr float quick = 1.0f / 30.0f, boost = 2.0f, held = 0.25f;
+    if (speed == "balanced") return {0.25f, quick, boost, held, true};
+    if (speed == "fast") return {0.125f, quick, boost, held, true};
+    if (speed == "ultrafast") return {1.0f / 30.0f, quick, boost, held, true};
+    return {1.0f, 1.0f, 1.0f, 0.0f, false};
+}
+// The fields a level sets, beside the step count.
+inline constexpr const char* kTrainSpeedFields[] = {
+    "schedule_scale", "rate_boost", "rate_boost_steps", "reset_split_parent",
+    "long_axis_split_opacity_k"};
+// A short level's split halves start less faint for its first 1500 steps. Counted
+// in steps before the schedule scale, so a level trained longer ends as the next.
+inline TrainVec3f train_quick_split_opacity() { return train_v3f(0.7f, 0.55f, 45000.0f); }
 
 
 // ===========================================================================
@@ -626,20 +711,29 @@ inline void train_resolve_macros(TrainConfig& c,
 
     // Splat budget and run length together: raising one without the other
     // just spends longer on splats that never get refined.
-    if (c.quality != "medium" || explicit_flags.count("quality")) {
-        if (c.quality == "low") {
-            put("cap_max", c.cap_max, 200000);
-            put("num_iterations", c.num_iterations, 15000);
-        } else if (c.quality == "medium") {
-            put("cap_max", c.cap_max, 1000000);
-            put("num_iterations", c.num_iterations, 30000);
-        } else if (c.quality == "high") {
-            put("cap_max", c.cap_max, 3000000);
-            put("num_iterations", c.num_iterations, 50000);
-        } else if (c.quality == "ultra") {
-            put("cap_max", c.cap_max, 10000000);
-            put("num_iterations", c.num_iterations, 80000);
-        }
+    const bool detail = c.quality != "medium" || explicit_flags.count("quality");
+    const int full_steps = c.quality == "low" ? 15000 : c.quality == "high" ? 50000
+                         : c.quality == "ultra" ? 80000 : 30000;
+    if (detail)
+        put("cap_max", c.cap_max, c.quality == "low" ? 200000 : c.quality == "high" ? 3000000
+                                : c.quality == "ultra" ? 10000000 : 1000000);
+
+    // A shorter run plays the same schedule faster, at rates raised to keep up.
+    restore("speed", "long_axis_split_opacity_k", &TrainConfig::long_axis_split_opacity_k);
+    const bool paced = c.speed != "quality" || explicit_flags.count("speed");
+    const TrainSpeed pace = train_speed(c.speed);
+    if (detail || paced)
+        put("num_iterations", c.num_iterations,
+            (int)std::lround((float)full_steps * pace.run_share));
+    if (paced) {
+        put("schedule_scale", c.schedule_scale, pace.schedule_scale);
+        put("rate_boost", c.rate_boost, pace.rate_boost);
+        put("rate_boost_steps", c.rate_boost_steps,
+            (int)std::lround((float)full_steps * pace.boost_share));
+        put("reset_split_parent", c.reset_split_parent, pace.reset_split_parent);
+        if (c.speed != "quality")
+            put("long_axis_split_opacity_k", c.long_axis_split_opacity_k,
+                train_quick_split_opacity());
     }
 
     // Score the splat-placement error in a way that a person walking through

@@ -211,6 +211,16 @@ void engine_max_weight_begin_step(int step, int max_steps, const DensifyConfig& 
 }
 
 
+// The least share a round relocates: all of it at first, none as refinement
+// ends. A run of more rounds than kMinRelocateRounds spreads the same total.
+static float _min_relocate_share(const DensifyConfig& cfg, int step, int max_steps) {
+    const int stop = densify_stop_step(cfg.refine_stop_iter, cfg.refine_stop_num_iter, max_steps);
+    const float left = 1.0f - (float)step / (float)std::max(stop, 1);
+    const float rounds = std::max((float)stop / (float)std::max(cfg.refine_every, 1), 1.0f);
+    return cfg.min_relocate_fraction * std::max(left, 0.0f)
+        * std::min(kMinRelocateRounds / rounds, 1.0f);
+}
+
 int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     StepTimingScope timing(StepPart::Densify, StepScale::Splats);
     int64_t cur_num_splats = engine().cur_num_splats;
@@ -558,8 +568,13 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                       min_weight, stats);
 
     if (do_densify) {
+        // A backed-off weight test is a scene with splats to spare: no top-up.
+        const float min_share = min_weight < cfg.min_weight
+            ? 0.0f : _min_relocate_share(cfg, step, max_steps);
         num_relocated = relocate_splats_with_long_axis_split_tensor(
             cur_num_splats, cfg.min_opacity, split_opacity_k, cfg.min_split_opacity,
+            cfg.reset_split_parent, min_share,
+            (float)std::max(kLowCostMinAge, 2 * cfg.refine_every), kAdamBeta2,
             dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
             dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
             dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
@@ -603,6 +618,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                                  DeviceVector<float> oversize, uint32_t seed) {
                 return (int)add_splats_with_long_axis_split_tensor(
                     n_cur, n_new, split_opacity_k, cfg.min_split_opacity,
+                    cfg.reset_split_parent,
                     dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
                     dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
                     dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,

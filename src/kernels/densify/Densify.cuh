@@ -22,6 +22,9 @@ constexpr float kLearnedScoreMaxRatio = 1e4f;
 // The smallest stored s^power, which a multiplicative update can still grow.
 constexpr float kLearnedScoreFloor = 1e-30f;
 
+// Under this opacity a live splat is left to the dead tests, not costed.
+constexpr float kLowCostMinOpacity = 0.05f;
+
 
 /* == AUTO HEADER GENERATOR - DO NOT EDIT THIS LINE OR ANYTHING BELOW THIS LINE == */
 
@@ -199,6 +202,12 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     float min_opacity,
     float split_opacity_k,
     float min_split_opacity,  // splats under it are not split; 0 = off
+    bool reset_parent,  // a split parent restarts its optimizer state too
+    // The least share a round relocates: where the dead are fewer, the live
+    // ones cheapest to remove make it up (relocation_cost_kernel). 0 = off.
+    float min_relocate_fraction,
+    float low_cost_min_age,  // optimizer steps before a splat is judged
+    float adam_beta2,
     DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
     DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
     DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
@@ -245,6 +254,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     int64_t num_new_splats,
     float split_opacity_k,
     float min_split_opacity,
+    bool reset_parent,
     DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
     DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
     DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,

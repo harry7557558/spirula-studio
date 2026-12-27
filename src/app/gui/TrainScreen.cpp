@@ -651,6 +651,17 @@ void GuiApp::draw_basic_options() {
                  {"low", "medium", "high", "ultra"});
 #endif
 
+    // Ahead of the step count it sets, so that number is what the choice came to.
+    const std::string speed_was = _cfg.speed;
+    macro_option("speed", _cfg.speed, fld::speed, fld::speed_help,
+                //  {"quality", "balanced", "fast", "ultrafast"});
+                 {"quality", "balanced", "fast"});
+    // A level just picked takes back what it sets, however those were set before.
+    if (_cfg.speed != speed_was) {
+        _cfg_ui.touched.erase("num_iterations");
+        for (const char* owned : kTrainSpeedFields) _cfg_ui.touched.erase(owned);
+    }
+
     ImGui::SetNextItemWidth(w);
     if (ui::InputInt(msg::opt_steps, &_cfg.num_iterations))
         _cfg_ui.touched.insert("num_iterations");
@@ -1153,7 +1164,7 @@ void GuiApp::draw_status_strip() {
                       (avg >= 0.0 ? avg : p.step_latency) * 1000.0);
         ui::Text(_runner.paused() ? msg::status_rate_paused : msg::status_rate,
                  {ms, progress_time_text(elapsed, _train_clock.remaining(elapsed)),
-                  format_count((double)p.num_splats)});
+                  format_count((double)p.num_splats), p.batch_size});
         ui::help_on_hover(msg::progress_time_help);
         draw_timing_link();
     } else if (ph == TrainRunner::Phase::Done && p.total_steps > 0) {

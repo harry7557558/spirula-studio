@@ -3,15 +3,19 @@
 #include "app/gui/render/RenderProject.h"
 #include "app/gui/render/Panorama.h"
 
+#include "core/AtomicFile.h"
 #include "data/CameraMath.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -689,6 +693,43 @@ std::string project_to_json(const RenderProject& p) {
     return w.str();
 }
 
+bool parse_transition_value(std::string text, double fps, double low, double high, double& value) {
+    if (text.empty() || low > high || !std::isfinite(fps) || fps < 0) return false;
+    const bool negative = text.front() == '-';
+    if (negative || text.front() == '+') text.erase(0, 1);
+    if (text.empty() || text.front() == '-' || text.front() == '+') return false;
+    double result = 0;
+    if (fps > 0 && text.find(':') != std::string::npos) {
+        int parts[4]{};
+        const char* cursor = text.data();
+        const char* end = cursor + text.size();
+        for (int i = 0; i < 4; ++i) {
+            if (cursor == end || *cursor == '-') return false;
+            auto parsed = std::from_chars(cursor, end, parts[i]);
+            if (parsed.ec != std::errc{}) return false;
+            cursor = parsed.ptr;
+            if (i < 3 && (cursor == end || *cursor++ != ':')) return false;
+        }
+        if (cursor != end || parts[1] >= 60 || parts[2] >= 60 || parts[3] >= fps) return false;
+        result = parts[0] * 3600.0 + parts[1] * 60.0 + parts[2] + parts[3] / fps;
+    } else {
+        const bool frames = fps > 0 && text.back() == 'f';
+        if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
+        std::istringstream input(text);
+        input.imbue(std::locale::classic());
+        if (!(input >> std::noskipws >> result) || !input.eof()) return false;
+        if (result == 0 && text.find_first_of("123456789") < text.find_first_of("eE")) return false;
+        if (frames) {
+            if (std::floor(result) != result) return false;
+            result /= fps;
+        }
+    }
+    if (negative) result = -result;
+    if (!std::isfinite(result) || result < low || result > high) return false;
+    value = result;
+    return true;
+}
+
 RenderProject project_from_json(const std::string& text) {
     const JsonValue root = json_parse(text);
     if (!root.is_object() || get_str(root, "format") != kFormat)
@@ -858,23 +899,9 @@ RenderProject load_project(const std::string& path) {
 
 void save_project(const RenderProject& p, const std::string& path) {
     const fs::path target = fs::u8path(path);
-    std::error_code ec;
-    if (target.has_parent_path()) fs::create_directories(target.parent_path(), ec);
-    // Written beside and renamed over, so a full disk cannot leave half a file
-    // where the last good project was.
-    const fs::path tmp = target.string() + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) throw std::runtime_error("cannot write " + path);
-        f << project_to_json(p);
-        if (!f) throw std::runtime_error("cannot write " + path);
-    }
-    fs::rename(tmp, target, ec);
-    if (ec) {
-        fs::remove(target, ec);
-        fs::rename(tmp, target, ec);
-        if (ec) throw std::runtime_error("cannot write " + path + ": " + ec.message());
-    }
+    const std::string text = project_to_json(p);
+    if (!spirula::write_file_atomic(spirula::resolve_output_symlink(target), text.data(), text.size()))
+        throw std::runtime_error("cannot write " + path);
 }
 
 std::string default_project_dir(const std::string& model_path) {

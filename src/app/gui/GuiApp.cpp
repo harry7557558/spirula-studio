@@ -873,6 +873,7 @@ void GuiApp::draw_edit_exit_modal() {
     e.draw_dense_choice();
     ImGui::BeginDisabled(!e.can_save_in_place());
     if (ui::Button(emsg::save_over)) {
+        doc->set_linked(false);
         e.save_in_place();
         ImGui::CloseCurrentPopup();
         request_close();
@@ -959,6 +960,9 @@ void GuiApp::open_resume(const std::string& path) {
     cfg.disable_viewer = true;   // as apply_preset: the native viewport
     _preset = preset;
     _cfg = cfg;
+    // The run's own length and schedule stand, not what its speed level would set.
+    _cfg_ui.touched.insert({"speed", "num_iterations"});
+    for (const char* kept : kTrainSpeedFields) _cfg_ui.touched.insert(kept);
     open_dataset(cfg.data, cfg.image_dir, cfg.mask_dir, cfg.flip_mask);
     // open_dataset re-defaults the output beside the dataset; a resume writes into its own run.
     _cfg.output_dir_prefix = cfg.output_dir_prefix;

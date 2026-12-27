@@ -6,6 +6,7 @@
 #include "app/gui/CommandPalette.h"
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
+#include "core/AtomicFile.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 #include "i18n/catalog/Gui.h"
@@ -167,23 +168,13 @@ bool ViewBookmarkSet::save() {
     }
     w.end();
     w.end();
-    // Through a temporary and a rename: a crash mid-write keeps the old file.
-    std::error_code ec;
-    const fs::path out = fs::u8path(file);
-    const fs::path tmp = fs::u8path(file + ".tmp");
+    const std::string text = w.str();
     bool ok = false;
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (f) {
-            f << w.str();
-            ok = (bool)f;
-        }
+    try {
+        ok = spirula::write_file_atomic(spirula::resolve_output_symlink(fs::u8path(file)),
+                                        text.data(), text.size());
+    } catch (const std::exception&) {
     }
-    if (ok) {
-        fs::rename(tmp, out, ec);
-        ok = !ec;
-    }
-    if (!ok) fs::remove(tmp, ec);
     error = ok ? std::string() : file;
     return ok;
 }

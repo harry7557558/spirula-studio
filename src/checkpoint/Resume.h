@@ -23,6 +23,8 @@ ResolvedCheckpoint resolve_checkpoint(const std::filesystem::path& path);
 // The state.json member of the resolved archive.
 JsonValue read_state_json(const std::filesystem::path& ckpt_dir);
 
+int read_state_int(const JsonValue& state, const char* key, int limit, int fallback = 0);
+
 // Throws with an actionable message if the checkpoint holds only the Always
 // (inference/appearance) buffers -- i.e. was saved without
 // save_full_checkpoint -- and so cannot restore training.

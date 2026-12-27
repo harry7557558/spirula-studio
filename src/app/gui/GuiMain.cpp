@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -273,13 +274,15 @@ int spirula_gui_main(int argc, char** argv) {
                 if (argv[i] && argv[i][0]) args.push_back(argv[i]);
             if (!args.empty()) app.handle_drop(args);
         }
-        // Catalog strings have static lifetime; a language change selects a new one.
-        const char* title_name = nullptr;
+        // What is open comes first, where the taskbar shows it; with nothing
+        // open, the version.
+        std::string title;
         auto sync_title = [&] {
-            const char* want = spirula::i18n::msg::brand::window_title.get();
-            if (title_name == want) return;
-            title_name = want;
-            const std::string title = std::string(want) + " - v" SS_VERSION;
+            const std::string doc = app.document_name();
+            const std::string brand = spirula::i18n::msg::brand::window_title.get();
+            std::string want = doc.empty() ? brand + " - v" SS_VERSION : doc + " - " + brand;
+            if (want == title) return;
+            title = std::move(want);
             glfwSetWindowTitle(window, title.c_str());
         };
         sync_title();

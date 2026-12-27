@@ -269,6 +269,10 @@ void GuiApp::draw_dataset_action(bool running, bool cloud_only) {
                                        ui::Tone::Primary))
                     _own_weights.choose(own, std::move(sw));
                 ImGui::EndDisabled();
+            } else if (!need_mask_model && !need_feat_model && need_geom_model &&
+                       !geometry_file_missing(_geometry.model).empty()) {
+                ImGui::SameLine();
+                ui::TextColored(kErr, dmsg::geom_file_first);
             } else {
                 FileDownload& dl = need_mask_model   ? _download
                                    : need_feat_model ? _feat_download.current()

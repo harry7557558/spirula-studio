@@ -135,8 +135,11 @@ inline std::string unescape_double(const std::string& s, int line) {
     return out;
 }
 
+// Block and flow collections share one nesting budget: the parser recurses.
+inline constexpr int kMaxDepth = 256;
+
 // One scalar or single-line flow collection, from `s` (already comment-free).
-inline JsonValue parse_inline(const std::string& s, int line);
+inline JsonValue parse_inline(const std::string& s, int line, int depth = 0);
 
 // Split a flow collection's body on top-level commas.
 inline std::vector<std::string> flow_items(const std::string& s, int line) {
@@ -197,10 +200,11 @@ inline size_t key_end(const std::string& s) {
     return std::string::npos;
 }
 
-inline JsonValue parse_inline(const std::string& s, int line) {
+inline JsonValue parse_inline(const std::string& s, int line, int depth) {
     const std::string t = trim(s);
     if (t.empty()) return JsonValue{};
     if (t.front() == '[' || t.front() == '{') {
+        if (depth >= kMaxDepth) fail(line, "nesting too deep");
         const char close = t.front() == '[' ? ']' : '}';
         if (t.back() != close)
             fail(line, "flow collection must close on the same line");
@@ -209,17 +213,17 @@ inline JsonValue parse_inline(const std::string& s, int line) {
         if (close == ']') {
             v.type = JsonValue::Type::Array;
             for (const std::string& item : flow_items(body, line))
-                v.arr.push_back(parse_inline(item, line));
+                v.arr.push_back(parse_inline(item, line, depth + 1));
         } else {
             v.type = JsonValue::Type::Object;
             for (const std::string& item : flow_items(body, line)) {
                 const std::string it = trim(item);
                 const size_t k = key_end(it);
                 if (k == std::string::npos) fail(line, "flow mapping needs 'key: value'");
-                JsonValue key = parse_inline(it.substr(0, k), line);
+                JsonValue key = parse_inline(it.substr(0, k), line, depth + 1);
                 v.obj.emplace_back(key.type == JsonValue::Type::String ? key.str
                                                                        : trim(it.substr(0, k)),
-                                   parse_inline(it.substr(k + 1), line));
+                                   parse_inline(it.substr(k + 1), line, depth + 1));
             }
         }
         return v;
@@ -248,6 +252,7 @@ inline JsonValue parse_inline(const std::string& s, int line) {
 struct Reader {
     std::vector<Line> lines;
     size_t i = 0;
+    int depth = 0;    // block collections open around the cursor
 
     bool at_end() {
         while (i < lines.size() && lines[i].blank) i++;
@@ -284,7 +289,7 @@ struct Reader {
     JsonValue value_after(const std::string& rest, int parent_indent) {
         const std::string t = trim(rest);
         if (t == "|" || t == ">") return block_scalar(t[0], parent_indent);
-        if (!t.empty()) { i++; return parse_inline(t, lines[i - 1].number); }
+        if (!t.empty()) { i++; return parse_inline(t, lines[i - 1].number, depth); }
         i++;
         if (at_end()) return JsonValue{};
         if (cur().indent > parent_indent) return parse_block(cur().indent);
@@ -299,6 +304,8 @@ struct Reader {
     JsonValue parse_block(int indent) {
         if (at_end()) return JsonValue{};
         if (cur().indent < indent) return JsonValue{};
+        if (depth >= kMaxDepth) fail(cur().number, "nesting too deep");
+        ++depth;
         const bool seq = cur().text == "-" || cur().text.compare(0, 2, "- ") == 0;
         JsonValue v;
         v.type = seq ? JsonValue::Type::Array : JsonValue::Type::Object;
@@ -328,13 +335,14 @@ struct Reader {
             if (l.text == "-" || l.text.compare(0, 2, "- ") == 0) break;
             const size_t k = key_end(l.text);
             if (k == std::string::npos) fail(l.number, "expected 'key: value'");
-            JsonValue key = parse_inline(l.text.substr(0, k), l.number);
+            JsonValue key = parse_inline(l.text.substr(0, k), l.number, depth);
             const std::string name = key.type == JsonValue::Type::String
                                          ? key.str
                                          : trim(l.text.substr(0, k));
             const std::string rest = l.text.substr(k + 1);
             v.obj.emplace_back(name, value_after(rest, indent));
         }
+        --depth;
         return v;
     }
 };

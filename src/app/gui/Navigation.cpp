@@ -412,6 +412,39 @@ const i18n::Msg& GuiApp::screen_name(Screen s) {
     return msg::screen_home;
 }
 
+std::string GuiApp::document_name() {
+    const auto leaf = [](const std::string& path) {
+        return fs::u8path(normalize_dataset_key(path)).filename().u8string();
+    };
+    // A checkpoint's or an unpacked SOG's file has the same name in every folder.
+    const auto model = [&](const std::string& path) {
+        const std::string name = leaf(path);
+        if (name != "splat.ply" && name != "meta.json") return name;
+        const std::string folder = leaf(fs::u8path(path).parent_path().u8string());
+        return folder.empty() ? name : folder + "/" + name;
+    };
+    switch (_screen) {
+        case Screen::Viewer: {
+            const CompareView::PaneSource pane = _compare.pane_source(_compare.primary_pane());
+            std::string name = model(pane.file.empty() ? pane.asked : pane.file);
+            if (_compare.count() > 1) name += " +" + std::to_string(_compare.count() - 1);
+            return name;
+        }
+        case Screen::Train: {
+            const TrainRunner::Phase ph = _runner.phase();
+            const bool ran = ph == TrainRunner::Phase::Training || ph == TrainRunner::Phase::Evaluating ||
+                             ph == TrainRunner::Phase::Done;
+            if (ran && _runner.session()) return leaf(_runner.session()->out_dir.u8string());
+            return leaf(_cfg.data);
+        }
+        case Screen::NewDataset: return leaf(_workspace);
+        case Screen::Mesh:       return model(_mesh_job.checkpoint);
+        case Screen::Batch:
+        case Screen::Home:       break;
+    }
+    return {};
+}
+
 void GuiApp::go_to(Screen s) {
     if (s == _screen) return;
     // What the screen being left holds that no other screen shows.

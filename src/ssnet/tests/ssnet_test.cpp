@@ -171,14 +171,20 @@ int main(int argc, char** argv) {
     try {
         test_resize();
         check(ssnet::is_task("spirula-geometry-base", ssnet::Task::Geometry) &&
+                  ssnet::is_task("spirula-geometry-small", ssnet::Task::Geometry) &&
+                  ssnet::is_task("spirula-masks-base", ssnet::Task::Masks) &&
                   ssnet::is_task("spirula-masks-small", ssnet::Task::Masks) &&
                   !ssnet::is_task("spirula-masks-small", ssnet::Task::Geometry),
               "ids name their task");
+        check(ssnet::model_id_list(ssnet::Task::Geometry).find("masks") == std::string::npos &&
+                  ssnet::model_id_list(ssnet::Task::Masks).find("geometry") == std::string::npos,
+              "a task's id list holds that task's ids alone");
         {
             size_t n = 0;
             const nn::KnownWeights* known = ssnet::known_weights(n);
-            bool ok = n == 2 && !ssnet::download("moge2-vitb");
-            for (const char* id : {"spirula-geometry-base", "spirula-masks-small"}) {
+            bool ok = n == 8 && !ssnet::download("moge2-vitb");
+            for (const char* id : {"spirula-geometry-base", "spirula-geometry-small",
+                                   "spirula-masks-base", "spirula-masks-small"}) {
                 const nn::FetchFile* f = ssnet::download(id);
                 const auto hit = f ? nn::find_known(known, n, f->sha256)
                                    : std::vector<const nn::KnownWeights*>();
@@ -186,6 +192,10 @@ int main(int argc, char** argv) {
                      std::strcmp(hit[0]->id, id) == 0;
             }
             check(ok, "each id downloads one published pack");
+            const auto old = nn::find_known(
+                known, n, "a31e9b75d768f1090abd5570541ca3a6339dde5b7a6e9ba75f4b01a120054dd8");
+            check(old.size() == 1 && !std::strcmp(old[0]->id, "spirula-geometry-base"),
+                  "v2026.12.15's geometry pack is still its id's");
         }
         check(!ssnet::identify(argv[0]).family, "a non-pack file is not a Spirula pack");
         if (models.empty()) {

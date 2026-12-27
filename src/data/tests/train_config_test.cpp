@@ -33,17 +33,26 @@ static void saved_config() {
         "optimizer_offload": "",
         "train_frame": "points",
         "use_revised_densification": false,
+        "max_batch_per_epoch": 640,
         "cache_images": "cpu",
         "num_iterations": 1234
     })"), cfg);
     check(spirula::train_config_error(cfg).empty(), "old config still loads");
     check(cfg.cache_images == "cpu" && cfg.num_iterations == 1234,
           "supported settings survive loading an old config");
+    check(cfg.batch_reference == 640.0f, "the legacy batch setting loads as batch_reference");
+    const JsonValue batch_only = json_parse(R"({"max_batch_per_epoch": 640})");
+    check(train_config_json_has_fields(batch_only), "a legacy batch-only preset is recognized");
+    train_config_from_json(json_parse(R"({"max_batch_per_epoch": 640, "batch_reference": 500.5})"), cfg);
+    check(cfg.batch_reference == 500.5f, "the current batch reference takes precedence");
+    check(spirula::build_step_config(cfg, {}, 0).densify.max_weight_half_life == 500.5f,
+          "the batch reference sets the peak-contribution half-life");
     for (const auto& [key, value] : train_config_json_pairs(cfg)) {
         const std::string name = key;
         check(name != "use_bvh" && name != "use_camera_optimizer" &&
               name != "deblur_training_images" && name != "optimizer_offload" &&
-              name != "train_frame" && name != "use_revised_densification",
+              name != "train_frame" && name != "use_revised_densification" &&
+              name != "max_batch_per_epoch",
               "retired fields are absent from saved configs");
     }
 
@@ -278,6 +287,99 @@ static void background_options() {
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
 }
 
+static void speed_options() {
+    TrainConfig cfg;
+    train_resolve_macros(cfg, {});
+    check(cfg.num_iterations == 30000 && cfg.schedule_scale == 1.0f && cfg.rate_boost == 1.0f,
+          "speed: the default writes nothing");
+
+    cfg.speed = "fast";
+    train_resolve_macros(cfg, {"speed"});
+    check(cfg.num_iterations == 3750 && cfg.schedule_scale < 0.05f && cfg.rate_boost > 1.0f &&
+              cfg.rate_boost_steps == 7500 && cfg.reset_split_parent &&
+              cfg.long_axis_split_opacity_k == train_quick_split_opacity(),
+          "speed: fast trains an eighth of the run on the quick schedule");
+    const TrainConfig once = cfg;
+    train_resolve_macros(cfg, {"speed"});
+    check(cfg.num_iterations == once.num_iterations && cfg.schedule_scale == once.schedule_scale,
+          "speed: resolving again changes nothing");
+
+    cfg = TrainConfig();
+    cfg.speed = "balanced";
+    cfg.quality = "high";
+    train_resolve_macros(cfg, {"speed", "quality"});
+    check(cfg.num_iterations == 12500 && cfg.cap_max == 3000000,
+          "speed: the share is of the detail level's run");
+
+    cfg = TrainConfig();
+    cfg.speed = "ultrafast";
+    cfg.num_iterations = 5000;
+    train_resolve_macros(cfg, {"speed", "num_iterations"});
+    check(cfg.num_iterations == 5000 && cfg.schedule_scale < 0.05f,
+          "speed: a step count set by hand keeps the level's schedule");
+
+    cfg.speed = "quality";
+    train_resolve_macros(cfg, {"speed"});
+    check(cfg.num_iterations == 30000 && cfg.schedule_scale == 1.0f && cfg.rate_boost == 1.0f &&
+              cfg.rate_boost_steps == 0 && !cfg.reset_split_parent,
+          "speed: naming quality puts the full run back");
+
+    // The GUI resolves again from the config as it stood before any level.
+    TrainConfig base;
+    train_apply_preset(base, "synthetic");
+    cfg = base;
+    cfg.speed = "fast";
+    train_resolve_macros(cfg, {"speed"}, nullptr, &base);
+    check(cfg.long_axis_split_opacity_k == train_quick_split_opacity(),
+          "speed: a level's split factor wins over the preset's");
+    cfg.speed = "quality";
+    train_resolve_macros(cfg, {"speed"}, nullptr, &base);
+    check(cfg.long_axis_split_opacity_k == base.long_axis_split_opacity_k,
+          "speed: back at quality the preset's split factor returns");
+
+    // 100 steps a round would be 3; the floor holds it at 10, three rounds in one.
+    cfg = TrainConfig();
+    cfg.schedule_scale = 1.0f / 30.0f;
+    const TrainConfig as_set = cfg;
+    train_scale_schedule(cfg);
+    check(cfg.refine_every == kMinRefineEvery && cfg.refine_start_iter == 17 &&
+              cfg.refine_stop_num_iter == 83 && cfg.calib_warp_start_iter == 33 &&
+              std::fabs(cfg.long_axis_split_opacity_k[2] - 500.0f) < 0.01f,
+          "schedule_scale: step counts shrink with the run");
+    check(std::fabs(cfg.growth_factor - std::pow(as_set.growth_factor, 3.0f)) < 1e-4f &&
+              std::fabs(cfg.max_split_fraction - 0.3f) < 1e-4f,
+          "schedule_scale: a floored refine interval grows by the rounds it stands for");
+    check(cfg.validation_every == as_set.validation_every &&
+              cfg.steps_per_save == as_set.steps_per_save,
+          "schedule_scale: validation and saving keep their steps");
+    train_unscale_schedule(cfg, as_set);
+    check(cfg.refine_every == as_set.refine_every && cfg.growth_factor == as_set.growth_factor &&
+              cfg.long_axis_split_opacity_k == as_set.long_axis_split_opacity_k,
+          "schedule_scale: config.json keeps the step counts as set");
+
+    spirula::RunState st;
+    cfg = TrainConfig();
+    const auto stock = spirula::build_step_config(cfg, st, 100).optim;
+    cfg.rate_boost = 2.0f;
+    const auto hot = spirula::build_step_config(cfg, st, 100).optim;
+    check(hot.lr_means == stock.lr_means && hot.lr_scales == 2.0f * stock.lr_scales &&
+              hot.lr_quats == 2.0f * stock.lr_quats && hot.lr_opacities == 4.0f * stock.lr_opacities &&
+              hot.lr_features_dc == std::sqrt(2.0f) * stock.lr_features_dc,
+          "rate_boost: scale, rotation and colour take it, opacity its square, position none");
+    cfg.rate_boost_steps = 1000;
+    const auto held = spirula::build_step_config(cfg, st, 1000).optim;
+    const auto half = spirula::build_step_config(cfg, st, 1500).optim;
+    const auto gone = spirula::build_step_config(cfg, st, 2000).optim;
+    cfg.rate_boost = 1.0f;
+    const auto plain_half = spirula::build_step_config(cfg, st, 1500).optim;
+    const auto plain_held = spirula::build_step_config(cfg, st, 1000).optim;
+    const auto plain_gone = spirula::build_step_config(cfg, st, 2000).optim;
+    check(held.lr_scales == 2.0f * plain_held.lr_scales &&
+              std::fabs(half.lr_scales - 1.5f * plain_half.lr_scales) < 1e-6f * plain_half.lr_scales &&
+              gone.lr_scales == plain_gone.lr_scales && gone.lr_opacities == plain_gone.lr_opacities,
+          "rate_boost_steps: the boost holds, then fades out over as many steps again");
+}
+
 static void sh_relative_step_options() {
     TrainConfig cfg;
     check(cfg.sh_relative_step, "sh_relative_step defaults on");
@@ -425,6 +527,7 @@ int main(int argc, char** argv) {
     test_suppress_initial_scales();
     background_export_height();
     mask_mode_resolution();
+    speed_options();
     sh_relative_step_options();
     step_config_loss_map_gating();
     validation_and_early_stop_options();

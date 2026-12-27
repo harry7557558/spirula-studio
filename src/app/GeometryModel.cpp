@@ -100,7 +100,7 @@ int default_geometry_size(const std::string& id_or_path) {
 
 std::string geometry_model_ids() {
     return moge::model_id_list() + ", " + metric3d::model_id_list() + ", " +
-           marigold::kModelId + ", spirula-geometry-base";
+           marigold::kModelId + ", " + ssnet::model_id_list(ssnet::Task::Geometry);
 }
 
 int geometry_model_preflight(const std::string& id_or_path, bool depth, bool normal,

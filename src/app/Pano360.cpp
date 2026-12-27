@@ -132,7 +132,7 @@ namespace {
 // entry a MAX 2. The layout stays for a file that is one; docs/datasets.md.
 bool sphere_layout(int width, int height, const std::vector<uint32_t>& mode,
                    Pano360Layout& out) {
-    if (mode.size() < 4 || mode[1] == 0 || (int)mode[1] >= width) return false;
+    if (mode.size() < 4 || mode[1] == 0 || mode[1] >= (uint32_t)width) return false;
     const int face = (width - (int)mode[1]) / 4;
     if (face <= 0 || 2 * face - height != (int)mode[0]) return false;
     out.packing = Pano360Packing::Sphere;
@@ -331,7 +331,7 @@ bool pano360_place(Pano360Packing packing, int width, int height, const Pano360M
     // PMOD's second entry is the padding both sides together; without it, a
     // 2:1 panorama as large as the track holds.
     int face = 0;
-    if (meta.mode.size() >= 2 && meta.mode[1] > 0 && (int)meta.mode[1] < width)
+    if (meta.mode.size() >= 2 && meta.mode[1] > 0 && meta.mode[1] < (uint32_t)width)
         face = (width - (int)meta.mode[1]) / 4;
     if (face <= 0) face = std::min(width / 4, height / 2);
     if (face <= 0) return false;
@@ -914,6 +914,9 @@ std::vector<uint8_t> kandao_kfix(const std::string& path, size_t limit, bool& kv
     std::vector<uint8_t> kfix;
     kvar = false;
     uint8_t head[16];
+    f.seekg(0, std::ios::end);
+    const std::streamoff end = f.tellg();
+    const uint64_t file_size = end > 0 ? (uint64_t)end : 0;
     for (uint64_t pos = 0; f.seekg((std::streamoff)pos) &&
                            f.read((char*)head, 8);) {
         uint64_t size = (uint64_t)head[0] << 24 | (uint64_t)head[1] << 16 |
@@ -934,7 +937,8 @@ std::vector<uint8_t> kandao_kfix(const std::string& path, size_t limit, bool& kv
             kfix.resize((size_t)f.gcount());
             f.clear();
         }
-        if (size == 0) break;
+        // Checked after the read: a box cut short still counts.
+        if (size == 0 || size > file_size - pos) break;
         pos += size;
     }
     return kfix;

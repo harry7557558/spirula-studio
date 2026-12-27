@@ -19,9 +19,10 @@ namespace ssnet {
 enum class Task { Geometry, Masks };
 
 bool is_model_id(const std::string& id);
-// Comma-separated known ids, for a usage message.
+// Comma-separated known ids, for a usage message; the second, of one task.
 std::string model_id_list();
-// "Spirula geometry (Base)", for messages.
+std::string model_id_list(Task task);
+// "Spirula base", for messages.
 const char* model_name(const std::string& id);
 
 // The release an id downloads (ssnet/Release.h), else null.

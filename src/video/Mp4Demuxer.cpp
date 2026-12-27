@@ -1,5 +1,6 @@
 #include "video/Mp4Demuxer.h"
 
+#include "core/HostMemory.h"
 #include "nn/core/Log.h"
 
 #include <algorithm>
@@ -98,11 +99,20 @@ void parse_display_matrix(const uint8_t* p, TrackInfo& info) {
 
 bool Mp4Demuxer::open(const std::string& path, std::string& error) {
     path_ = path;
-    file_.open(path, std::ios::binary);
+    file_.open(path, std::ios::binary | std::ios::ate);
     if (!file_) {
         error = "cannot open '" + path + "'";
         return false;
     }
+    file_size_ = (uint64_t)file_.tellg();
+    uniform_budget_ = file_size_;
+    const auto host = spirula::hostMemory();
+    size_t headroom = host.available && host.commit ? std::min(host.available, host.commit)
+                                                   : std::max(host.available, host.commit);
+    if (!headroom) headroom = host.total ? host.total : 512u << 20;
+    // A small share, as several workers can open files at once. An entry includes its two ranks.
+    const size_t ram = std::min<size_t>(128u << 20, headroom / 16);
+    sample_budget_ = ram / (sizeof(Sample) + 2 * sizeof(uint32_t));
 
     // Walk the top-level boxes looking for `moov`; it may follow `mdat`, which
     // is why we scan rather than assume.
@@ -132,7 +142,12 @@ bool Mp4Demuxer::open(const std::string& path, std::string& error) {
                     "equivalent, or feed frames as images.";
             return false;
         }
+        const bool past_end = size > file_size_ - off;
         if (type == fourcc("moov")) {
+            if (past_end) {
+                error = "truncated moov box";
+                return false;
+            }
             moov.resize((size_t)(size - hdr));
             file_.read((char*)moov.data(), (std::streamsize)moov.size());
             if ((uint64_t)file_.gcount() != (uint64_t)moov.size()) {
@@ -141,6 +156,7 @@ bool Mp4Demuxer::open(const std::string& path, std::string& error) {
             }
             break;
         }
+        if (past_end) break;
         off += size;
     }
     if (moov.empty()) {
@@ -162,18 +178,19 @@ bool Mp4Demuxer::open(const std::string& path, std::string& error) {
 }
 
 bool Mp4Demuxer::parseMoov(const uint8_t* data, size_t size, std::string& error) {
+    error.clear();
     size_t off = 0;
     while (off + 8 <= size) {
         Box b;
         if (!read_box(data + off, size - off, b)) break;
-        if (b.type == fourcc("trak")) parseTrak(b.payload, b.payload_size);
+        if (b.type == fourcc("trak")) parseTrak(b.payload, b.payload_size, error);
+        if (!error.empty()) return false;
         off += b.total_size;
     }
-    (void)error;
     return true;
 }
 
-bool Mp4Demuxer::parseTrak(const uint8_t* data, size_t size) {
+bool Mp4Demuxer::parseTrak(const uint8_t* data, size_t size, std::string& error) {
     Box mdia, minf, stbl, hdlr;
     if (!find_box(data, size, fourcc("mdia"), mdia)) return false;
     if (find_box(mdia.payload, mdia.payload_size, fourcc("hdlr"), hdlr)) {
@@ -252,7 +269,6 @@ bool Mp4Demuxer::parseTrak(const uint8_t* data, size_t size) {
     }
 
     // ---- sample tables ----
-    std::vector<uint32_t> stsz_sizes;
     std::vector<uint64_t> chunk_offsets;
     struct StscEntry { uint32_t first_chunk, samples_per_chunk; };
     std::vector<StscEntry> stsc_entries;
@@ -261,19 +277,17 @@ bool Mp4Demuxer::parseTrak(const uint8_t* data, size_t size) {
     std::vector<uint32_t> sync_samples;
     bool has_stss = false;
 
-    Box b;
-    if (find_box(stbl.payload, stbl.payload_size, fourcc("stsz"), b) &&
-        b.payload_size >= 12) {
-        const uint32_t uniform = rd32(b.payload + 4);
-        const uint32_t count = rd32(b.payload + 8);
-        if (uniform == 0) {
-            stsz_sizes.resize(count);
-            for (uint32_t i = 0; i < count && 12 + 4 * (size_t)i + 4 <= b.payload_size; ++i)
-                stsz_sizes[i] = rd32(b.payload + 12 + 4 * (size_t)i);
-        } else {
-            stsz_sizes.assign(count, uniform);
-        }
-    }
+    Box stsz, b;
+    if (!find_box(stbl.payload, stbl.payload_size, fourcc("stsz"), stsz) ||
+        stsz.payload_size < 12)
+        return false;
+    const uint32_t uniform = rd32(stsz.payload + 4);
+    uint64_t count = rd32(stsz.payload + 8);
+    count = std::min(count, uniform ? uniform_budget_ / uniform
+                                    : (uint64_t)(stsz.payload_size - 12) / 4);
+    const auto sample_size = [&](size_t i) {
+        return uniform ? uniform : rd32(stsz.payload + 12 + 4 * i);
+    };
     if (find_box(stbl.payload, stbl.payload_size, fourcc("stco"), b) &&
         b.payload_size >= 8) {
         const uint32_t n = rd32(b.payload + 4);
@@ -317,28 +331,34 @@ bool Mp4Demuxer::parseTrak(const uint8_t* data, size_t size) {
             sync_samples.push_back(rd32(e + 4 * (size_t)i));
     }
 
-    if (stsz_sizes.empty() || chunk_offsets.empty() || stsc_entries.empty()) return false;
+    if (chunk_offsets.empty() || stsc_entries.empty()) return false;
 
-    const size_t n_samples = stsz_sizes.size();
+    // Chunks are visited in order, so the stsc run only moves forward.
+    const auto samples_in_chunk = [&](size_t c, size_t& run) {
+        while (run + 1 < stsc_entries.size() && stsc_entries[run + 1].first_chunk <= c + 1) ++run;
+        return stsc_entries[run].samples_per_chunk;
+    };
+    // Only samples placed in a chunk get an entry, whatever count the table states.
+    uint64_t mapped = 0;
+    for (size_t c = 0, run = 0; c < chunk_offsets.size() && mapped < count; ++c)
+        mapped += samples_in_chunk(c, run);
+    count = std::min(count, mapped);
+    if (count == 0) return false;
+    if (count > sample_budget_) {
+        error = "video sample tables exceed the memory budget";
+        return false;
+    }
+
+    const size_t n_samples = (size_t)count;
     tk.samples.resize(n_samples);
-
-    // Walk chunks, distributing samples per the stsc run-length table.
     size_t sample = 0;
-    for (size_t c = 0; c < chunk_offsets.size() && sample < n_samples; ++c) {
-        uint32_t per_chunk = stsc_entries.back().samples_per_chunk;
-        for (size_t e = 0; e < stsc_entries.size(); ++e) {
-            if (stsc_entries[e].first_chunk > c + 1) {
-                per_chunk = (e > 0) ? stsc_entries[e - 1].samples_per_chunk
-                                    : stsc_entries[0].samples_per_chunk;
-                break;
-            }
-            per_chunk = stsc_entries[e].samples_per_chunk;
-        }
+    for (size_t c = 0, run = 0; c < chunk_offsets.size() && sample < n_samples; ++c) {
+        const uint32_t per_chunk = samples_in_chunk(c, run);
         uint64_t offset = chunk_offsets[c];
         for (uint32_t i = 0; i < per_chunk && sample < n_samples; ++i, ++sample) {
             tk.samples[sample].offset = offset;
-            tk.samples[sample].size = stsz_sizes[sample];
-            offset += stsz_sizes[sample];
+            tk.samples[sample].size = sample_size(sample);
+            offset += tk.samples[sample].size;
         }
     }
 
@@ -369,6 +389,8 @@ bool Mp4Demuxer::parseTrak(const uint8_t* data, size_t size) {
         tk.info.duration_sec = (double)tk.duration / (double)tk.timescale;
         if (tk.duration) tk.info.fps = (double)n_samples / tk.info.duration_sec;
     }
+    uniform_budget_ -= count * uniform;
+    sample_budget_ -= n_samples;
     tracks_.push_back(std::move(tk));
     return true;
 }
@@ -418,6 +440,10 @@ bool Mp4Demuxer::next(Packet& out, std::string& error) {
     if (next_sample_ >= tk.samples.size()) return false;  // end of stream
     const Sample& s = tk.samples[next_sample_];
 
+    if (s.offset > file_size_ || s.size > file_size_ - s.offset) {
+        error = "truncated sample data at sample " + std::to_string(next_sample_);
+        return false;
+    }
     out.data.resize(s.size);
     file_.clear();
     file_.seekg((std::streamoff)s.offset, std::ios::beg);

@@ -298,9 +298,47 @@ void test_json_and_moves() {
     fs::remove_all(dir);
     fs::create_directories(dir / "old" / "renders");
     fs::create_directories(dir / "new");
+    {
+        double value = 0;
+        auto parse = [&](const char* text) { return parse_transition_value(text, 30, -3600, 3600, value); };
+        check(parse("2.5s") && value == 2.5 && parse("45f") && value == 1.5 &&
+              parse("00:00:03:15") && value == 3.5 && parse("-10") && value == -10 &&
+              parse("1f") && value == 1.0/30 && parse("0") && value == 0, "transition units");
+        check(!parse("nan") && !parse("inf") && !parse("45ff") && !parse("1.2f") &&
+              !parse("00:00:01:30") && !parse("3600.01") && !parse("-3601") &&
+              parse("3600") && value == 3600, "transition time limits and malformed input");
+        check(parse("+2.5e-1s") && value == 0.25 && parse("-15f") && value == -0.5 &&
+              !parse(" 1") && !parse("1 ") && !parse("1,5") && !parse("0x1p0") && !parse("++1") &&
+              !parse("1e999") && !parse("1e-999") && value == -0.5,
+              "transition decimals use a dot and consume the whole input");
+        auto zoom = [&](const char* text) {
+            return parse_transition_value(text, 0, kMinTransitionZoom, kMaxTransitionZoom, value);
+        };
+        check(zoom("0.05") && value == kMinTransitionZoom && zoom("2") &&
+              value == kMaxTransitionZoom && !zoom("0.049") && !zoom("2.01") &&
+              !zoom("100") && !zoom("1s"), "transition zoom input matches the rendered range");
+        const auto file = dir / "safe.json";
+        RenderProject custom = p;
+        custom.shots.assign(1, Shot{});
+        Shot& sh = custom.shots.front();
+        sh.transition = Transition::Spiral;
+        sh.param[0] = 12;
+        sh.param[1] = 7;
+        sh.duration = 15;
+        sh.exit.own = true;
+        sh.exit.duration = 3600;
+        sh.exit.offset = -3600;
+        save_project(custom, file.string());
+        const Shot back = load_project(file.string()).shots.front();
+        check(back.duration == 15 && back.param[0] == 12 && back.param[1] == 7 &&
+              back.exit.duration == 3600 && back.exit.offset == -3600, "custom transition round trip");
+    }
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
+    const fs::path mine = dir / "old" / "renders" / "shot.json.tmp";
+    { std::FILE* f = std::fopen(mine.string().c_str(), "wb"); std::fputs("mine", f); std::fclose(f); }
     save_project(p, (dir / "old" / "renders" / "shot.json").string());
+    check(fs::exists(mine) && fs::file_size(mine) == 4, "saving a project leaves a .tmp of the same name alone");
     // Named after a model from a dataset folder named `.scan`, beside a sidecar.
     save_project(p, (dir / "old" / "renders" / ".scan_1.json").string());
     { std::FILE* f = std::fopen((dir / "old" / "renders" / "._shot.json").string().c_str(), "wb"); std::fputs("AppleDouble", f); std::fclose(f); }

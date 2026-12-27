@@ -415,6 +415,7 @@ bool gui_managed(const char* cli_key) {
            !std::strcmp(cli_key, "background_color") ||
            !std::strcmp(cli_key, "background_transparency_suppression") ||
            !std::strcmp(cli_key, "quality") ||
+           !std::strcmp(cli_key, "speed") ||
            !std::strcmp(cli_key, "floater_suppression") ||
            !std::strcmp(cli_key, "distraction_robustness");
 }

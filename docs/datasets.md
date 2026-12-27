@@ -111,13 +111,13 @@ trainer's Basic Options shows **Use dataset depth maps** (off by default; on
 sets `depth_supervision_weight` to the preset's value, or 0.05) and **Use
 dataset normal maps** (on by default); unticking zeroes the weight.
 
-Which network makes them is `--model`: Spirula geometry (the default, ~0.2 s
-an image, a 156 MB download; it reads fisheye and distorted frames as they are,
-where the others see undistorted or split faces), MoGe-2 (~0.4 s), Metric3D v2,
-or Marigold v2, whose detail is the finest by a margin and which takes seconds an
-image and an 11 GB install built from 45 GB streamed once (`spirula geometry
---install marigold-v2`, or the GUI's download button). `src/marigold/README.md`
-and `src/ssnet/README.md` have their numbers.
+Which network makes them is `--model`: Spirula geometry (the default, base,
+~0.2 s an image and a 156 MB download, or small, 46 MB; it reads fisheye and
+distorted frames as they are, where the others see undistorted or split faces),
+MoGe-2 (~0.4 s), Metric3D v2, or Marigold v2, whose detail is the finest by a
+margin and which takes seconds an image and an 11 GB install built from 45 GB
+streamed once (`spirula geometry --install marigold-v2`, or the GUI's download
+button). `src/marigold/README.md` and `src/ssnet/README.md` have their numbers.
 
 ### Primary GPU and Additional GPUs
 
@@ -264,8 +264,9 @@ for its alpha.
 
 A dataset the GUI built writes `masks/` in the `segment_and_ignore`
 convention: 0 for what the mask prompt matched, 128 for what its "Hide from
-the reconstruction only" prompt matched (the 360-camera preset's `sky;
-cloud`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
+the reconstruction only" prompt matched (the sky, in the 360-camera preset,
+whose Spirula mask base model also removes what lies outside the lens), 255
+elsewhere. SfM, COLMAP (through a binary copy) and dense
 matching drop the 128 band whatever else they keep; `spirula sfm
 --mask-segment-only` drops nothing else. Training reads 128 as keep, and so
 still learns the sky, unless `--mask-mode segment_and_ignore` trains it as
@@ -1621,7 +1622,8 @@ flagged invalid (`cartesianInvalidState` / `sphericalInvalidState` non-zero),
 and points at exactly the scanner's origin, which writers use for empty cells,
 are dropped. Colour is normalised by the scan's `colorLimits`, or failing that
 by the field's own range; a scan with no colour is seeded grey from its
-intensity.
+intensity. A scan whose fields are all constant is limited to 1,000,000
+records because those records consume no bytes in the point stream.
 
 ### Which images become cameras
 

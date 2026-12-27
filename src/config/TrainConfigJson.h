@@ -39,6 +39,9 @@ train_config_json_pairs(const TrainConfig& c) {
 // not name keeps whatever `out` already had, which is what lets a caller pass
 // a preset-applied config as the baseline.
 inline void train_config_from_json(const JsonValue& root, TrainConfig& out) {
+    if (!root.find("batch_reference"))
+        if (const JsonValue* legacy = root.find("max_batch_per_epoch"))
+            json_field::assign(out.batch_reference, *legacy);
 #define SS_JSON_LOAD(type, member, default_, section, tier, choices)          \
     if (const JsonValue* v = root.find(#member))                              \
         json_field::assign(out.member, *v);
@@ -52,7 +55,7 @@ inline void train_config_from_json(const JsonValue& root, TrainConfig& out) {
 // window by mistake.
 inline bool train_config_json_has_fields(const JsonValue& root) {
     if (!root.is_object()) return false;
-    bool any = false;
+    bool any = root.find("max_batch_per_epoch") != nullptr;
 #define SS_JSON_PROBE(type, member, default_, section, tier, choices)         \
     any = any || root.find(#member) != nullptr;
     SS_CONFIG_FIELDS(SS_JSON_PROBE)
