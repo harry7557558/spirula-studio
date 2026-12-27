@@ -118,6 +118,8 @@ public:
     // The point or triangle count on the control row; off where the owner
     // already shows it.
     void show_counts(bool on) { _show_counts = on; }
+    // The preview cloud's points from `from` on drawn `times` as large; -1 for none.
+    void set_bold_points(int64_t from, float times) { _bold_from = from; _bold = times; }
     // The image this wide, left-aligned; the owner draws beside it. 0 = all of it.
     void set_image_width(float w) { _image_w = w; }
 
@@ -537,6 +539,8 @@ private:
     bool background_options() const { return _mode == Mode::Engine && _scene_options; }
     float _frustum_scale = 1.0f;     // camera-frustum size multiplier
     float _point_px = 2.0f;          // preview cloud's point size, pixels across
+    int64_t _bold_from = -1;
+    float _bold = 1.0f;
     // 0 = auto (see render_scale), 1 = 50%, 2 = 75%, 3 = 100%
     int _scale_idx = 0;
     float _last_pose[13] = {};       // pos + rot + target + ortho + lens, to spot motion

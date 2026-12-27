@@ -6,6 +6,7 @@
 // the images that see it as its track, so partitioning works on them -- and
 // depth and normal maps rendered from the scan. docs/notes/lidar-alignment.md.
 
+#include "app/AlignLive.h"
 #include "app/LidarAlign.h"
 #include "data/Json.h"
 
@@ -62,11 +63,12 @@ using DatasetProgress = std::function<void(DatasetPhase, double)>;
 
 // In place: the reconstruction it starts from is kept at sparse_unaligned/,
 // which a second run reads again; nothing changes until the result is ready.
-// Throws on what it cannot read.
+// `live` is shown the placing as it goes. Throws on what it cannot read.
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,
                                   const std::atomic<bool>* cancel = nullptr,
-                                  const DatasetProgress& progress = nullptr);
+                                  const DatasetProgress& progress = nullptr,
+                                  app::AlignLive* live = nullptr);
 
 // Beside sparse/0's model once write_lidar_dataset aligned it.
 inline constexpr const char* kAlignedMarker = "lidar_alignment.json";

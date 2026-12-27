@@ -18,6 +18,8 @@ constexpr int kMaxGrid = 1024;         // the widest image a hypothesis is given
 constexpr float kNearSigma = 1.5f;     // cells a hit may be off by
 constexpr float kWideSigma = 6.0f;     // cells over which chance is measured
 constexpr size_t kSetPoints = 150000, kCloudPoints = 400000, kSettlePoints = 20000;
+constexpr int kSettleSteps = 40;
+constexpr double kSweepShare = 0.8;    // of the fit's time; settling takes the rest
 
 struct C {
     float re = 0, im = 0;
@@ -532,7 +534,7 @@ struct Surface {
 
 // One placement settled on the cloud: its height, then a trimmed fit of points to points.
 ShapePlacement settle(const std::vector<Vec3>& sample, const Surface& cloud, Sim3 T, double score, double tol,
-                      double slab, bool scaled) {
+                      double slab, bool scaled, const std::function<void(int, const Sim3&)>& watch) {
     const int n = (int)sample.size();
     auto within = [&](const Sim3& at, double r, int stride) {
         int count = 0;
@@ -557,8 +559,9 @@ ShapePlacement settle(const std::vector<Vec3>& sample, const Surface& cloud, Sim
         }
         T.t.z += best_lift;
     }
+    watch(0, T);
     double r = 8 * tol;
-    for (int it = 0; it < 40; it++) {
+    for (int it = 0; it < kSettleSteps; it++) {
         std::vector<Vec3> a((size_t)n), b((size_t)n);
         std::vector<char> ok((size_t)n, 0);
         bacpu::Pool::get().run((n + 511) / 512, [&](int task, int) {
@@ -578,6 +581,7 @@ ShapePlacement settle(const std::vector<Vec3>& sample, const Surface& cloud, Sim
         if (from.size() < 50 || !fitSimilarity(from, to, scaled, step)) break;
         T = composeSim3(step, T);
         r = std::max(r * 0.85, (it < 20 ? 2.0 : 0.5) * tol);
+        watch(it + 1, T);
     }
     ShapePlacement out;
     out.T = T;
@@ -644,13 +648,15 @@ ShapeFit fitShape(const std::vector<Vec3>& set_in, const std::vector<Vec3>& clou
     const int workers = bacpu::Pool::get().width();
     std::vector<Scratch> scratch((size_t)std::max(1, workers));
     // Every yaw of `turns` (or all of them, a rim cell apart) at each of `at`, `span` cells wide.
-    auto sweep = [&](const std::vector<double>& at, const std::vector<double>& turns, int span,
-                     std::vector<Hypothesis>& out) {
+    auto sweep = [&](const std::vector<double>& at, const std::vector<double>& turns, int span, double from,
+                     double to, std::vector<Hypothesis>& out) {
+        size_t nth = 0;
         std::vector<double> every;
         for (double t = 0; turns.empty() && t < 2 * kPi; t += 4.0 / span) every.push_back(t);
         const std::vector<double>& yy = turns.empty() ? every : turns;
         for (double s : at) {
             if (cancelled()) return false;
+            nth++;
             // The cell follows the set, but no finer than the cloud's image allows.
             const double g = std::max(s * set.D / span, cloud_ext / (kMaxGrid - 1.3 * span - 16));
             if (s * set.D / g < 24) continue;
@@ -661,17 +667,27 @@ ShapeFit fitShape(const std::vector<Vec3>& set_in, const std::vector<Vec3>& clou
             bacpu::Pool::get().run((int)yy.size(), [&](int task, int tid) {
                 found[(size_t)task] = bestShift(set, grid, fft, s, yy[(size_t)task], scratch[(size_t)tid]);
             });
-            for (const Hypothesis& h : found)
+            Hypothesis best;
+            for (const Hypothesis& h : found) {
                 if (h.score > -1e29) out.push_back(h);
+                if (h.score > best.score) best = h;
+            }
+            if (!opt.watch || best.score <= -1e29) continue;
+            ShapeStep step;
+            step.T = simOf(best, set, cloud.ground);
+            step.done = from + (to - from) * ((double)nth / (double)at.size());
+            opt.watch(step);
         }
         return true;
     };
     std::vector<Hypothesis> all;
+    double swept = 0;
     if (yaws.empty() && scales.size() > 12) {
         // Every angle at every scale is the long way round: at half the cells
         // first, then whole only at the scales that came out ahead.
         std::vector<Hypothesis> coarse;
-        if (!sweep(scales, yaws, opt.span / 2, coarse)) return fit;
+        swept = 0.5 * kSweepShare;
+        if (!sweep(scales, yaws, opt.span / 2, 0.0, swept, coarse)) return fit;
         fit.hypotheses += (int)coarse.size();
         std::sort(coarse.begin(), coarse.end(),
                   [](const Hypothesis& a, const Hypothesis& b) { return a.score > b.score; });
@@ -691,7 +707,7 @@ ShapeFit fitShape(const std::vector<Vec3>& set_in, const std::vector<Vec3>& clou
             if (take[k]) kept.push_back(scales[k]);
         scales.swap(kept);
     }
-    if (!sweep(scales, yaws, opt.span, all)) return fit;
+    if (!sweep(scales, yaws, opt.span, swept, kSweepShare, all)) return fit;
     fit.hypotheses += (int)all.size();
     if (all.empty()) return fit;
     std::sort(all.begin(), all.end(), [](const Hypothesis& a, const Hypothesis& b) { return a.score > b.score; });
@@ -714,11 +730,18 @@ ShapeFit fitShape(const std::vector<Vec3>& set_in, const std::vector<Vec3>& clou
     const Surface surface(cloud_p);
     const std::vector<Vec3> sample = thinned(set_p, kSettlePoints);
     const bool scaled = s_hi > s_lo * 1.001;
+    int nth = 0;
     for (const Hypothesis& h : top) {
         if (cancelled()) return fit;
+        nth++;
         const double tol = 0.004 * h.s * set.D;
+        const auto watch = [&](int it, const Sim3& T) {
+            if (!opt.watch) return;
+            const double here = (nth - 1 + (double)it / kSettleSteps) / (double)top.size();
+            opt.watch({true, T, nth, (int)top.size(), it, kSweepShare + (1.0 - kSweepShare) * here});
+        };
         ShapePlacement p = settle(sample, surface, simOf(h, set, cloud.ground), h.score, tol,
-                                  h.s * set.D / opt.slabs, scaled);
+                                  h.s * set.D / opt.slabs, scaled, watch);
         // Two starts that settled in one place are one placement.
         bool same = false;
         for (ShapePlacement& q : fit.tried) {
@@ -750,7 +773,7 @@ ShapeFit fitShape(const std::vector<Vec3>& set_in, const std::vector<Vec3>& clou
 }
 
 double settleRigid(const std::vector<Vec3>& set_in, const std::vector<Vec3>& cloud_in, double reach, double least,
-                   Sim3& T) {
+                   Sim3& T, const std::function<void(int, const Sim3&)>& watch) {
     const std::vector<Vec3> sample = thinned(set_in, 2 * kSettlePoints);
     const Surface cloud(thinned(cloud_in, kCloudPoints));
     const int n = (int)sample.size();
@@ -778,6 +801,7 @@ double settleRigid(const std::vector<Vec3>& set_in, const std::vector<Vec3>& clo
         if (share < least || !fitSimilarity(from, to, false, step)) return share;
         at = composeSim3(step, at);
         r = std::max(r * 0.9, 0.25 * reach);
+        if (watch) watch(it + 1, at);
     }
     T = at;
     return share;

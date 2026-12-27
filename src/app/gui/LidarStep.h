@@ -82,8 +82,9 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
                        const std::string& image_dir, RunProgress& prog,
                        const std::atomic<bool>& cancel, LidarPrep& out, std::string& error);
 
+// `reel` takes the depth and normal maps, `live` the placing before them.
 bool run_lidar_step(const LidarJob& job, const std::string& dataset,
                     const std::string& image_dir, RunProgress& prog, FilmReel* reel,
-                    const std::atomic<bool>& cancel, std::string& error);
+                    app::AlignLive* live, const std::atomic<bool>& cancel, std::string& error);
 
 }  // namespace gui

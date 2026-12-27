@@ -1029,6 +1029,14 @@ void testShape() {
     ShapeOptions opt;
     opt.scale_lo = 0.8 * scale;
     opt.scale_hi = 1.25 * scale;
+    int searched = 0, settled = 0;
+    double done = 0;
+    bool forward = true;
+    opt.watch = [&](const ShapeStep& s) {
+        (s.settling ? settled : searched)++;
+        forward = forward && s.done >= done && s.done <= 1.0;
+        done = s.done;
+    };
     const ShapeFit fit = fitShape(model, cloud, opt);
     double sse = 0;
     for (const Vec3& m : model) {
@@ -1042,6 +1050,11 @@ void testShape() {
         std::printf("    score %.1f, on the surface %.0f%%\n", q.score, 100 * q.on_surface);
     check(fit.ok, "the model was not placed");
     check(rms < 0.05, "the model is placed " + std::to_string(rms) + " m off");
+    std::printf("  told of %d placements searched, %d steps settling, up to %.2f\n", searched, settled, done);
+    check(searched > 0 && settled > 0 && forward && done > 0.9, "the search was not told step by step");
+    opt.watch = nullptr;
+    const ShapeFit alone = fitShape(model, cloud, opt);
+    check(alone.T.R == fit.T.R && alone.T.scale == fit.T.scale, "watching the search changed it");
 
     // A cloud of another place takes no model.
     std::uniform_real_distribution<double> u(-1.0, 1.0);

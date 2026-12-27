@@ -140,6 +140,8 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/E57Dataset.cpp
      ${SS_SRC}/app/LidarAlign.cpp
      ${SS_SRC}/app/LidarDataset.cpp
+     ${SS_SRC}/app/AlignLive.cpp
+     ${SS_SRC}/app/AlignRecorder.cpp
      ${SS_SRC}/app/ScanDepth.cpp
      ${SS_SRC}/app/DepthPng.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
@@ -787,6 +789,8 @@ ss_configure_app(scan_depth_test)
 add_executable(lidar_align_test
     ${SS_SRC}/app/tests/lidar_align_test.cpp
     ${SS_SRC}/app/LidarAlign.cpp
+    ${SS_SRC}/app/AlignLive.cpp
+    ${SS_SRC}/app/AlignRecorder.cpp
     ${SS_SRC}/app/E57Dataset.cpp
     ${SS_SRC}/app/ScanDepth.cpp
     ${SS_SRC}/app/DepthPng.cpp)
@@ -1041,6 +1045,7 @@ if(SS_BUILD_GUI)
     add_library(stored_views_core OBJECT
         ${SS_SRC}/app/gui/StoredViews.cpp
         ${SS_SRC}/app/gui/SfmProgress.cpp
+        ${SS_SRC}/app/AlignLive.cpp
         ${SS_SRC}/app/TrackFile.cpp
         ${SS_SRC}/sfm/core/Progress.cpp
         ${SS_SRC}/sfm/slam/Trajectory.cpp)

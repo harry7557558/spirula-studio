@@ -8,11 +8,21 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <vector>
 
 #include "sfm/core/Pose.h"
 
 namespace sfm::lidar {
+
+// Where the search stands, for whoever draws it.
+struct ShapeStep {
+    bool settling = false;             // one of the best few on its way to the surface; else the sweep
+    Sim3 T;                            // the best placement at one scale, or the one being settled
+    int attempt = 0, attempts = 0;     // which of those, from 1
+    int iteration = 0;                 // of its settling; 0 where that starts
+    double done = 0;                   // of the whole fit, 0 to 1
+};
 
 struct ShapeOptions {
     // The set's unit in the cloud's, as a range: equal ends where it is known,
@@ -22,6 +32,7 @@ struct ShapeOptions {
     int slabs = 24;      // height slabs across as much
     int verify = 6;      // placements settled on the surface
     const std::atomic<bool>* cancel = nullptr;
+    std::function<void(const ShapeStep&)> watch;   // on the calling thread
 };
 
 struct ShapePlacement {
@@ -49,6 +60,6 @@ ShapeFit fitShape(const std::vector<Vec3>& set, const std::vector<Vec3>& cloud,
 // pairs within `reach` at first, a quarter of it at the end. Returns the share
 // of `set` paired then; under `least`, `T` is left as it was.
 double settleRigid(const std::vector<Vec3>& set, const std::vector<Vec3>& cloud, double reach, double least,
-                   Sim3& T);
+                   Sim3& T, const std::function<void(int, const Sim3&)>& watch = nullptr);
 
 }  // namespace sfm::lidar

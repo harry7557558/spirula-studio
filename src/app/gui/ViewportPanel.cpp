@@ -2186,6 +2186,8 @@ unsigned ViewportPanel::pump_preview(const ImVec2& avail, int& W, int& H) {
     _preview.dim_points_outside(_roi_points_inside, _show_roi);
     PreviewStyle style;
     style.point_px = _point_px * scale;
+    style.bold_from = _bold_from;
+    style.bold = _bold;
     _preview_tex = _preview.render(std::max(1, int(W * scale)), std::max(1, int(H * scale)), view,
                                    (PreviewProjection)_cam_model,
                                    fx / (0.5f * W), fy / (0.5f * H),

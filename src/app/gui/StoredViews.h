@@ -7,6 +7,7 @@
 // One worker thread. Listings read no picture and the model only when asked
 // for, so that opening a large dataset costs a walk of its folders.
 
+#include "app/AlignLive.h"
 #include "app/TrackLive.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/FilmReel.h"
@@ -30,6 +31,7 @@ struct StoredViewsJob {
     app::TrackLiveSet* tracks = nullptr;
     // ... and where a LiDAR followed on its own is shown (lidar/*.track).
     app::TrackLiveSet* scans = nullptr;
+    app::AlignLive* align = nullptr;   // how the model was placed in the scans
     bool matrix = false, model = false;
     // The videos the frames were cut from, which name the tracks.
     std::vector<PrepCapture> captures;
@@ -57,6 +59,7 @@ private:
     void run(const StoredViewsJob& job);
     void list_tracks(const StoredViewsJob& job);
     void list_scans(const StoredViewsJob& job);
+    void read_align(const StoredViewsJob& job);
 
     std::thread _worker;
     std::atomic<bool> _stop{false}, _has_model{false};

@@ -238,7 +238,7 @@ bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunPro
 
 bool run_lidar_step(const LidarJob& job, const std::string& dataset,
                     const std::string& image_dir, RunProgress& prog, FilmReel* reel,
-                    const std::atomic<bool>& cancel, std::string& error) {
+                    app::AlignLive* live, const std::atomic<bool>& cancel, std::string& error) {
     prog.enter(Stage::Align, ldmsg::stage_align.get());
     // In process, not as `spirula lidar`: a command line naming every scan
     // passes Windows' 32,767-character limit at a few hundred scans.
@@ -279,7 +279,7 @@ bool run_lidar_step(const LidarJob& job, const std::string& dataset,
     app::lidar::DatasetResult r;
     bool threw = false;
     try {
-        r = app::lidar::write_lidar_dataset(opt, log, &cancel, progress);
+        r = app::lidar::write_lidar_dataset(opt, log, &cancel, progress, live);
     } catch (const std::exception& e) {
         error = e.what();
         threw = true;

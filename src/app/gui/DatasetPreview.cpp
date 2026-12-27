@@ -772,8 +772,12 @@ int GuiApp::preview_for_stage() {
         case Stage::Masks:     return 1;
         case Stage::Features:  return 2;
         case Stage::Matching:  return 3;
-        // The scans are what there is to look at until their maps come.
-        case Stage::Align:     return _film_geometry.has_frames() || !_cloud_view.any() ? 5 : 9;
+        // The scans are what there is to look at until the model is placed in
+        // them, and then the maps; the placing is played to its end first.
+        case Stage::Align:
+            if (_align_view.placing()) return 10;
+            if (_film_geometry.has_frames()) return 5;
+            return _align_view.any() ? 10 : _cloud_view.any() ? 9 : 5;
         case Stage::Geometry:  return 5;
         case Stage::Dense:     return 4;
         case Stage::Mapping:
@@ -897,6 +901,7 @@ void GuiApp::load_stored_views() {
         if (!_film_frames.has_frames()) job.frames = &_film_frames;
         if (!_film_masks.has_frames()) job.masks = &_film_masks;
         if (!_film_geometry.has_frames()) job.geometry = &_film_geometry;
+        if (!_align_view.any()) job.align = &_align_view.live();
         if (!polled && !_film_features.has_frames()) job.features = &_film_features;
         job.matrix = !polled && _matrix.empty();
         job.model = !_model_attached;
@@ -1034,6 +1039,8 @@ void GuiApp::clear_run_views(bool keep_tracks) {
         _track_views.clear();
         _track_views.destroy_gl();
     }
+    _align_view.clear();
+    _align_view.destroy_gl();
     _cloud_view.clear();
     _cloud_view.destroy_gl();
     _cloud_listed_at = -1.0;
@@ -1041,12 +1048,12 @@ void GuiApp::clear_run_views(bool keep_tracks) {
     _preview_last_stage = -1;
 }
 
-bool GuiApp::preview_has_content() const {
+bool GuiApp::preview_has_content() {
     return _film_frames.has_frames() || _film_masks.has_frames() ||
            _film_features.has_frames() || !_matrix.empty() || _model_attached ||
            _stored.has_model() ||
            _film_geometry.has_frames() || (_picks.any() && _picks_workspace == _workspace) ||
-           _track_views.any() || _cloud_view.any();
+           _track_views.any() || _cloud_view.any() || _align_view.any();
 }
 
 // The frames / match map / model area; it follows the running step until the
@@ -1054,14 +1061,14 @@ bool GuiApp::preview_has_content() const {
 // column of its own hands its height down instead.
 void GuiApp::draw_dataset_preview(float height) {
     // Null where the view is not a reel: the match map, the model, the motion.
-    FilmReel* reels[10] = {&_film_frames, &_film_masks, &_film_features,
-                           nullptr, nullptr, &_film_geometry, nullptr, nullptr, nullptr, nullptr};
-    const bool avail[10] = {_film_frames.has_frames(), _film_masks.has_frames(),
+    FilmReel* reels[11] = {&_film_frames, &_film_masks, &_film_features,
+                           nullptr, nullptr, &_film_geometry, nullptr, nullptr, nullptr, nullptr, nullptr};
+    const bool avail[11] = {_film_frames.has_frames(), _film_masks.has_frames(),
                            _film_features.has_frames(), !_matrix.empty(),
                            _model_attached || _stored.has_model(), _film_geometry.has_frames(),
                            _run_ws == _workspace && !dataset_steps()->scan().empty(),
                            _picks.any() && _picks_workspace == _workspace,
-                           _track_views.any(), _cloud_view.any()};
+                           _track_views.any(), _cloud_view.any(), _align_view.any()};
     bool any_avail = false;
     for (bool v : avail) any_avail = any_avail || v;
     if (!any_avail && _dense_preview_error.empty() && !_dense_live) return;
@@ -1100,16 +1107,16 @@ void GuiApp::draw_dataset_preview(float height) {
     _was_reviewing = _sfm.reviewing();
     const int implied = preview_for_stage();
     if (dataset_busy() && implied >= 0) _preview_last_stage = implied;
-    const Msg* names[10] = {&dmsg::view_frames, &dmsg::view_masks,
+    const Msg* names[11] = {&dmsg::view_frames, &dmsg::view_masks,
                            &dmsg::view_features, &dmsg::view_matrix,
                            &dmsg::view_model, &dmsg::view_geometry,
                            &dmsg::view_motion, &dmsg::view_sharpness,
                            _track_views.lidar_alone() ? &dmsg::view_lidar_track : &dmsg::view_track,
-                           &dmsg::view_cloud};
+                           &dmsg::view_cloud, &spirula::i18n::msg::lidar::view_align};
     // In the order a run reaches them: the frames are sorted before anything
     // is made from them.
-    const int order[10] = {0, 7, 6, 8, 9, 1, 2, 3, 4, 5};
-    const int tab = draw_view_tabs(names, avail, order, 10, implied, _preview_tab);
+    const int order[11] = {0, 7, 6, 8, 9, 1, 2, 3, 4, 10, 5};
+    const int tab = draw_view_tabs(names, avail, order, 11, implied, _preview_tab);
     _preview_shown = tab;
     if (tab == 3) ui::help_on_hover(dmsg::matrix_help_edit, {dmsg::matrix_help.get()});
     if (tab == 6) ui::help_on_hover(dmsg::frame_spacing_help);
@@ -1156,6 +1163,12 @@ void GuiApp::draw_dataset_preview(float height) {
     if (tab == 9) {
         ImGui::BeginChild("##cloudviews", ImVec2(0, h));
         _cloud_view.draw(h - px(8.0f));
+        ImGui::EndChild();
+        return;
+    }
+    if (tab == 10) {
+        ImGui::BeginChild("##alignview", ImVec2(0, h));
+        _align_view.draw(h - px(8.0f));
         ImGui::EndChild();
         return;
     }

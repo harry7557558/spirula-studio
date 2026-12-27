@@ -2,10 +2,12 @@
 
 #include "app/gui/StoredViews.h"
 
+#include "app/LidarDataset.h"
 #ifdef SS_TOOL_SFM
 #include "app/TrackFile.h"
 #endif
 #include "data/ImageDiscovery.h"
+#include "data/Json.h"
 #include "data/SparseEdit.h"
 
 #include <algorithm>
@@ -204,6 +206,7 @@ void StoredViews::run(const StoredViewsJob& job) {
     if (job.masks && !masks.empty()) list(job.masks, &masks, false, true);
     if (job.tracks) list_tracks(job);
     if (job.scans) list_scans(job);
+    if (job.align) read_align(job);
     if (job.frames) list(job.frames, nullptr, false, false);
     if (job.geometry && !_stop.load()) {
         const bool normals = fs::is_directory(ws / "normals", ec);
@@ -285,6 +288,21 @@ void StoredViews::list_tracks(const StoredViewsJob& job) {
 #else
     (void)job;
 #endif
+}
+
+// Only the steps of the alignment sparse/0 is now: a new reconstruction, or a
+// run without the scans, leaves an earlier one's file behind.
+void StoredViews::read_align(const StoredViewsJob& job) {
+    const fs::path ws(job.workspace), marker = ws / "sparse" / "0" / app::lidar::kAlignedMarker;
+    std::error_code ec;
+    if (!fs::exists(marker, ec)) return;
+    std::string of;
+    try {
+        const JsonValue v = json_parse_file(marker.string());
+        if (const JsonValue* s = v.find("signature")) of = s->as_string();
+    } catch (const std::exception&) {
+    }
+    if (!of.empty() && !_stop.load()) app::read_align_steps((ws / app::kAlignSteps).string(), of, *job.align);
 }
 
 // A LiDAR's own pass has no picture: its path and its map alone.

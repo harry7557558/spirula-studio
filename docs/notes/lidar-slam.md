@@ -453,8 +453,9 @@ placed against each other the same way at scale 1
 - What a run shows of it, so that no stage is a still picture: the start as
   it is followed; the pass, with squares on the path at the frames a run
   would keep so far (a guess twice a second, then the plan); the cloud laid
-  sweep by sweep over the dimmed map; the alignment's reading, placing and
-  depth maps on the progress bar. A "Point cloud" tab holds the scans given,
+  sweep by sweep over the dimmed map; the alignment's reading and depth maps
+  on the progress bar, and its placing step by step in the "Alignment" tab
+  (lidar-alignment.md). A "Point cloud" tab holds the scans given,
   each bag's cloud, the merged cloud, and the cameras in the scan once
   aligned.
 - The dataset record saves the scan rows, their selected sensors and clip

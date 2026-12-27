@@ -607,7 +607,8 @@ bool GuiApp::launch_dataset_job() {
     const bool keeps_frames = !makes(dataset_plan()[Step::Frames].act);
     reset_dataset_preview(effective_engine() != Engine::BuiltIn,
                           /*keep_tracks=*/keeps_frames && _views_ws == _workspace);
-    const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks, &_track_views.set()};
+    const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks, &_track_views.set(),
+                         &_align_view.live()};
     // An earlier run's picks would otherwise be the only view with anything in
     // it for the first moments of this one, and the screen would open on them.
     // A run that keeps this folder's frames keeps what was measured on them.

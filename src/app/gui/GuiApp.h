@@ -51,6 +51,7 @@
 #include "app/gui/LensTable.h"
 #include "app/gui/TelemetryProbe.h"
 #include "app/gui/Toasts.h"
+#include "app/gui/AlignView.h"
 #include "app/gui/CloudView.h"
 #include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
@@ -111,7 +112,7 @@ public:
     void frame();
     // Something is moving without the user touching anything -- a render
     // playing back or being written -- so frames must keep coming.
-    bool animating() const { return _compare.animating() || _images.animating() || _mask_editor.animating() || _source_view.animating(); }
+    bool animating() const { return _compare.animating() || _images.animating() || _mask_editor.animating() || _source_view.animating() || _align_view.animating(); }
     bool gpu_work_active() {
         return training_busy() || _runner.web_render_active() ||
                _viewport.render_work_active() || _images.render_work_active() ||
@@ -624,7 +625,7 @@ private:
     // the running child writes. `height` of 0 means "as tall as the splitter
     // says", which is what the one-column layout uses.
     void draw_dataset_preview(float height);
-    bool preview_has_content() const;
+    bool preview_has_content();
     // Points the run's views at the output folder: at the run making it, or
     // else at what is on disk there.
     void sync_run_views();
@@ -1124,6 +1125,7 @@ private:
     PickSheetView _picks_view;
     TrackViews _track_views;   // each video's camera-tracking pass, as it runs
     CloudView _cloud_view;     // the run's point clouds: scans, a bag's, merged, aligned
+    AlignView _align_view;     // the reconstruction being placed in the scans
     double _cloud_listed_at = -1.0;
     // All of these again from what runs left on disk. Below the reels and the
     // tracks its worker writes to, so that it is destroyed first.

@@ -68,6 +68,7 @@ class PickSheet;
 }  // namespace gui
 namespace app {
 class TrackLiveSet;
+class AlignLive;
 }
 namespace gui {
 
@@ -77,6 +78,7 @@ struct RunFilms {
     FilmReel* geometry = nullptr;
     PickSheet* picks = nullptr;      // what the blur gate ruled on (PickSheet.h)
     app::TrackLiveSet* tracks = nullptr;   // each video's camera-tracking pass (app/TrackLive.h)
+    app::AlignLive* align = nullptr;       // the model placed in the scans (app/AlignLive.h)
 };
 
 class FilmReel {

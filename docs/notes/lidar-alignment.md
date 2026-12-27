@@ -123,6 +123,29 @@ picture with the scan, so nothing anchors their model. Then:
 
 `sparse/0/gauge.txt` says `oriented 1`, `metric 1`.
 
+## Watching it
+
+The placing is recorded as it goes: `app/AlignRecorder.h` takes a sample of
+each scan (300k points in all) and of each model (120k), and every step into
+`app/AlignLive.h` -- the best placement at each scale the shape sweep tries,
+each candidate it settles (every 4th iteration), the anchor fit, each ICP iteration, a scan
+placed against another -- with every sampled point's distance to the scan's
+surface in a byte, 1 mm to 10 m on a log scale. The fits only report through a
+callback, so a run is bit-identical whether it is watched or not.
+
+The run pane's "Alignment" tab (`app/gui/AlignView.h`) draws it: the scan
+dimmed, the cameras' points larger and coloured by that distance, a histogram
+of it as the legend, and its median per step as a curve over the slider. An
+anchored fit is over in under a second, so the tab plays the steps at a pace of
+its own (8 a second, 12 s at most) and the pane stays on it until they are
+through, while the depth maps already render. The distance is point to plane
+beside a scan point and to the nearest point elsewhere, so what the scan does
+not cover reads as far: a good placement still has a red tail.
+
+`lidar/alignment.steps` keeps the steps of the alignment `sparse/0` is, by its
+signature, for a dataset opened again; an alignment that failed is only in the
+run that made it.
+
 **Files.** The result is built in `sparse.lidar_tmp/` and only swapped in once
 complete, so a run killed or cancelled half way
 leaves the dataset as it found it. Then the numbered models it started from

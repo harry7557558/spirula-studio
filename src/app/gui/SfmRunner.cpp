@@ -1395,7 +1395,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             job.lidar.mask_dir = prep.mask_dir;
             std::string err;
             if (!run_lidar_step(job.lidar, ws.string(), prep.image_dir, _prog,
-                                _films.geometry, _cancel, err))
+                                _films.geometry, _films.align, _cancel, err))
                 return fail(err);
         }
 
