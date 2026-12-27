@@ -650,6 +650,16 @@ void GuiApp::draw_basic_options() {
                  {"low", "medium", "high", "ultra"});
 #endif
 
+    // Ahead of the step count it sets, so that number is what the choice came to.
+    const std::string speed_was = _cfg.speed;
+    macro_option("speed", _cfg.speed, fld::speed, fld::speed_help,
+                 {"quality", "balanced", "fast", "ultrafast"});
+    // A level just picked takes back what it sets, however those were set before.
+    if (_cfg.speed != speed_was) {
+        _cfg_ui.touched.erase("num_iterations");
+        for (const char* owned : kTrainSpeedFields) _cfg_ui.touched.erase(owned);
+    }
+
     ImGui::SetNextItemWidth(w);
     if (ui::InputInt(msg::opt_steps, &_cfg.num_iterations))
         _cfg_ui.touched.insert("num_iterations");
