@@ -715,6 +715,8 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     } else {
         const bool frames = fps > 0 && text.back() == 'f';
         if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
+        // MSVC streams also accept hexadecimal floats.
+        if (text.find_first_not_of("0123456789.eE+-") != std::string::npos) return false;
         std::istringstream input(text);
         input.imbue(std::locale::classic());
         if (!(input >> std::noskipws >> result) || !input.eof()) return false;
