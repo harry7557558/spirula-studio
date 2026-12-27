@@ -364,7 +364,7 @@ static void speed_options() {
     const auto hot = spirula::build_step_config(cfg, st, 100).optim;
     check(hot.lr_means == stock.lr_means && hot.lr_scales == 2.0f * stock.lr_scales &&
               hot.lr_quats == 2.0f * stock.lr_quats && hot.lr_opacities == 4.0f * stock.lr_opacities &&
-              hot.lr_features_dc == 2.0f * stock.lr_features_dc,
+              hot.lr_features_dc == std::sqrt(2.0f) * stock.lr_features_dc,
           "rate_boost: scale, rotation and colour take it, opacity its square, position none");
     cfg.rate_boost_steps = 1000;
     const auto held = spirula::build_step_config(cfg, st, 1000).optim;

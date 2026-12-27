@@ -779,12 +779,13 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
         boost = 1.0f + (boost - 1.0f) * std::clamp(left, 0.0f, 1.0f);
     }
     const float boost_opacity = boost * boost;
+    const float boost_color = std::sqrt(boost);
     cfg.optim.lr_quats       = boost * late * scheduled_lr(step, max_steps_lr, c.quats_lr);
     cfg.optim.lr_scales      = boost * scheduled_lr(step, max_steps_lr, c.scales_lr, c.scales_lr_final);
     cfg.optim.lr_opacities   = boost_opacity * late * scheduled_lr(step, max_steps_lr, c.opacities_lr);
-    cfg.optim.lr_features_dc = boost * late * scheduled_lr(step, max_steps_lr, c.features_dc_lr);
-    cfg.optim.lr_features_sh = boost * late * scheduled_lr(step, max_steps_lr, c.features_sh_lr);
-    cfg.optim.lr_features_sb = boost * late * scheduled_lr(step, max_steps_lr, c.features_sb_lr);
+    cfg.optim.lr_features_dc = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_dc_lr);
+    cfg.optim.lr_features_sh = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_sh_lr);
+    cfg.optim.lr_features_sb = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_sb_lr);
     cfg.optim.max_gauss_ratio             = c.max_gauss_ratio;
     cfg.optim.scale_regularization_weight = c.scale_regularization_weight;
     // Front-loaded shape penalty. (p+1)(1-t)^p has unit integral over the run,

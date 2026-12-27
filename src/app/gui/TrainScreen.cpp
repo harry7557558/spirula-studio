@@ -653,7 +653,8 @@ void GuiApp::draw_basic_options() {
     // Ahead of the step count it sets, so that number is what the choice came to.
     const std::string speed_was = _cfg.speed;
     macro_option("speed", _cfg.speed, fld::speed, fld::speed_help,
-                 {"quality", "balanced", "fast", "ultrafast"});
+                //  {"quality", "balanced", "fast", "ultrafast"});
+                 {"quality", "balanced", "fast"});
     // A level just picked takes back what it sets, however those were set before.
     if (_cfg.speed != speed_was) {
         _cfg_ui.touched.erase("num_iterations");
