@@ -18,6 +18,7 @@
 #include "app/gui/render/FrameSink.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/KeyClipboard.h"
 #include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
@@ -437,6 +438,10 @@ private:
     // Timeline.
     int _drag_key = -1;
     double _drag_key_from = 0.0;
+    KeyClipboard _clipboard, _duplicate;
+    double _paste_at = 0;
+    bool _paste_conflict = false, _duplicating = false, _box_keys = false;
+    void paste_keys(KeyClipboard::Action mode);
     unsigned _precision_id = 0;
     std::string _precision_text;
     bool _precision_focus = false;

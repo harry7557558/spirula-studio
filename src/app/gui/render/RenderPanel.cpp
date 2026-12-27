@@ -16,6 +16,7 @@
 #include "i18n/catalog/EditTransform.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
+#include "i18n/catalog/KeyClipboard.h"
 
 #include "imgui.h"
 
@@ -165,6 +166,10 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
     const bool redo_y = pressed(ImGuiMod_Ctrl | ImGuiKey_Y);
     const bool redo_z = pressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z);
     const bool save_k = pressed(ImGuiMod_Ctrl | ImGuiKey_S);
+    const bool copy_k = pressed(ImGuiMod_Ctrl | ImGuiKey_C);
+    const bool cut_k = pressed(ImGuiMod_Ctrl | ImGuiKey_X);
+    const bool paste_k = pressed(ImGuiMod_Ctrl | ImGuiKey_V);
+    const bool duplicate_k = pressed(ImGuiMod_Shift | ImGuiKey_D);
     const bool all_k = pressed(ImGuiMod_Ctrl | ImGuiKey_A);
     const bool none_k = pressed(ImGuiMod_Ctrl | ImGuiKey_D);
     const bool play_k = pressed(ImGuiKey_Space);
@@ -197,6 +202,20 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
         return;
     }
 
+    if (_duplicating || _paste_conflict) return;
+    if (copy_k || cut_k) {
+        if (_clipboard.copy(_project, _sel) && cut_k) delete_selected();
+        return;
+    }
+    if (paste_k) {
+        _paste_at = _time;
+        paste_keys(KeyClipboard::Action::Ask);
+        return;
+    }
+    if (duplicate_k) {
+        _duplicating = _duplicate.copy(_project, _sel);
+        return;
+    }
     if (undo_k) { undo(); return; }
     if (redo_y || redo_z) {
         redo();
