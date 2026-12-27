@@ -770,12 +770,22 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
                      LossWeightIndex::MedianRenderNormalReg})
         if (cfg.loss.weights[(int)loss] != 0) cfg.optim.projective_photometric = false;
     const float late = late_lr_factor(step, max_steps_lr, c.late_lr_scale, c.late_lr_start);
-    cfg.optim.lr_quats       = late * scheduled_lr(step, max_steps_lr, c.quats_lr);
-    cfg.optim.lr_scales      = scheduled_lr(step, max_steps_lr, c.scales_lr, c.scales_lr_final);
-    cfg.optim.lr_opacities   = late * scheduled_lr(step, max_steps_lr, c.opacities_lr);
-    cfg.optim.lr_features_dc = late * scheduled_lr(step, max_steps_lr, c.features_dc_lr);
-    cfg.optim.lr_features_sh = late * scheduled_lr(step, max_steps_lr, c.features_sh_lr);
-    cfg.optim.lr_features_sb = late * scheduled_lr(step, max_steps_lr, c.features_sb_lr);
+    // What a short run raises to keep up; opacity lags the most, and position
+    // gains nothing from it. Past its steps the boost fades out over as many
+    // again, so a run made longer ends at the rates of a full one.
+    float boost = c.rate_boost;
+    if (c.rate_boost_steps > 0) {
+        const float left = 2.0f - (float)step / (float)c.rate_boost_steps;
+        boost = 1.0f + (boost - 1.0f) * std::clamp(left, 0.0f, 1.0f);
+    }
+    const float boost_opacity = boost * boost;
+    const float boost_color = std::sqrt(boost);
+    cfg.optim.lr_quats       = boost * late * scheduled_lr(step, max_steps_lr, c.quats_lr);
+    cfg.optim.lr_scales      = boost * scheduled_lr(step, max_steps_lr, c.scales_lr, c.scales_lr_final);
+    cfg.optim.lr_opacities   = boost_opacity * late * scheduled_lr(step, max_steps_lr, c.opacities_lr);
+    cfg.optim.lr_features_dc = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_dc_lr);
+    cfg.optim.lr_features_sh = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_sh_lr);
+    cfg.optim.lr_features_sb = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_sb_lr);
     cfg.optim.max_gauss_ratio             = c.max_gauss_ratio;
     cfg.optim.scale_regularization_weight = c.scale_regularization_weight;
     // Front-loaded shape penalty. (p+1)(1-t)^p has unit integral over the run,
@@ -856,6 +866,8 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.densify.max_split_fraction = c.max_split_fraction;
     cfg.densify.min_split_opacity = c.densify_min_split_opacity;
     cfg.densify.split_weight_by_renders = c.split_weight_by_renders;
+    cfg.densify.reset_split_parent = c.reset_split_parent;
+    cfg.densify.min_relocate_fraction = c.min_relocate_fraction;
     cfg.densify.dead_after_steps = c.dead_after_epochs > 0.0f
         ? (int)std::min(65535.0, std::max(1.0, std::round(
               (double)c.dead_after_epochs * (double)st.steps_per_epoch)))
@@ -1442,6 +1454,7 @@ void TrainerSession::seed_at_random() {
 
 void TrainerSession::load_dataset() {
     cfg_as_set = cfg;
+    train_scale_schedule(cfg);
     // Written back into cfg, so config.json names the cloud this run used.
     if (cfg.seed_pointcloud.empty() && cfg.resume.empty() && cfg.random_init != "always" &&
         (cfg.init_ply.empty() || cfg.init_ply_add_points)) {
@@ -1812,7 +1825,9 @@ void TrainerSession::setup_engine_steps() {
     }
     fs::create_directories(out_dir);
     if (write_config_json) {
-        save_config_json(cfg, out_dir, preset);
+        TrainConfig as_set = cfg;
+        train_unscale_schedule(as_set, cfg_as_set);
+        save_config_json(as_set, out_dir, preset);
         save_scene_transform_json(ds, cfg, out_dir);
         _run_started = std::chrono::system_clock::now();
         _device_name = backend::device_info(backend::device_current()).name;

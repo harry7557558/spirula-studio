@@ -17,6 +17,7 @@ __global__ void relocate_with_long_axis_split_kernel(
     int64_t cur_num_splats,
     int64_t num_new_splats,
     float split_opacity_k,
+    bool reset_parent,
     int32_t* __restrict__ src_indices,
     int32_t* __restrict__ dst_indices,
     float3*__restrict__ means, float3*__restrict__ g1_means, float3*__restrict__ g2_means,
@@ -88,70 +89,47 @@ __global__ void relocate_with_long_axis_split_kernel(
     // the current per-splat-block bound (which may not include 0 -- the
     // encode clamps to the nearest endpoint and the next FPBO step's reduce
     // expands the bound).
-    if (g1_means) {
-        g1_means[idx_dst] = make_float3(0.0f);
-        g2_means[idx_dst] = make_float3(0.0f);
-        g1_quats[idx_dst] = make_float4(0.0f);
-        g2_quats[idx_dst] = make_float4(0.0f);
-        g1_scales[idx_dst] = make_float3(0.0f);
-        g2_scales[idx_dst] = make_float3(0.0f);
-        g1_opacs[idx_dst] = 0.0f;
-        g2_opacs[idx_dst] = 0.0f;
-        g1_features_dc[idx_dst] = make_float3(0.0f);
-        g2_features_dc[idx_dst] = make_float3(0.0f);
-    }
-    _zero_quant_non_sh_all(non_sh, idx_dst);
-    if constexpr (sizeof(g_features_sh_t3) == sizeof(short3)) {
-        // 8-bit quant path: write encoded (u=0, log_s=0) bytes; g1 and g2
-        // alias the same packed buffer, so one pass covers both.
-        _zero_quant_sh_for_splat<8>(
-            (uint8_t*)g1_features_sh, idx_dst, num_sh,
-            sh_quant_bounds, sh_bounds_per_splat);
-    } else if constexpr (sizeof(g_features_sh_t3) == sizeof(uchar3)) {
-        // 4-bit quant path: joint nibbles, 1 byte/cell. Same aliasing as 8-bit.
-        _zero_quant_sh_for_splat<4>(
-            (uint8_t*)g1_features_sh, idx_dst, num_sh,
-            sh_quant_bounds, sh_bounds_per_splat);
-    } else {
-        for (int i = 0; i < num_sh; ++i) {  // TODO: slow; more cache friendly way to do so?
-            g1_features_sh[num_sh*idx_dst+i] = g_features_sh_t3{0,0,0};
-            g2_features_sh[num_sh*idx_dst+i] = g_features_sh_t3{0,0,0};
+    auto zero_state = [&](int64_t at) {
+        if (g1_means) {
+            g1_means[at] = make_float3(0.0f);
+            g2_means[at] = make_float3(0.0f);
+            g1_quats[at] = make_float4(0.0f);
+            g2_quats[at] = make_float4(0.0f);
+            g1_scales[at] = make_float3(0.0f);
+            g2_scales[at] = make_float3(0.0f);
+            g1_opacs[at] = 0.0f;
+            g2_opacs[at] = 0.0f;
+            g1_features_dc[at] = make_float3(0.0f);
+            g2_features_dc[at] = make_float3(0.0f);
         }
-    }
-    if (bias_correction_steps)
-        bias_correction_steps[idx_dst] = 0;
+        _zero_quant_non_sh_all(non_sh, at);
+        if constexpr (sizeof(g_features_sh_t3) == sizeof(short3)) {
+            // 8-bit quant path: write encoded (u=0, log_s=0) bytes; g1 and g2
+            // alias the same packed buffer, so one pass covers both.
+            _zero_quant_sh_for_splat<8>(
+                (uint8_t*)g1_features_sh, at, num_sh,
+                sh_quant_bounds, sh_bounds_per_splat);
+        } else if constexpr (sizeof(g_features_sh_t3) == sizeof(uchar3)) {
+            // 4-bit quant path: joint nibbles, 1 byte/cell. Same aliasing as 8-bit.
+            _zero_quant_sh_for_splat<4>(
+                (uint8_t*)g1_features_sh, at, num_sh,
+                sh_quant_bounds, sh_bounds_per_splat);
+        } else {
+            for (int i = 0; i < num_sh; ++i) {  // TODO: slow; more cache friendly way to do so?
+                g1_features_sh[num_sh*at+i] = g_features_sh_t3{0,0,0};
+                g2_features_sh[num_sh*at+i] = g_features_sh_t3{0,0,0};
+            }
+        }
+        if (bias_correction_steps)
+            bias_correction_steps[at] = 0;
+    };
+    zero_state(idx_dst);
+    // The parent's moments describe the splat it was before the split.
+    if (reset_parent) zero_state(idx_src);
     if (visit_counters) {
         visit_counters[idx_src] = 0u;
         visit_counters[idx_dst] = 0u;
     }
-    #if 0
-    g1_means[idx_src] = make_float3(0.0f);
-    g2_means[idx_src] = make_float3(0.0f);
-    g1_quats[idx_src] = make_float4(0.0f);
-    g2_quats[idx_src] = make_float4(0.0f);
-    g1_scales[idx_src] = make_float3(0.0f);
-    g2_scales[idx_src] = make_float3(0.0f);
-    g1_opacs[idx_src] = 0.0f;
-    g2_opacs[idx_src] = 0.0f;
-    g1_features_dc[idx_src] = make_float3(0.0f);
-    g2_features_dc[idx_src] = make_float3(0.0f);
-    if constexpr (sizeof(g_features_sh_t3) == sizeof(short3)) {
-        _zero_quant_sh_for_splat<8>(
-            (uint8_t*)g1_features_sh, idx_src, num_sh,
-            sh_quant_bounds, sh_bounds_per_splat);
-    } else if constexpr (sizeof(g_features_sh_t3) == sizeof(uchar3)) {
-        _zero_quant_sh_for_splat<4>(
-            (uint8_t*)g1_features_sh, idx_src, num_sh,
-            sh_quant_bounds, sh_bounds_per_splat);
-    } else {
-        for (int i = 0; i < num_sh; ++i) {  // TODO: slow; more cache friendly way to do so?
-            g1_features_sh[num_sh*idx_src+i] = g_features_sh_t3{0,0,0};
-            g2_features_sh[num_sh*idx_src+i] = g_features_sh_t3{0,0,0};
-        }
-    }
-    if (bias_correction_steps)
-        bias_correction_steps[idx_src] = 0;
-    #endif
 #else
     // to avoid messing up Adam bias correction
     constexpr float k = 1.0f;
@@ -180,6 +158,32 @@ __global__ void relocate_with_long_axis_split_kernel(
 }
 
 
+// What removing a splat would change the loss by, squared, to first order:
+// the optimizer's second moment of the opacity gradient over (1 - o)^2.
+// A splat too young or too faint to judge reads as +inf.
+__global__ void relocation_cost_kernel(
+    int64_t num_splats,
+    const float* __restrict__ opacities,
+    const float* __restrict__ g2_opacs,  // fp32 state; nullptr when quantized
+    const uint8_t* __restrict__ packed, const float4* __restrict__ bounds,
+    const int32_t* __restrict__ steps,
+    float beta2, float min_age, float min_opacity,
+    float* __restrict__ cost
+) {
+    size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= num_splats) return;
+    float g2 = packed != nullptr
+        ? QuantizedAdamState<16, 256>::decode_g1g2(packed, idx, bounds[idx / 256]).y
+        : g2_opacs[idx];
+    float age = steps != nullptr ? (float)steps[idx] : 1e9f;
+    float o = sigmoid(opacities[idx]);
+    float v = g2 / (1.0f - powf(beta2, fmaxf(age, 1.0f)));
+    bool ok = age >= min_age && o >= min_opacity && v > 0.0f;
+    float om = 1.0f - o;
+    cost[idx] = ok ? v / fmaxf(om * om, 1e-6f) : INFINITY;
+}
+
+
 __global__ void compute_relocation_mask_kernel(
     int64_t num_splats,
     float min_opacity,
@@ -193,8 +197,10 @@ __global__ void compute_relocation_mask_kernel(
     bool dead_by_opacity,
     const float* __restrict__ max_weight,
     float min_weight,
+    const float* __restrict__ cost,  // live splats under cost_cut move too
+    float cost_cut,
     bool* __restrict__ masks,
-    int32_t* __restrict__ num_relocate,
+    int32_t* __restrict__ num_relocate,  // [2]: all, and the live ones of them
     int32_t* __restrict__ relocate_indices
 ) {
     size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -219,6 +225,10 @@ __global__ void compute_relocation_mask_kernel(
             && visit_unrendered_steps(visit_counters[idx]) >= dead_after_steps;
         bool relocate = is_low_opac || !is_finite || is_stale
             || SlangDensify::splat_scale_is_dead(scale);
+        if (!relocate && cost != nullptr && cost[idx] < cost_cut) {
+            relocate = true;
+            atomicAdd(num_relocate + 1, 1);
+        }
 
         masks[idx] = !relocate;
 
@@ -241,6 +251,12 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     float min_opacity,
     float split_opacity_k,
     float min_split_opacity,  // splats under it are not split; 0 = off
+    bool reset_parent,  // a split parent restarts its optimizer state too
+    // The least share a round relocates: where the dead are fewer, the live
+    // ones cheapest to remove make it up (relocation_cost_kernel). 0 = off.
+    float min_relocate_fraction,
+    float low_cost_min_age,  // optimizer steps before a splat is judged
+    float adam_beta2,
     DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
     DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
     DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
@@ -285,41 +301,78 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     const size_t n4 = 4 * (size_t)cur_num_splats;
     const int64_t draw = max_relocate > 0 ? std::min(max_relocate, cur_num_splats)
                                           : cur_num_splats;
+    const bool use_cost = min_relocate_fraction > 0.0f &&
+        (non_sh.enabled ? non_sh.opacities_packed != nullptr : g2_opacs.data_ptr() != nullptr);
     pool_begin_phase(PoolPhase::Densify,
                      DevicePool::arena_span({(size_t)cur_num_splats, n4, n4,
-                                             4 * (size_t)draw, n4, n4, n4}));
+                                             4 * (size_t)draw, n4, n4, n4,
+                                             use_cost ? n4 : (size_t)0}));
     bool* mask = DevicePool::global().acquire<bool>(
         PoolSlot::DensifyRelocMask, cur_num_splats);
     int32_t* num_relocate_ptr = DevicePool::global().acquire<int32_t>(
-        PoolSlot::DensifyRelocCount, 1);
-    cudaMemset(num_relocate_ptr, 0, sizeof(int32_t));
-
+        PoolSlot::DensifyRelocCount, 2);
+    float* cost = nullptr;
+    float* cut = nullptr;
+    if (use_cost) {
+        cost = DevicePool::global().acquire<float>(
+            PoolSlot::DensifyScoreGather, (size_t)cur_num_splats);
+        cut = DevicePool::global().acquire<float>(PoolSlot::DensifyScoreClip, 1);
+    }
     int32_t* dst_indices = DevicePool::global().acquire<int32_t>(
         PoolSlot::DensifyRelocDstIndices, cur_num_splats);
 
-    compute_relocation_mask_kernel<<<_LAUNCH_ARGS_1D(cur_num_splats, 256)>>>(
-        cur_num_splats,
-        min_opacity,
-        means.data_ptr(),
-        quats.data_ptr(),
-        scales.data_ptr(),
-        opacs.data_ptr(),
-        features_dc.data_ptr(),
-        visit_counters.data_ptr(),
-        dead_after_steps,
-        dead_by_opacity,
-        max_weight.data_ptr(),
-        min_weight,
-        mask,
-        num_relocate_ptr,
-        dst_indices
-    );
-    CHECK_DEVICE_ERROR(cudaGetLastError());
+    const float* mask_cost = nullptr;
+    float cost_cut = 0.0f;
+    int32_t num_relocate_host[2] = {0, 0};
+    auto find_relocated = [&]() {
+        cudaMemset(num_relocate_ptr, 0, 2 * sizeof(int32_t));
+        compute_relocation_mask_kernel<<<_LAUNCH_ARGS_1D(cur_num_splats, 256)>>>(
+            cur_num_splats,
+            min_opacity,
+            means.data_ptr(),
+            quats.data_ptr(),
+            scales.data_ptr(),
+            opacs.data_ptr(),
+            features_dc.data_ptr(),
+            visit_counters.data_ptr(),
+            dead_after_steps,
+            dead_by_opacity,
+            max_weight.data_ptr(),
+            min_weight,
+            mask_cost,
+            cost_cut,
+            mask,
+            num_relocate_ptr,
+            dst_indices
+        );
+        CHECK_DEVICE_ERROR(cudaGetLastError());
+        cudaMemcpy(num_relocate_host, num_relocate_ptr, 2 * sizeof(int32_t),
+                   cudaMemcpyDeviceToHost);
+    };
+    find_relocated();
 
-    int32_t num_relocate_host = 0;
-    cudaMemcpy(&num_relocate_host, num_relocate_ptr, sizeof(int32_t), cudaMemcpyDeviceToHost);
-    int64_t num_relocate = (int64_t)num_relocate_host;
-    if (num_dead_out) *num_dead_out = num_relocate;
+    // The cheapest live ones only top the dead up to the round's share.
+    const float top_up = min_relocate_fraction
+        - (float)num_relocate_host[0] / (float)cur_num_splats;
+    if (use_cost && top_up > 0.0f) {
+        relocation_cost_kernel<<<_LAUNCH_ARGS_1D(cur_num_splats, 256)>>>(
+            cur_num_splats, opacs.data_ptr(), g2_opacs.data_ptr(),
+            non_sh.enabled ? non_sh.opacities_packed : nullptr,
+            non_sh.enabled ? non_sh.opacities_bounds : nullptr,
+            bias_correction_steps_ptr, adam_beta2, low_cost_min_age, kLowCostMinOpacity, cost);
+        CHECK_DEVICE_ERROR(cudaGetLastError());
+        quantile_of_positive_finite_elements_internal(
+            cost, 1, (int)cur_num_splats, top_up, /*return_reciprocal=*/false,
+            /*abs_input=*/false, cut);
+        cudaMemcpy(&cost_cut, cut, sizeof(float), cudaMemcpyDeviceToHost);
+        if (cost_cut > 0.0f && std::isfinite(cost_cut)) {
+            mask_cost = cost;
+            find_relocated();
+        }
+    }
+
+    int64_t num_relocate = (int64_t)num_relocate_host[0];
+    if (num_dead_out) *num_dead_out = num_relocate - num_relocate_host[1];
     if (max_relocate > 0) num_relocate = std::min(num_relocate, max_relocate);
     if (num_relocate == 0)
         return 0;
@@ -344,6 +397,7 @@ int64_t relocate_splats_with_long_axis_split_tensor(
                 cur_num_splats, \
                 num_relocate, \
                 split_opacity_k, \
+                reset_parent, \
                 src_indices, \
                 dst_indices, \
                 means.data_ptr(), g1_means.data_ptr(), g2_means.data_ptr(), \
@@ -378,6 +432,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     int64_t num_new_splats,
     float split_opacity_k,
     float min_split_opacity,
+    bool reset_parent,
     DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
     DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
     DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
@@ -434,6 +489,7 @@ int64_t add_splats_with_long_axis_split_tensor(
             cur_num_splats, \
             num_new_splats, \
             split_opacity_k, \
+            reset_parent, \
             split_indices, \
             nullptr, \
             means.data_ptr(), g1_means.data_ptr(), g2_means.data_ptr(), \

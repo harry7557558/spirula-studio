@@ -368,6 +368,38 @@ void densify_efraimidis_keys(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     p.out_keys[idx] = b;
 }
 
+struct RelocationCostParams {  // 72 bytes: pushed directly
+    float* opacs;       // [N] logits
+    float* g2_opacs;    // [N] fp32 state (quant == 0)
+    uint* nq_packed;    // 16-bit qadam cells (quant != 0)
+    float4* nq_bounds;
+    int* steps;         // [N] (has_steps)
+    float* out;         // [N]
+    float beta2, min_age, min_opacity;
+    uint quant, has_steps, num_splats, wgs_per_row, _pad0;
+};
+
+// What removing a splat would change the loss by, squared, to first order:
+// the optimizer's second moment of the opacity gradient over (1 - o)^2.
+// A splat too young or too faint to judge reads as +inf.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void densify_relocation_cost(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
+                             uniform RelocationCostParams p) {
+    uint block = wg.y * p.wgs_per_row + wg.x;
+    uint idx = block * 256 + tid;
+    if (idx >= p.num_splats) return;
+    float g1[1], g2[1];
+    oq_state_read<1>(p.quant != 0, p.nq_packed, p.nq_bounds, p.g2_opacs,
+                     p.g2_opacs, block, idx, g1, g2);
+    float age = p.has_steps != 0 ? float(p.steps[idx]) : 1e9f;
+    float o = _dn_sigmoid(p.opacs[idx]);
+    float v = g2[0] / (1.0f - pow(p.beta2, max(age, 1.0f)));
+    float om = 1.0f - o;
+    bool ok = age >= p.min_age && o >= p.min_opacity && v > 0.0f;
+    p.out[idx] = ok ? v / max(om * om, 1e-6f) : asfloat(0x7f800000u);
+}
+
 // ---------------------------------------------------------------------------
 // Long-axis-split relocation mask (which splats get replaced) + compaction.
 // The dst-index order comes from the atomic counter and is scheduling-
@@ -375,17 +407,18 @@ void densify_efraimidis_keys(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 // arbitrary; parity tests compare relocated rows as a multiset.
 // ---------------------------------------------------------------------------
 
-struct RelocMaskParams {  // 104 bytes: pushed directly
+struct RelocMaskParams {  // 120 bytes: pushed directly
     float* means;        // [N, 3]
     float* quats;        // [N, 4]
     float* scales;       // [N, 3]
     float* opacs;        // [N]
     float* features_dc;  // [N, 3]
     int* mask;           // [N] out: 1 = keep (samplable), 0 = relocated
-    int* count;          // [1] out: number of relocated splats
+    int* count;          // [2] out: relocated splats, the live ones of them
     int* dst_indices;    // [N] out: compacted relocated indices
     uint* visit_counters; // [N] (dead_after_steps != 0)
     float* max_weight;   // [N] (has_max_weight)
+    float* cost;         // [N] removal cost (cost_cut > 0)
     float min_opacity;
     float min_weight;
     uint num_splats;
@@ -393,7 +426,7 @@ struct RelocMaskParams {  // 104 bytes: pushed directly
     uint dead_after_steps;
     uint dead_by_opacity;
     uint has_max_weight;
-    uint pad0;
+    float cost_cut;
 };
 
 [shader("compute")]
@@ -421,6 +454,12 @@ void densify_reloc_mask(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     bool is_stale = p.dead_after_steps != 0u &&
         visit_unrendered_steps(p.visit_counters[idx]) >= p.dead_after_steps;
     bool relocate = is_low_opac || !is_finite || is_stale || splat_scale_is_dead(scale);
+    // The live splats that cost least to remove move too, counted apart.
+    if (!relocate && p.cost_cut > 0.0f && p.cost[idx] < p.cost_cut) {
+        relocate = true;
+        int unused;
+        InterlockedAdd(p.count[1], 1, unused);
+    }
 
     p.mask[idx] = relocate ? 0 : 1;
 
@@ -494,7 +533,54 @@ struct RelocLasParams {
     uint has_max_weight;
     uint has_projective_state;
     uint has_export_score;
+    uint reset_parent;
+    uint _pad0;
 };
+
+// A splat's optimizer state starts over.
+[ForceInline]
+void _dn_reset_optimizer(RelocLasParams p, uint idx) {
+    if (p.has_g1 != 0) {
+        [ForceUnroll]
+        for (int i = 0; i < 3; i++) {
+            p.g1_means[3 * idx + i] = 0.0f;
+            p.g2_means[3 * idx + i] = 0.0f;
+            p.g1_scales[3 * idx + i] = 0.0f;
+            p.g2_scales[3 * idx + i] = 0.0f;
+            p.g1_dc[3 * idx + i] = 0.0f;
+            p.g2_dc[3 * idx + i] = 0.0f;
+        }
+        [ForceUnroll]
+        for (int i = 0; i < 4; i++) {
+            p.g1_quats[4 * idx + i] = 0.0f;
+            p.g2_quats[4 * idx + i] = 0.0f;
+        }
+        p.g1_opacs[idx] = 0.0f;
+        p.g2_opacs[idx] = 0.0f;
+    }
+    if (p.non_sh != 0) {
+        _dn_zero_nq_splat<3>(p.nq_means_packed, p.nq_means_bounds, idx);
+        _dn_zero_nq_splat<4>(p.nq_quats_packed, p.nq_quats_bounds, idx);
+        _dn_zero_nq_splat<3>(p.nq_scales_packed, p.nq_scales_bounds, idx);
+        _dn_zero_nq_splat<1>(p.nq_opacities_packed, p.nq_opacities_bounds,
+                             idx);
+        _dn_zero_nq_splat<3>(p.nq_dc_packed, p.nq_dc_bounds, idx);
+    }
+    if (kShOptimBits == 0) {
+        gindex_t off = (gindex_t)(3u * p.num_sh) * (gindex_t)idx;
+        float* g1 = elem_at(p.g1_sh, off);
+        float* g2 = elem_at(p.g2_sh, off);
+        for (uint i = 0; i < 3 * p.num_sh; i++) {
+            g1[i] = 0.0f;
+            g2[i] = 0.0f;
+        }
+    } else {
+        // g1 and g2 alias the same packed buffer; one pass covers both.
+        _dn_zero_qsh_splat(p.sh_packed, idx, p.num_sh, p.sh_quant_bounds,
+                           p.sh_bounds_per_splat != 0);
+    }
+    if (p.has_bias_steps != 0) p.bias_steps[idx] = 0;
+}
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
@@ -560,47 +646,8 @@ void densify_relocate_las(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             sh_dst[i] = sh_src[i];
     }
 
-    // optimizer state - zero (dst)
-    if (p.has_g1 != 0) {
-        [ForceUnroll]
-        for (int i = 0; i < 3; i++) {
-            p.g1_means[3 * idx_dst + i] = 0.0f;
-            p.g2_means[3 * idx_dst + i] = 0.0f;
-            p.g1_scales[3 * idx_dst + i] = 0.0f;
-            p.g2_scales[3 * idx_dst + i] = 0.0f;
-            p.g1_dc[3 * idx_dst + i] = 0.0f;
-            p.g2_dc[3 * idx_dst + i] = 0.0f;
-        }
-        [ForceUnroll]
-        for (int i = 0; i < 4; i++) {
-            p.g1_quats[4 * idx_dst + i] = 0.0f;
-            p.g2_quats[4 * idx_dst + i] = 0.0f;
-        }
-        p.g1_opacs[idx_dst] = 0.0f;
-        p.g2_opacs[idx_dst] = 0.0f;
-    }
-    if (p.non_sh != 0) {
-        _dn_zero_nq_splat<3>(p.nq_means_packed, p.nq_means_bounds, idx_dst);
-        _dn_zero_nq_splat<4>(p.nq_quats_packed, p.nq_quats_bounds, idx_dst);
-        _dn_zero_nq_splat<3>(p.nq_scales_packed, p.nq_scales_bounds, idx_dst);
-        _dn_zero_nq_splat<1>(p.nq_opacities_packed, p.nq_opacities_bounds,
-                             idx_dst);
-        _dn_zero_nq_splat<3>(p.nq_dc_packed, p.nq_dc_bounds, idx_dst);
-    }
-    if (kShOptimBits == 0) {
-        gindex_t off = (gindex_t)(3u * p.num_sh) * (gindex_t)idx_dst;
-        float* g1 = elem_at(p.g1_sh, off);
-        float* g2 = elem_at(p.g2_sh, off);
-        for (uint i = 0; i < 3 * p.num_sh; i++) {
-            g1[i] = 0.0f;
-            g2[i] = 0.0f;
-        }
-    } else {
-        // g1 and g2 alias the same packed buffer; one pass covers both.
-        _dn_zero_qsh_splat(p.sh_packed, idx_dst, p.num_sh, p.sh_quant_bounds,
-                           p.sh_bounds_per_splat != 0);
-    }
-    if (p.has_bias_steps != 0) p.bias_steps[idx_dst] = 0;
+    _dn_reset_optimizer(p, idx_dst);
+    if (p.reset_parent != 0) _dn_reset_optimizer(p, idx_src);
     if (p.has_visit != 0) {
         p.visit_counters[idx_src] = 0u;
         p.visit_counters[idx_dst] = 0u;
