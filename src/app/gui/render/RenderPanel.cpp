@@ -1533,9 +1533,11 @@ void RenderSession::draw_effects_section(float full) {
             ImGui::SetNextItemWidth(px(kCompactFieldW));
             ::gui::form_label(msg::shot_transition_time.get());
             if (transition_slider("##dur", s.duration, 0.0, 6.0, "%.3g s", 1, 0,
-                                  std::clamp(end - s.start, 0.0, 3600.0), _project.output.fps)) {
+                                  3600.0, _project.output.fps)) {
                 project_changed();
             }
+            if (s.duration > end - s.start + 1e-6)
+                ui::TextWrapped(msg::shot_too_short);
             ImGui::PushID("in");
             draw_transition_settings(s.transition, s.param, s.colour, s.camera, full, false);
             ImGui::PopID();
@@ -1564,12 +1566,10 @@ void RenderSession::draw_effects_section(float full) {
             ui::help_on_hover(last ? msg::shot_exit_last_help : msg::shot_exit_help);
             if (e.own) {
                 if (e.transition != Transition::Cut) {
-                    const double space = last ? _project.duration() + e.offset - s.start
-                        : _project.duration() - _project.shots[(size_t)i + 1].start - e.offset;
                     ImGui::SetNextItemWidth(px(110.0f));
                     ::gui::form_label(msg::shot_transition_time.get());
                     if (transition_slider("##xdur", e.duration, 0.0, 6.0, "%.3g s", 1, 0,
-                                          std::clamp(space, 0.0, 3600.0), _project.output.fps)) {
+                                          3600.0, _project.output.fps)) {
                         project_changed();
                     }
                     ImGui::SameLine();
@@ -1584,6 +1584,10 @@ void RenderSession::draw_effects_section(float full) {
                     project_changed();
                 }
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);
+                const double space = last ? _project.duration() + e.offset - s.start
+                                          : _project.duration() - anchor - e.offset;
+                if (length > 0 && length > space + 1e-6)
+                    ui::TextWrapped(msg::shot_too_short);
                 ImGui::PushID("out");
                 draw_transition_settings(e.transition, e.param, e.colour, e.camera, full, true);
                 ImGui::PopID();

@@ -427,19 +427,14 @@ void RenderSession::draw_timeline() {
     if (_precision_id == editor && _precision_shot >= 0 && _precision_shot < (int)shots.size()) {
         const size_t i = (size_t)_precision_shot;
         Shot& sh = _project.shots[i];
-        const bool last = i + 1 == shots.size();
-        const double next = last ? T : shots[i + 1].start;
         const double start = _precision_exit ? exit_start((int)i) : sh.start;
-        const double space = !_precision_exit ? next - sh.start :
-                             last ? T + sh.exit.offset - sh.start : T - start;
         const ImVec2 cursor = ImGui::GetCursorScreenPos();
         const float width = std::min(px(148.0f), w);
         ImGui::SetCursorScreenPos(ImVec2(std::clamp(x_of(start), a.x, std::max(a.x, b.x - width)),
                                          lane0 - ImGui::GetFrameHeight()));
         ImGui::SetNextItemWidth(width);
         ImGui::PushID("timeline");
-        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0,
-                            std::clamp(space, 0.0, 3600.0)))
+        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0, 3600.0))
             project_changed();
         ImGui::PopID();
         ImGui::SetCursorScreenPos(cursor);

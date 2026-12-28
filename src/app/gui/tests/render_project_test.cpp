@@ -321,6 +321,18 @@ void test_json_and_moves() {
         RenderProject custom = p;
         custom.shots.assign(1, Shot{});
         Shot& sh = custom.shots.front();
+        RenderProject still = custom;
+        still.keys.resize(1);
+        still.keys.front().time = 0;
+        still.shots.front().transition = Transition::Rain;
+        still.shots.front().duration = 2;
+        auto restored = project_from_json(project_to_json(still));
+        check(restored.duration() == 0 && restored.shots.front().duration == 2,
+              "a preconfigured rain transition keeps a single key at zero");
+        restored.keys.push_back(restored.keys.front());
+        restored.keys.back().time = 4;
+        check(shot_mix(restored.shots, 1, restored.duration()).u_in == 0.5,
+              "extending the shot preserves transition timing");
         sh.transition = Transition::Spiral;
         sh.param[0] = 12;
         sh.param[1] = 7;

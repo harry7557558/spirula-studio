@@ -3372,6 +3372,21 @@ SS_MSG(shot_move_help,
     RU("Раньше или позже: план меняется моделью, переходом и уходом с соседним; время остаётся."),
     TR("Daha önce ya da sonra: çekim, modelini, geçişini ve çıkışını yanındakiyle değiştirir; zamanlar aynı kalır."));
 
+SS_MSG(shot_too_short,
+    EN("Extend the shot to see the full transition."),
+    JA("トランジション全体を見るにはショットを延長してください。"),
+    ZH_HANS("延长镜头以查看完整过渡。"),
+    ZH_HANT("延長鏡頭以查看完整轉場。"),
+    KO("전체 전환을 보려면 샷을 늘리세요."),
+    DE("Für den ganzen Übergang die Aufnahme verlängern."),
+    FR("Allongez le plan pour voir toute la transition."),
+    ES("Alarga la toma para ver toda la transición."),
+    PT("Estenda a tomada para ver toda a transição."),
+    IT("Allunga la ripresa per vedere tutta la transizione."),
+    NL("Verleng de opname voor de hele overgang."),
+    RU("Удлините план для полного перехода."),
+    TR("Geçişin tamamı için çekimi uzatın."));
+
 SS_MSG(shot_transition_time,
     EN("transition"),
     JA("トランジション"),
