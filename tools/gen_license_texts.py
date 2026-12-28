@@ -16,6 +16,7 @@ OUTPUTS = [
         ("kGdinoApache", "LICENSES/Apache-2.0-GroundingDINO.txt"),
         ("kBirefnetMit", "LICENSES/MIT-BiRefNet.txt"),
         ("kLingbotVisionApache", "LICENSES/Apache-2.0-LingBot-Vision.txt"),
+        ("kInstantGsApache", "src/external/instantgs/LICENSE"),
         ("kAprilTagBsd", "src/external/apriltag/LICENSE.md"),
         ("kAprilTagOpenCvApache", "src/external/apriltag/LICENSE-OpenCV.txt"),
         ("kZstdBsd", "LICENSES/BSD-3-Clause-zstd.txt"),
