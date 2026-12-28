@@ -1179,7 +1179,29 @@ void test_film_reel_alternates_streams() {
     check(reel.wants(0.005, "cam0"), "cam0 resumes once silent stream retires");
 }
 
+// Two bag cameras on clocks of their own: a click finds its frame by number,
+// within its camera, where the share of the way through is another one.
+void test_click_seed_ids() {
+    const std::vector<std::string> cameras{"fast", "fast", "fast", "fast", "slow", "slow"};
+    const std::vector<int64_t> ids{0, 1, 2, 3, 4, 5}, numbers{0, 4, 8, 12, 0, 2};
+    gui::MaskClick c;
+    c.camera = "fast";
+    c.frame = 7;
+    c.position = 1.0f;
+    using gui::ClickMatch;
+    check(gui::click_seed_id(c, cameras, ids, numbers, ClickMatch::FrameNumber) == 2,
+          "a click seeds the nearest frame number of its camera");
+    check(gui::click_seed_id(c, cameras, ids, {}, ClickMatch::Position) == 3,
+          "a click by position seeds within its camera");
+    check(gui::click_seed_id(c, cameras, ids, {}, ClickMatch::Id) == 7, "an exact click keeps its id");
+    c.camera = "slow";
+    c.frame = 2;
+    check(gui::click_seed_id(c, cameras, ids, numbers, ClickMatch::FrameNumber) == 5,
+          "the same number in another camera is not taken");
+}
+
 int main() {
+    test_click_seed_ids();
     test_hidden_dotfiles_ignored();
     test_film_reel_alternates_streams();
     test_photo_folder_sequences();

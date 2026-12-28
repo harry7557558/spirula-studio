@@ -1073,7 +1073,9 @@ if(SS_BUILD_GUI)
             ${SS_SRC}/app/AppPaths.cpp
             ${SS_SRC}/app/FrameExtract.cpp
             ${SS_SRC}/app/BagDecode.cpp
-            ${SS_SRC}/app/FrameDecodeFfmpeg.cpp)
+            ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
+            ${SS_SRC}/app/gui/BagFrames.cpp
+            ${SS_SRC}/app/gui/PreviewFrames.cpp)
         ss_configure_app(dataset_prep_streaming_test)
         target_compile_definitions(dataset_prep_streaming_test PRIVATE
             SS_BUILD_SAM=1 SS_HAVE_BLUR_GPU=1)

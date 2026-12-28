@@ -70,10 +70,14 @@ bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<
 bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
                        const std::atomic<bool>& cancel, std::string& cloud, int& placed, std::string& error);
 
-// One scan's photographs, where a run extracts them, to draw on before it:
-// `dir` is the folder. Anchors go to a file of their own, not the run's.
-bool extract_scan_photos(const std::vector<std::string>& clouds, size_t scan,
-                         const std::string& workspace, std::string& dir, std::string& error);
+// Where a run puts one scan's photographs, and so what clicks on them name.
+std::string scan_photo_dir(const std::vector<std::string>& clouds, size_t scan,
+                           const std::string& workspace);
+
+// One scan's photographs taken out under `into`, to draw on with no dataset
+// made: `dir` is the folder holding them.
+bool extract_scan_photos(const std::string& cloud, const std::string& into, std::string& dir,
+                         std::string& error);
 
 // After the frames: views of the scans without photographs rendered into
 // `image_dir`/scan_views as anchors, unless one sharing their frame has them,

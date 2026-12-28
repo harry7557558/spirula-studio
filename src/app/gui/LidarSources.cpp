@@ -343,15 +343,19 @@ bool GuiApp::scan_photos_busy() const {
 
 void GuiApp::open_scan_mask_preview(size_t scan, std::optional<std::string> camera) {
     if (native_work_busy() || scan >= _lidar.size() || _workspace.empty()) return;
-    std::vector<std::string> clouds;
-    for (const LidarInput& l : _lidar) clouds.push_back(l.path);
-    const std::string ws = _workspace;
+    const std::string cloud = _lidar[scan].path;
+    std::string& into = _scan_photo_dirs[cloud];
+    if (into.empty()) {
+        std::error_code ec;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        into = (fs::temp_directory_path(ec) / ("spirula-scan-photos-" + std::to_string(stamp))).string();
+    }
     _scan_photos_for = scan;
     _scan_camera = std::move(camera);
-    log(format(ldmsg::scan_photos_extracting, {_lidar[scan].path}));
-    _scan_photos = std::async(std::launch::async, [clouds, scan, ws] {
+    log(format(ldmsg::scan_photos_extracting, {cloud}));
+    _scan_photos = std::async(std::launch::async, [cloud, into = into] {
         std::string dir, err;
-        if (!extract_scan_photos(clouds, scan, ws, dir, err) && err.empty()) err = "-";
+        if (!extract_scan_photos(cloud, into, dir, err) && err.empty()) err = "-";
         return std::make_pair(dir, err);
     });
 }
@@ -374,9 +378,20 @@ void GuiApp::pump_scan_photos() {
     _mask_preview_scan = (int)scan;
     PrepInput photos;
     photos.path = dir;
-    open_segment(preview_source_for(photos, ""));
+    PreviewSource src = preview_source_for(photos, "");
+    std::vector<std::string> clouds;
+    for (const LidarInput& l : _lidar) clouds.push_back(l.path);
+    src.click_source = scan_photo_dir(clouds, scan, _workspace);
+    open_segment(src);
     if (camera) _segment.edit_camera(*camera);
     if (edit) _segment.edit_saved(*edit);
+}
+
+void GuiApp::remove_scan_photos() {
+    if (_scan_photos.valid()) _scan_photos.wait();
+    std::error_code ec;
+    for (const auto& [cloud, dir] : _scan_photo_dirs) fs::remove_all(dir, ec);
+    _scan_photo_dirs.clear();
 }
 
 void GuiApp::forget_scan(size_t scan) {

@@ -7681,6 +7681,75 @@ SS_MSG(preview_kept_fraction,
     RU("остаётся {0}% кадра"),
     TR("karenin %{0}'i tutuluyor"));
 
+// "Try the mask" on a frame without the thing to remove, which is no error:
+// nothing else is masked, only fixed areas are, or only features-only areas.
+SS_MSG(preview_nothing_to_remove,
+    EN("Nothing to remove was found on this frame."),
+    JA("このフレームには取り除く対象が見つかりませんでした。"),
+    ZH_HANS("这一帧上没有找到要移除的内容。"),
+    ZH_HANT("這一影格上沒有找到要移除的內容。"),
+    KO("이 프레임에서 제거할 것을 찾지 못했습니다."),
+    DE("Auf diesem Bild wurde nichts zu Entfernendes gefunden."),
+    FR("Rien à retirer n'a été trouvé sur cette image."),
+    ES("No se encontró nada que quitar en este fotograma."),
+    PT("Nada a remover foi encontrado neste quadro."),
+    IT("In questo fotogramma non è stato trovato nulla da rimuovere."),
+    NL("Op dit beeld is niets gevonden om te verwijderen."),
+    RU("На этом кадре не найдено ничего, что нужно убрать."),
+    TR("Bu karede kaldırılacak bir şey bulunamadı."));
+
+SS_MSG(preview_only_fixed_areas,
+    EN("Only the fixed areas are removed; nothing else to remove was found on "
+       "this frame."),
+    JA("固定領域だけが取り除かれます。このフレームには他に取り除く対象が"
+       "見つかりませんでした。"),
+    ZH_HANS("只移除了固定区域；这一帧上没有找到其他要移除的内容。"),
+    ZH_HANT("只移除了固定區域；這一影格上沒有找到其他要移除的內容。"),
+    KO("고정 영역만 제거됩니다. 이 프레임에서 그 밖에 제거할 것은 찾지 "
+       "못했습니다."),
+    DE("Nur die festen Bereiche werden entfernt; sonst wurde auf diesem Bild "
+       "nichts zu Entfernendes gefunden."),
+    FR("Seules les zones fixes sont retirées ; rien d'autre à retirer n'a été "
+       "trouvé sur cette image."),
+    ES("Solo se quitan las zonas fijas; no se encontró nada más que quitar en "
+       "este fotograma."),
+    PT("Só as áreas fixas são removidas; nada mais a remover foi encontrado "
+       "neste quadro."),
+    IT("Vengono rimosse solo le zone fisse; in questo fotogramma non è stato "
+       "trovato altro da rimuovere."),
+    NL("Alleen de vaste gebieden worden verwijderd; verder is op dit beeld "
+       "niets gevonden om te verwijderen."),
+    RU("Убраны только постоянные участки; ничего другого, что нужно убрать, "
+       "на этом кадре не найдено."),
+    TR("Yalnızca sabit alanlar kaldırılıyor; bu karede kaldırılacak başka bir "
+       "şey bulunamadı."));
+
+SS_MSG(preview_only_features_found,
+    EN("Nothing to remove was found on this frame, only areas hidden from the "
+       "reconstruction (hatched amber)."),
+    JA("このフレームには取り除く対象が見つからず、再構成から隠す部分（琥珀色の"
+       "斜線）だけが見つかりました。"),
+    ZH_HANS("这一帧上没有找到要移除的内容，只找到重建时避开的区域（琥珀色斜线）。"),
+    ZH_HANT("這一影格上沒有找到要移除的內容，只找到重建時避開的區域（琥珀色斜線）。"),
+    KO("이 프레임에서 제거할 것은 찾지 못했고, 재구성에서 빼는 부분(호박색 "
+       "빗금)만 찾았습니다."),
+    DE("Auf diesem Bild wurde nichts zu Entfernendes gefunden, nur Bereiche, die "
+       "vor der Rekonstruktion verborgen werden (bernsteinfarben schraffiert)."),
+    FR("Rien à retirer n'a été trouvé sur cette image, seulement des zones "
+       "cachées à la reconstruction (hachurées d'ambre)."),
+    ES("No se encontró nada que quitar en este fotograma, solo zonas que se "
+       "ocultan a la reconstrucción (rayadas en ámbar)."),
+    PT("Nada a remover foi encontrado neste quadro, só áreas escondidas da "
+       "reconstrução (hachuradas em âmbar)."),
+    IT("In questo fotogramma non è stato trovato nulla da rimuovere, solo aree "
+       "nascoste alla ricostruzione (tratteggio ambra)."),
+    NL("Op dit beeld is niets gevonden om te verwijderen, alleen gebieden die "
+       "voor de reconstructie verborgen zijn (amberkleurig gearceerd)."),
+    RU("На этом кадре не найдено ничего, что нужно убрать, — только области, "
+       "скрытые от реконструкции (янтарная штриховка)."),
+    TR("Bu karede kaldırılacak bir şey bulunamadı, yalnızca yeniden kurmadan "
+       "gizlenen alanlar var (kehribar tarama)."));
+
 SS_MSG(preview_features_only_help,
     EN("What the reconstruction takes no feature point from, though training "
        "still uses it -- the sky, say. Hatched in amber on the picture."),

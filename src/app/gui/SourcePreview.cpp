@@ -320,6 +320,18 @@ std::optional<PreviewFrame> SourcePreview::selected_frame() const {
         f.index = _video.current_frame();
         return f;
     }
+    if (_in.kind == PreviewInput::Kind::Bag) {
+        // Only a camera the bag writes has a clock Try the mask knows.
+        const bool sweeps = _in.bag_scan && _bag_camera >= 0 &&
+                            _in.bag_scan->topics[(size_t)_bag_camera].role == spirula::rosbag::Role::Lidar;
+        const int camera = !sweeps ? _bag_camera
+                           : _bag_on_sensor_clock && !_bag_chosen.empty() ? _bag_chosen[0] : -1;
+        if (std::find(_bag_chosen.begin(), _bag_chosen.end(), camera) == _bag_chosen.end())
+            return std::nullopt;
+        f.index = _video.current_frame();
+        f.camera = bag_folder_of(camera);
+        return f;
+    }
     const int i = _photos.selected();
     if (_in.kind != PreviewInput::Kind::Photos || i < 0 || i >= (int)_photos.size())
         return std::nullopt;

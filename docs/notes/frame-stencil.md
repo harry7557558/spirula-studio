@@ -392,12 +392,13 @@ so a scan's photographs never take a video's areas (issue #99); the rows edit
 `LidarInput::stencil`. A row works on owners rather than inputs
 (`StencilOwner`: a stencil and its follow and share state) for exactly this.
 
-**Draw...** on a scan row extracts its photographs where a run puts them,
-`<workspace>/lidar/photos/<scan folder>/` (`extract_scan_photos`, on a
-worker, which counts as native work so a run cannot start over it; the
-anchors go to a file of their own), then opens Try the mask on that folder.
-A run reuses the files, and a clicked prompt drawn there names the folder
-the run reads, unless the scan has both kinds and is split. The input picker
+**Draw...** on a scan row extracts its photographs to a temporary folder
+(`extract_scan_photos`, on a worker, which counts as native work so a run
+cannot start over it), kept until the window closes, then opens Try the mask
+on it: trying a mask makes no dataset folder. A clicked prompt drawn there
+names the folder the run reads instead (`PreviewSource::click_source`,
+`<workspace>/lidar/photos/<scan folder>/`), unless the scan has both kinds
+and is split. The input picker
 beside the Try the mask button lists these scans too (`_mask_try_scan`).
 
 The run hands each scan's stencil to the inputs its photographs become

@@ -693,9 +693,9 @@ private:
     const WorkspaceState& workspace_state();
     // How a panel must read one input's frames: the decoder the run will use,
     // and the FrameLook it will write them with.
-    PreviewSource preview_source(size_t input) const;
+    PreviewSource preview_source(size_t input);
     // The same for any input, `lut` the one its frames go through.
-    PreviewSource preview_source_for(const PrepInput& in, const std::string& lut) const;
+    PreviewSource preview_source_for(const PrepInput& in, const std::string& lut);
     // Opens "Try the mask" on the input the combo points at, which is also the
     // input whose clicks and stencil it edits.
     void open_mask_preview();
@@ -1253,7 +1253,7 @@ private:
     int selected_scan() const;
     bool source_preview_available() const;
     bool run_preview_available();
-    PreviewInput source_preview_input() const;
+    PreviewInput source_preview_input();
     // Who may decode video on the inference device now, and the ffmpeg that
     // can stand in for it.
     void update_source_preview_gpu();
@@ -1334,6 +1334,9 @@ private:
     bool scan_photos_busy() const;
     std::future<std::pair<std::string, std::string>> _scan_photos;   // folder, error
     size_t _scan_photos_for = 0;
+    // Each scan's temporary folder of photographs, kept until the window closes.
+    std::map<std::string, std::string> _scan_photo_dirs;
+    void remove_scan_photos();
     int _mask_preview_scan = -1;                // the _lidar row the panel shows, or -1
     int _mask_try_scan = -1;                    // the one "Try the mask" opens, or -1
     // Rows past a removed scan move up; the panel on that scan closes.

@@ -296,6 +296,14 @@ bool separate_frame_dirs(const fs::path& a, const fs::path& b) {
     return false;
 }
 
+// The digits an extracted frame's name ends with, -1 for none.
+int64_t stem_number(const fs::path& file) {
+    const std::string stem = file.stem().string();
+    size_t b = stem.size();
+    while (b > 0 && std::isdigit((unsigned char)stem[b - 1])) b--;
+    return b == stem.size() ? -1 : std::strtoll(stem.c_str() + b, nullptr, 10);
+}
+
 // The frame number the masker should be given for each file, taken from the
 // digits the extractors end a frame's name with. Only when the whole list is
 // one camera: cam0/ and cam1/ restart the numbering, and a frame id that goes
@@ -306,12 +314,9 @@ bool frame_ids_from_stems(const std::vector<fs::path>& files,
     if (files.empty()) return false;
     const fs::path dir = files.front().parent_path();
     for (const fs::path& f : files) {
-        if (f.parent_path() != dir) return false;
-        const std::string stem = f.stem().string();
-        size_t b = stem.size();
-        while (b > 0 && std::isdigit((unsigned char)stem[b - 1])) b--;
-        if (b == stem.size()) return false;
-        ids.push_back(std::strtoll(stem.c_str() + b, nullptr, 10));
+        const int64_t n = f.parent_path() == dir ? stem_number(f) : -1;
+        if (n < 0) return false;
+        ids.push_back(n);
     }
     return true;
 }
@@ -390,29 +395,15 @@ bool valid_retained_mask(const fs::path& path, uint64_t size, int width, int hei
     return valid;
 }
 
-// Preview clicks -> the masker's seeds, against the list it will walk
-// (`cameras` per file, `ids` its frame number). A click resolves within its
-// OWN camera: the same fraction through a 360 plan lands in another view.
+// Preview clicks -> the masker's seeds, against the list it will walk.
 std::vector<sam::SeedPrompt> seeds_from_clicks(const std::vector<MaskClick>& clicks,
                                                const std::vector<std::string>& cameras,
                                                const std::vector<int64_t>& ids,
-                                               bool exact) {
+                                               const std::vector<int64_t>& numbers,
+                                               ClickMatch match) {
     std::vector<sam::SeedPrompt> seeds;
     for (const MaskClick& c : clicks) {
-        std::vector<size_t> mine;
-        for (size_t i = 0; i < ids.size(); i++)
-            if (i >= cameras.size() || cameras[i] == c.camera) mine.push_back(i);
-        // A capture the run split differently from what the panel offered:
-        // the whole list beats dropping the prompt on the floor.
-        if (mine.empty())
-            for (size_t i = 0; i < ids.size(); i++) mine.push_back(i);
-
-        int64_t frame = c.frame;
-        if (!exact && !mine.empty()) {
-            const double at = std::min(1.0, std::max(0.0, (double)c.position)) *
-                              (double)(mine.size() - 1);
-            frame = ids[mine[(size_t)std::llround(at)]];
-        }
+        const int64_t frame = click_seed_id(c, cameras, ids, numbers, match);
         sam::SeedPrompt* seed = nullptr;
         for (sam::SeedPrompt& s : seeds)
             if (s.object == c.object && s.frame == frame) seed = &s;
@@ -765,6 +756,29 @@ bool is_bag_path(const std::string& path) {
     if (fs::is_directory(path, ec)) return spirula::rosbag::Bag::probe(path);
     const std::string e = lower_ext(path);
     return e == ".bag" || e == ".mcap" || e == ".db3";
+}
+
+int64_t click_seed_id(const MaskClick& c, const std::vector<std::string>& cameras,
+                      const std::vector<int64_t>& ids, const std::vector<int64_t>& numbers,
+                      ClickMatch match) {
+    if (match == ClickMatch::Id || ids.empty()) return c.frame;
+    // Within its OWN camera: the same place through a 360 plan lands in another view.
+    std::vector<size_t> mine;
+    for (size_t i = 0; i < ids.size(); i++)
+        if (i >= cameras.size() || cameras[i] == c.camera) mine.push_back(i);
+    // A capture the run split differently from what the panel offered:
+    // the whole list beats dropping the prompt on the floor.
+    if (mine.empty())
+        for (size_t i = 0; i < ids.size(); i++) mine.push_back(i);
+    if (match == ClickMatch::Position) {
+        const double at = std::min(1.0, std::max(0.0, (double)c.position)) * (double)(mine.size() - 1);
+        return ids[mine[(size_t)std::llround(at)]];
+    }
+    auto off = [&](size_t i) { return i < numbers.size() ? std::llabs(numbers[i] - c.frame) : INT64_MAX; };
+    size_t best = mine[0];
+    for (size_t i : mine)
+        if (off(i) < off(best)) best = i;
+    return ids[best];
 }
 
 std::vector<std::string> bag_folders(const PrepInput& in) {
@@ -4646,7 +4660,6 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
         for (const PrepCapture& c : job.recorded_captures)
             if (c.subdir == in.subdir && same_path(c.path, in.path)) capture = c;
     std::vector<int64_t> ids;
-    // A bag's frames are previewed from disk, its clicks counted in file order.
     const bool by_stem = in.is_video && !in.is_bag && capture.source_indices() &&
                          frame_ids_from_stems(files, ids);
     if (!by_stem) {
@@ -4658,6 +4671,11 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     std::vector<std::string> cameras;
     for (const fs::path& f : files)
         cameras.push_back(under_root(f, image_root).parent_path().generic_string());
+    // A bag's cameras can run on clocks of their own, so the share of the way
+    // through does not find a click's frame; the number each file is named by does.
+    std::vector<int64_t> numbers;
+    if (in.is_bag)
+        for (const fs::path& f : files) numbers.push_back(stem_number(f));
 
     sam::MaskOptions mo;
     mo.model = job.mask_model_path;
@@ -4680,8 +4698,10 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     mo.video = mo.track_text || !clicks.empty();
     // Packed photo previews count files before the lens split.
     mo.seeds = seeds_from_clicks(
-        clicks, cameras, ids,
-        /*exact=*/(!in.is_video && in.packed_lenses < 2) || by_stem || in.is_bag);
+        clicks, cameras, ids, numbers,
+        in.is_bag                                            ? ClickMatch::FrameNumber
+        : (!in.is_video && in.packed_lenses < 2) || by_stem ? ClickMatch::Id
+                                                             : ClickMatch::Position);
 
     const bool isolated = !job.inference_devices.empty();
     // Nothing named for training still writes masks/ when there is a stencil

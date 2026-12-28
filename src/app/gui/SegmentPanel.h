@@ -43,7 +43,8 @@ public:
     bool is_open() const { return _open; }
     void close();
     // The source preview's frame: a video's frame number, or a photo's path. A
-    // frame outside the clip lands on its nearer end.
+    // frame outside the clip lands on its nearer end; one counted on another
+    // camera's clock (PreviewFrame::camera) brings that camera.
     void show_frame(const PreviewFrame& frame);
     // A table row's camera, selected and given its own areas after listing.
     void edit_camera(std::string camera) { _camera_request = std::move(camera); }
@@ -105,6 +106,8 @@ private:
     std::string shown_frame_key() const;
     // Where show_frame()'s frame sits in _frames; -1 for a photo not in it.
     int frame_position(const PreviewFrame& frame) const;
+    // The camera shown becomes _folders[k], at the same place in the capture.
+    void select_folder(int k);
     void upload_preview();
     // `win` is the part of the frame on screen, normalized (u0, v0, u1, v1).
     void upload_stencil(const app::FrameMask& stencil, const float win[4], int w, int h);
@@ -168,7 +171,7 @@ private:
     app::FrameMask resolved(const app::FrameStencil& stencil) const;
 
     // The settings hold every input's clicks; these are the ones on this picture.
-    bool mine(const MaskClick& c) const { return c.source == _src.input; }
+    bool mine(const MaskClick& c) const { return c.source == _src.clicks_from(); }
 
     // A photo input's file's subfolder under the input. "" for a video.
     std::string camera_of(const std::string& file) const;
@@ -297,6 +300,7 @@ private:
     int _preview_w = 0, _preview_h = 0;
     bool _preview_dirty = false;
     std::string _status, _error;
+    std::string _notice;            // what the model did not find; guarded by _mu
     float _kept_fraction = -1.0f; // guarded by _mu
     // What is left for feature points; -1 without a feature prompt. Ditto.
     float _feature_fraction = -1.0f;

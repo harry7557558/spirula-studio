@@ -31,6 +31,7 @@ struct PreviewFrame {
     std::string path;       // empty for a video: decoded on demand
     long long   index = 0;
     float       position = 0.0f;   // 0..1 through the capture, or its clip
+    std::string camera;            // the PreviewCamera whose clock `index` counts on; "" any
 };
 
 struct PreviewPixels;
@@ -44,6 +45,14 @@ struct PreviewReader {
     std::vector<std::pair<int, int>> sizes;   // one per picture shown side by side
     std::vector<std::string> labels;          // ... and its name, drawn on it
     std::function<bool(long long index, int k, PreviewPixels& out, std::string& error)> read;
+};
+
+// A camera read through a reader: the folder its frames are written to, and
+// which of the reader's pictures it is. Cameras of one reader share a clock.
+struct PreviewCamera {
+    std::string folder;
+    std::shared_ptr<const PreviewReader> reader;
+    int picture = 0;
 };
 
 // How an input is read, how long it is, and what the run makes of it. One
@@ -67,9 +76,8 @@ struct PreviewSource {
     // The run's device request (PrepJob::device), so the preview decodes and
     // segments on the GPU the run will use.
     std::string device;
-    // Set when that request could not be honoured. A failed selection is not a
-    // decode fallback: the preview reports it instead of reading the frame some
-    // other way.
+    // Set when that request could not be honoured, or a bag has no camera to
+    // read. The preview reports it instead of reading the frame some other way.
     std::string device_error;
     int tracks = 1;         // video tracks in the file
     int lens = -1;          // the one kept (PrepInput::active_lens), -1 all
@@ -84,6 +92,12 @@ struct PreviewSource {
     bool photos_as_stored = false;
 
     std::shared_ptr<const PreviewReader> reader;   // set: read through it, not decoded
+    // A ROS bag's (BagFrames.h), for the panels: in place of tracks to decode.
+    std::vector<PreviewCamera> cameras;
+    // What a click drawn here names as its source (MaskClick::source), where
+    // that is not `input`: a scan's photographs are tried from a temporary folder.
+    std::string click_source;
+    const std::string& clicks_from() const { return click_source.empty() ? input : click_source; }
 };
 
 // Whether a preview may decode on the inference device now, and the lock a
@@ -111,6 +125,11 @@ void collect_preview_frames(PreviewSource& src, int offers,
                             std::vector<PreviewFrame>& frames,
                             std::vector<std::string>& all_files,
                             const std::atomic<bool>& cancel);
+
+// `offers` frames of one of `src.cameras` (0 = all), on its own clock: the
+// clip's seconds are other frames of a camera with another rate.
+void list_camera_frames(PreviewSource& src, int folder, int offers,
+                        std::vector<PreviewFrame>& frames);
 
 // One frame's pixels, w*h*3 interleaved. False with `error` set (already a
 // sentence for the screen) when it cannot be read.

@@ -56,6 +56,16 @@ struct MaskClick {
     std::string camera;
 };
 
+// How the frame a click was drawn on is found among the files a run masks:
+// one of their ids, the same share of the way through its camera's, or the
+// frame number their names end with.
+enum class ClickMatch { Id, Position, FrameNumber };
+// The id that seeds a click, among its own camera's files (`cameras` per file;
+// all of them when it has none). `numbers` per file, for FrameNumber.
+int64_t click_seed_id(const MaskClick& c, const std::vector<std::string>& cameras,
+                      const std::vector<int64_t>& ids, const std::vector<int64_t>& numbers,
+                      ClickMatch match);
+
 // Whether a lens model name the panel offers is a fisheye, as the camera
 // track's stated lens needs to know it.
 inline bool stated_fisheye(const std::string& camera_model) {

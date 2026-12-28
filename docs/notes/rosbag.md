@@ -192,6 +192,14 @@ background (`gui/BagProbe`). The preview's tabs, opening on the first:
   carries), the per-topic clock offsets, the fixed tf edges, and the scan's
   notes.
 
+Try the mask and the geometry preview read the bag too (`gui/BagFrames`), so
+they need no dataset. "Which camera" lists the written topics by folder, and the
+panel opens on the camera and frame the Video tab shows. Each rig keeps its own
+clock: switching to a camera of another one lists that camera's frames and stays
+at the same place in time. A click names its camera and frame number, and the
+run seeds it on that camera's file with the nearest number (`click_seed_id`),
+since a topic can lack a message where its rig's first camera has one.
+
 Extraction is the CLI's (`app::extract_bag`). The SfM manifest takes the bag's
 `sensors/<subdir|images>/manifest.yaml`: a capture per topic, its rigs and its
 calibrated models.

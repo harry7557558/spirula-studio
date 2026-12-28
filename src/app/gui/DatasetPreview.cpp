@@ -202,7 +202,7 @@ bool GuiApp::run_preview_available() {
            !_dense_preview_error.empty() || _dense_live;
 }
 
-PreviewInput GuiApp::source_preview_input() const {
+PreviewInput GuiApp::source_preview_input() {
     PreviewInput in;
     if (const int k = selected_scan(); k >= 0) {
         const LidarInput& l = _lidar[(size_t)k];
@@ -401,6 +401,14 @@ void GuiApp::draw_source_preview(float height) {
         }
         return true;
     };
+    // click_seed_id would put a click on a topic no longer written onto another.
+    if (r.bag_changed && bag && i < (int)_sources.size()) {
+        const PrepInput& now = _sources[(size_t)i];   // refresh_sources() ran since
+        const std::vector<std::string> kept = bag_folders(now);
+        drop_clicks(now, [&](const MaskClick& c) {
+            return !kept.empty() && std::find(kept.begin(), kept.end(), c.camera) == kept.end();
+        });
+    }
     if (r.lens_changed && lenses) {
         if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
         // A 360 file's views follow its lenses, and a panorama masks the half off.

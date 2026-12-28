@@ -6,12 +6,12 @@
 
 #include "app/gui/SourcePreview.h"
 
+#include "app/gui/BagFrames.h"
 #include "app/gui/Layout.h"
 #include "app/gui/Picture.h"
 #include "app/gui/SweepPicture.h"
 #include "app/gui/Ui.h"
 #include "data/rosbag/BagScan.h"
-#include "data/rosbag/RosImage.h"
 #include "i18n/catalog/Rosbag.h"
 #include "i18n/catalog/SourcePreview.h"
 #include "sfm/core/Telemetry.h"
@@ -150,42 +150,14 @@ void SourcePreview::bag_tick() {
     for (int t : group) frames += ' ' + std::to_string(t);
     if (frames == _bag_frames_key) return;
     _bag_frames_key = frames;
-    const rb::TopicScan& ref = scan->topics[(size_t)group[0]];
-    auto reader = std::make_shared<PreviewReader>();
-    reader->frames = (long long)ref.stamps.size();
-    reader->fps = ref.frame_rate_hz();
-    reader->seconds = (double)reader->frames / reader->fps;
-    for (int t : group) reader->sizes.push_back({scan->topics[(size_t)t].width, scan->topics[(size_t)t].height});
+    const std::shared_ptr<PreviewReader> reader = bag_reader(_in.bag, scan, group);
     if (group.size() > 1)
         for (int t : group) reader->labels.push_back(bag_folder_of(t));
-    const std::shared_ptr<const rb::Bag> bag = _in.bag;
-    reader->read = [bag, scan, group](long long i, int k, PreviewPixels& out, std::string& err) {
-        const rb::TopicScan& r = scan->topics[(size_t)group[0]];
-        const rb::TopicScan& t = scan->topics[(size_t)group[(size_t)k]];
-        if (!bag || i < 0 || (size_t)i >= r.stamps.size() || t.stamps.empty()) return false;
-        // Another camera's message is the one nearest in time.
-        size_t j = (size_t)i;
-        if (k > 0) {
-            const int64_t at = r.stamps[(size_t)i];
-            j = (size_t)(std::lower_bound(t.stamps.begin(), t.stamps.end(), at) - t.stamps.begin());
-            if (j == t.stamps.size() || (j > 0 && at - t.stamps[j - 1] < t.stamps[j] - at)) j--;
-        }
-        std::vector<uint8_t> bytes;
-        if (j >= t.refs.size() || !bag->fetch(t.refs[j], bytes, err)) return false;
-        rb::Rgb8 rgb;
-        rb::Depth16 depth;
-        if (!rb::decode_rgb8(bag->connections()[t.conn], bytes.data(), bytes.size(), rgb, &depth, err))
-            return false;
-        out.w = rgb.width;
-        out.h = rgb.height;
-        out.rgb = std::move(rgb.rgb);
-        return true;
-    };
     PreviewSource src;
     src.input = _in.path;
     src.is_video = true;
     src.builtin_decode = false;
-    src.reader = std::move(reader);
+    src.reader = reader;
     _video.set(frames, src, {}, {});
 }
 

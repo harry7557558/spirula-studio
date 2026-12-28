@@ -102,22 +102,25 @@ bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
     return true;
 }
 
-bool extract_scan_photos(const std::vector<std::string>& clouds, size_t scan,
-                         const std::string& workspace, std::string& dir, std::string& error) {
-    if (scan >= clouds.size() || workspace.empty()) return false;
-    const fs::path photos = fs::path(workspace) / "lidar" / "photos";
-    const std::string sub = scan_photo_subdirs(clouds)[scan];
-    const fs::path anchors = fs::path(workspace) / "lidar" / ("preview-" + sub + ".json");
+std::string scan_photo_dir(const std::vector<std::string>& clouds, size_t scan,
+                           const std::string& workspace) {
+    if (scan >= clouds.size() || workspace.empty()) return {};
+    return (fs::path(workspace) / "lidar" / "photos" / scan_photo_subdirs(clouds)[scan]).string();
+}
+
+bool extract_scan_photos(const std::string& cloud, const std::string& into, std::string& dir,
+                         std::string& error) {
+    const fs::path anchors = fs::path(into) / "anchors.json";
     std::error_code ec;
     try {
-        app::lidar::extract_e57_anchors(clouds[scan], photos.string(), sub, anchors.string());
+        app::lidar::extract_e57_anchors(cloud, into, "photos", anchors.string());
     } catch (const std::exception& e) {
         error = e.what();
         fs::remove(anchors, ec);
         return false;
     }
     fs::remove(anchors, ec);
-    dir = (photos / sub).string();
+    dir = (fs::path(into) / "photos").string();
     return true;
 }
 
