@@ -1173,11 +1173,12 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
         const BagTracks& g = layout.groups[gi];
         for (size_t k = 0; k < g.topics.size(); k++) {
             const std::vector<double> at = lidar_times(g, k);
+            const std::string folder = job.image_subdir.empty() ? g.folders[k] : job.image_subdir + "/" + g.folders[k];
             std::vector<RigPicture> pictures;
             for (int64_t stem : lidar_stems[gi][k]) {
                 char name[64];
                 std::snprintf(name, sizeof(name), "/%05lld", (long long)stem);
-                pictures.push_back({g.folders[k] + name + (jpeg ? ".jpg" : ".png"), at[(size_t)stem]});
+                pictures.push_back({folder + name + (jpeg ? ".jpg" : ".png"), at[(size_t)stem]});
             }
             const sfm::lidar::RigFit* fit =
                 k < lidar_fits[gi].size() && lidar_fits[gi][k].turns_agree ? &lidar_fits[gi][k] : nullptr;

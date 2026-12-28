@@ -105,6 +105,7 @@ struct FrameExtractJob : FrameLook {
 
     BagSelect bag;
     float bag_fps = 0.0f;          // target rate per group; 0 uses skip
+    std::string image_subdir;     // image_dir relative to the dataset image root, for anchors
 
     // Masking. Empty model = no masks.
     sam::MaskOptions mask;

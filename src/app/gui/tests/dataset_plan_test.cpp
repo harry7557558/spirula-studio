@@ -2142,6 +2142,15 @@ int main() {
         restore_record_inputs(rec, back.prep, back.camera_model);
         expect(back.prep.inputs[0].bag.models == in.bag.models, "a bag camera's chosen model is kept in the record");
 
+        PrepJob nested = j.prep;
+        nested.inputs[0].subdir = "capture";
+        nested.inputs[0].bag.lidar = "/points";
+        const StepFields current = frames_fields(nested);
+        StepFields previous = current;
+        for (StepField& f : previous)
+            if (f.key == "bag_lidar") f.value = "/points auto v2";
+        expect(!(current == previous), "a nested bag with old LiDAR anchor paths needs new extraction");
+
         // "Same as above" within the bag, and for the row below it.
         in.bag.models["front_camera"] = "";
         in.bag.models["usb_cam"] = "";

@@ -1019,8 +1019,8 @@ namespace {
 
 // Anchors that hold the scanner's pose at a picture's time (a bag's cameras)
 // become the camera's own, by where the reconstruction put those pictures.
-void resolve_rig_anchors(std::vector<Anchor>& anchors, const std::vector<ModelGeometry>& geoms,
-                         const fs::path& beside, const std::function<void(const std::string&)>& log) {
+void resolve_rig_anchors(std::vector<Anchor>& anchors, [[maybe_unused]] const std::vector<ModelGeometry>& geoms,
+                         [[maybe_unused]] const fs::path& beside, const std::function<void(const std::string&)>& log) {
     std::map<std::pair<std::string, std::string>, std::vector<size_t>> rigs;
     for (size_t i = 0; i < anchors.size(); i++)
         if (!anchors[i].rig.empty()) rigs[{anchors[i].scan, anchors[i].rig}].push_back(i);
@@ -2019,7 +2019,6 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
 MergeResult merge_scans(const MergeOptions& opt, const std::function<void(const std::string&)>& log,
                         const std::function<void(double)>& progress, const std::atomic<bool>* cancel) {
     MergeResult res;
-    auto cancelled = [&] { return cancel && cancel->load(); };
     auto told = [&](double share) {
         if (progress) progress(share);
     };
@@ -2088,7 +2087,7 @@ MergeResult merge_scans(const MergeOptions& opt, const std::function<void(const 
         more = false;
         for (size_t k = 1; k < n; k++) {
             if (placed[k] || sample[k].empty()) continue;
-            if (cancelled()) { res.cancelled = true; return res; }
+            if (cancel && cancel->load()) { res.cancelled = true; return res; }
             sfm::lidar::ShapeOptions so;
             so.scale_lo = so.scale_hi = 1.0;
             so.cancel = cancel;

@@ -2899,6 +2899,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     if (in.is_bag) {
         fx.bag = in.bag;
         fx.bag_fps = every ? 0.0f : input_fps(job, in);
+        fx.image_subdir = in.subdir;
         fx.bag.sensor_dir = bag_sensor_dir(job.workspace, in);
         fx.bag.lidar_dir = (fs::path(job.workspace) / "lidar").string();
         // Every camera's model as the reconstruction gets it, for the track of each group.
