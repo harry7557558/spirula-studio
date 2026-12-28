@@ -152,6 +152,7 @@ void write_style(JsonWriter& w, const SourceStyle& y) {
     w.field("point_px", y.point_px);
     w.field("sphere_radius", y.sphere_radius);
     w.field("cameras", y.cameras);
+    if (y.camera_scale != 1.0f) w.field("camera_scale", y.camera_scale);
     w.field("shade", y.shade);
     w.field("flat", y.flat);
     w.field("colour", y.colour);
@@ -165,6 +166,7 @@ SourceStyle read_style(const JsonValue& o) {
     y.point_px = (float)std::clamp(get_num(o, "point_px", 3.0), 0.5, 64.0);
     y.sphere_radius = (float)std::clamp(get_num(o, "sphere_radius", 0.004), 1e-6, 1.0);
     y.cameras = get_bool(o, "cameras", false);
+    y.camera_scale = (float)std::clamp(get_num(o, "camera_scale", 1.0), 0.1, 10.0);
     y.shade = get_bool(o, "shade", true);
     y.flat = get_bool(o, "flat", false);
     y.colour = get_bool(o, "colour", true);
@@ -416,6 +418,7 @@ void settle_shots(RenderProject& p) {
 
 bool SourceStyle::operator==(const SourceStyle& o) const {
     return point_style == o.point_style && point_px == o.point_px &&
+           camera_scale == o.camera_scale &&
            sphere_radius == o.sphere_radius && cameras == o.cameras && shade == o.shade &&
            flat == o.flat && colour == o.colour && sh_degree == o.sh_degree &&
            primitive == o.primitive;
@@ -447,9 +450,11 @@ void RenderProject::look_at(int source, double t, const std::vector<double>& key
     if (!b || t <= ta) { to = from; return; }
     const double w = std::clamp((t - ta) / std::max(tb - ta, 1e-9), 0.0, 1.0);
     // Sizes glide; what can only be one thing or the other is crossfaded.
+    from.camera_scale = (float)(a->camera_scale + (b->camera_scale - a->camera_scale) * w);
     from.point_px = (float)(a->point_px + (b->point_px - a->point_px) * w);
     from.sphere_radius = (float)(a->sphere_radius + (b->sphere_radius - a->sphere_radius) * w);
     to = *b;
+    to.camera_scale = from.camera_scale;
     to.point_px = from.point_px;
     to.sphere_radius = from.sphere_radius;
     if (to == from) return;
@@ -715,6 +720,8 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     } else {
         const bool frames = fps > 0 && text.back() == 'f';
         if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
+        // MSVC streams also accept hexadecimal floats.
+        if (text.find_first_not_of("0123456789.eE+-") != std::string::npos) return false;
         std::istringstream input(text);
         input.imbue(std::locale::classic());
         if (!(input >> std::noskipws >> result) || !input.eof()) return false;
