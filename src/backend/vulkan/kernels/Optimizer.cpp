@@ -283,7 +283,7 @@ void fused_adam_step_quantized_value(
     int value_bits,
     ColorTrustState color_trust,
     SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    float grad_scale, bool zero_grad, bool serv
 ) {
     if (param_numel == 0 || num_splats == 0)
         return;
@@ -352,13 +352,13 @@ void fused_adam_step_quantized_value(
         }
         p.numel = checked_u32_numel(n, "fused_adam_step_quantized_value");
         p.num_blocks = (uint32_t)((n + 255) / 256);
-        // Spec IDs: bits, value bits, colour trust, cell stride.
+        // Spec IDs: bits, value bits, colour trust, cell stride, SERV.
         vkk::Fold f = vkk::fold_1d(n, 256);
         p.wgs_per_row = f.per_row;
         vkk::dispatch_ring(
             "optimizer.fused_adam_qq",
             backend::vk::SpecList{(uint32_t)optim_bits, (uint32_t)value_bits,
-                                  ct, p.stride},
+                                  ct, p.stride, serv ? 1u : 0u},
             f.per_row, f.rows, 1, &p, sizeof(p));
     }
 }
@@ -612,9 +612,13 @@ void fused_optim_3dgs_geometry(
     SplatVisitState visit,
     GradQuantBuffers gq, ProjectiveDepthOptim depth,
     int32_t step, DeviceVector<int32_t> per_splat_steps,
-    float grad_scale, bool zero_grad, DeviceVector<float> auxiliary_opacities
+    float grad_scale, bool zero_grad, DeviceVector<float> auxiliary_opacities,
+    bool serv
 ) {
     if (num_splats == 0) return;
+    if (serv && !non_sh.enabled)
+        throw std::runtime_error(
+            "optimizer serv: this update path needs quantization_level 1");
 
     OptimGeoParams p{};
     p.auxiliary_opacities = vkk::or_fallback(auxiliary_opacities.data_ptr());
@@ -716,6 +720,7 @@ void fused_optim_3dgs_geometry(
         // Colour trust only reaches the features_dc update, which only runs
         // under non-SH quant.
         (non_sh.enabled && color_trust.enabled) ? 1u : 0u,
+        serv ? 1u : 0u,
     };
     vkk::Fold f = vkk::fold_1d(num_splats, 256);
     p.wgs_per_row = f.per_row;

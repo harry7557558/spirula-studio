@@ -304,7 +304,8 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 ) {
     int32_t scalar_step = std::get_if<int32_t>(&step) ? std::get<int32_t>(step) : -1;
     std::optional<DeviceVector<int32_t>> steps_view = std::get_if<DeviceVector<int32_t>>(&step) ?
@@ -366,6 +367,10 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     const int dispatch_key =
         (int)use_scale_agnostic_mean
         | ((int)color_trust_linear << 1);
+    if (serv)
+        throw std::runtime_error(
+            "fused_projection_bwd_optimizer: optimizer serv runs on the split "
+            "path here");
     if (quantization_level < 0 || quantization_level > 1)
         throw std::runtime_error(
             "fused_projection_bwd_optimizer: quantization_level must be "
@@ -449,7 +454,8 @@ void fused_projection_bwd_optimizer_3dgs(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 ) {
     _fused_projection_bwd_optimizer_dispatch<Vanilla3DGS>(
         num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
@@ -465,7 +471,7 @@ void fused_projection_bwd_optimizer_3dgs(
         dc_reg_weight, sh_reg_weight, sb_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
         color_trust_linear, eps_tr, sh_relative_step, step,
-        quantization_level);
+        quantization_level, serv);
 }
 
 /*[AutoHeaderGeneratorExport]*/
@@ -520,7 +526,8 @@ void fused_projection_bwd_optimizer_mip(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 ) {
     _fused_projection_bwd_optimizer_dispatch<MipSplatting>(
         num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
@@ -536,7 +543,7 @@ void fused_projection_bwd_optimizer_mip(
         dc_reg_weight, sh_reg_weight, sb_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
         color_trust_linear, eps_tr, sh_relative_step, step,
-        quantization_level);
+        quantization_level, serv);
 }
 
 /*[AutoHeaderGeneratorExport]*/
@@ -591,7 +598,8 @@ void fused_projection_bwd_optimizer_3dgut(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 ) {
     _fused_projection_bwd_optimizer_dispatch<Vanilla3DGUT>(
         num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
@@ -607,7 +615,7 @@ void fused_projection_bwd_optimizer_3dgut(
         dc_reg_weight, sh_reg_weight, sb_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
         color_trust_linear, eps_tr, sh_relative_step, step,
-        quantization_level);
+        quantization_level, serv);
 }
 
 

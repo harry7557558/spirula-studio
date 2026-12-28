@@ -71,7 +71,8 @@ void fused_projection_bwd_optimizer_3dgs(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 );
 
 
@@ -126,7 +127,8 @@ void fused_projection_bwd_optimizer_mip(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 );
 
 
@@ -181,5 +183,6 @@ void fused_projection_bwd_optimizer_3dgut(
     float eps_tr,
     bool sh_relative_step,
     std::variant<int32_t, DeviceVector<int32_t>> step,
-    int quantization_level
+    int quantization_level,
+    bool serv
 );

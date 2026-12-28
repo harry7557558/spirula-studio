@@ -108,6 +108,7 @@ struct LossConfig {
 struct OptimConfig {
     float lr_means        = 0.0f;
     float lr_projective_depth = 0.0f;
+    float lr_projective_angular = 0.0f;  // the Adam means rate, whatever steps the means
     bool projective_photometric = true;
     float lr_quats        = 0.0f;
     float lr_scales       = 0.0f;
@@ -214,6 +215,9 @@ struct OptimConfig {
     // Linear colour: SH steps in the DC's encoded space, so it cannot outrun
     // the DC on dark splats (docs/notes/color-transfer.md).
     bool  sh_relative_step                = false;
+    // SERV votes in place of Adam: every lr_* is then a step size per unit
+    // vote, and lr_means is relative to the splat's own extent.
+    bool  serv                            = false;
 };
 
 

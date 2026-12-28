@@ -85,8 +85,10 @@ __device__ inline float4 _optim_block_reduce_minmax_f4(float4 mm) {
 }
 
 
-template<bool use_scale_agnostic_mean, bool zero_grad, bool non_sh_quant,
-         bool color_trust_linear>
+// `serv` is one instantiation (always non_sh_quant): it reads zero-grad and
+// colour trust from the arguments, so SERV adds a single kernel to compile.
+template<bool use_scale_agnostic_mean, bool zero_grad_t, bool non_sh_quant,
+         bool color_trust_t, bool serv = false>
 __global__ void fused_optim_3dgs_geometry_kernel(
     float3* __restrict__ means,
     float3* __restrict__ v_means,
@@ -141,11 +143,17 @@ __global__ void fused_optim_3dgs_geometry_kernel(
     const GradQuantBuffers gq, ProjectiveDepthOptim depth,
     const int32_t scalar_step,
     const int32_t* __restrict__ steps,
-    const int64_t numel
+    const int64_t numel,
+    [[maybe_unused]] const bool zero_grad_arg,
+    [[maybe_unused]] const bool color_trust_arg
 ) {
+    const bool zero_grad = serv ? zero_grad_arg : zero_grad_t;
+    [[maybe_unused]] const bool color_trust_linear =
+        serv ? color_trust_arg : color_trust_t;
     static constexpr float eps = 1e-15f;
     static constexpr float beta1 = 0.9f;
     static constexpr float beta2 = 0.999f;
+    [[maybe_unused]] static constexpr float kServFresh = 0.12f;  // 1 - kServRho
     [[maybe_unused]] static constexpr int   BLOCK_SIZE = 256;
     [[maybe_unused]] static constexpr float kSh0 = 0.28209479177387814f;  // 1 / (2*sqrt(pi))
 
@@ -165,8 +173,8 @@ __global__ void fused_optim_3dgs_geometry_kernel(
 
     if (inside) {
         float step = (float)(steps != nullptr ? steps[idx] : scalar_step);
-        float inv_bias_correction1 = 1.0f / (1.0f - powf(beta1, step));
-        float inv_bias_correction2 = 1.0f / (1.0f - powf(beta2, step));
+        float inv_bias_correction1 = serv ? 1.0f : 1.0f / (1.0f - powf(beta1, step));
+        float inv_bias_correction2 = serv ? 1.0f : 1.0f / (1.0f - powf(beta2, step));
         lr_means *= inv_bias_correction1;
         lr_quats *= inv_bias_correction1;
         lr_scales *= inv_bias_correction1;
@@ -206,6 +214,9 @@ __global__ void fused_optim_3dgs_geometry_kernel(
         if (gq.opac_packed)   { float _v[1]; gradq::Codec<16>::decode(gq.opac_packed,   (int64_t)1*idx, 1, gq.opac_bounds[blockIdx.x],   _v); gd_opac  = _v[0]; }
         else                  { gd_opac = v_opacities[idx]; }
         const bool rendered = gd_opac != 0.0f;
+        // An unseen splat holds still under SERV and keeps its state.
+        if (serv && !rendered)
+            lr_scales = lr_opacs = lr_features_dc = 0.0f;
         if (visit.counters != nullptr)
             visit.counters[idx] = visit_step(visit.counters[idx], rendered);
         const bool regularize = !(visit.skip_unrendered_reg && !rendered);
@@ -217,7 +228,7 @@ __global__ void fused_optim_3dgs_geometry_kernel(
         v_scale += grad_scale * gd_scale;
         v_quat  += grad_scale * gd_quat;
         v_opac  += grad_scale * (gd_opac + (auxiliary_opacities ? auxiliary_opacities[idx] : 0.0f));
-        if constexpr (zero_grad) {
+        if (zero_grad) {
             if (!gq.scales_packed) v_scales[idx] = make_float3(0.0f);
             if (!gq.quats_packed)  v_quats[idx] = make_float4(0.0f);
             if (!gq.opac_packed)   v_opacities[idx] = 0.0f;
@@ -235,9 +246,18 @@ __global__ void fused_optim_3dgs_geometry_kernel(
         if (radii != nullptr && regularize)
             v_scale += screen_size_hinge_grad(
                 radii[idx], max_screen_size, max_screen_size_penalty, scale,
-                sqrtf(g2_scale * inv_bias_correction2) + eps);
-        g1_scale = beta1 * g1_scale + (1.f - beta1) * v_scale;
-        g2_scale = beta2 * g2_scale + (1.f - beta2) * v_scale*v_scale;
+                (serv ? kServFresh : 1.0f) *
+                    sqrtf(g2_scale * inv_bias_correction2) + eps);
+        if constexpr (serv) {
+            if (rendered) {
+                SlangServ::serv_vote1(v_scale.x, &g1_scale.x, &g2_scale.x);
+                SlangServ::serv_vote1(v_scale.y, &g1_scale.y, &g2_scale.y);
+                SlangServ::serv_vote1(v_scale.z, &g1_scale.z, &g2_scale.z);
+            }
+        } else {
+            g1_scale = beta1 * g1_scale + (1.f - beta1) * v_scale;
+            g2_scale = beta2 * g2_scale + (1.f - beta2) * v_scale*v_scale;
+        }
         float3 updated_scale = scale - lr_scales * g1_scale / (sqrtf(g2_scale * inv_bias_correction2) + eps);
         // 2DGS: z stays at or below the disc, so a collapsed disc reads as dead.
         if (surfel) updated_scale.z = fminf(updated_scale.z, fmaxf(updated_scale.x, updated_scale.y));
@@ -261,9 +281,15 @@ __global__ void fused_optim_3dgs_geometry_kernel(
             g1_quat = g1_quats[idx];
             g2_quat = g2_quats[idx];
         }
-        g1_quat = beta1 * g1_quat + (1.f - beta1) * v_quat;
-        g2_quat = beta2 * g2_quat + (1.f - beta2) * v_quat*v_quat;
-        quats[idx] = normalize(quat - lr_quats * g1_quat / (sqrtf(g2_quat * inv_bias_correction2) + eps));
+        if constexpr (serv) {
+            quats[idx] = rendered
+                ? SlangServ::serv_rotate(quat, v_quat, lr_quats, &g1_quat, &g2_quat)
+                : quat;
+        } else {
+            g1_quat = beta1 * g1_quat + (1.f - beta1) * v_quat;
+            g2_quat = beta2 * g2_quat + (1.f - beta2) * v_quat*v_quat;
+            quats[idx] = normalize(quat - lr_quats * g1_quat / (sqrtf(g2_quat * inv_bias_correction2) + eps));
+        }
         if constexpr (non_sh_quant) {
             nq_g1_quat = g1_quat;
             nq_g2_quat = g2_quat;
@@ -282,9 +308,14 @@ __global__ void fused_optim_3dgs_geometry_kernel(
             g1_opac = g1_opacities[idx];
             g2_opac = g2_opacities[idx];
         }
-        g1_opac = beta1 * g1_opac + (1.f - beta1) * v_opac;
-        g2_opac = beta2 * g2_opac + (1.f - beta2) * v_opac*v_opac;
+        if constexpr (serv) {
+            if (rendered) SlangServ::serv_vote1(v_opac, &g1_opac, &g2_opac);
+        } else {
+            g1_opac = beta1 * g1_opac + (1.f - beta1) * v_opac;
+            g2_opac = beta2 * g2_opac + (1.f - beta2) * v_opac*v_opac;
+        }
         float updated_opac = opac - lr_opacs * g1_opac / (sqrtf(g2_opac * inv_bias_correction2) + eps);
+        if (serv && rendered) updated_opac = SlangServ::serv_clamp_logit(updated_opac);
         opacities[idx] = updated_opac;
         if constexpr (non_sh_quant) {
             nq_g1_opac = g1_opac;
@@ -301,7 +332,7 @@ __global__ void fused_optim_3dgs_geometry_kernel(
         if (gq.means_packed) { float _v[3]; gradq::Codec<16>::decode(gq.means_packed, (int64_t)3*idx, 3, gq.means_bounds[blockIdx.x], _v); gd_mean = make_float3(_v[0], _v[1], _v[2]); }
         else                 { gd_mean = v_means[idx]; }
         float3 v_mean = grad_scale * gd_mean;
-        if constexpr (zero_grad)
+        if (zero_grad)
             if (!gq.means_packed) v_means[idx] = make_float3(0.0f);
         float4 projective_state = make_float4(0.0f);
         float3 projective_anchor = make_float3(0.0f), projective_camera = make_float3(0.0f);
@@ -336,7 +367,12 @@ __global__ void fused_optim_3dgs_geometry_kernel(
 
         float opac_post_sigmoid = sigmoid(opac);
 
-        if constexpr (use_scale_agnostic_mean) {
+        [[maybe_unused]] float3 serv_step = make_float3(0.0f);
+        if constexpr (serv) {
+            if (rendered)
+                serv_step = SlangServ::serv_mean_step(
+                    quat, scale, v_mean, &g1_mean, &g2_mean);
+        } else if constexpr (use_scale_agnostic_mean) {
             float3 v_mean_scaled_num = SlangProjectionUtils::apply_covar_to_vec(
                 quat,
                 {expf(0.5f*scale.x), expf(0.5f*scale.y), expf(0.5f*scale.z)},
@@ -350,7 +386,10 @@ __global__ void fused_optim_3dgs_geometry_kernel(
             g2_mean = beta2 * g2_mean + (1.f - beta2) * v_mean*v_mean;
         }
 
-        means[idx] = mean - lr_means * g1_mean / (sqrtf(g2_mean * inv_bias_correction2) + eps);
+        if constexpr (serv)
+            means[idx] = mean - lr_means * serv_step;
+        else
+            means[idx] = mean - lr_means * g1_mean / (sqrtf(g2_mean * inv_bias_correction2) + eps);
         if constexpr (non_sh_quant) {
             nq_g1_mean = g1_mean;
             nq_g2_mean = g2_mean;
@@ -378,7 +417,7 @@ __global__ void fused_optim_3dgs_geometry_kernel(
             if (gq.dc_packed) { float _v[3]; gradq::Codec<16>::decode(gq.dc_packed, (int64_t)3*idx, 3, gq.dc_bounds[blockIdx.x], _v); gd_dc = make_float3(_v[0], _v[1], _v[2]); }
             else              { gd_dc = v_features_dc[idx]; }
             float3 v_dc = grad_scale * gd_dc;
-            if constexpr (zero_grad)
+            if (zero_grad)
                 if (!gq.dc_packed) v_features_dc[idx] = make_float3(0.0f);
             // Mirrors the fused_adam_step(features_dc) launch's hinge
             // (l2_reg + l2_reg_offset = 0.5/kSh0) so non_sh_quant does not
@@ -390,7 +429,7 @@ __global__ void fused_optim_3dgs_geometry_kernel(
             v_dc.z += dc_reg_weight * fmaxf(fdc.z - dc_off, 0.f) + under_reg_weight * fminf(fdc.z + dc_off, 0.f);
 
             // Adam runs on x = splat_dc_encode(dc); carry the gradient there.
-            if constexpr (color_trust_linear) {
+            if (color_trust_linear) {
                 v_dc.x /= SlangPixelWise::linear_rgb_to_srgb_grad(kSh0 * fdc.x + 0.5f);
                 v_dc.y /= SlangPixelWise::linear_rgb_to_srgb_grad(kSh0 * fdc.y + 0.5f);
                 v_dc.z /= SlangPixelWise::linear_rgb_to_srgb_grad(kSh0 * fdc.z + 0.5f);
@@ -399,10 +438,14 @@ __global__ void fused_optim_3dgs_geometry_kernel(
             float3 g1_dc, g2_dc;
             _OptimNonShQ<3>::decode(non_sh.features_dc_packed, non_sh.features_dc_bounds, idx,
                                     (float*)&g1_dc, (float*)&g2_dc);
-            g1_dc = beta1 * g1_dc + (1.f - beta1) * v_dc;
-            g2_dc = beta2 * g2_dc + (1.f - beta2) * v_dc*v_dc;
+            if constexpr (serv) {
+                if (rendered) SlangServ::serv_vote3(v_dc, &g1_dc, &g2_dc);
+            } else {
+                g1_dc = beta1 * g1_dc + (1.f - beta1) * v_dc;
+                g2_dc = beta2 * g2_dc + (1.f - beta2) * v_dc*v_dc;
+            }
             float3 delta_dc = -lr_features_dc * g1_dc / (sqrtf(g2_dc * inv_bias_correction2) + eps);
-            if constexpr (color_trust_linear) {
+            if (color_trust_linear) {
                 // The encode supplies the brightness scaling, so the rail is a
                 // bare radius; the 2 matches the colour-proportional clip.
                 float clip = kSh0 * sqrtf(2.0f * eps_tr /
@@ -477,10 +520,14 @@ void fused_optim_3dgs_geometry(
     SplatVisitState visit,
     GradQuantBuffers gq, ProjectiveDepthOptim depth,
     int32_t step, DeviceVector<int32_t> per_splat_steps,
-    float grad_scale, bool zero_grad, DeviceVector<float> auxiliary_opacities
+    float grad_scale, bool zero_grad, DeviceVector<float> auxiliary_opacities,
+    bool serv  // SERV votes instead of Adam (shaders/serv.slang); needs non_sh
 ) {
     if (num_splats == 0)
         return;
+    if (serv && !non_sh.enabled)
+        throw std::runtime_error(
+            "optimizer serv: this update path needs quantization_level 1");
 
     // Dispatch over (use_scale_agnostic_mean, zero_grad, non_sh_quant,
     // color_trust_linear). Colour trust only reaches the features_dc update,
@@ -501,7 +548,7 @@ void fused_optim_3dgs_geometry(
         const NonShQuantState,
         const SplatVisitState,
         const GradQuantBuffers, ProjectiveDepthOptim,
-        const int32_t, const int32_t*, const int64_t);
+        const int32_t, const int32_t*, const int64_t, const bool, const bool);
     KFn kfn = nullptr;
     const bool nq = non_sh.enabled;
     const bool ct = nq && color_trust.enabled;
@@ -517,6 +564,8 @@ void fused_optim_3dgs_geometry(
         else           _PICK_GEO(false, false);
     }
     #undef _PICK_GEO
+    if (serv)
+        kfn = fused_optim_3dgs_geometry_kernel<false, false, true, false, true>;
     kfn<<<_LAUNCH_ARGS_1D(num_splats, 256)>>>(
         means.data_ptr(), v_means.data_ptr(), g1_means.data_ptr(), g2_means.data_ptr(),
         quats.data_ptr(), v_quats.data_ptr(), g1_quats.data_ptr(), g2_quats.data_ptr(),
@@ -542,7 +591,8 @@ void fused_optim_3dgs_geometry(
         non_sh,
         visit,
         gq, depth,
-        step, per_splat_steps.data_ptr(), num_splats
+        step, per_splat_steps.data_ptr(), num_splats,
+        zero_grad, ct
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

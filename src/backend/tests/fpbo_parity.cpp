@@ -467,7 +467,7 @@ int main(int argc, char** argv) {
                call == 0 ? step
                          : std::variant<int32_t, DeviceVector<int32_t>>(
                                (int32_t)11),
-               cfg.level);
+               cfg.level, /*serv=*/false);
             backend::device_synchronize();
             if (check_error("fpbo")) return 1;
         }

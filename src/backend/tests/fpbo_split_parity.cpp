@@ -4,6 +4,7 @@
 #include <backend/tests/DistortionFixture.h>
 #include <kernels/optim/FusedProjectionBwdOptim.cuh>
 #include <kernels/optim/Optimizer.cuh>
+#include <kernels/projection/ProjectionBwd.cuh>
 #include <kernels/projection/ProjectionFwd.cuh>
 
 #include <cmath>
@@ -135,6 +136,12 @@ static int run(int lobes) {
     std::vector<DeviceTensorFloat2D> v_screen = {DeviceTensorFloat2D(
         ttv(upload(zero_screen), {n_isect, SCR2_STRIDE, 1}))};
 
+    // SERV holds a splat that got no screen gradient, so its rows carry one.
+    std::vector<float> rand_screen(zero_screen.size());
+    for (auto& v : rand_screen) v = uf(-0.05f, 0.05f);
+    const std::vector<DeviceTensorFloat2D> v_screen_serv = {DeviceTensorFloat2D(
+        ttv(upload(rand_screen), {n_isect, SCR2_STRIDE, 1}))};
+
     int failures = 0;
     auto compare = [&](const char* what, const std::vector<float>& a,
                        const std::vector<float>& b, float tol) {
@@ -166,8 +173,13 @@ static int run(int lobes) {
     };
 
     // ctl: 0 display-encoded, 1 linear colour, 2 linear with sh_relative_step.
-    struct Cfg { int level; int ctl; };
-    const Cfg cfgs[] = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}};
+    struct Cfg { int level; int ctl; bool serv = false; };
+    std::vector<Cfg> cfgs = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}};
+#ifdef SS_BACKEND_VULKAN
+    // The CUDA fused kernels are Adam only.
+    cfgs.push_back({1, 0, true});
+    cfgs.push_back({1, 1, true});
+#endif
 
     for (const Cfg& cfg : cfgs) {
         const bool level1 = cfg.level == 1;
@@ -175,8 +187,8 @@ static int run(int lobes) {
         // The relative SH rail is the DC rail times kLrSh / lr_dc; equal rates
         // keep the paths' one-step-apart opacities inside the tolerance.
         const float lr_dc = rel ? kLrSh : kLrDc;
-        std::printf("lobes %d, level %d, color_trust_linear %d\n", lobes,
-                    cfg.level, cfg.ctl);
+        std::printf("lobes %d, level %d, color_trust_linear %d%s\n", lobes,
+                    cfg.level, cfg.ctl, cfg.serv ? ", serv" : "");
         backend::memset_sync(d_radii, 0, N * sizeof(float));
 
         // ---- fused path ----
@@ -203,15 +215,28 @@ static int run(int lobes) {
         DeviceTensor2D<uint2> aabb = std::get<0>(fwd);
         backend::device_synchronize();
 
-        std::vector<DeviceTensorFloat2D> v_world, g1_world, g2_world;
+        std::vector<DeviceTensorFloat2D> v_world, g1_world, g2_world, v_split;
         for (int c = 0; c < 6; c++) {
+            const std::vector<float> seed =
+                cfg.serv ? std::vector<float>(vw[c].size(), 0.f) : vw[c];
             v_world.push_back(
-                DeviceTensorFloat2D(ttv(upload(vw[c]), {N, wch[c], 1})));
+                DeviceTensorFloat2D(ttv(upload(seed), {N, wch[c], 1})));
+            v_split.push_back(
+                DeviceTensorFloat2D(ttv(upload(seed), {N, wch[c], 1})));
             g1_world.push_back(
                 DeviceTensorFloat2D(ttv(upload(g1[c]), {N, wch[c], 1})));
             g2_world.push_back(
                 DeviceTensorFloat2D(ttv(upload(g2[c]), {N, wch[c], 1})));
         }
+
+        if (cfg.serv)
+            projection_3dgs_backward(
+                N, basis, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W,
+                H, "PINHOLE", dist_fixture::kTierNames[0],
+                ttv(d_dist, {C, kCameraDistortionParams}),
+                DeviceVector<int32_t>{}, DeviceVector<int32_t>{}, aabb,
+                v_screen_serv, v_split, nullptr, std::nullopt, std::nullopt,
+                (uint32_t)NUM_SH, 32, 256);
 
         // Level 1 quantizes the Adam state (and, for SH, the values too).
         // Zero packed + zero bounds is the codec's valid initial state.
@@ -272,7 +297,8 @@ static int run(int lobes) {
             N, basis, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W, H,
             "PINHOLE", dist_fixture::kTierNames[0],
             ttv(d_dist, {C, kCameraDistortionParams}), DeviceVector<int32_t>{},
-            DeviceVector<int32_t>{}, aabb, v_world, v_screen, g1_world,
+            DeviceVector<int32_t>{}, aabb, v_world,
+            cfg.serv ? v_screen_serv : v_screen, g1_world,
             g2_world, shq, shq_b, shv, shv_b, f_non_sh, SplatVisitState{}, f_depth, radii,
             dv<float>(f_score, N), kLrMeans, kLrQuats,
             kLrScales, kLrOpacs, lr_dc, kLrSh, kLrSb,
@@ -281,7 +307,7 @@ static int run(int lobes) {
             /*erank=*/0.1f, /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, /*surfel=*/false, kDcReg,
             kShReg, /*sb_reg=*/0.05f * N, /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/false, cfg.ctl != 0, kEpsTr, rel,
-            kStep, cfg.level);
+            kStep, cfg.level, cfg.serv);
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {
             std::fprintf(stderr, "fpbo: %s\n", err);
@@ -299,7 +325,7 @@ static int run(int lobes) {
         float* s_g1[6];
         float* s_g2[6];
         for (int c = 0; c < 6; c++) {
-            s_v[c] = upload(vw[c]);
+            s_v[c] = v_split[c].data_ptr();
             s_g1[c] = upload(g1[c]);
             s_g2[c] = upload(g2[c]);
         }
@@ -361,7 +387,7 @@ static int run(int lobes) {
             /*use_scale_agnostic_mean=*/false, color_trust, s_non_sh,
             SplatVisitState{},
             GradQuantBuffers{}, s_depth, kStep, DeviceVector<int32_t>(),
-            /*grad_scale=*/1.f, /*zero_grad=*/false, {});
+            /*grad_scale=*/1.f, /*zero_grad=*/false, {}, cfg.serv);
 
         // The engine's dispatch: quantized state folds DC into the geometry
         // kernel, fp32 splits it into the trust-region or plain Adam kernel.
@@ -402,7 +428,7 @@ static int run(int lobes) {
                 DeviceTensorFloat2D(ttv(s_v[5], {N, NUM_SH * 3, 1})), nullptr,
                 nullptr, s_shq, (float4*)s_shq_b, s_shv, (float2*)s_shv_b,
                 kLrSh, kStep, DeviceVector<int32_t>(), kShReg, 0.f, 8, 16,
-                sh_trust, sb_cells, 1.f, false);
+                sh_trust, sb_cells, 1.f, false, cfg.serv);
         }
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {
@@ -411,6 +437,20 @@ static int run(int lobes) {
         }
 
         // ---- compare ----
+        if (cfg.serv) {
+            // Matching paths could both be doing nothing.
+            const auto o = download(f_opac, N), g = download(s_v[3], N);
+            int64_t seen = 0, moved = 0, coasted = 0;
+            for (int64_t i = 0; i < N; i++) {
+                seen += g[i] != 0.f;
+                (g[i] != 0.f ? moved : coasted) += o[i] != opac[i];
+            }
+            const bool ok = seen > N / 10 && seen < N && moved == seen && !coasted;
+            std::printf("    %lld splats seen, %lld moved, %lld moved unseen  %s\n",
+                        (long long)seen, (long long)moved, (long long)coasted,
+                        ok ? "ok" : "MISMATCH");
+            failures += !ok;
+        }
         // Level 1 quantizes SH values against two different block layouts;
         // everything else is one exact step from the zero quantized state.
         const float sh_tol = level1 ? 1e-3f : 1e-4f;

@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
                 gq.sh_packed, gq.sh_bounds, d_shq, (float4*)d_shq_b,
                 d_shv, (float2*)d_shv_b, 2.5e-4f, 500,
                 DeviceVector<int32_t>(ttv(d_steps, {N, 1})), 1e-3f, 0.f,
-                8, 16, ColorTrustState{}, sb, 1.f, false);
+                8, 16, ColorTrustState{}, sb, 1.f, false, /*serv=*/false);
             return;
         }
         backend::memcpy_sync(gauss_ids.data_ptr(), d_gauss_ref,
@@ -279,7 +279,7 @@ int main(int argc, char** argv) {
             /*max_screen_size=*/0.3f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/true, /*color_trust_linear=*/false,
             1e-4f, /*sh_relative_step=*/false, ttv(d_steps, {N, 1}),
-            /*quantization_level=*/1);
+            /*quantization_level=*/1, /*serv=*/false);
     };
 
     for (int i = 0; i < 3; i++) one_call();

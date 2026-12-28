@@ -146,7 +146,8 @@ void fused_optim_3dgs_geometry(
     SplatVisitState visit,
     GradQuantBuffers gq, ProjectiveDepthOptim depth,
     int32_t step, DeviceVector<int32_t> per_splat_steps,
-    float grad_scale, bool zero_grad, DeviceVector<float> auxiliary_opacities
+    float grad_scale, bool zero_grad, DeviceVector<float> auxiliary_opacities,
+    bool serv  // SERV votes instead of Adam (shaders/serv.slang); needs non_sh
 );
 
 
@@ -210,7 +211,8 @@ void fused_adam_step_quantized_value(
     int value_bits,                     // 8 or 16
     ColorTrustState color_trust,
     SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    float grad_scale, bool zero_grad,
+    bool serv                           // SERV votes; optim 8, value 16 bits only
 );
 
 

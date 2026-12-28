@@ -5,6 +5,7 @@
 #include "shaders/pixel_wise.slang"
 #undef CudaDeviceExport
 #include "optim_quant.slang"
+#include "optim_rule.slang"
 #include "sb_cells.slang"
 
 [SpecializationConstant]
@@ -15,6 +16,8 @@ const int kValueBits = 8;   // QuantizedTensor value bits: 8 or 16
 const int kColorTrust = 0;  // linear splat colour space (SH cells); 2: sh_relative_step
 [SpecializationConstant]
 const uint kOptimStride = 0;
+[SpecializationConstant]
+const int kServ = 0;        // fused_adam_qq: SERV votes instead of Adam
 
 static const float kBeta1 = 0.9f;
 static const float kBeta2 = 0.999f;
@@ -328,8 +331,9 @@ void _adam_qq_impl<let OPTIM_BITS : int, let VALUE_BITS : int>(
     float step = float(p.has_steps == 0
                            ? p.scalar_step
                            : p.steps[min(idx, p.numel - 1) / stride]);
-    float ibc1 = 1.0f / (1.0f - pow(kBeta1, step));
-    float ibc2 = 1.0f / (1.0f - pow(kBeta2, step));
+    const bool serv = kServ != 0;
+    float ibc1 = optim_bias(serv, kBeta1, step);
+    float ibc2 = optim_bias(serv, kBeta2, step);
 
     float2 value_mm_old = inside ? p.value_bounds[blk] : float2(0.0f);
     float x = inside ? qtensor_decode_v<VALUE_BITS>(p.value_packed, idx,
@@ -346,6 +350,8 @@ void _adam_qq_impl<let OPTIM_BITS : int, let VALUE_BITS : int>(
     }
     if (!_finitef(v)) v = 0.0f;
     v *= p.grad_scale;
+    const bool seen = v != 0.0f;
+    if (serv && !seen) ibc1 = 0.0f;  // no data, no step
     uint c = min(idx, p.numel - 1) % stride;
     bool lobe = c >= p.sb_first;
     if (lobe) {
@@ -370,8 +376,7 @@ void _adam_qq_impl<let OPTIM_BITS : int, let VALUE_BITS : int>(
         g2 = g.y;
     }
 
-    g1 = kBeta1 * g1 + (1.0f - kBeta1) * v;
-    g2 = kBeta2 * g2 + (1.0f - kBeta2) * v * v;
+    optim_accum1(serv, seen, v, g1, g2);
 
     float delta = -(lobe ? p.sb_lr : p.lr) * ibc1 * g1 /
                   (sqrt(g2 * ibc2) + kAdamEps);

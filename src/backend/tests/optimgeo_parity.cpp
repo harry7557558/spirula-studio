@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     //  linear colour trust region -- only the nq config updates DC, surfel)
     struct GeoCfg {
         bool sam, zero_grad, nq, gq, steps, densify, ct;
-        bool surfel = false;
+        bool surfel = false, serv = false;
     };
     const GeoCfg geo_cfgs[] = {
         {false, true, false, false, false, true, false},
@@ -97,6 +97,9 @@ int main(int argc, char** argv) {
         // third above the disc and take the clamp.
         {false, true, false, false, false, true, false, true},
         {false, true, true, false, false, true, false, true},
+        {false, true, true, false, false, true, false, false, true},
+        {true, false, true, false, true, false, true, false, true},
+        {true, true, true, true, false, true, true, true, true},
     };
 
     // The float ranges the surfel rows write, held to zero violations: the
@@ -120,6 +123,9 @@ int main(int argc, char** argv) {
         for (auto& v : v_scales) v = uf(-0.05f, 0.05f);
         for (auto& v : v_opacs) v = uf(-0.05f, 0.05f);
         for (auto& v : v_dc) v = uf(-0.05f, 0.05f);
+        // Splats no camera saw, which SERV must leave alone.
+        if (c.serv)
+            for (int64_t i = 0; i < N; i += 7) v_opacs[i] = 0.f;
 
         float* d_means = upload(means);
         float* d_quats = upload(quats);
@@ -228,7 +234,8 @@ int main(int argc, char** argv) {
                 dv<float>(d_g1[3], N), dv<float>(d_g2[3], N),
                 dv<float3>(d_dc, N), dv<float3>(d_v_dc, N),
                 dv<float>(d_radii, N), dv<float>(d_score, c.densify ? N : 0),
-                1.6e-4f, 1e-3f, 5e-3f, 5e-2f, 2.5e-3f,
+                c.serv ? 0.078f : 1.6e-4f, c.serv ? 0.027f : 1e-3f,
+                c.serv ? 0.039f : 5e-3f, 5e-2f, c.serv ? 0.043f : 2.5e-3f,
                 /*max_gauss_ratio=*/4.f, /*scale_reg=*/0.1f,
                 /*mcmc_op=*/0.05f, /*mcmc_scale=*/0.02f,
                 /*erank=*/0.1f, /*erank_s3=*/0.05f, /*quat_norm=*/0.1f, c.surfel,
@@ -236,7 +243,7 @@ int main(int argc, char** argv) {
                 /*max_screen_size=*/0.3f, /*max_screen_size_penalty=*/1.5f,
                 c.sam, ct, nq, visit, gq, {},
                 /*step=*/7 + step_i, steps, /*grad_scale=*/0.5f,
-                c.zero_grad, {});
+                c.zero_grad, {}, c.serv);
             backend::device_synchronize();
         }
 

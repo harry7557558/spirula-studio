@@ -121,9 +121,14 @@ static constexpr int kViewStatsPushEvery = 100;
 // split_batch and FPBO cannot both hold: FPBO keeps no gradients to accumulate over
 // images. At one image a step split_batch is a no-op and FPBO is faster; a larger
 // step leaves FPBO for good (engine_leave_fused_path).
-static EngineStepConfig _resolve_split_vs_fpbo(const EngineStepConfig& cfg,
+static EngineStepConfig _resolve_split_vs_fpbo(const EngineStepConfig& cfg_in,
                                                int64_t max_batch_known,
                                                int max_face_passes) {
+    EngineStepConfig cfg = cfg_in;
+#ifndef SS_BACKEND_VULKAN
+    // The CUDA fused kernels are Adam only; SERV has its own split-path kernels.
+    if (cfg.optim.serv) cfg.optim.use_fused_proj_bwd_optim = false;
+#endif
     // Faces of unequal size are rendered one pass per size, which accumulates
     // grad across passes -- the very thing FPBO cannot do.
     if (max_face_passes > 1) {

@@ -33,6 +33,7 @@ the detail.
 | [notes/web-viewer-robustness.md](notes/web-viewer-robustness.md) | what web viewers draw differently, training on PlayCanvas's kernel for part of the steps, the peak-weight noise gate, the per-coefficient SH reg, and what did not help |
 | [notes/vram-splat-x-pixel.md](notes/vram-splat-x-pixel.md) | what the largest scratch category costs per element, the bitmask compaction, and the measured dead ends |
 | [notes/vram-high-res.md](notes/vram-high-res.md) | the per-pixel half of VRAM: the fused appearance chain, float16 images, what a 60 and a 120 MP image cost |
+| [notes/serv-optimizer.md](notes/serv-optimizer.md) | `--optimizer serv`: the vote rule, how it reuses Adam's state, one kernel path per backend, and what of the paper is left out |
 | [notes/color-transfer.md](notes/color-transfer.md) | linear storage vs the output tone curve, how linear colour is stepped (`--sh-relative-step`), the dynamic range a curve buys, why its clip is straight-through, and what a blown photo pixel is taken to measure (`--loss-saturation-threshold`) |
 | [notes/gui-editing-plan.md](notes/gui-editing-plan.md) | editing in the GUI: the selection seam every tool shares, transforms, mask editing, trajectories, and the order to build them in |
 | [notes/gui-automation.md](notes/gui-automation.md) | driving the GUI from a script: the imgui item hooks, the loopback control surface, `tools/guictl.py` and the MCP server |

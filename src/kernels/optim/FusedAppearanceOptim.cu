@@ -388,8 +388,8 @@ void fused_adam_step_quantized(
 // the packed buffer IS the canonical storage).
 // ================
 
-template<int BLOCK_SIZE, int OPTIM_BITS, int VALUE_BITS, bool zero_grad,
-         bool color_trust_linear>
+template<int BLOCK_SIZE, int OPTIM_BITS, int VALUE_BITS, bool zero_grad_t,
+         bool color_trust_t, bool serv = false>
 __global__ void fused_adam_with_steps_qq_kernel(
     float* __restrict__ grad,           // fp32 grad (dense); null when grad-quant on
     // Block-wise QUANTIZED SH grad (non-FPBO grad-quant path). When
@@ -412,8 +412,11 @@ __global__ void fused_adam_with_steps_qq_kernel(
     const int stride,
     const uint32_t sb_first,
     const float sb_lr,
-    const float sb_reg
+    const float sb_reg,
+    [[maybe_unused]] const bool zero_grad_arg
 ) {
+    const bool zero_grad = serv ? zero_grad_arg : zero_grad_t;
+    const bool color_trust_linear = serv ? ct.enabled : color_trust_t;
     using QState     = QuantizedAdamState<OPTIM_BITS, BLOCK_SIZE>;
     using QValue     = QuantizedTensor<VALUE_BITS, BLOCK_SIZE>;
     static constexpr float eps   = 1e-15f;
@@ -425,8 +428,8 @@ __global__ void fused_adam_with_steps_qq_kernel(
     const bool lobe = _sb_lobe_cell(idx, stride, sb_first);
 
     float step = (float)(steps ? steps[idx / stride] : scalar_step);
-    float inv_bias_correction1 = 1.0f / (1.0f - powf(beta1, step));
-    float inv_bias_correction2 = 1.0f / (1.0f - powf(beta2, step));
+    float inv_bias_correction1 = serv ? 1.0f : 1.0f / (1.0f - powf(beta1, step));
+    float inv_bias_correction2 = serv ? 1.0f : 1.0f / (1.0f - powf(beta2, step));
 
     // Decode old value from packed bytes against the block's old bound. Skip
     // the load for out-of-range threads (they pass sentinels through the
@@ -443,10 +446,12 @@ __global__ void fused_adam_with_steps_qq_kernel(
     }
     if (!isfinite(v))
         v = 0.0f;
-    if constexpr (zero_grad) {
+    if (zero_grad) {
         if (inside && grad) grad[idx] = 0.0f;   // quantized grad is zeroed via _alloc_grad_buffers
     }
     v *= grad_scale;
+    const bool seen = v != 0.0f;
+    if (serv && !seen) inv_bias_correction1 = 0.0f;  // no data, no step
     if (lobe) {
         if (inside)
             v += _sb_cell_reg_grad((uint32_t)(idx % stride) - sb_first, sb_reg, [&](int j) {
@@ -458,7 +463,7 @@ __global__ void fused_adam_with_steps_qq_kernel(
     }
 
     [[maybe_unused]] _ShColorTrust trust;
-    if constexpr (color_trust_linear) {
+    if (color_trust_linear) {
         if (inside && !lobe) {
             trust = _ShColorTrust::make(ct, idx, stride);
             v *= trust.scale;
@@ -474,12 +479,16 @@ __global__ void fused_adam_with_steps_qq_kernel(
         g2 = g1g2.y;
     }
 
-    g1 = beta1 * g1 + (1.0f - beta1) * v;
-    g2 = beta2 * g2 + (1.0f - beta2) * v * v;
+    if constexpr (serv) {
+        if (seen) SlangServ::serv_vote1(v, &g1, &g2);
+    } else {
+        g1 = beta1 * g1 + (1.0f - beta1) * v;
+        g2 = beta2 * g2 + (1.0f - beta2) * v * v;
+    }
 
     float delta = -(lobe ? sb_lr : lr) * inv_bias_correction1 * g1 /
                   (sqrtf(g2 * inv_bias_correction2) + eps);
-    if constexpr (color_trust_linear)
+    if (color_trust_linear)
         if (!lobe) delta = trust.clamp_step(delta);
     x += delta;
 
@@ -564,7 +573,8 @@ void fused_adam_step_quantized_value(
     int value_bits,                     // 8 or 16
     ColorTrustState color_trust,
     SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    float grad_scale, bool zero_grad,
+    bool serv                           // SERV votes; optim 8, value 16 bits only
 ) {
     if (param_numel == 0 || num_splats == 0)
         return;
@@ -577,10 +587,11 @@ void fused_adam_step_quantized_value(
         lr, step, per_splat_steps.data_ptr(), \
         2.0f*l2_reg/(float)(num_splats*3), l2_reg_offset, \
         grad_scale, color_trust, \
-        num_splats*stride, stride, sb_first, sb.lr, sb.reg_weight(num_splats)
+        num_splats*stride, stride, sb_first, sb.lr, sb.reg_weight(num_splats), \
+        zero_grad
 
-    // 16 instantiations: (optim_bits in {4, 8}) x (value_bits in {8, 16}) x
-    // (zero_grad) x (color_trust_linear). Throw on any other combination.
+    // Adam: 16 instantiations, (optim_bits in {4, 8}) x (value_bits in {8, 16}) x
+    // (zero_grad) x (color_trust_linear). SERV: one, with runtime branches.
     #define _PICK_QQ(OB, VB) \
         (zero_grad \
              ? (color_trust.enabled \
@@ -590,7 +601,13 @@ void fused_adam_step_quantized_value(
                     ? fused_adam_with_steps_qq_kernel<BLOCK_SIZE, OB, VB, false, true> \
                     : fused_adam_with_steps_qq_kernel<BLOCK_SIZE, OB, VB, false, false>))
 
-    if (optim_bits == 4 && value_bits == 8) {
+    if (serv) {
+        if (optim_bits != 8 || value_bits != 16)
+            throw std::runtime_error(
+                "optimizer serv: this update path needs quantization_level 1");
+        fused_adam_with_steps_qq_kernel<BLOCK_SIZE, 8, 16, false, false, true>
+            <<<_LAUNCH_ARGS_1D(num_splats*stride, BLOCK_SIZE)>>>(_ARGS_TAIL_QQ);
+    } else if (optim_bits == 4 && value_bits == 8) {
         _PICK_QQ(4, 8)<<<_LAUNCH_ARGS_1D(num_splats*stride, BLOCK_SIZE)>>>(_ARGS_TAIL_QQ);
     } else if (optim_bits == 4 && value_bits == 16) {
         _PICK_QQ(4, 16)<<<_LAUNCH_ARGS_1D(num_splats*stride, BLOCK_SIZE)>>>(_ARGS_TAIL_QQ);

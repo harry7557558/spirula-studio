@@ -8731,6 +8731,38 @@ SS_MSG(projective_depth_lr_final_help,
     RU("Скорость обучения глубины в конце обучения. none сохраняет её постоянной."),
     TR("Eğitim sonundaki derinlik öğrenme oranı. Sabit tutmak için none yapın."));
 
+SS_MSG(optimizer,
+    EN("Optimizer"), JA("最適化手法"), ZH_HANS("优化器"), ZH_HANT("最佳化器"),
+    KO("최적화 방식"), DE("Optimierer"), FR("Optimiseur"), ES("Optimizador"),
+    PT("Otimizador"), IT("Ottimizzatore"), NL("Optimizer"), RU("Оптимизатор"),
+    TR("Optimize edici"));
+SS_MSG(optimizer_help,
+    EN("`adam` uses the rates below.\n`serv` is experimental: it steps by how "
+       "consistent recent gradients are, and sets its own splat rates."),
+    JA("`adam` は下の学習率を使います。\n`serv` は試験的です。最近の勾配の一貫性に"
+       "応じて動かし、スプラットの学習率は自動で決まります。"),
+    ZH_HANS("`adam` 使用下面的学习率。\n`serv` 为实验性：按近期梯度的一致程度决定"
+            "步长，并自行设定泼溅学习率。"),
+    ZH_HANT("`adam` 使用下面的學習率。\n`serv` 為實驗性：按近期梯度的一致程度決定"
+            "步長，並自行設定潑濺學習率。"),
+    KO("`adam`은 아래 학습률을 씁니다.\n`serv`는 실험적입니다. 최근 기울기가 얼마나 "
+       "일관된지에 따라 움직이며 스플랫 학습률을 스스로 정합니다."),
+    DE("`adam` nutzt die Raten unten.\n`serv` ist experimentell: Die Schrittweite "
+       "folgt der Einigkeit der letzten Gradienten, mit eigenen Splat-Raten."),
+    FR("`adam` utilise les taux ci-dessous.\n`serv` est expérimental : le pas suit "
+       "la cohérence des gradients récents, avec ses propres taux de splats."),
+    ES("`adam` usa las tasas de abajo.\n`serv` es experimental: el paso sigue la "
+       "coherencia de los gradientes recientes, con sus propias tasas de splats."),
+    PT("`adam` usa as taxas abaixo.\n`serv` é experimental: o passo segue a "
+       "coerência dos gradientes recentes, com as suas próprias taxas de splats."),
+    IT("`adam` usa i tassi qui sotto.\n`serv` è sperimentale: il passo segue la "
+       "coerenza dei gradienti recenti, con tassi propri per gli splat."),
+    NL("`adam` gebruikt de snelheden hieronder.\n`serv` is experimenteel: de stap "
+       "volgt hoe eensgezind recente gradiënten zijn, met eigen splatsnelheden."),
+    RU("`adam` использует скорости ниже.\n`serv` — экспериментальный: шаг зависит "
+       "от согласованности последних градиентов, скорости сплатов свои."),
+    TR("`adam` aşağıdaki oranları kullanır.\n`serv` deneyseldir: adım, son "
+       "gradyanların tutarlılığını izler ve splat oranlarını kendisi belirler."));
 SS_MSG(means_lr,
     EN("Movement rate"), JA("移動の学習率"), ZH_HANS("移动学习率"),
     ZH_HANT("移動學習率"), KO("이동 학습률"), DE("Lernrate der Bewegung"),

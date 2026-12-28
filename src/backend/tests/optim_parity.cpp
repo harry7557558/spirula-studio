@@ -207,9 +207,11 @@ int main(int argc, char** argv) {
 
     // ---- fused_adam_step_quantized_value ----
     // (optim_bits, value_bits, use quantized grad)
-    // The fourth column: 16-bit values under sh_relative_step.
-    const int qq_cases[5][4] = {{4, 8, 0, 0}, {8, 8, 1, 0}, {8, 16, 0, 0},
-                                {4, 16, 1, 0}, {8, 16, 0, 1}};
+    // The fourth column: 16-bit values under sh_relative_step. The fifth: SERV.
+    const int qq_cases[7][5] = {{4, 8, 0, 0, 0},  {8, 8, 1, 0, 0},
+                                {8, 16, 0, 0, 0}, {4, 16, 1, 0, 0},
+                                {8, 16, 0, 1, 0}, {8, 16, 0, 0, 1},
+                                {8, 16, 1, 1, 1}};
     const int64_t n_splat_blocks = (N + 255) / 256;
     for (auto& c : qq_cases) {
         const int obits = c[0], vbits = c[1];
@@ -254,7 +256,7 @@ int main(int argc, char** argv) {
             (float4*)d_ob, d_val, (float2*)d_vb, 1e-2f, 9,
             qq_steps, 0.f, 0.f, obits, vbits,
             vbits != 16 ? ColorTrustState{} : c[3] ? ct_rel : ct,
-            SbOptimCells{}, 1.f, !gq);
+            SbOptimCells{}, 1.f, !gq, /*serv=*/c[4] != 0);
         backend::device_synchronize();
         readback_f(acc, d_ob, n_blocks * 4);
         readback_f(acc, d_vb, n_blocks * 2);
@@ -375,7 +377,7 @@ int main(int argc, char** argv) {
         fused_adam_step_quantized_value(
             N, RN, ttv(v_grad, {N, RS, 1}), nullptr, nullptr, v_opt, (float4*)v_ob,
             v_val, (float2*)v_vb, 1e-2f, 9, DeviceVector<int32_t>{}, 0.01f, 0.1f,
-            8, 16, lct, sb, 1.f, false);
+            8, 16, lct, sb, 1.f, false, /*serv=*/false);
         backend::device_synchronize();
         readback_f(acc, v_ob, 4 * rb);
         readback_f(acc, v_vb, 2 * rb);

@@ -415,6 +415,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(bool, preallocate_splat_tensors, true, "perf", "expert", "")           \
                                                                              \
     /* ==== rates -- how fast each splat parameter is allowed to change ==== */ \
+    X(std::string, optimizer, "adam", "rates", "advanced", "adam|serv")      \
     X(float, projective_depth_lr, 0.01f, "rates", "advanced", "")          \
     X(std::optional<float>, projective_depth_lr_final, 0.0001f, "rates", "advanced", "") \
     X(float, means_lr, 0.000256f, "rates", "basic", "")                      \

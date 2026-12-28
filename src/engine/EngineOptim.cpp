@@ -516,7 +516,7 @@ static ProjectiveDepthOptim projective_depth_state(const OptimConfig& cfg) {
     depth.centers = s.projective_centers.data_ptr();
     depth.camera_indices = s.bilagrid_cur_cam_indices.data_ptr();
     depth.lr = cfg.lr_projective_depth;
-    depth.angular_lr = 3.333333f*cfg.lr_means;
+    depth.angular_lr = 3.333333f*cfg.lr_projective_angular;
     depth.angular_relative = cfg.use_scale_agnostic_mean;
     depth.single_observation = s.bilagrid_cur_cam_indices.size() == 1;
     bool photometric = cfg.projective_photometric && !s.gt.depth.data_ptr() && !s.gt.normal.data_ptr();
@@ -766,7 +766,7 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
             cfg.use_color_trust_region || cfg.color_is_linear,
             cfg.eps_tr, cfg.sh_relative_step,
             step_arg,
-            cfg.quantization_level
+            cfg.quantization_level, cfg.serv
         );
     };
 
@@ -894,7 +894,8 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
         visit,
         grad_q, projective_depth_state(cfg),
         step + 1, per_splat_steps,
-        grad_scale, zero_grad, engine().pca_reg.v_opacities
+        grad_scale, zero_grad, engine().pca_reg.v_opacities,
+        cfg.serv
     );
 
     // DC color update path. When non-SH quant is on the geometry kernel
@@ -974,7 +975,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             cfg.lr_features_sh, step + 1, per_splat_steps,
             cfg.sh_reg_weight, 0.0f,
             cfg.sh_optim_bits, /*value_bits=*/8, sh_trust, sb,
-            grad_scale, zero_grad);
+            grad_scale, zero_grad, cfg.serv);
     } else if (cfg.sh_value_bits != 32
                && engine().world.features_sh_quant16.initialized()) {
         // 16-bit value + (4 or 8)-bit optim.
@@ -990,7 +991,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             cfg.lr_features_sh, step + 1, per_splat_steps,
             cfg.sh_reg_weight, 0.0f,
             cfg.sh_optim_bits, /*value_bits=*/16, sh_trust, sb,
-            grad_scale, zero_grad);
+            grad_scale, zero_grad, cfg.serv);
     } else if (cfg.sh_optim_bits != 32 && engine().optim.sh_quant_state.initialized()) {
         // SH-quant (optim) only -- fp32 SH values.
         fused_adam_step_quantized(N,

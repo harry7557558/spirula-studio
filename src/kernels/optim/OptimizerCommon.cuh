@@ -23,6 +23,11 @@ namespace SlangProjectiveDepth {
 #include "generated/projective_depth.cuh"
 }
 
+namespace SlangServ {
+#include "generated/set_namespace.cuh"
+#include "generated/serv.cuh"
+}
+
 #include "kernels/optim/SbRegularizer.cuh"
 #include <core/Common.cuh>
 #include <core/Tensor.h>

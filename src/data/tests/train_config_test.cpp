@@ -287,6 +287,24 @@ static void background_options() {
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
 }
 
+static void optimizer_options() {
+    TrainConfig cfg;
+    spirula::RunState st;
+    const auto adam = spirula::build_step_config(cfg, st, 0).optim;
+    check(!adam.serv, "optimizer: adam by default");
+    cfg.optimizer = "serv";
+    cfg.num_iterations = 28000;
+    const auto a = spirula::build_step_config(cfg, st, 0).optim;
+    const auto b = spirula::build_step_config(cfg, st, 28000).optim;
+    check(a.serv, "optimizer: serv reaches the engine");
+    check(std::abs(a.lr_means - 0.039f) < 1e-6f,
+          "optimizer: serv's rates shrink with the square root of the run length");
+    check(std::abs(b.lr_scales / a.lr_scales - 0.12f) < 1e-4f,
+          "optimizer: serv cools over the second half");
+    check(a.lr_projective_angular == adam.lr_means,
+          "optimizer: the projective depth step keeps its own rate");
+}
+
 static void sh_relative_step_options() {
     TrainConfig cfg;
     check(cfg.sh_relative_step, "sh_relative_step defaults on");
@@ -434,6 +452,7 @@ int main(int argc, char** argv) {
     test_suppress_initial_scales();
     background_export_height();
     mask_mode_resolution();
+    optimizer_options();
     sh_relative_step_options();
     step_config_loss_map_gating();
     validation_and_early_stop_options();

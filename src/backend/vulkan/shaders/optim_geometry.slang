@@ -5,7 +5,7 @@
 //
 // Spec: kScaleAgnostic, kZeroGrad, kNonShQuant, kGqMask (bit per grad-quant
 // buffer: 1 means, 2 quats, 4 scales, 8 opac, 16 dc), kColorTrust (linear
-// splat colour space; features_dc only).
+// splat colour space; features_dc only), kServ (SERV votes instead of Adam).
 //
 // Barriers only exist in the kNonShQuant reduces, which every thread
 // reaches (`inside` masks work, never control flow around a reduce).
@@ -16,6 +16,7 @@
 #include "shaders/projection_utils.slang"
 #undef CudaDeviceExport
 #include "optim_quant.slang"
+#include "optim_rule.slang"
 #include "screen_size_hinge.slang"
 #include "visit.slang"
 
@@ -29,9 +30,9 @@ const int kNonShQuant = 0;
 const int kGqMask = 0;
 [SpecializationConstant]
 const int kColorTrust = 0;
+[SpecializationConstant]
+const int kServ = 0;
 
-static const float kGeoBeta1 = 0.9f;
-static const float kGeoBeta2 = 0.999f;
 static const float kGeoSh0 = 0.28209479177387814f;  // 1 / (2*sqrt(pi))
 
 [ForceInline]
@@ -175,8 +176,9 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
     bool regularize = true;
     if (inside) {
         float step = float(p.has_steps != 0 ? p.steps[gid] : p.scalar_step);
-        float ibc1 = 1.0f / (1.0f - pow(kGeoBeta1, step));
-        float ibc2 = 1.0f / (1.0f - pow(kGeoBeta2, step));
+        const bool serv = kServ != 0;
+        float ibc1 = optim_bias(serv, kRuleBeta1, step);
+        float ibc2 = optim_bias(serv, kRuleBeta2, step);
         float lr_means = p.lr_means * ibc1;
         float lr_quats = p.lr_quats * ibc1;
         float lr_scales = p.lr_scales * ibc1;
@@ -215,6 +217,9 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
                           p.gq_opac_bounds, p.v_opacities, block_id, gid,
                           gd_opac);
         bool rendered = gd_opac[0] != 0.0f;
+        // An unseen splat holds still under SERV.
+        if (serv && !rendered)
+            lr_scales = lr_opacs = lr_features_dc = 0.0f;
         if (p.has_visit != 0)
             p.visit_counters[gid] = visit_step(p.visit_counters[gid], rendered);
         regularize = !(p.skip_unrendered_reg != 0 && !rendered);
@@ -254,14 +259,8 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
             if (regularize) v_scale += screen_size_hinge_grad(
                 p.radii[gid], p.max_screen_size, p.max_screen_size_penalty,
                 scale,
-                oq_sqrt3(float3(g2[0], g2[1], g2[2]) * ibc2) +
-                    float3(kAdamEps));
-            [ForceUnroll]
-            for (int i = 0; i < 3; i++) {
-                g1[i] = kGeoBeta1 * g1[i] + (1.0f - kGeoBeta1) * v_scale[i];
-                g2[i] = kGeoBeta2 * g2[i] +
-                        (1.0f - kGeoBeta2) * v_scale[i] * v_scale[i];
-            }
+                optim_hinge_denom(serv, g2, ibc2, kAdamEps));
+            optim_accum3(serv, rendered, v_scale, g1, g2);
             float3 g1v = float3(g1[0], g1[1], g1[2]);
             float3 g2v = float3(g2[0], g2[1], g2[2]);
             float3 new_scale = scale - lr_scales * g1v /
@@ -295,17 +294,20 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
             oq_state_read<4>(kNonShQuant != 0, p.nq_quats_packed,
                              p.nq_quats_bounds, p.g1_quats, p.g2_quats,
                              block_id, gid, g1, g2);
-            [ForceUnroll]
-            for (int i = 0; i < 4; i++) {
-                g1[i] = kGeoBeta1 * g1[i] + (1.0f - kGeoBeta1) * v_quat[i];
-                g2[i] = kGeoBeta2 * g2[i] +
-                        (1.0f - kGeoBeta2) * v_quat[i] * v_quat[i];
+            float4 new_quat = quat;
+            if (serv) {
+                if (rendered) new_quat = serv_rotate_cells(
+                    quat, v_quat, lr_quats, g1, g2);
+            } else {
+                [ForceUnroll]
+                for (int i = 0; i < 4; i++)
+                    optim_accum1(false, true, v_quat[i], g1[i], g2[i]);
+                float4 g1v = float4(g1[0], g1[1], g1[2], g1[3]);
+                float4 g2v = float4(g2[0], g2[1], g2[2], g2[3]);
+                new_quat = normalize(
+                    quat - lr_quats * g1v /
+                               (oq_sqrt4(g2v * ibc2) + float4(kAdamEps)));
             }
-            float4 g1v = float4(g1[0], g1[1], g1[2], g1[3]);
-            float4 g2v = float4(g2[0], g2[1], g2[2], g2[3]);
-            float4 new_quat = normalize(
-                quat - lr_quats * g1v /
-                           (oq_sqrt4(g2v * ibc2) + float4(kAdamEps)));
             p.quats[4 * gid] = new_quat.x;
             p.quats[4 * gid + 1] = new_quat.y;
             p.quats[4 * gid + 2] = new_quat.z;
@@ -332,11 +334,11 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
             oq_state_read<1>(kNonShQuant != 0, p.nq_opacities_packed,
                              p.nq_opacities_bounds, p.g1_opacities,
                              p.g2_opacities, block_id, gid, g1, g2);
-            g1[0] = kGeoBeta1 * g1[0] + (1.0f - kGeoBeta1) * v_opac;
-            g2[0] = kGeoBeta2 * g2[0] + (1.0f - kGeoBeta2) * v_opac * v_opac;
+            optim_accum1(serv, rendered, v_opac, g1[0], g2[0]);
             float new_opac = opac - lr_opacs * g1[0] /
                                         (sqrt(max(g2[0] * ibc2, 0.0f)) +
                                          kAdamEps);
+            if (serv && rendered) new_opac = serv_clamp_logit(new_opac);
             p.opacities[gid] = new_opac;
             if (kNonShQuant != 0) {
                 nq_g1_opac[0] = g1[0];
@@ -390,7 +392,11 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
             oq_state_read<3>(kNonShQuant != 0, p.nq_means_packed,
                              p.nq_means_bounds, p.g1_means, p.g2_means,
                              block_id, gid, g1, g2);
-            if (kScaleAgnostic != 0) {
+            float3 serv_step = float3(0.0f);
+            if (serv) {
+                if (rendered) serv_step = serv_mean_step_cells(
+                    quat, scale, v_mean, g1, g2);
+            } else if (kScaleAgnostic != 0) {
                 float3 v_num =
                     apply_covar_to_vec(
                         quat,
@@ -402,24 +408,19 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
                 float v_den = p.radii[gid] * 0.6f;
                 [ForceUnroll]
                 for (int i = 0; i < 3; i++) {
-                    g1[i] = kGeoBeta1 * g1[i] + (1.0f - kGeoBeta1) * v_num[i];
-                    g2[i] = kGeoBeta2 * g2[i] + (1.0f - kGeoBeta2) *
+                    g1[i] = kRuleBeta1 * g1[i] + (1.0f - kRuleBeta1) * v_num[i];
+                    g2[i] = kRuleBeta2 * g2[i] + (1.0f - kRuleBeta2) *
                                 v_mean[i] * v_mean[i] * v_den * v_den;
                 }
             } else {
-                [ForceUnroll]
-                for (int i = 0; i < 3; i++) {
-                    g1[i] = kGeoBeta1 * g1[i] +
-                            (1.0f - kGeoBeta1) * v_mean[i];
-                    g2[i] = kGeoBeta2 * g2[i] +
-                            (1.0f - kGeoBeta2) * v_mean[i] * v_mean[i];
-                }
+                optim_accum3(false, true, v_mean, g1, g2);
             }
             float3 g1v = float3(g1[0], g1[1], g1[2]);
             float3 g2v = float3(g2[0], g2[1], g2[2]);
-            float3 new_mean = mean - lr_means * g1v /
-                                         (oq_sqrt3(g2v * ibc2) +
-                                          float3(kAdamEps));
+            float3 new_mean =
+                serv ? mean - lr_means * serv_step
+                     : mean - lr_means * g1v / (oq_sqrt3(g2v * ibc2) +
+                                                float3(kAdamEps));
             p.means[3 * gid] = new_mean.x;
             p.means[3 * gid + 1] = new_mean.y;
             p.means[3 * gid + 2] = new_mean.z;
@@ -488,11 +489,10 @@ void fused_optim_3dgs_geometry(uint3 wg: SV_GroupID,
             float g1[3], g2[3];
             oq_state_read<3>(kNonShQuant != 0, p.nq_dc_packed, p.nq_dc_bounds,
                              p.g1_means, p.g2_means, block_id, gid, g1, g2);
-            [ForceUnroll]
-            for (int i = 0; i < 3; i++) {
-                g1[i] = kGeoBeta1 * g1[i] + (1.0f - kGeoBeta1) * v_dc[i];
-                g2[i] = kGeoBeta2 * g2[i] +
-                        (1.0f - kGeoBeta2) * v_dc[i] * v_dc[i];
+            if (serv) {
+                if (rendered) serv_vote3_cells(v_dc, g1, g2);
+            } else {
+                optim_accum3(false, true, v_dc, g1, g2);
             }
             float3 g1v = float3(g1[0], g1[1], g1[2]);
             float3 g2v = float3(g2[0], g2[1], g2[2]);

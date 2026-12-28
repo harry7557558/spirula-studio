@@ -25,6 +25,7 @@
 #include "atomic_float.slang"
 #include "proj_bwd_common.slang"
 #include "optim_quant.slang"
+#include "optim_rule.slang"
 #include "screen_size_hinge.slang"
 #include "visit.slang"
 
@@ -40,10 +41,10 @@ const int kLevel = 0;
 const int kNonShQuant = 0;
 [SpecializationConstant]
 const int kVwMask = 0;
+[SpecializationConstant]
+const int kServ = 0;  // SERV votes instead of Adam (optim_rule.slang)
 
 static const float kFpboEps = 1e-15f;
-static const float kFpboBeta1 = 0.9f;
-static const float kFpboBeta2 = 0.999f;
 static const float kSh0 = 0.28209479177387814f;
 
 struct FpboParams {
@@ -245,7 +246,7 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     // see that and warns 160 times across this file's variants.
     PbSplat s = {};
     PbGrads g = pb_grads_zero();
-    bool regularize = true;
+    bool regularize = true, rendered = false;
     float projective_gradient = 0;
     bool projective_active = false;
     if (inside) {
@@ -278,7 +279,7 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         gindex_t vpitch = sha.pair_pitch;
         SS_DISPATCH_CAM_DIST(_fpbo_call)
 
-        bool rendered = g.v_opacity != 0.0f;
+        rendered = g.v_opacity != 0.0f;
         if (p.has_visit != 0)
             p.visit_counters[gid] = visit_step(p.visit_counters[gid], rendered);
         regularize = !(p.skip_unrendered_reg != 0 && !rendered);
@@ -324,8 +325,11 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float step = 0.0f;
     if (inside)
         step = float(p.has_steps != 0 ? p.steps[gid] : p.scalar_step);
-    float ibc1 = 1.0f / (1.0f - pow(kFpboBeta1, step));
-    float ibc2 = 1.0f / (1.0f - pow(kFpboBeta2, step));
+    const bool serv = kServ != 0;
+    float ibc1 = optim_bias(serv, kRuleBeta1, step);
+    float ibc2 = optim_bias(serv, kRuleBeta2, step);
+    // Scales the non-SH steps: an unseen splat holds still under SERV.
+    const float lr_seen = serv && !rendered ? 0.0f : ibc1;
 
     // Hoisted quantized-state registers + per-thread (u, log_s) bounds.
     // Zero-init: assigned under `inside` in the per-attribute update blocks
@@ -350,17 +354,12 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         if (regularize) g.v_scale += screen_size_hinge_grad(
             p.radii[gid], p.max_screen_size, p.max_screen_size_penalty,
             s.scale,
-            oq_sqrt3(float3(g2[0], g2[1], g2[2]) * ibc2) + float3(kFpboEps));
-        [ForceUnroll]
-        for (int i = 0; i < 3; i++) {
-            g1[i] = kFpboBeta1 * g1[i] + (1.0f - kFpboBeta1) * g.v_scale[i];
-            g2[i] = kFpboBeta2 * g2[i] +
-                    (1.0f - kFpboBeta2) * g.v_scale[i] * g.v_scale[i];
-        }
+            optim_hinge_denom(serv, g2, ibc2, kFpboEps));
+        optim_accum3(serv, rendered, g.v_scale, g1, g2);
         float3 g1v = float3(g1[0], g1[1], g1[2]);
         float3 g2v = float3(g2[0], g2[1], g2[2]);
         float3 new_scale =
-            s.scale - p.lr_scales * ibc1 * g1v /
+            s.scale - p.lr_scales * lr_seen * g1v /
                           (oq_sqrt3(g2v * ibc2) + float3(kFpboEps));
         // 2DGS: z stays at or below the disc, so a collapsed disc reads as dead.
         if (p.surfel != 0) new_scale.z = min(new_scale.z, max(new_scale.x, new_scale.y));
@@ -391,17 +390,19 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         oq_state_read<4>(kNonShQuant != 0, p.nq_quats_packed,
                           p.nq_quats_bounds, p.g1_quats, p.g2_quats,
                           block_id, gid, g1, g2);
-        [ForceUnroll]
-        for (int i = 0; i < 4; i++) {
-            g1[i] = kFpboBeta1 * g1[i] + (1.0f - kFpboBeta1) * g.v_quat[i];
-            g2[i] = kFpboBeta2 * g2[i] +
-                    (1.0f - kFpboBeta2) * g.v_quat[i] * g.v_quat[i];
+        if (serv) {
+            if (rendered) new_quat = serv_rotate_cells(
+                new_quat, g.v_quat, p.lr_quats, g1, g2);
+        } else {
+            [ForceUnroll]
+            for (int i = 0; i < 4; i++)
+                optim_accum1(false, true, g.v_quat[i], g1[i], g2[i]);
+            float4 g1v = float4(g1[0], g1[1], g1[2], g1[3]);
+            float4 g2v = float4(g2[0], g2[1], g2[2], g2[3]);
+            new_quat -= p.lr_quats * ibc1 * g1v /
+                        (oq_sqrt4(g2v * ibc2) + float4(kFpboEps));
+            new_quat = normalize(new_quat);
         }
-        float4 g1v = float4(g1[0], g1[1], g1[2], g1[3]);
-        float4 g2v = float4(g2[0], g2[1], g2[2], g2[3]);
-        new_quat -= p.lr_quats * ibc1 * g1v /
-                    (oq_sqrt4(g2v * ibc2) + float4(kFpboEps));
-        new_quat = normalize(new_quat);
         p.quats[4 * gid] = new_quat.x;
         p.quats[4 * gid + 1] = new_quat.y;
         p.quats[4 * gid + 2] = new_quat.z;
@@ -428,12 +429,11 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         oq_state_read<1>(kNonShQuant != 0, p.nq_opacities_packed,
                           p.nq_opacities_bounds, p.g1_opacities,
                           p.g2_opacities, block_id, gid, g1, g2);
-        g1[0] = kFpboBeta1 * g1[0] + (1.0f - kFpboBeta1) * g.v_opacity;
-        g2[0] = kFpboBeta2 * g2[0] +
-                (1.0f - kFpboBeta2) * g.v_opacity * g.v_opacity;
+        optim_accum1(serv, rendered, g.v_opacity, g1[0], g2[0]);
         float new_opac = s.in_opacity -
-                         p.lr_opacs * ibc1 * g1[0] /
+                         p.lr_opacs * lr_seen * g1[0] /
                              (sqrt(max(g2[0] * ibc2, 0.0f)) + kFpboEps);
+        if (serv && rendered) new_opac = serv_clamp_logit(new_opac);
         p.opacities[gid] = new_opac;
         if (kNonShQuant != 0) {
             nq_g1_opac[0] = g1[0];
@@ -458,7 +458,11 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         oq_state_read<3>(kNonShQuant != 0, p.nq_means_packed,
                           p.nq_means_bounds, p.g1_means, p.g2_means,
                           block_id, gid, g1, g2);
-        if (kScaleAgnostic != 0) {
+        float3 serv_step = float3(0.0f);
+        if (serv) {
+            if (rendered) serv_step = serv_mean_step_cells(
+                normalize(s.quat), s.scale, g.v_mean, g1, g2);
+        } else if (kScaleAgnostic != 0) {
             float3 v_num =
                 apply_covar_to_vec(
                     s.quat,
@@ -470,24 +474,19 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             float v_den = p.radii[gid] * 0.6f;
             [ForceUnroll]
             for (int i = 0; i < 3; i++) {
-                g1[i] = kFpboBeta1 * g1[i] + (1.0f - kFpboBeta1) * v_num[i];
-                g2[i] = kFpboBeta2 * g2[i] + (1.0f - kFpboBeta2) *
+                g1[i] = kRuleBeta1 * g1[i] + (1.0f - kRuleBeta1) * v_num[i];
+                g2[i] = kRuleBeta2 * g2[i] + (1.0f - kRuleBeta2) *
                             g.v_mean[i] * g.v_mean[i] * v_den * v_den;
             }
         } else {
-            [ForceUnroll]
-            for (int i = 0; i < 3; i++) {
-                g1[i] = kFpboBeta1 * g1[i] +
-                        (1.0f - kFpboBeta1) * g.v_mean[i];
-                g2[i] = kFpboBeta2 * g2[i] +
-                        (1.0f - kFpboBeta2) * g.v_mean[i] * g.v_mean[i];
-            }
+            optim_accum3(false, true, g.v_mean, g1, g2);
         }
         float3 g1v = float3(g1[0], g1[1], g1[2]);
         float3 g2v = float3(g2[0], g2[1], g2[2]);
         float3 new_mean =
-            s.mean - p.lr_means * ibc1 * g1v /
-                         (oq_sqrt3(g2v * ibc2) + float3(kFpboEps));
+            serv ? s.mean - p.lr_means * serv_step
+                 : s.mean - p.lr_means * ibc1 * g1v /
+                                (oq_sqrt3(g2v * ibc2) + float3(kFpboEps));
         p.means[3 * gid] = new_mean.x;
         p.means[3 * gid + 1] = new_mean.y;
         p.means[3 * gid + 2] = new_mean.z;
@@ -532,16 +531,15 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         float g1[3], g2[3];
         oq_state_read<3>(kNonShQuant != 0, p.nq_dc_packed, p.nq_dc_bounds,
                           p.g1_dc, p.g2_dc, block_id, gid, g1, g2);
-        [ForceUnroll]
-        for (int i = 0; i < 3; i++) {
-            g1[i] = kFpboBeta1 * g1[i] + (1.0f - kFpboBeta1) * v_dc[i];
-            g2[i] = kFpboBeta2 * g2[i] +
-                    (1.0f - kFpboBeta2) * v_dc[i] * v_dc[i];
+        if (serv) {
+            if (rendered) serv_vote3_cells(v_dc, g1, g2);
+        } else {
+            optim_accum3(false, true, v_dc, g1, g2);
         }
         float3 g1v = float3(g1[0], g1[1], g1[2]);
         float3 g2v = float3(g2[0], g2[1], g2[2]);
         float3 denom = oq_sqrt3(g2v * ibc2) + float3(kFpboEps);
-        float3 delta = float3(-p.lr_features_dc * ibc1) * (g1v / denom);
+        float3 delta = float3(-p.lr_features_dc * lr_seen) * (g1v / denom);
         float3 new_dc;
         if (kColorTrust != 0) {
             float opac = _fp_sigmoid(s.in_opacity);
@@ -645,6 +643,7 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         float* sh_g2 = elem_at(p.g2_sh, sh_off);
         for (int i = 0; i < 3 * num_sh; ++i) {
             float sh_coeff = sh_v[i];
+            const bool seen = g.v_sh[i / 3][i % 3] != 0.0f;
             float v_sh_coeff =
                 g.v_sh[i / 3][i % 3] + reg_weight * sh_coeff;
             const int ch = i % 3;
@@ -656,11 +655,9 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 // v_sh_coeff /= linear_rgb_to_srgb_grad(c_ch);
                 v_sh_coeff *= exp(c_ch);
             }
-            float g1 = kFpboBeta1 * sh_g1[i] +
-                       (1.0f - kFpboBeta1) * v_sh_coeff;
-            float g2 = kFpboBeta2 * sh_g2[i] +
-                       (1.0f - kFpboBeta2) * v_sh_coeff * v_sh_coeff;
-            float delta = -lr_sh * g1 /
+            float g1 = sh_g1[i], g2 = sh_g2[i];
+            optim_accum1(serv, seen, v_sh_coeff, g1, g2);
+            float delta = -(serv && !seen ? 0.0f : lr_sh) * g1 /
                           (sqrt(max(g2 * ibc2, 0.0f)) + kFpboEps);
             if (kColorTrust != 0) {
                 float clip = (ch == 0) ? clip_dc.x : (ch == 1) ? clip_dc.y
@@ -685,12 +682,11 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 const float x = sh_v[sb_c0 + k];
                 const float v =
                     g.v_sb[k / 3][k % 3] + (i < 3 ? reg[i] : 0.0f);
-                float g1 =
-                    kFpboBeta1 * sh_g1[sb_c0 + k] + (1.0f - kFpboBeta1) * v;
-                float g2 = kFpboBeta2 * sh_g2[sb_c0 + k] +
-                           (1.0f - kFpboBeta2) * v * v;
+                const bool seen = g.v_sb[k / 3][k % 3] != 0.0f;
+                float g1 = sh_g1[sb_c0 + k], g2 = sh_g2[sb_c0 + k];
+                optim_accum1(serv, seen, v, g1, g2);
                 sh_v[sb_c0 + k] =
-                    x - lr_sb * g1 / (sqrt(max(g2 * ibc2, 0.0f)) + kFpboEps);
+                    x - (serv && !seen ? 0.0f : lr_sb) * g1 / (sqrt(max(g2 * ibc2, 0.0f)) + kFpboEps);
                 sh_g1[sb_c0 + k] = g1;
                 sh_g2[sb_c0 + k] = g2;
             }
@@ -756,13 +752,17 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                     v_sh_coeff.y /= linear_rgb_to_srgb_grad(c_dc.y);
                     v_sh_coeff.z /= linear_rgb_to_srgb_grad(c_dc.z);
                 }
-                float3 g1_upd = kFpboBeta1 * g1v +
-                                (1.0f - kFpboBeta1) * v_sh_coeff;
-                float3 g2_upd = kFpboBeta2 * g2v +
-                                (1.0f - kFpboBeta2) * v_sh_coeff *
-                                    v_sh_coeff;
+                float3 g1_upd = g1v, g2_upd = g2v;
+                float3 lr_cell = float3(-lr_sh);
+                [ForceUnroll]
+                for (int ch = 0; ch < 3; ch++) {
+                    const bool seen = g.v_sh[j][ch] != 0.0f;
+                    optim_accum1(serv, seen, v_sh_coeff[ch], g1_upd[ch],
+                                 g2_upd[ch]);
+                    if (serv && !seen) lr_cell[ch] = 0.0f;
+                }
                 float3 denom = oq_sqrt3(g2_upd * ibc2) + float3(kFpboEps);
-                float3 sh_delta = float3(-lr_sh) * (g1_upd / denom);
+                float3 sh_delta = lr_cell * (g1_upd / denom);
                 if (kColorTrust != 0) {
                     sh_delta = clamp(sh_delta, -clip_dc, clip_dc);
                     sh_delta.x = isfinite(sh_delta.x) ? sh_delta.x : 0.0f;
@@ -812,9 +812,11 @@ void fpbo(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                         p.sh_value_packed, cell, sh_value_old_mm);
                     const float v =
                         g.v_sb[k / 3][k % 3] + (i < 3 ? reg[i] : 0.0f);
-                    float g1 = kFpboBeta1 * ab.x + (1.0f - kFpboBeta1) * v;
-                    float g2 = kFpboBeta2 * ab.y + (1.0f - kFpboBeta2) * v * v;
-                    const float x_new = x - lr_sb * g1 /
+                    const bool seen = g.v_sb[k / 3][k % 3] != 0.0f;
+                    float g1 = ab.x, g2 = ab.y;
+                    optim_accum1(serv, seen, v, g1, g2);
+                    const float x_new = x -
+                        (serv && !seen ? 0.0f : lr_sb) * g1 /
                         (sqrt(max(g2 * ibc2, 0.0f)) + kFpboEps);
                     float2 us = qadam_g1g2_to_us(g1, g2);
                     u_sb_vals[k / 3][k % 3] = us.x;

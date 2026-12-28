@@ -229,6 +229,21 @@ float late_lr_factor(int step, int max_steps, float scale, float start) {
     return std::pow(scale, (t - start) / (1.0f - start));
 }
 
+// The published SERV step sizes (its v7 preset) and schedule. They are per
+// unit vote, so Adam's rates do not carry over; the lobes keep their own.
+static void set_serv_rates(OptimConfig& o, int step, int max_steps) {
+    const float n = (float)std::max(max_steps, 1);
+    const float t = std::min((float)step / n, 1.0f);
+    const float pace = std::sqrt(7000.0f / std::max(7000.0f, n));
+    const float cool = 1.0f - 0.88f * std::max(0.0f, 2.0f * t - 1.0f);
+    o.lr_means       = pace * 0.078f * std::exp(-3.5f * t);
+    o.lr_scales      = pace * cool * 0.039f;
+    o.lr_quats       = pace * cool * 0.027f;
+    o.lr_opacities   = pace * cool * 0.075f;
+    o.lr_features_dc = pace * cool * 0.043f;
+    o.lr_features_sh = pace * cool * 0.0075f;
+}
+
 
 // ===========================================================================
 // Splat seeding (3dgs branch)
@@ -761,6 +776,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     float means_lr = scheduled_lr(step, max_steps_lr, c.means_lr, c.means_lr_final);
     if (!c.use_scale_agnostic_mean) means_lr *= alpha;
     cfg.optim.lr_means       = means_lr;
+    cfg.optim.lr_projective_angular = means_lr;
     cfg.optim.lr_projective_depth = scheduled_lr(step,max_steps_lr,
         c.projective_depth_lr,c.projective_depth_lr_final);
     cfg.optim.projective_photometric = true;
@@ -816,6 +832,8 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.optim.color_is_linear = st.splat_linear;
     cfg.optim.use_color_trust_region = st.splat_linear;
     cfg.optim.sh_relative_step = st.splat_linear && c.sh_relative_step;
+    cfg.optim.serv = c.optimizer == "serv";
+    if (cfg.optim.serv) set_serv_rates(cfg.optim, step, max_steps_lr);
     // Wide while colours still have stops to travel (a light seeded at white),
     // down to 1e-8 by the end (docs/notes/color-transfer.md).
     cfg.optim.eps_tr = 1e-4f * std::pow(1e-4f, (float)step / std::max(max_steps_lr, 1));
