@@ -227,6 +227,32 @@ to 0.15 deg / 2.2 cm (measured 2026-09-28), and the photo-anchored and
 LAS-anchored routes agree with each other as above. Overlays of the scan's
 colours on insv frames line up (AC unit, pipe, brick courses).
 
+## Speed of the maps
+
+Ryzen 7 7800X3D (8 cores) and RTX 5070, 2026-12-27; the whole of `spirula lidar`
+or `spirula e57`, or its map stage alone. "Before" is the renderer the CPU
+column still matches bit for bit.
+
+| Scan | Views | Before | CPU | GPU |
+|---|---|---|---|---|
+| ROS bag, 7M points, two fisheyes, whole run | 438 | 81 s | 33 s | 20 s |
+| XGRIDS LAS, 83M points (40M drawn), map stage | 2138 | 534 s* | 185 s* | 44 s |
+| FJD E57, panoramas, whole run | 51 | 9.7 s | 6.5 s | 5.3 s |
+| Matterport E57, pinhole, whole run | 54 | 13.9 s | 9.3 s | 8.4 s |
+
+\* projected from the first 174 and 291 views.
+
+One view of the first two takes 1.4 and 1.9 ms on the RTX 5070, 19 and 32 ms on
+that CPU's integrated GPU, and 196 and 356 ms on one core (692 and 1322 before).
+On a GPU the PNGs are then most of the time, so they are written with the Sub
+filter at deflate level 1: 87 ms for a pair where Paeth at the default level took
+281, and 4% fewer bytes over the ROS bag's maps.
+
+On the CPU the gain comes from drawing cells near to far, so that most points
+lose to a nearer one before the lens's fold test; from culling cells by the
+lens's own field of view; and from unprojecting the pixels once a camera instead
+of once a view.
+
 ## What was tried
 
 - **Centres-only Umeyama** on the anchors: 1.9 deg off the anchors' own

@@ -9,6 +9,9 @@
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
+#ifdef SS_HAVE_SCAN_GPU
+#include "nn/Device.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -281,6 +284,12 @@ bool run_lidar_step(const LidarJob& job, const std::string& dataset,
     };
     app::lidar::DatasetResult r;
     bool threw = false;
+#ifdef SS_HAVE_SCAN_GPU
+    // The maps' device, handed back as DatasetPrep::run does its own.
+    struct ReleaseDevice {
+        ~ReleaseDevice() { nn::shutdown(); }
+    } release_device;
+#endif
     try {
         r = app::lidar::write_lidar_dataset(opt, log, &cancel, progress, live);
     } catch (const std::exception& e) {

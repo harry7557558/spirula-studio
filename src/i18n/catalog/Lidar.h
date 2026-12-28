@@ -914,6 +914,38 @@ SS_MSG(colorizing,
     RU("Скан не содержит цвета; точки берут его из изображений"),
     TR("Taramada renk yok; noktaları rengini görüntülerden alır"));
 
+// {0} is a GPU's name.
+SS_MSG(maps_on_device,
+    EN("Depth maps are rendered on {0}"),
+    JA("深度マップは {0} で描画します"),
+    ZH_HANS("深度图在 {0} 上渲染"),
+    ZH_HANT("深度圖在 {0} 上算繪"),
+    KO("깊이 맵은 {0}에서 렌더링합니다"),
+    DE("Die Tiefenkarten werden auf {0} gerendert"),
+    FR("Les cartes de profondeur sont rendues sur {0}"),
+    ES("Los mapas de profundidad se renderizan en {0}"),
+    PT("Os mapas de profundidade são renderizados em {0}"),
+    IT("Le mappe di profondità sono renderizzate su {0}"),
+    NL("Dieptekaarten worden gerenderd op {0}"),
+    RU("Карты глубины строятся на {0}"),
+    TR("Derinlik haritaları {0} üzerinde işleniyor"));
+
+// {0} says why not on a GPU, in English: too little memory, or no device.
+SS_MSG(maps_on_host,
+    EN("Depth maps are rendered on the CPU, which is slower ({0})"),
+    JA("深度マップは CPU で描画します。時間がかかります（{0}）"),
+    ZH_HANS("深度图在 CPU 上渲染，速度较慢（{0}）"),
+    ZH_HANT("深度圖在 CPU 上算繪，速度較慢（{0}）"),
+    KO("깊이 맵을 CPU에서 렌더링하며, 더 느립니다 ({0})"),
+    DE("Die Tiefenkarten werden auf der CPU gerendert, was langsamer ist ({0})"),
+    FR("Les cartes de profondeur sont rendues sur le processeur, plus lentement ({0})"),
+    ES("Los mapas de profundidad se renderizan en la CPU, más lento ({0})"),
+    PT("Os mapas de profundidade são renderizados na CPU, mais lento ({0})"),
+    IT("Le mappe di profondità sono renderizzate sulla CPU, più lentamente ({0})"),
+    NL("Dieptekaarten worden op de CPU gerenderd, wat langzamer is ({0})"),
+    RU("Карты глубины строятся на процессоре, это медленнее ({0})"),
+    TR("Derinlik haritaları CPU üzerinde işleniyor, bu daha yavaştır ({0})"));
+
 // Read back by the dataset screen: {0} stays before {1} with a separator.
 SS_MSG(progress_maps,
     EN("Depth maps: {0} / {1}"),

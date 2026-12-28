@@ -199,11 +199,11 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp
          ${SS_SRC}/app/Pano360Probe.cpp)
-    list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1)
+    list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1 SS_HAVE_SCAN_GPU=1)
     if(SS_BUILD_SFM)
         list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
     endif()
-    list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
+    list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur ss_scandepth)
     # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.
     list(REMOVE_ITEM SS_TOOL_SOURCES ${SS_SRC}/app/DepthPng.cpp)
     if(SS_ENABLE_PATENTED)

@@ -1686,6 +1686,17 @@ so a silhouette does not creep into the sky). Normals are taken from that depth
 with the engine's own stencil (`points_to_normal`), in the camera's OpenCV
 frame, facing it.
 
+`MapRenderer` draws them on the inference layer's device
+(`scandepth/ScanDepthGpu.h`, Vulkan) when the build has that layer
+(`SS_BUILD_SAM`) and 12 bytes a drawn point, 24 a map pixel and 512 MB to spare
+fit its free memory: under 600 MB for the points and maps of a full 40M-point
+draw. Otherwise, or once the device fails, they are drawn on the CPU; the log
+says which, and `SS_SCAN_CPU=1` forces the latter. The two agree but for points
+that single precision puts in the pixel beside: on four real scans at most
+0.04% of pixels are drawn by one alone and 0.09% are over 1 mm apart.
+`scan_depth_gpu_test` holds them together for every lens model. Timings are in
+[the alignment notes](notes/lidar-alignment.md#speed-of-the-maps).
+
 The maps are 1600 px on the long side, so every face of one camera shares a
 size and batches without the trainer resampling across the holes. Depth is
 16-bit millimetres, 0 where the scan says nothing (the sky, and anything past

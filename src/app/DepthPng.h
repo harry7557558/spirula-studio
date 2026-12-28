@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace app {
 
@@ -13,5 +14,11 @@ namespace app {
 // compression failure, with nothing left behind.
 bool save_depth_png16(const std::string& path, const uint16_t* data, int width,
                       int height);
+
+// A laser scan's maps (app/ScanDepth.h, MapRenderer), written for speed: depth
+// in metres as 16-bit millimetres, 0 where none or past 65.5 m, and RGB normals.
+bool save_scan_maps(const std::string& depth_path, const std::string& normal_path,
+                    const std::vector<float>& depth, const std::vector<uint8_t>& normal, int width,
+                    int height);
 
 }  // namespace app

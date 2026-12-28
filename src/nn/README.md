@@ -363,6 +363,9 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
      neither of which is a full-resolution map.
 
    The wide kernel's own `uint` index is the next wall, at 2^32 elements.
+8. No `%` on an integer that can be negative: it is `OpSRem`, which Vulkan
+   leaves undefined there. NVIDIA divides unsigned, so `(x % w + w) % w` is
+   right only when `w` is a power of two, and the validation layer is silent.
 
 ### Where each model sits
 

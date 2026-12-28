@@ -381,18 +381,6 @@ std::string stem_of(const std::string& s) {
     return s.substr(0, dot);
 }
 
-void write_normal_png(const fs::path& path, const std::vector<float>& n, int w, int h) {
-    std::vector<uint8_t> px(n.size(), 0);
-    for (size_t k = 0; k * 3 < n.size(); k++) {
-        const float* v = &n[k * 3];
-        if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 0.25f) continue;
-        for (int c = 0; c < 3; c++)
-            px[k * 3 + c] = (uint8_t)std::lround(std::clamp(127.5f + 127.5f * v[c], 0.0f, 255.0f));
-    }
-    if (!stbi_write_png(path.string().c_str(), w, h, 3, px.data(), w * 3))
-        throw std::runtime_error("cannot write " + path.string());
-}
-
 // Images whose name (by stem) is in `drop` taken out, with their observations;
 // a point left with fewer than two goes too.
 void remove_images(ColModel& m, const std::set<std::string>& drop) {
@@ -1711,6 +1699,9 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     std::vector<double>().swap(draw_xyz);
     std::vector<uint8_t>().swap(draw_rgb);
     if (!any_color && n_seed) log(lmsg::colorizing.get());
+    MapRenderer maps(depth_cloud, (size_t)kMapSide * kMapSide);
+    if (!maps.device().empty()) log(format(lmsg::maps_on_device, {maps.device()}));
+    else if (!maps.why_host().empty()) log(format(lmsg::maps_on_host, {maps.why_host()}));
 
     // ---- per image: depth and normals, who sees which scan point, and
     // whether the scan has anything where the model's own points are ----
@@ -1764,8 +1755,9 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                 for (int c = 0; c < 3; c++) m.c2w[r * 4 + c] = Rc2w[r * 3 + c];
                 m.c2w[r * 4 + 3] = r == 0 ? C.x : r == 1 ? C.y : C.z;
             }
-            std::vector<float> depth, normal;
-            render_depth_normal(depth_cloud, m, ray, depth, normal);
+            std::vector<float> depth;
+            std::vector<uint8_t> normal;
+            maps.render(m, ray, depth, normal);
             // What the mask takes out (a passer-by in front of a wall) the scan
             // cannot speak for: blank in the maps and seen by nothing, to the
             // edge of every map pixel it touches.
@@ -1827,39 +1819,29 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
             }
             const std::string stem = stem_of(f.rel);
             if (opt.depth_maps) {
-                std::vector<uint16_t> mm(depth.size(), 0);
-                for (size_t j = 0; j < depth.size(); j++) {
-                    const double v = depth[j] * 1000.0;
-                    if (depth[j] > 0 && v <= 65535.0)
-                        mm[j] = (uint16_t)std::max<long>(1, std::lround(v));
-                }
                 const fs::path dp = ds / "depths" / (stem + ".png");
                 const fs::path np = ds / "normals" / (stem + ".png");
                 fs::create_directories(dp.parent_path());
                 fs::create_directories(np.parent_path());
-                if (!save_depth_png16(dp.string(), mm.data(), m.width, m.height))
-                    throw std::runtime_error("cannot write " + dp.string());
-                write_normal_png(np, normal, m.width, m.height);
+                if (!save_scan_maps(dp.string(), np.string(), depth, normal, m.width, m.height))
+                    throw std::runtime_error("cannot write " + dp.string() + " or " + np.string());
             }
             // The scan points this image sees.
             unsigned char* rgb = nullptr;
             int iw = 0, ih = 0, ic = 0;
             if (!any_color && n_seed) rgb = stbi_load(pd.image_filenames[pi].c_str(), &iw, &ih, &ic, 3);
-            const Vec3 o{depth_cloud.origin[0], depth_cloud.origin[1], depth_cloud.origin[2]};
+            const std::shared_ptr<const MapLens> lens = maps.lens(m);
             for (size_t s = 0; s < n_seed; s++) {
                 const Vec3 X{seed_xyz[s * 3], seed_xyz[s * 3 + 1], seed_xyz[s * 3 + 2]};
                 const Vec3 p = sfm::mul(Rw2c, X - C);
-                const double range = p.norm();
-                if (m.model == (int)CameraModelType::PINHOLE && p.z < 0.01) continue;
                 const double pr[3] = {p.x, p.y, p.z};
-                double uv[2];
-                if (!camhost::project_ray(pr, m.model, m.tier, m.dist, uv)) continue;
-                const double px = m.fx * uv[0] + m.cx, py = m.fy * uv[1] + m.cy;
-                const float d = depth_at(px, py);
+                double px[2];
+                if (!map_pixel(*lens, pr, px)) continue;
+                const float d = depth_at(px[0], px[1]);
                 if (!(d > 0)) continue;
-                const double want = ray ? range : p.z;
+                const double want = ray ? p.norm() : p.z;
                 if (std::fabs(want - d) > kSeenRatio * d + kSeenSlack) continue;
-                const float ox = (float)(px / sx), oy = (float)(py / sy);
+                const float ox = (float)(px[0] / sx), oy = (float)(px[1] / sy);
                 const uint32_t h = (uint32_t)splitmix64(((uint64_t)s << 24) ^ f.image);
                 std::lock_guard<std::mutex> lk(stripes[s % kStripes]);
                 Seen* slot = &seen[s * (size_t)cap];
@@ -1880,7 +1862,6 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                 }
             }
             if (rgb) stbi_image_free(rgb);
-            (void)o;
             std::lock_guard<std::mutex> lk(mu);
             for (auto& [id, has] : votes) (has ? gap_votes[id].second : gap_votes[id].first)++;
             res.depth_maps += opt.depth_maps;
