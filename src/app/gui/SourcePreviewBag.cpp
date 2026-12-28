@@ -214,7 +214,7 @@ void SourcePreview::bag_sweeps(int lidar, int clock) {
             reader->frame_times.push_back((double)(stamp - sweeps->stamps.front()) * 1e-9);
         reader->seconds = reader->frame_times.back() + period;
     }
-    constexpr int kWide = 1080;
+    static constexpr int kWide = 1080;
     reader->sizes = {{kWide, sweeps->framing.height(kWide)}};
     char ring[32];
     std::snprintf(ring, sizeof ring, "%g", sweeps->framing.ring);
