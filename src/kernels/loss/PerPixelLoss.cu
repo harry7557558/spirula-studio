@@ -3,6 +3,7 @@
 #include "core/Interpolation.cuh"
 #include "kernels/densify/Densify.cuh"  // canny_edge_filter_tensor
 
+#include <deque>
 #include <cooperative_groups.h>
 #include <cooperative_groups/reduce.h>
 namespace cg = cooperative_groups;
@@ -100,7 +101,7 @@ inline __device__ bool isTotalReduce(LossIndex idx) {
 
 
 __global__ void per_pixel_losses_forward_kernel(
-    const size_t batch_size,
+    const size_t batch_size, bool per_view,
     const size_t pixels_per_image,
     const int W_render, const int H_render,
     // Per-modality GT (H, W). When the GT buffer is at the same resolution as
@@ -236,7 +237,7 @@ __global__ void per_pixel_losses_forward_kernel(
             continue;
         loss_reduced = cg::reduce(warp, loss, cg::plus<float>());
         if (block.thread_rank() == 0 && loss_reduced != 0.0f && isfinite(loss_reduced)) {
-            int which = atomicAddWhich((RawLossIndex)i);
+            int which = per_view ? 1 : atomicAddWhich((RawLossIndex)i);
             if (which == 0 || which == 2)
                 atomicAdd(out_losses + i, loss_reduced);
             if (which == 1 || which == 2)
@@ -246,7 +247,7 @@ __global__ void per_pixel_losses_forward_kernel(
 }
 
 __global__ void per_pixel_losses_backward_kernel(
-    const size_t batch_size,
+    const size_t batch_size, bool per_view,
     const size_t pixels_per_image,
     const int W_render, const int H_render,
     const int W_ref_depth,  const int H_ref_depth,
@@ -305,7 +306,7 @@ __global__ void per_pixel_losses_backward_kernel(
     FixedArray<float, (uint)RawLossIndex::length> v_losses;
     for (uint i = 0; i < (uint)RawLossIndex::length; i++) {
         float temp_loss = 0.0f;
-        int which = atomicAddWhich((RawLossIndex)i);
+        int which = per_view ? 1 : atomicAddWhich((RawLossIndex)i);
         if (which == 0 || which == 2)
             temp_loss += v_out_losses[i];
         if (which == 1 || which == 2)
@@ -417,7 +418,7 @@ __global__ void per_pixel_losses_backward_kernel(
 }
 
 __global__ void per_pixel_losses_reduce_forward_kernel(
-    const size_t batch_size,
+    const size_t batch_size, bool per_view,
     const float* __restrict__ raw_losses,  // [B, RawLossIndex::length]
     FixedArray<float, (uint)LossWeightIndex::length> loss_weights,
     float* __restrict__ losses  // [LossIndex::length]
@@ -434,10 +435,15 @@ __global__ void per_pixel_losses_reduce_forward_kernel(
         local_raw_losses, loss_weights,
         &local_losses
     );
+    // Match the engine's split-pass PSNR by averaging MSE, including empty masks.
+    if (per_view) {
+        constexpr int psnr = (int)LossIndex::RgbPSNR;
+        local_losses[psnr] = powf(10.f, -.1f*local_losses[psnr]);
+    }
     #pragma unroll
     for (int i = 0; i < (uint)LossIndex::length; i++)
         if (local_losses[i] != 0.0f && isfinite(local_losses[i])) {
-            if (isTotalReduce((LossIndex)i)) {
+            if (!per_view && isTotalReduce((LossIndex)i)) {
                 if (batch_idx == 0)
                     losses[i] = local_losses[i];
             }
@@ -447,7 +453,7 @@ __global__ void per_pixel_losses_reduce_forward_kernel(
 }
 
 __global__ void per_pixel_losses_reduce_backward_kernel(
-    const size_t batch_size,
+    const size_t batch_size, bool per_view,
     const float* __restrict__ raw_losses,  // [B, RawLossIndex::length]
     FixedArray<float, (uint)LossWeightIndex::length> loss_weights,
     const float* __restrict__ v_losses,  // [LossIndex::length]
@@ -461,7 +467,7 @@ __global__ void per_pixel_losses_reduce_backward_kernel(
     #pragma unroll
     for (int i = 0; i < (uint)LossIndex::length; i++) {
         float temp_v_loss = 0.0f;
-        if (isTotalReduce((LossIndex)i)) {
+        if (!per_view && isTotalReduce((LossIndex)i)) {
             if (batch_idx == 0)
                 temp_v_loss = v_losses[i];
         }
@@ -492,7 +498,7 @@ static inline void _hw_or_zero(const BufferView<4>& tv, int& H, int& W) {
 }
 
 static void _compute_per_pixel_losses_forward(
-    long B, long pixels_per_image,
+    long B, bool per_view, long pixels_per_image,
     int W_render, int H_render,
     BufferView<4> render_rgb,
     BufferView<4> ref_rgb,
@@ -523,7 +529,7 @@ static void _compute_per_pixel_losses_forward(
     int Hn, Wn; _hw_or_zero(ref_normal, Hn, Wn);
     int Ha, Wa; _hw_or_zero(ref_alpha,  Ha, Wa);
     per_pixel_losses_forward_kernel<<<_LAUNCH_ARGS_2D(pixels_per_image, B, WARP_SIZE*WARP_SIZE, 1)>>>(
-        B, pixels_per_image,
+        B, per_view, pixels_per_image,
         W_render, H_render,
         Wd, Hd, Wn, Hn, Wa, Ha,
         camera_indices.data_ptr(),
@@ -553,7 +559,7 @@ static void _compute_per_pixel_losses_forward(
 
     per_pixel_losses_reduce_forward_kernel
     <<<_LAUNCH_ARGS_1D(num_train_images+1, WARP_SIZE)>>>(
-        num_train_images,
+        num_train_images, per_view,
         raw_losses_ptr,
         loss_weights,
         losses_ptr
@@ -563,7 +569,7 @@ static void _compute_per_pixel_losses_forward(
 
 
 static void _compute_per_pixel_losses_backward(
-    long B, long pixels_per_image,
+    long B, bool per_view, long pixels_per_image,
     int W_render, int H_render,
     BufferView<4> render_rgb,
     BufferView<4> ref_rgb,
@@ -594,7 +600,7 @@ static void _compute_per_pixel_losses_backward(
         PoolSlot::PplVRawLosses, (size_t)(num_train_images+1) * (uint)RawLossIndex::length);
 
     per_pixel_losses_reduce_backward_kernel<<<_LAUNCH_ARGS_1D(num_train_images+1, WARP_SIZE)>>>(
-        num_train_images,
+        num_train_images, per_view,
         raw_losses_ptr,
         loss_weights,
         v_losses_ptr,
@@ -606,7 +612,7 @@ static void _compute_per_pixel_losses_backward(
     int Hn, Wn; _hw_or_zero(ref_normal, Hn, Wn);
     int Ha, Wa; _hw_or_zero(ref_alpha,  Ha, Wa);
     per_pixel_losses_backward_kernel<<<_LAUNCH_ARGS_2D(pixels_per_image, B, 256, 1)>>>(
-        B, pixels_per_image,
+        B, per_view, pixels_per_image,
         W_render, H_render,
         Wd, Hd, Wn, Hn, Wa, Ha,
         camera_indices.data_ptr(),
@@ -1092,7 +1098,8 @@ LossValues compute_multi_scale_per_pixel_losses(
     const auto _mode = densify_loss_map_base((DensifyLossMapMode)loss_map_mode);
     const bool _nms = densify_loss_map_has_nms((DensifyLossMapMode)loss_map_mode);
     const bool _ssim_bt = perceptual_loss == (int)PerceptualLoss::SsimBlurTolerant;
-    const bool _ssim = perceptual_loss == (int)PerceptualLoss::Ssim || _ssim_bt;
+    const bool _ssim3 = perceptual_loss == (int)PerceptualLoss::InstantSsim3;
+    const bool _ssim = perceptual_loss == (int)PerceptualLoss::Ssim || _ssim_bt || _ssim3;
     const bool _scielab = perceptual_loss == (int)PerceptualLoss::SCielab;
     const bool _flip = perceptual_loss == (int)PerceptualLoss::Flip;
     // Per-pixel L1/L2/aux terms contribute to the loss map only for LossFull.
@@ -1239,6 +1246,15 @@ LossValues compute_multi_scale_per_pixel_losses(
         PoolSlot::PplTotalLosses, (uint)LossIndex::length);
     cudaMemset(total_losses_ptr, 0, (uint)LossIndex::length * sizeof(float));
 
+    // A short final pass must never inherit the preceding full pass's metrics.
+    struct PassMetrics {
+        AsyncReadout<float> losses{(int)LossIndex::length}, perceptual{1};
+    };
+    static std::deque<PassMetrics> metrics;
+    const bool per_view = grads_out.instant_pass >= 0;
+    const int slot = 1 + grads_out.instant_pass;
+    while (int(metrics.size()) <= slot) metrics.emplace_back();
+    auto& pass = metrics.at(slot);
     float ssim_val = 0.0f, delta_e = 0.0f, flip_val = 0.0f;
 
     for (int scale = 0; scale < num_loss_scales; ++scale) {
@@ -1282,7 +1298,7 @@ LossValues compute_multi_scale_per_pixel_losses(
                                      BufferView<4>{}, saturation_threshold)
                 : nullptr;
         _compute_per_pixel_losses_forward(
-            B, ppi, (int)Ws, (int)Hs,
+            B, per_view, ppi, (int)Ws, (int)Hs,
             render_rgb_s[scale], ref_rgb_s[scale], render_depth_s[scale], ref_depth_s[scale],
             render_normal_s[scale], depth_normal_s[scale], ref_normal_s[scale], render_Ts_s[scale],
             rgb_dist_s[scale], depth_dist_s[scale], normal_dist_s[scale],
@@ -1343,7 +1359,7 @@ LossValues compute_multi_scale_per_pixel_losses(
         zero_view(scale_grads.v_ref_normal);
 
         _compute_per_pixel_losses_backward(
-            B, ppi, (int)Ws, (int)Hs,
+            B, per_view, ppi, (int)Ws, (int)Hs,
             render_rgb_s[scale], ref_rgb_s[scale], render_depth_s[scale], ref_depth_s[scale],
             render_normal_s[scale], depth_normal_s[scale], ref_normal_s[scale], render_Ts_s[scale],
             rgb_dist_s[scale], depth_dist_s[scale], normal_dist_s[scale],
@@ -1355,17 +1371,24 @@ LossValues compute_multi_scale_per_pixel_losses(
 
         // The perceptual term (fused forward+backward). At scale 0 its scalar
         // goes through an async readout, for display without a host sync.
-        static AsyncReadout<float> ssim_readout(1);
-        static AsyncReadout<float> scielab_readout(1);
-        static AsyncReadout<float> flip_readout(1);
         // A map-only SSIM pass stays plain: only the trained term tolerates blur.
         const float ssim_blur =
             _ssim_bt ? kSsimBlurTolerance / (float)(1 << scale) : 0.0f;
-        if (_ssim && scale == 0) {
+        if (_ssim3) {
+            const float value = instant_ssim3_inplace(
+                render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
+                -w_ssim, scale_grads.v_render_rgb, {}, 0.f, 0, saturation_threshold, scale == 0 ? &pass.perceptual : nullptr);
+            if (scale == 0) ssim_val = value;
+            // Keep the split signal independent of the training window. No BT gradient here.
+            if (_has(loss_map_scale) && _ssim_mode != (int)SsimLossMapMode::SsimNone)
+                fused_ssim_inplace(render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
+                    0.f, {}, false, loss_map_scale, _map_w, _ssim_mode, saturation_threshold,
+                    kSsimBlurTolerance / float(1 << scale), nullptr);
+        } else if (_ssim && scale == 0) {
             ssim_val = fused_ssim_inplace_async(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 -w_ssim, scale_grads.v_render_rgb, loss_map_scale, _map_w,
-                _ssim_mode, saturation_threshold, ssim_blur, ssim_readout,
+                _ssim_mode, saturation_threshold, ssim_blur, pass.perceptual,
                 clip_keep);
         } else if (_ssim || _ssim_mode != (int)SsimLossMapMode::SsimNone) {
             fused_ssim_inplace(
@@ -1381,7 +1404,7 @@ LossValues compute_multi_scale_per_pixel_losses(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 w_ssim * kScielabLossPerDeltaE, scale_grads.v_render_rgb,
                 scielab_map, _map_w * kScielabLossPerDeltaE,
-                saturation_threshold, scielab_readout);
+                saturation_threshold, pass.perceptual);
         } else if (_scielab || _scielab_map) {
             fused_scielab_inplace(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
@@ -1395,7 +1418,7 @@ LossValues compute_multi_scale_per_pixel_losses(
             flip_val = fused_flip_inplace_async(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 w_ssim, scale_grads.v_render_rgb, flip_map, _map_w,
-                _flip_features, saturation_threshold, flip_readout);
+                _flip_features, saturation_threshold, pass.perceptual);
         } else if (_flip || _flip_map) {
             fused_flip_inplace(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale], w_ssim,
@@ -1531,18 +1554,15 @@ LossValues compute_multi_scale_per_pixel_losses(
         CHECK_DEVICE_ERROR(cudaGetLastError());
     }
 
-    // Async D->H of accumulated losses: read the PREVIOUS iter's slot now
-    // (event sync is ~free because the prior async copy completed long ago),
-    // then queue this iter's async copy. The verbose display is one iter
-    // behind, which is invisible at ms-scale ticks; in exchange, the C++
-    // engine call no longer blocks the host on a per-step `cudaMemcpy`.
-    static AsyncReadout<float> losses_readout((int)LossIndex::length);
-    const float* h_prev = losses_readout.read_previous();
+    const float* h_prev = pass.losses.read_previous();
+    pass.losses.issue(total_losses_ptr);
+    if (!h_prev && per_view) h_prev = pass.losses.read_previous();
 
     LossValues out = {};
     if (h_prev) {
         out.rgb_loss        = h_prev[(int)LossIndex::RgbLoss];
         out.rgb_psnr        = h_prev[(int)LossIndex::RgbPSNR];
+        if (per_view) out.rgb_psnr = -10.f*log10f(fmaxf(1e-10f,out.rgb_psnr));
         out.depth_sup       = h_prev[(int)LossIndex::DepthSup];
         out.normal_sup      = h_prev[(int)LossIndex::NormalSup];
         out.alpha_sup       = h_prev[(int)LossIndex::AlphaSup];
@@ -1559,6 +1579,5 @@ LossValues compute_multi_scale_per_pixel_losses(
     out.ssim = ssim_val;
     out.delta_e = delta_e;
     out.flip = flip_val;
-    losses_readout.issue(total_losses_ptr);
     return out;
 }

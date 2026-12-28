@@ -1,0 +1,80 @@
+#pragma once
+
+#include "i18n/BeginCatalog.h"
+
+namespace spirula::i18n::msg::instant {
+
+SS_MSG(backend,
+    EN("InstantGS requires CUDA with SS_BUILD_INSTANTGS=ON."),
+    JA("InstantGS には CUDA と SS_BUILD_INSTANTGS=ON が必要です。"),
+    ZH_HANS("InstantGS 需要 CUDA 并在编译时启用 SS_BUILD_INSTANTGS=ON。"),
+    ZH_HANT("InstantGS 需要 CUDA 並在編譯時啟用 SS_BUILD_INSTANTGS=ON。"),
+    KO("InstantGS에는 CUDA 및 SS_BUILD_INSTANTGS=ON이 필요합니다."),
+    DE("InstantGS erfordert CUDA mit SS_BUILD_INSTANTGS=ON."),
+    FR("InstantGS nécessite CUDA avec SS_BUILD_INSTANTGS=ON."),
+    ES("InstantGS requiere CUDA con SS_BUILD_INSTANTGS=ON."),
+    PT("InstantGS requer CUDA com SS_BUILD_INSTANTGS=ON."),
+    IT("InstantGS richiede CUDA con SS_BUILD_INSTANTGS=ON."),
+    NL("InstantGS vereist CUDA met SS_BUILD_INSTANTGS=ON."),
+    RU("InstantGS требует CUDA с SS_BUILD_INSTANTGS=ON."),
+    TR("InstantGS için CUDA ve SS_BUILD_INSTANTGS=ON gerekir."));
+SS_MSG(sh_help,
+    EN("InstantGS supports SH degrees 0 to 3. For degree 4, use Standard."),
+    JA("InstantGS の SH 次数は 0～3 です。4 次には標準を使います。"),
+    ZH_HANS("InstantGS 支持 0 至 3 阶球谐。需要 4 阶时，请选择标准策略。"),
+    ZH_HANT("InstantGS 支援 0 至 3 階球諧。需要 4 階時，請選擇標準策略。"),
+    KO("InstantGS는 SH 0~3차를 지원합니다. 4차는 표준을 선택하세요."),
+    DE("InstantGS unterstützt SH-Grad 0 bis 3. Für Grad 4 Standard wählen."),
+    FR("InstantGS accepte les degrés SH de 0 à 3. Pour le degré 4, utilisez Standard."),
+    ES("InstantGS admite grados SH de 0 a 3. Para el grado 4, usa Estándar."),
+    PT("O InstantGS suporta graus SH de 0 a 3. Para o grau 4, use Padrão."),
+    IT("InstantGS supporta i gradi SH da 0 a 3. Per il grado 4, usa Standard."),
+    NL("InstantGS ondersteunt SH-graad 0 tot 3. Kies Standaard voor graad 4."),
+    RU("InstantGS поддерживает степени SH от 0 до 3. Для степени 4 выберите стандартную стратегию."),
+    TR("InstantGS, 0 ile 3 arasındaki SH derecelerini destekler. 4 için Standart kullanın."));
+SS_MSG(camera,
+    EN("InstantGS needs 3DGS, SH 0-3 and fisheye or undistorted pinhole cameras."),
+    JA("InstantGS には 3DGS、SH 0-3、魚眼または歪みのないピンホールカメラが必要です。"),
+    ZH_HANS("InstantGS 需要 3DGS、0 至 3 阶球谐和鱼眼或无畸变针孔相机。"),
+    ZH_HANT("InstantGS 需要 3DGS、0 至 3 階球諧和魚眼或無畸變針孔相機。"),
+    KO("InstantGS는 3DGS, SH 0-3 및 어안 또는 왜곡 없는 핀홀 카메라가 필요합니다."),
+    DE("InstantGS erfordert 3DGS, SH 0-3 und Fisheye- oder entzerrte Lochkameras."),
+    FR("InstantGS exige 3DGS, SH 0-3 et des caméras fisheye ou sténopé sans distorsion."),
+    ES("InstantGS requiere 3DGS, SH 0-3 y cámaras de ojo de pez o estenopeicas sin distorsión."),
+    PT("O InstantGS requer 3DGS, SH 0-3 e câmeras olho de peixe ou pinhole sem distorção."),
+    IT("InstantGS richiede 3DGS, SH 0-3 e fotocamere fisheye o stenopeiche senza distorsione."),
+    NL("InstantGS vereist 3DGS, SH 0-3 en fisheye- of onvervormde pinholecamera’s."),
+    RU("Для InstantGS нужны 3DGS, SH 0-3 и камеры «рыбий глаз» или перспективные без искажений."),
+    TR("InstantGS için 3DGS, SH 0-3 ve balıkgözü veya bozulmasız iğne deliği kamera gerekir."));
+SS_MSG(face_limit,
+    EN("InstantGS needs all faces in one pass. Reduce training resolution or use Standard."),
+    JA("InstantGS は全面を一度に描画します。学習解像度を下げるか標準を選んでください。"),
+    ZH_HANS("InstantGS 需要一次渲染全部拆分视图。请降低训练分辨率或使用标准策略。"),
+    ZH_HANT("InstantGS 需要一次算繪全部分割視圖。請降低訓練解析度或使用標準策略。"),
+    KO("InstantGS는 모든 면을 한 번에 렌더링합니다. 훈련 해상도를 낮추거나 표준을 사용하세요."),
+    DE("InstantGS rendert alle Seiten zusammen. Trainingsauflösung senken oder Standard wählen."),
+    FR("InstantGS rend toutes les faces en une passe. Réduisez la résolution ou choisissez Standard."),
+    ES("InstantGS procesa todas las caras a la vez. Reduce la resolución o elige Estándar."),
+    PT("InstantGS processa todas as faces de uma vez. Reduza a resolução ou use Padrão."),
+    IT("InstantGS elabora tutte le facce insieme. Riduci la risoluzione o usa Standard."),
+    NL("InstantGS rendert alle vlakken tegelijk. Verlaag de resolutie of kies Standaard."),
+    RU("InstantGS обрабатывает все грани за один проход. Снизьте разрешение или выберите стандартную стратегию."),
+    TR("InstantGS tüm yüzleri tek geçişte işler. Çözünürlüğü düşürün veya Standart seçin."));
+SS_MSG(fresh,
+    EN("InstantGS needs preallocation and unsplit batches. Use Standard for ROI or resume."),
+    JA("事前割り当てを有効にし、バッチ分割を無効にします。領域指定や再開には標準を使います。"),
+    ZH_HANS("InstantGS 需要开启预分配并关闭批次拆分。指定区域或恢复检查点请用标准策略。"),
+    ZH_HANT("InstantGS 需要開啟預先配置並關閉批次拆分。指定區域或恢復檢查點請用標準策略。"),
+    KO("사전 할당을 켜고 배치 분할을 끄세요. ROI나 재개에는 표준을 사용하세요."),
+    DE("Vorbelegung ohne Batchteilung verwenden. Für ROI oder Fortsetzen Standard wählen."),
+    FR("Utilisez la préallocation et des lots entiers. Pour une région ou une reprise, utilisez Standard."),
+    ES("Use preasignación y lotes enteros. Para ROI o reanudar, elija Estándar."),
+    PT("Use pré-alocação e lotes inteiros. Para ROI ou retomar, use Padrão."),
+    IT("Usa preallocazione e batch interi. Per ROI o ripresa usa Standard."),
+    NL("Gebruik voorallocatie en hele batches. Kies Standaard voor ROI of hervatten."),
+    RU("Нужны предвыделение и целые пакеты. Для ROI или продолжения выберите стандартный режим."),
+    TR("Ön ayırma ve tam gruplar kullanın. ROI veya devam için Standart seçin."));
+
+}  // namespace spirula::i18n::msg::instant
+
+#include "i18n/EndCatalog.h"

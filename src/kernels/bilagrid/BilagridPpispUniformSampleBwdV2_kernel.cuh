@@ -24,26 +24,19 @@ using namespace bilagrid_ppisp;
 //
 // NEEDS_IMAGE_GRAD folds out the image-gradient write for GT-side grids
 // (depth/normal pass v_rgb_in == nullptr); for RGB PPISP it is always true.
-template <bool NEEDS_IMAGE_GRAD, int kF = -1, bool Wide = false>
-__global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
+template <bool NEEDS_IMAGE_GRAD, int kF, bool Wide, bool Tiled>
+__device__ __forceinline__ void ppispScatterPixel(
+    int wi, int hi, int ni, int bx, int by, float* local,
     BilagridReader bilagrid,               // [N,L,H,W,9]
     PixelPtr rgb_in,      // [N,h,w,3]
-    const float* __restrict__ v_rgb_out,   // [N,h,w,3]
+    const float* v_rgb_out,   // [N,h,w,3]
     float* __restrict__ v_bilagrid,        // [N,L,H,W,9]  (accumulated)
-    float* __restrict__ v_rgb_in,          // [N,h,w,3] or null
+    float* v_rgb_in,          // [N,h,w,3] or null
     int N, int L, int H, int W,
     int h, int w,
     const int* __restrict__ grid_indices   // [N], or nullptr -> identity
 ) {
     if constexpr (kF >= 0) rgb_in.f = (PixelFormat)kF;
-    int idx = blockIdx.x * kBilagridBwdV1RgbThreads + threadIdx.x;
-    int total = N * h * w;
-    if (idx >= total) return;
-
-    int tmp = idx;
-    int wi = tmp % w; tmp /= w;
-    int hi = tmp % h; tmp /= h;
-    int ni = tmp;
     int g_id = grid_indices ? grid_indices[ni] : ni;
 
     int g_off = ((ni * h + hi) * w + wi) * 3;
@@ -164,7 +157,12 @@ __global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
         // d(weight)/dz: swap the z factor for +-1 (see v1 `_rgb` dwdz).
         float dwdz = wcx[cx] * wcy[cy] * (cz ? 1.0f : -1.0f);
         auto rbase = grid_base + corner_cell[corner];  // read grid values
-        int wbase = out_base + corner_cell[corner];   // scatter grad (per-batch)
+        int wbase = out_base + corner_cell[corner];
+        if constexpr (Tiled) {
+            const int cell = ((cz ? z1 : z0) * 3 + (cy ? y1 : y0) - by) * 3 +
+                             (cx ? x1 : x0) - bx;
+            wbase = cell * 9;
+        }
         float trilerp = 0.0f;
         #pragma unroll
         for (int ci = 0; ci < 9; ++ci) {
@@ -172,8 +170,12 @@ __global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
             if (NEEDS_IMAGE_GRAD)
                 trilerp += bilagrid[rbase + ci] * gw;
             float aa = wc * gw;
-            if (aa != 0.0f && isfinite(aa))
-                atomicAdd(v_bilagrid + wbase + ci, aa);
+            if (aa != 0.0f && isfinite(aa)) {
+                if constexpr (Tiled)
+                    atomicAdd(local + (wbase + ci) * 8 + (threadIdx.x & 7), aa);
+                else
+                    atomicAdd(v_bilagrid + wbase + ci, aa);
+            }
         }
         if (NEEDS_IMAGE_GRAD)
             gz_grad += dwdz * (L - 1) * trilerp;
@@ -189,5 +191,60 @@ __global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
         v_rgb_in[g_off + 0] = isfinite(grad_rgb.x) ? grad_rgb.x : 0.0f;
         v_rgb_in[g_off + 1] = isfinite(grad_rgb.y) ? grad_rgb.y : 0.0f;
         v_rgb_in[g_off + 2] = isfinite(grad_rgb.z) ? grad_rgb.z : 0.0f;
+    }
+}
+
+template <bool NEEDS_IMAGE_GRAD, int kF = -1, bool Wide = false>
+__global__ void bilagrid_ppisp_uniform_sample_backward_v2_kernel(
+    BilagridReader bilagrid,
+    PixelPtr rgb_in,
+    const float* v_rgb_out,
+    float* __restrict__ v_bilagrid,
+    float* v_rgb_in,
+    int N, int L, int H, int W,
+    int h, int w,
+    const int* __restrict__ grid_indices
+) {
+    const int idx = blockIdx.x * kBilagridBwdV1RgbThreads + threadIdx.x;
+    if (idx >= N * h * w) return;
+    ppispScatterPixel<NEEDS_IMAGE_GRAD, kF, Wide, false>(
+        idx % w, (idx / w) % h, idx / (w*h), 0, 0, nullptr, bilagrid, rgb_in,
+        v_rgb_out, v_bilagrid, v_rgb_in, N, L, H, W, h, w, grid_indices);
+}
+
+// A 16x16 tile spans at most three grid nodes on either spatial axis.
+// Eight partial sums per channel distribute updates to the same corner.
+__global__ void ppispTileBackward(
+    BilagridReader bilagrid,
+    PixelPtr rgb_in,
+    const float* v_rgb_out,
+    float* __restrict__ v_bilagrid,
+    float* v_rgb_in,
+    int N, int L, int H, int W,
+    int h, int w,
+    const int* __restrict__ grid_indices
+) {
+    constexpr int channels = 3 * 3 * 8 * 9;
+    __shared__ float local[channels * 8];
+    const int lane = threadIdx.x;
+    const int x = blockIdx.x * 16, y = blockIdx.y * 16, ni = blockIdx.z;
+    const int bx = int(float(x) / float(w-1) * (W-1));
+    const int by = int(float(y) / float(h-1) * (H-1));
+    for (int k = lane; k < channels * 8; k += 256) local[k] = 0.f;
+    __syncthreads();
+    const int wi = x + lane % 16, hi = y + lane / 16;
+    if (wi < w && hi < h)
+        ppispScatterPixel<true, int(PixelFormat::F32), true, true>(
+            wi, hi, ni, bx, by, local, bilagrid, rgb_in, v_rgb_out,
+            v_bilagrid, v_rgb_in, N, L, H, W, h, w, grid_indices);
+    __syncthreads();
+    for (int k = lane; k < channels; k += 256) {
+        const int xi = bx + k / 9 % 3, yi = by + k / 27 % 3, zi = k / 81;
+        if (xi >= W || yi >= H || zi >= L) continue;
+        float sum = 0.f;
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) sum += local[8*k+j];
+        if (sum != 0.f)
+            atomicAdd(v_bilagrid + (((ni*L + zi)*H + yi)*W + xi)*9 + k%9, sum);
     }
 }

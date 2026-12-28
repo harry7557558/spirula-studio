@@ -218,6 +218,9 @@ static Capture describe_checkpoint(bool full, bool refinement_score = false) {
     if (d.basis.coeffs() != k || d.basis.sh_degree > spirula::ShRotation::kMaxDegree)
         throw std::runtime_error("engine_save_checkpoint: invalid colour basis");
 
+    if (s.instant) s.instant->trim_for_checkpoint();
+    s.ensure_instant_snapshot();
+    if (s.instant) _engine_instant_grid_flush();
     auto slots = DevicePool::global().saved(full ? SaveClass::Resume : SaveClass::Always);
     capture.device.reserve(slots.size() + 9);
     d.ranges.reserve(slots.size() + 9);

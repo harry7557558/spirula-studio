@@ -7,6 +7,7 @@
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/Instant.h"
 
 #include <algorithm>
 #include <chrono>
@@ -18,9 +19,64 @@
 #include <vector>
 
 
+bool engine_instant_available() {
+#ifdef SS_INSTANTGS
+    return true;
+#else
+    return false;
+#endif
+}
+
+void EngineState::allocate_instant_snapshot() {
+    world.means.resize(PoolSlot::WorldMeans, max_num_splats);
+    world.quats.resize(PoolSlot::WorldQuats, max_num_splats);
+    world.scales.resize(PoolSlot::WorldScales, max_num_splats);
+    world.opacities.resize(PoolSlot::WorldOpacities, max_num_splats);
+    world.features_dc.resize(PoolSlot::WorldFeaturesDc, max_num_splats);
+    world.features_sh.resize(PoolSlot::WorldFeaturesSh, max_num_splats, num_sh);
+}
+
+void EngineState::prepare_instant_pass(bool auxiliary, int degree, bool multi) {
+    if (auxiliary) return;
+    // A fused pass reads the training model directly. Snapshots are consumed between steps.
+    auto discard = [](auto& tensor, PoolSlot slot) {
+        if (!tensor.data_ptr()) return;
+        DevicePool::global().free(slot);
+        tensor = {};
+    };
+    discard(world.means, PoolSlot::WorldMeans);
+    discard(world.quats, PoolSlot::WorldQuats);
+    discard(world.scales, PoolSlot::WorldScales);
+    discard(world.opacities, PoolSlot::WorldOpacities);
+    discard(world.features_dc, PoolSlot::WorldFeaturesDc);
+    if (multi && num_sh && ColorBasis::sh_coeffs_of(degree) >= num_sh)
+        world.features_sh.resize(PoolSlot::WorldFeaturesSh, max_num_splats, num_sh);
+    else
+        discard(world.features_sh, PoolSlot::WorldFeaturesSh);
+}
+
+void engine_init_instant(const spirula::InstantOptions& options) {
+#ifdef SS_INSTANTGS
+    auto& e = engine();
+    auto& w = e.world;
+    const int cap = options.capacity;
+    e.num_sh = ColorBasis{options.degree, 0}.coeffs();
+    e.cur_num_splats = options.count;
+    e.max_num_splats = cap;
+    DevicePool::global().set_splat_counts(e.cur_num_splats, e.max_num_splats);
+    if (options.gaussians.dc) e.allocate_instant_snapshot();
+    e.instant = spirula::make_instant_core(options, e.instant_world());
+    w.initialized = w.features_sh_seeded = true;
+    ++e.stochastic.revision;
+#else
+    (void)options;
+    throw std::runtime_error(spirula::i18n::msg::instant::backend.get());
+#endif
+}
+
 static int _val_fetched_index = -1;
 
-void engine_setup_data_manager(
+int engine_setup_data_manager(
     DataManagerConfig         cfg,
     std::vector<int32_t>      camera_models,
     std::vector<int32_t>      camera_distortions,
@@ -50,6 +106,7 @@ void engine_setup_data_manager(
     _val_fetched_index = -1;
     engine().val_dm.reset();
     engine().dm.reset();
+    if (engine().instant) engine().instant_pass_limit = std::clamp(cfg.instant_pass_limit, 1, 8);
     engine().gt_mean_luma.clear();
     engine().visit.num_post = (int32_t)(viewmats.size() / 16);
     engine().visit.cam_sum = DeviceVector<float>();
@@ -88,6 +145,7 @@ void engine_setup_data_manager(
         std::move(input_intrins),    std::move(input_dist_coeffs),
         std::move(redistort_models), std::move(redistort_params),
         std::move(train_indices),    std::move(val_indices));
+    return engine().dm->planned_camera_steps();
 }
 
 
@@ -363,28 +421,25 @@ std::map<std::string, float> engine_train_step_managed(
         _update_background_exponents(
             stp, cfg.ppisp.run_before_color_space && engine().color_space.splat_enabled);
 
-    // Build a POST-split bilagrid cam-index buffer for one sub-batch.
-    // bilagrid_cam_indices must be the POST-split camera id, not the input
-    // dataset id: for mixed datasets (e.g. K=5 fisheye + K=1 pinhole) those
-    // diverge after the first K>1 input, so reading b.indices[j] for K==1
-    // batches would point the thumbnail kernel + bilagrid + PPISP at fisheye
-    // slots. `b.post_offsets[j]` is the starting post-split slot for input
-    // image j (populated by DataManager::allocate_batch).
-    auto build_bg_idx = [](const DecodedBatch& b, std::vector<int32_t>& buf) {
-        buf.resize((size_t)b.num);
-        int K = b.K;
-        for (int j = 0; j < b.input_num; ++j) {
-            int32_t off = b.post_offsets[j];
-            for (int k = 0; k < K; ++k) buf[(size_t)j * K + k] = off + k;
-        }
-    };
-
     // ---- Fast path: single homogeneous sub-batch (unchanged behavior) -----
     if (stp.subs.size() == 1) {
         const DecodedBatch& b = *stp.subs[0];
         static std::vector<int32_t> _bg_idx_buf;   // reused across steps
-        build_bg_idx(b, _bg_idx_buf);
+        b.post_camera_indices(_bg_idx_buf);
         BufferView<1> bilagrid_cam_indices(_bg_idx_buf.data(), 4, {(int64_t)b.num});
+        if (engine().instant) {
+            if (b.face_passes.size() > 1)
+                throw std::runtime_error(spirula::i18n::msg::instant::face_limit.get());
+            if (b.K <= 1 && b.input_source_models.empty())
+                return _engine_instant_batch(step, max_steps, primitive, sh_degree, packed,
+                                             b, bilagrid_cam_indices, cfg);
+            if (b.num > 8)
+                throw std::runtime_error(spirula::i18n::msg::instant::face_limit.get());
+            engine().instant->cameras((int)b.num, (int)b.width, (int)b.height,
+                                      b.viewmats.data(), b.intrins.data());
+            engine().instant->views(_bg_idx_buf.data(), b.face_map_mask(b.precompute_maps),
+                                    b.face_map_mask(b.release_maps));
+        }
 
         if (b.K <= 1 && b.input_source_models.empty()) {
             // Standard path: GT is already at engine shape, no warp needed.
@@ -438,7 +493,7 @@ std::map<std::string, float> engine_train_step_managed(
                 "inside a multi-sub-batch step -- the scheduler must never pack "
                 "these.");
         }
-        build_bg_idx(b, bg_bufs[i]);
+        b.post_camera_indices(bg_bufs[i]);
 
         HeteroSubBatch hs;
         hs.width        = (int)b.width;

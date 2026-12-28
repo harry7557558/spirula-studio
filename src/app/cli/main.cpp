@@ -480,7 +480,9 @@ int spirula_train_main(int argc, char** argv) {
 
         // ---- Train loop ------------------------------------------------------
         TrainerCallbacks cb;
+        int instant_map_steps = 0;
         cb.on_step = [&](const TrainerProgress& p) {
+            if (p.losses.count("instantgs_error_map")) ++instant_map_steps;
             if (p.step % 100 == 0 || p.step == p.total_steps - 1 || p.early_stopped) {
                 // step + 1 is steps completed, as in the GUI. Both numbers
                 // are padded here, not by the message, so they keep their
@@ -496,10 +498,17 @@ int spirula_train_main(int argc, char** argv) {
                                            format_duration(session.eta_seconds()), p.batch_size});
                 char kv[64];
                 for (const char* k : {"rgb_loss", "ssim", "delta_e", "flip", "psnr",
+                                      "instantgs", "instantgs_ssim_window", "instantgs_fused_loss", "depth_loss", "normal_loss", "alpha_loss",
                                       "pca_lambda1", "pca_tangent", "pca_normal"}) {
                     auto it = p.losses.find(k);
                     if (it == p.losses.end()) continue;
+                    if (!it->second && (it->first == "depth_loss" || it->first == "normal_loss" ||
+                                        it->first == "alpha_loss")) continue;
                     std::snprintf(kv, sizeof kv, "  %s=%.4g", k, it->second);
+                    line += kv;
+                }
+                if (instant_map_steps) {
+                    std::snprintf(kv, sizeof kv, "  instantgs_map_steps=%d", instant_map_steps);
                     line += kv;
                 }
                 for (const char* k : {"num_dead", "num_relocated", "num_added"}) {

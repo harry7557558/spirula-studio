@@ -103,6 +103,7 @@ struct PerPixelGrads {
     DeviceTensor3D<float3> v_normal_dist;
     DeviceTensor3D<float> v_median_depth;
     DeviceTensor3D<float3> v_median_normal;
+    int instant_pass = -1;  // Nonnegative passes normalize each view separately.
 };
 
 // The same outputs as the loss pyramid's own [B, H, W, C] views.
@@ -169,6 +170,7 @@ enum class PerceptualLoss : int {
     SCielab = 1,
     Flip = 2,
     SsimBlurTolerant = 3,
+    InstantSsim3 = 4,  // Internal training stage only.
 };
 
 // SsimBlurTolerant's blur sigma in full-resolution pixels; each coarser loss

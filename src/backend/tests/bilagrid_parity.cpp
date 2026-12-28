@@ -27,6 +27,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <random>
@@ -261,6 +262,41 @@ void test_affine(Rng& r) {
 /* ========================================================================
  * PPISP family (autodiff-vs-handwritten bwd -> loose gradients)
  * ======================================================================== */
+
+template<int h, int w>
+static void test_ppisp_tile() {
+    Rng r(251100u);
+    constexpr int n = 2, L = 8, H = 9, W = 13;
+    constexpr int pixels = n*h*w, grid_size = n*9*L*H*W;
+    auto* ids = upload(std::vector<int>{2,0});
+    for (bool quantized : {false,true}) {
+        Grid grid = make_grid(r, 3, 9, L, H, W, -.1f, .1f, quantized);
+        const auto grad = r.vgrad(pixels, 3, -.02f, .02f);
+        float* rgb = upload(r.vec(3*pixels, .01f, 1.05f));
+        float* old_in = upload(grad);
+        float* ref_image = alloc_zero<float>(3*pixels);
+        float* ref_grid = alloc_zero<float>(grid_size);
+        float* in_place = upload(grad);
+        float* local_grid = alloc_zero<float>(grid_size);
+        bilagrid_ppisp_uniform_sample_backward_v1(grid.reader(quantized), rgb, old_in,
+            ref_grid, ref_image, n, L, H, W, h, w, 5, backend::kDefaultStream, ids);
+        bilagrid_ppisp_uniform_sample_backward_v2(grid.reader(quantized), rgb, in_place,
+            local_grid, in_place, n, L, H, W, h, w, backend::kDefaultStream, ids);
+        std::vector<float> ref, actual;
+        readback_f(ref, ref_image, 3*pixels);
+        readback_f(ref, ref_grid, grid_size);
+        readback_f(actual, in_place, 3*pixels);
+        readback_f(actual, local_grid, grid_size);
+        for (size_t i=0; i<ref.size(); ++i) {
+            if (!(std::abs(ref[i]-actual[i]) <= 2e-5f + 2e-4f * std::abs(ref[i]))) {
+                std::fprintf(stderr, "PPISP tile mismatch at %zu (%g vs %g)\n", i, ref[i], actual[i]);
+                std::exit(1);
+            }
+        }
+        if constexpr (h >= 16*H && w >= 16*W)
+            g_loose.insert(g_loose.end(), actual.begin(), actual.end());
+    }
+}
 
 void test_ppisp(Rng& r, int L = 5) {
     const int Hg = 6, Wg = 8;
@@ -906,6 +942,8 @@ int main(int argc, char** argv) {
     Rng r(260718u);
     test_affine(r);
     test_ppisp(r);
+    test_ppisp_tile<193,257>();
+    test_ppisp_tile<97,131>();
     test_loglinear(r);
     test_depth(r);
     test_normal(r);

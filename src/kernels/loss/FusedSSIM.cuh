@@ -77,6 +77,13 @@ float fused_ssim_inplace_async(
 );
 
 
+float instant_ssim3_inplace(
+    BufferView<4> rgb, BufferView<4> ref, BufferView<4> mask,
+    float dL_dmap, BufferView<4> grad, BufferView<4> map,
+    float map_weight, int map_mode, float saturation, AsyncReadout<float>* report
+);
+
+
 float fused_scielab_inplace(
     BufferView<4> img1,           // [B, H, W, 3], sRGB-encoded
     BufferView<4> img2,           // [B, H, W, 3]

@@ -17,6 +17,7 @@
 #include "dense/Clouds.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/Instant.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
@@ -59,6 +60,8 @@ std::string format_count(double n) {
 }
 
 bool parse_settings_equal(const TrainConfig& a, const TrainConfig& b) {
+    if (a.training_strategy == "instantgs" &&
+        (a.init_ply != b.init_ply || a.init_ply_add_points != b.init_ply_add_points)) return false;
     bool eq = true;
 #define SS_CMP(member) eq = eq && (a.member == b.member);
     SS_DATASET_PARSE_FIELDS(SS_CMP)
@@ -442,7 +445,15 @@ void GuiApp::draw_train_settings() {
         _keep_full_ckpt = _cfg.save_full_checkpoint;
         save_settings();
     }
-    if (!parse_settings_equal(parse_before, _cfg)) _parse_dirty = true;
+    const bool strategy_changed = parse_before.training_strategy != _cfg.training_strategy;
+    const bool sh_changed = parse_before.sh_degree != _cfg.sh_degree;
+    if ((strategy_changed || sh_changed) && _cfg.training_strategy != "standard")
+        _cfg.sh_degree = std::clamp(_cfg.sh_degree, 0, spirula::InstantSchedule::max_sh_degree);
+    // Loading validates training settings before parsing the dataset.
+    if (!parse_settings_equal(parse_before, _cfg) ||
+        (_runner.phase() == TrainRunner::Phase::LoadError &&
+         (sh_changed || parse_before.num_iterations != _cfg.num_iterations)))
+        _parse_dirty = true;
 }
 
 // Every edit here records itself in _cfg_ui.touched, the same way the
@@ -608,6 +619,7 @@ void GuiApp::draw_basic_options() {
                 value = v;
                 _cfg_ui.touched.insert(key);
             }
+            if (const Msg* tip = fld::choice_help(key, v)) ui::help_on_hover_disabled(*tip);
             if (sel) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -651,14 +663,14 @@ void GuiApp::draw_basic_options() {
                  {"low", "medium", "high", "ultra"});
 #endif
 
-    // Ahead of the step count it sets, so that number is what the choice came to.
+    macro_option("training_strategy", _cfg.training_strategy,
+                 fld::training_strategy, fld::training_strategy_help,
+                 {"standard", "instantgs"});
     const std::string speed_was = _cfg.speed;
     macro_option("speed", _cfg.speed, fld::speed, fld::speed_help,
-                //  {"quality", "balanced", "fast", "ultrafast"});
                  {"quality", "balanced", "fast"});
-    // A level just picked takes back what it sets, however those were set before.
     if (_cfg.speed != speed_was) {
-        _cfg_ui.touched.erase("num_iterations");
+        if (_cfg.training_strategy == "standard") _cfg_ui.touched.erase("num_iterations");
         for (const char* owned : kTrainSpeedFields) _cfg_ui.touched.erase(owned);
     }
 
@@ -712,14 +724,21 @@ void GuiApp::draw_basic_options() {
     ui::help_on_hover_disabled(fld::max_resolution_help);
 #endif
 
-#if 0
-    bool progressive = _cfg.progressive_resolution.value_or(false);
-    if (ui::Checkbox(fld::progressive_resolution, &progressive)) {
-        _cfg.progressive_resolution = progressive;
-        _cfg_ui.touched.insert("progressive_resolution");
+    const bool instant = _cfg.training_strategy != "standard";
+    if (instant) {
+        bool progressive = _cfg.progressive_resolution.value_or(true);
+        if (ui::Checkbox(fld::progressive_resolution, &progressive)) {
+            if (progressive) _cfg.progressive_resolution.reset();
+            else _cfg.progressive_resolution = false;
+            _cfg_ui.touched.insert("progressive_resolution");
+        }
+        ui::help_on_hover_disabled(fld::progressive_resolution_help);
+        macro_option("cache_images", _cfg.cache_images, fld::cache_images,
+                     fld::cache_images_help, {"disk", "cpu"});
     }
-    ui::help_on_hover_disabled(fld::progressive_resolution_help);
-    if (progressive) {
+
+#if 0
+    if (_cfg.progressive_resolution.value_or(false)) {
         ImGui::Indent();
         // A manual schedule replaces the automatic stages these two shape.
         ImGui::BeginDisabled(!_cfg.progressive_resolution_schedule.empty());
@@ -750,9 +769,10 @@ void GuiApp::draw_basic_options() {
 #endif
 
     ImGui::SetNextItemWidth(w);
-    if (ui::SliderInt(msg::opt_sh_degree, &_cfg.sh_degree, 0, 4))
+    const int max_sh = instant ? spirula::InstantSchedule::max_sh_degree : ColorBasis::kMaxShDegree;
+    if (ui::SliderInt(msg::opt_sh_degree, &_cfg.sh_degree, 0, max_sh))
         _cfg_ui.touched.insert("sh_degree");
-    ui::help_on_hover_disabled(msg::opt_sh_degree_help);
+    ui::help_on_hover_disabled(instant ? spirula::i18n::msg::instant::sh_help : msg::opt_sh_degree_help);
 
 #if 0
     // Shows the SH degree the lobes leave (train_resolve_macros), rather

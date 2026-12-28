@@ -156,11 +156,15 @@ void save_scene_transform_json(const ParsedDataset& ds, const TrainConfig& c,
 // Shared validation for CLI training and GUI preflight; empty means valid.
 std::string train_config_error(const TrainConfig& c);
 
+// Resolve strategy-specific camera settings before writing the effective run config.
+PostSplitCameras resolve_training_cameras(TrainConfig& cfg, const ParsedDataset& ds);
+
 // Median short side the training views render at, split faces counted singly.
 int progressive_short_side(const PostSplitCameras& post, const std::vector<int32_t>& train_indices);
 // The step setpoints of progressive resolution, empty when off; throws on a bad
 // schedule. Unset, the start follows progressive_resolution_min_pixels.
-progressive::Setpoints resolution_setpoints(const TrainConfig& c, int short_side);
+progressive::Setpoints resolution_setpoints(const TrainConfig& c, int short_side,
+                                           int64_t native_fisheye_epoch_steps = 0);
 
 
 // ===========================================================================

@@ -3,6 +3,7 @@
 // Pool keys are scoped under "eng.bg.*" so the pool reports them as engine state.
 
 #include "engine/Engine.h"
+#include "backend/api/InstantImage.h"
 #include "engine/EngineCommon.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
@@ -191,6 +192,7 @@ void engine_init_bilagrid_rgb(int n_grids, std::string type, int L, int H, int W
         throw std::runtime_error("engine_init_bilagrid_rgb: n_grids must be > 0");
     _validate_cell_count("engine_init_bilagrid_rgb", L, H, W, C);
 
+    engine().instant_grid = {};
     engine().bilagrid_rgb.type = type;
     engine().bilagrid_rgb.C = C;
     engine().bilagrid_rgb.optim_bits = optim_bits;
@@ -267,9 +269,37 @@ void engine_init_bilagrid_normal(int n_grids, int L, int H, int W,
     engine().bilagrid_normal.optim_initialized = false;
 }
 
+// Unseen cameras have only TV gradients. Bring them current before a sampler,
+// a global readout or a checkpoint observes their parameters.
+static void instant_grid_catch_up(const int* indices, int batch) {
+#ifndef SS_BACKEND_VULKAN
+    auto& w = engine().instant_grid;
+    if (!w.steps) return;
+    auto& bg = engine().bilagrid_rgb;
+    const bool flush = batch == 0 || batch > 8;
+    if (bg.value_bits == 16)
+        spirula::instant_grid_compact((uint16_t*)bg.grids_quant.packed_ptr(), bg.grids_quant.bounds_ptr(),
+            bg.adagrad_quant.packed_ptr(), bg.adagrad_quant.bounds_ptr(), nullptr, flush ? nullptr : indices,
+            (int)bg.grids.size<0>(), flush ? 0 : batch, w.lr, w.tv, 1.f, w.applied.data_ptr(), w.steps, flush);
+    else
+        spirula::instant_grid_step(bg.grids.data_ptr(), bg.accum_f.data_ptr(), nullptr,
+            flush ? nullptr : indices, (int)bg.grids.size<0>(), flush ? 0 : batch, w.lr, w.tv,
+            1.f, w.applied.data_ptr(), w.steps, flush);
+    if (flush) w.steps = 0;
+#else
+    (void)indices;
+    (void)batch;
+#endif
+}
+
+void _engine_instant_grid_flush() {
+    instant_grid_catch_up(nullptr, 0);
+}
+
 // Compute TV losses for each enabled bilagrid into a pool-backed 3-float
 // device buffer at [rgb_tv, depth_tv, normal_tv]; unset entries stay 0.
 void _engine_bilagrid_tv_into(float* tv_buf3_device) {
+    if (engine().instant) _engine_instant_grid_flush();
     StepTimingScope timing(
         engine().bilagrid_rgb.enabled ? StepPart::Appearance : StepPart::Geometry,
         StepScale::Images);
@@ -299,6 +329,8 @@ void _set_cur_cam_indices(BufferView<1> cams) {
         return;
     }
     s.bilagrid_cur_cam_indices = _hv_to_dv<int32_t>(PoolSlot::EngBgCamIndices,cams);
+    // InstantGS never computes the Standard projective-depth step.
+    if (s.instant && s.in_train_step) return;
     int64_t n = cams.shape[0];
     const auto& centers = s.projective_centers_host;
     if (centers.empty()) { s.optim.projective_one_center = n == 1; return; }
@@ -341,6 +373,8 @@ void engine_bilagrid_forward(BufferView<1> cam_indices) {
     if (C_batch <= 0) return;
 
     const int* cam_idx_dev = engine().bilagrid_cur_cam_indices.data_ptr();
+
+    if (engine().instant) instant_grid_catch_up(cam_idx_dev, C_batch);
 
     // --- RGB: applies to engine().fwd.renders.rgb ---
     if (engine().bilagrid_rgb.enabled) {
@@ -611,14 +645,21 @@ void _engine_bilagrid_backward_hook(
             _bg_selector_on() ? _bg_selector_for(bg_fam) : nullptr;
         const bool rgb_timed = bg_timing &&
             g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_RGB);
-        int bg_arm = bg_sel && (rgb_timed || bg_sel->pinned())
+        const bool scatter = engine().instant && bg_type == "ppisp" && L == 8 &&
+            rgb_pre_ptr.f == PixelFormat::F32 && H >= 2*gH && W >= 2*gW &&
+            !(bg_sel && bg_sel->pinned());
+        int bg_arm = !scatter && bg_sel && (rgb_timed || bg_sel->pinned())
             ? bg_sel->sample(bg_key_rgb) : -1;
 
         if (rgb_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_RGB, bg_key_rgb, bg_arm,
                                  kBilagridStream);
 
-        if (bg_arm >= 0) {
+        if (scatter) {
+            bilagrid_ppisp_uniform_sample_backward_v2(
+                grid_ptr, rgb_pre_ptr, v_rgb_ptr, grad_grid_ptr, v_rgb_ptr,
+                C_batch, L, gH, gW, H, W, kBilagridStream, cam_idx_dev);
+        } else if (bg_arm >= 0) {
             const spirula::bilagrid::BwdArm& a = bg_sel->arms()[bg_arm];
             bool use_v2 = a.impl == spirula::bilagrid::BwdImpl::V2Scatter;
             if (bg_type == "ppisp") {
@@ -929,6 +970,34 @@ void engine_bilagrid_optim_step(int step, const BilagridStepConfig& cfg) {
         float2*   value_bnd  = value_quantize ? grids_quant.bounds_ptr() : nullptr;
         if (!value_quantize && grids_fp32 == nullptr) return;
         if (use_adagrad) {
+#ifndef SS_BACKEND_VULKAN
+            static const bool reference = spirula::env_on("INSTANTGS_REFERENCE_GRID");
+            const bool compact = optim_bits == 8 && value_bits == 16;
+            if (engine().instant && !reference && type == 0 && (compact || (!quantize_optim && !value_quantize)) &&
+                C == 9 && L == 8 && H == 16 && W == 16 && C_batch > 0 && C_batch <= 32 &&
+                spirula::instant_grid_supported()) {
+                auto& w = engine().instant_grid;
+                if (w.steps && (w.lr != lr || w.tv != tv_weight)) _engine_instant_grid_flush();
+                if (!w.applied.data_ptr()) {
+                    w.applied.resize_dynamic(VramCategory::Appearance, "eng.bg.instant.applied", N);
+                    w.applied.zero();
+                }
+                w.lr = lr;
+                w.tv = tv_weight;
+                const int target = w.steps + 1;
+                const bool flush = target >= 8 || step % 8 == 0;
+                if (compact)
+                    spirula::instant_grid_compact(grids_q16, value_bnd, adagrad_quant.packed_ptr(),
+                        adagrad_quant.bounds_ptr(), image_grad.data_ptr(), cam_idx_dev, N, C_batch,
+                        lr, tv_weight, grad_scale, w.applied.data_ptr(), target, flush);
+                else
+                    spirula::instant_grid_step(grids_fp32, accum_f.data_ptr(), image_grad.data_ptr(),
+                        cam_idx_dev, N, C_batch, lr, tv_weight, grad_scale, w.applied.data_ptr(), target, flush);
+                w.steps = flush ? 0 : target;
+                return;
+            }
+            if (engine().instant && type == 0) _engine_instant_grid_flush();
+#endif
             fused_bilagrid_tv_adagrad(
                 grids_fp32, grids_q16, value_bnd,
                 quantize_optim ? nullptr : accum_f.data_ptr(),

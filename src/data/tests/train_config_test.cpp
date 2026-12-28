@@ -514,7 +514,226 @@ static void validation_and_early_stop_options() {
           "unknown early_stop_metric rejected");
 }
 
+static void instant_fisheye() {
+    ParsedDataset ds;
+    ds.num_cameras = 2;
+    ds.camera_models = {int(CameraModelType::FISHEYE), int(CameraModelType::PINHOLE)};
+    ds.camera_distortions = {int(CameraDistortionType::ThinPrism), int(CameraDistortionType::None)};
+    ds.widths = ds.heights = {960, 480};
+    ds.intrins = {260,260,479,481, 400,400,240,240};
+    ds.dist_coeffs.assign(2 * kCameraDistortionParams, 0.f);
+    ds.dist_coeffs[0] = .08f;
+    ds.dist_coeffs[6] = .003f;
+    ds.c2w = {1,0,0,1, 0,1,0,2, 0,0,1,3, 1,0,0,4, 0,1,0,5, 0,0,1,6};
+    TrainConfig cfg;
+    check(!spirula::resolve_training_cameras(cfg, ds).any_warp, "Standard can train the original fisheye");
+    cfg.training_strategy = "instantgs";
+    cfg.warp_to_pinhole = false;
+    cfg.warp_face_fit = "per-face";
+    const auto native = spirula::resolve_training_cameras(cfg, ds);
+    check(!native.any_warp && !cfg.warp_to_pinhole && native.n_post == 2 &&
+          native.post_models == ds.camera_models && native.dist_coeffs == ds.dist_coeffs &&
+          native.post_distortions == ds.camera_distortions && native.intrins == ds.intrins,
+          "InstantGS preserves native fisheye calibration");
+    using Schedule = spirula::InstantSchedule;
+    cfg.num_iterations = 1000;
+    const Schedule plan(cfg.training_strategy, cfg.num_iterations);
+    check(spirula::resolution_setpoints(cfg, 3840) == Schedule::Stages{{0,4},{400,2},{600,1}},
+          "native fisheye uses the InstantGS resolution stages");
+    check(plan.batches(240, cfg.max_train_batch_size, native.any_warp, 1) == Schedule::Stages{{0,1}},
+          "native fisheye follows the small dataset batch schedule");
+    cfg.progressive_resolution = false;
+    check(spirula::resolution_setpoints(cfg, 3840).empty(), "explicit fixed resolution still works");
+    cfg.progressive_resolution.reset();
+    cfg.warp_to_pinhole = true;
+    const auto post = spirula::resolve_training_cameras(cfg, ds);
+    check(cfg.warp_to_pinhole && cfg.warp_face_fit == "uniform" && post.any_fov_mask &&
+          post.K_per_camera == std::vector<int32_t>{5,1} && post.n_post == 6 &&
+          post.input_dist_coeffs == ds.dist_coeffs, "InstantGS splits only the wide lens and retains calibration");
+    for (int j = 0; j < post.K_per_camera[0]; ++j)
+        check(post.post_widths[j] == post.post_widths[0] && post.post_heights[j] == post.post_heights[0] &&
+              post.post_models[j] == int(CameraModelType::PINHOLE) &&
+              post.post_distortions[j] == int(CameraDistortionType::None) &&
+              post.c2w_flip[j*12+3] == 1 && post.c2w_flip[j*12+7] == 2 && post.c2w_flip[j*12+11] == 3,
+              "uniform pinhole faces share the original optical center");
+    ds.camera_distortions[1] = int(CameraDistortionType::OpenCV);
+    bool rejected = false;
+    try { spirula::resolve_training_cameras(cfg, ds); } catch (const std::runtime_error&) { rejected = true; }
+    check(rejected, "do not silently drop residual lens distortion");
+}
+
+static void instant_strategy() {
+    TrainConfig cfg, base;
+    cfg.training_strategy = "instantgs";
+    cfg.ssim_lambda = 0.37f;
+    train_resolve_macros(cfg, {"training_strategy"}, nullptr, &base);
+    check(cfg.num_iterations == 1000 && !cfg.split_batch, "InstantGS schedule defaults");
+    TrainConfig paced = cfg;
+    paced.speed = "fast";
+    train_resolve_macros(paced, {"training_strategy", "speed"});
+    check(paced.num_iterations == 1000, "speed preserves the InstantGS run length");
+    paced.num_iterations = 30000;
+    train_resolve_macros(paced, {"training_strategy", "speed", "num_iterations"});
+    check(paced.num_iterations == 30000, "speed preserves explicit InstantGS steps");
+    check(cfg.max_world_size == base.max_world_size, "shared scale bound");
+    cfg.max_world_size = 0.007f;
+    train_resolve_macros(cfg, {"training_strategy", "max_world_size"}, nullptr, &base);
+    check(cfg.max_world_size == 0.007f, "preserve explicit scale bound");
+    check(cfg.ssim_lambda == 0.37f, "loss weights preserved");
+    spirula::RunState st;
+    const auto step = spirula::build_step_config(cfg, st, 0);
+    check(!step.loss.compute_loss_map && step.loss.w_ssim == cfg.ssim_lambda,
+          "keep image loss without standard placement scoring");
+    const spirula::InstantSchedule schedule(cfg.training_strategy, cfg.num_iterations);
+    check(schedule.resolution(512) == spirula::InstantSchedule::Stages{{0,4},{400,2},{600,1}},
+          "InstantGS resolution milestones");
+    check(schedule.batches(500, 3, false, 10) == spirula::InstantSchedule::Stages{{0,3}},
+          "batch milestones respect user cap");
+    using Schedule = spirula::InstantSchedule;
+    const Schedule detail("instantgs", 100000);
+    check(Schedule::use_ssim3(6999, 10000) && !Schedule::use_ssim3(7000, 10000) &&
+          Schedule::use_ssim3(69999, 100000) && !Schedule::use_ssim3(70000, 100000) &&
+          !Schedule::use_ssim3(0, 1) && !Schedule::use_ssim3(7, 11),
+          "InstantGS SSIM switches at floor(70% of optimizer steps)");
+    check(detail.resolution(512) == Schedule::Stages{{0,4},{20000,2},{35000,1}} &&
+          detail.batches(11622, 0, false, 15) == Schedule::Stages{{0,15}} &&
+          detail.batches(11622, 0, false, 15, true) == Schedule::Stages{{0,15}} &&
+          detail.batches(11622, -1, false, 15) == Schedule::Stages{{0,15}} &&
+          detail.batches(11622, 15, false, 15) == Schedule::Stages{{0,15}} &&
+          detail.batches(11622, 6, false, 15) == Schedule::Stages{{0,6}},
+          "logical training batch follows epoch coverage and explicit limits");
+    check(detail.batches(11622, 1, false, 1, false, true) == Schedule::Stages{{0,1}} &&
+          detail.batches(11622, 0, false, 15, false, true) == Schedule::Stages{{0,4},{35000,3},{60000,2}} &&
+          detail.batches(11622, 0, false, 15, true, true) == Schedule::Stages{{0,4},{20000,3},{60000,2}} &&
+          Schedule("instantgs",10000).batches(11622, 0, false, 15, false, true) == Schedule::Stages{{0,8}},
+          "opt-in smaller batches retain the stage coverage budget");
+    const Schedule wide("instantgs", 10000);
+    {
+        auto native = cfg;
+        native.num_iterations = 10000;
+        const auto stages = [&](int side, int epoch) {
+            return spirula::resolution_setpoints(native, side, epoch);
+        };
+        check(stages(3840,240) == Schedule::Stages{{0,4},{3000,3},{5000,2},{8000,1}} &&
+              stages(3840,400).back().first == 6800, "large native fisheye reserves full-size passes");
+        check(stages(3840,501) == wide.resolution(3840) && stages(2048,240) == wide.resolution(2048) &&
+              stages(3840,0) == wide.resolution(3840), "keep ordinary stages without enough coverage");
+        native.progressive_resolution_schedule = "0:4,2000:2,3500:1";
+        check(stages(3840,240) == wide.resolution(3840), "explicit stages take priority");
+        native.progressive_resolution = false;
+        check(stages(3840,240).empty(), "fixed resolution takes priority");
+    }
+    check(wide.batches(240, -1, false, 1, true) == Schedule::Stages{{0,1}} &&
+          wide.batches(240, -1, true, 1, true) == Schedule::Stages{{0,1}} &&
+          wide.batches(240, 1, false, 1, true) == Schedule::Stages{{0,1}} &&
+          wide.batches(2400, -1, false, 3, true) == Schedule::Stages{{0,3}} &&
+          schedule.batches(240, -1, false, 1, true) == Schedule::Stages{{0,1}},
+          "native fisheye follows the Standard epoch budget");
+    constexpr uint64_t gib = 1ull << 30;
+    check(Schedule::projection_batch_limit(8000000) == 8 &&
+          Schedule::projection_batch_limit(8000000, 32ull << 20) == 1 &&
+          Schedule::projection_batch_limit(8000000, 96000000) == 3 &&
+          Schedule::projection_batch_limit(2000000, 32ull << 20) == 4 &&
+          Schedule::projection_batch_limit(1000000) == 8 &&
+          Schedule::projection_batch_limit(20000000) == 3, "projection slot budget");
+    check(Schedule::memory_batch_limit(30*gib, 8000000, 0, 640*1108, 15) == 8 &&
+          Schedule::memory_batch_limit(18*gib, 8000000, 0, 640*1108, 15) == 2 &&
+          Schedule::memory_batch_limit(18*gib, 8000000, 0, 640*1108) == 3 &&
+          Schedule::memory_batch_limit(19*gib, 8000000, 0, 640*1108) == 4 &&
+          Schedule::memory_batch_limit(30*gib, 8000000, 0, 640*1108) == 8 &&
+          Schedule::memory_batch_limit(18*gib, 2000000, 0, 320*554) == 8 &&
+          Schedule::memory_batch_limit(18*gib, 8000000, 3, 640*1108) < 4 &&
+          Schedule::memory_batch_limit(0, 8000000, 0, 640*1108) == 1,
+          "InstantGS peak estimate limits batch storage");
+    const int pass = Schedule::memory_batch_limit(30*gib, 8000000, 0, 640*1108, 17);
+    check(Schedule::aligned_batch(17, pass) == 16 &&
+          Schedule::aligned_batch(25, pass) == 24 &&
+          Schedule::aligned_batch(9, pass) == 8 &&
+          Schedule::aligned_batch(13, 6) == 12 &&
+          Schedule::aligned_batch(17, 4) == 16 &&
+          Schedule::aligned_batch(17, 3) == 17,
+          "InstantGS alignment follows the actual pass limit");
+    for (int width = 1; width <= 8; ++width) {
+        for (int target = 1; target <= 32; ++target) {
+            const int batch = Schedule::aligned_batch(target, width);
+            check(batch == target || (width > 1 && batch == target-1 && batch > 0 && batch % width == 0),
+                  "alignment preserves coverage within one camera");
+            check(width == 1 || batch <= width || batch % width != 1,
+                  "automatic batches avoid a single-camera tail");
+        }
+    }
+    check(detail.batches(2400, -1, false, 3) == Schedule::Stages{{0,3}} &&
+          detail.batches(120, -1, false, 1) == Schedule::Stages{{0,1}},
+          "long schedules keep the Standard batch size");
+    check(detail.batches(11622, 3, false, 15) == Schedule::Stages{{0,3}} &&
+          detail.batches(11622, -1, true, 14) == Schedule::Stages{{0,1}} &&
+          detail.batches(2, -1, false, 14) == Schedule::Stages{{0,2}},
+          "respect camera, warp and user batch limits");
+    check(detail.frequency_period() == 40 && detail.structure_end() > detail.full_resolution(),
+          "structure samples include full resolution");
+    check(detail.split_end() == 97500 && detail.ema_start() == 98000 &&
+          !detail.axis_split(500,100,500) && detail.axis_split(600,100,500) &&
+          detail.axis_split(97400,100,500) && !detail.axis_split(97500,100,500) &&
+          !detail.axis_split(600,0,500) && detail.axis_split(640,80,500),
+          "split after final opacity prune and stop before EMA");
+    check(Schedule::budget_pressure(400, 1000) == 0 && Schedule::budget_pressure(900, 1000) == .5 &&
+          Schedule::budget_pressure(1000, 1000) == 1, "pressure increases near the splat cap");
+    check(schedule.split_end() == 700 && schedule.ema_start() == 750 && schedule.frequency_period() == 20,
+          "preserve short InstantGS schedule");
+    check(spirula::scheduled_sh_degree(349, 0, train_sh_steps(cfg)) == 1 &&
+          spirula::scheduled_sh_degree(350, 0, train_sh_steps(cfg)) == 2, "SH milestones");
+    TrainConfig legacy;
+    train_config_from_json(json_parse(R"({"training_strategy":"instantgs_quality","num_iterations":1600})"), legacy);
+    check(legacy.training_strategy == "instantgs" && legacy.num_iterations == 1600, "upgrade saved strategy");
+    const char* args[] = {"--training-strategy", "instantgs_quality"};
+    int index = 0;
+    std::set<std::string> seen;
+    check(spirula::train_cli::set_config_field(cfg, args[0], 2, args, index, seen) &&
+          cfg.training_strategy == "instantgs", "upgrade legacy CLI strategy");
+    for (const auto* strategy : {"standard", "instantgs"}) {
+        TrainConfig sh;
+        sh.training_strategy = strategy;
+        train_resolve_macros(sh, {"training_strategy"}, nullptr, &base);
+        if (sh.training_strategy != "standard" && engine_instant_available()) {
+            sh.num_iterations = 0;
+            check(!spirula::train_config_error(sh).empty(), "reject empty InstantGS schedule");
+            sh.num_iterations = 100000;
+            check(spirula::train_config_error(sh).empty(), "accept 100k InstantGS steps");
+            auto warm = sh;
+            warm.init_ply = "gaussians.ply";
+            check(spirula::train_config_error(warm).empty() &&
+                  spirula::scheduled_sh_degree(0, 0, train_sh_steps(warm)) == 3,
+                  "InstantGS starts with all imported SH bands");
+            warm.roi_region = "off";
+            check(spirula::train_config_error(warm).empty(), "accept saved disabled ROI for InstantGS");
+            warm.roi_region = "region.json";
+            check(!spirula::train_config_error(warm).empty(), "InstantGS still rejects an active ROI");
+            warm.roi_region.clear();
+            warm.init_ply_add_points = true;
+            check(spirula::train_config_error(warm).empty(), "InstantGS accepts mixed PLY and point seeds");
+            warm.resume = "checkpoint";
+            check(!spirula::train_config_error(warm).empty(), "InstantGS still rejects resume");
+        }
+        for (int degree = 0; degree <= 4; ++degree) {
+            sh.sh_degree = degree;
+            const bool valid = sh.training_strategy == "standard" ||
+                (engine_instant_available() && degree <= 3);
+            check(spirula::train_config_error(sh).empty() == valid, "strategy-specific SH degrees");
+        }
+    }
+    cfg.num_iterations = 777;
+    train_resolve_macros(cfg, {"num_iterations"});
+    check(cfg.num_iterations == 777, "explicit steps override strategy");
+    cfg.training_strategy = "standard";
+    train_resolve_macros(cfg, {"training_strategy"}, nullptr, &base);
+    check(cfg.num_iterations == base.num_iterations && cfg.split_batch == base.split_batch &&
+          cfg.quantization_level == base.quantization_level, "switching back restores strategy defaults");
+    check(cfg.max_world_size == 0.007f, "switching strategies leaves the shared scale bound alone");
+}
+
 int main(int argc, char** argv) {
+    instant_strategy();
+    instant_fisheye();
     literal_none_options();
     if (argc == 2 && std::string(argv[1]) == "--literal-none") {
         if (failures) return 1;

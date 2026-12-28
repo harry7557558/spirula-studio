@@ -69,7 +69,7 @@ inline bool set_config_field(TrainConfig& c, std::string key, int argc,
 #define SS_TRY_SET(type, member, default_, section, tier, choices)            \
     if (key == #member) {                                                      \
         consume(c.member, key, argc, argv, i);                                 \
-        train_upgrade_background_mode(c);                                      \
+        train_upgrade_legacy_options(c);                                      \
         check_choices(c.member, key, choices);                                 \
         seen.insert(#member);                                                  \
         return true;                                                           \

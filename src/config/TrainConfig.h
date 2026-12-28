@@ -6,6 +6,8 @@
 // Row: X(type, member, default, section, tier, choices).
 // Vector types use aliases so their commas cannot split macro arguments.
 
+#include "config/InstantSchedule.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -110,6 +112,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, resume, "", "run", "advanced", "<folder>")                \
     X(std::string, output_dir_prefix, "outputs", "run", "basic", "<folder>") \
     X(std::string, output_dir_name, "", "run", "basic", "none")              \
+    X(std::string, training_strategy, "standard", "run", "basic", "standard|instantgs")\
     X(int, num_iterations, 30000, "run", "basic", "")                        \
     X(int, steps_per_save, 2000, "run", "advanced", "")                      \
     X(bool, save_only_latest_checkpoint, true, "run", "advanced", "")        \
@@ -459,6 +462,12 @@ struct TrainConfig {
 #undef SS_DECLARE_FIELD
 };
 
+inline std::array<int, 3> train_sh_steps(const TrainConfig& c) {
+    const spirula::InstantSchedule schedule(c.training_strategy, c.num_iterations);
+    if (schedule.enabled && !c.init_ply.empty()) return {0, 0, 0};
+    return schedule.enabled ? schedule.sh_steps() : std::array<int, 3>{-1, -1, -1};
+}
+
 // Fields whose default ({}) is not a usable value. Checked after flag
 // parsing, so --help still works without them.
 #define SS_CONFIG_REQUIRED_FIELDS(X) \
@@ -468,7 +477,7 @@ struct TrainConfig {
 // Section headings can move without changing which fields invalidate the
 // GUI's parsed dataset; warping and depth flags span several headings.
 #define SS_DATASET_PARSE_FIELDS(X) \
-    X(data) X(data_format) X(colmap_recon_dir) X(seed_pointcloud) X(image_dir) X(mask_dir) \
+    X(training_strategy) X(data) X(data_format) X(colmap_recon_dir) X(seed_pointcloud) X(image_dir) X(mask_dir) \
     X(depth_dir) X(normal_dir) X(metashape_xml) X(metashape_ply) \
     X(metashape_psx) X(train_resolution_divisor) X(max_resolution) X(downscale_rounding_mode) \
     X(exif_orientation) X(orientation_method) X(center_method) X(auto_scale_poses) \
@@ -709,6 +718,12 @@ inline void train_resolve_macros(TrainConfig& c,
         if (base && explicit_flags.count(macro)) put(key, c.*m, base->*m);
     };
 
+    auto strategy = [&](const char* key, auto field, auto value) {
+        if (c.training_strategy != "standard") put(key, c.*field, value);
+        else restore("training_strategy", key, field);
+    };
+    strategy("num_iterations", &TrainConfig::num_iterations, 1000);
+
     // Splat budget and run length together: raising one without the other
     // just spends longer on splats that never get refined.
     const bool detail = c.quality != "medium" || explicit_flags.count("quality");
@@ -722,7 +737,7 @@ inline void train_resolve_macros(TrainConfig& c,
     restore("speed", "long_axis_split_opacity_k", &TrainConfig::long_axis_split_opacity_k);
     const bool paced = c.speed != "quality" || explicit_flags.count("speed");
     const TrainSpeed pace = train_speed(c.speed);
-    if (detail || paced)
+    if (c.training_strategy == "standard" && (detail || paced))
         put("num_iterations", c.num_iterations,
             (int)std::lround((float)full_steps * pace.run_share));
     if (paced) {
@@ -735,6 +750,11 @@ inline void train_resolve_macros(TrainConfig& c,
             put("long_axis_split_opacity_k", c.long_axis_split_opacity_k,
                 train_quick_split_opacity());
     }
+
+    strategy("min_init_fraction", &TrainConfig::min_init_fraction, 0.f);
+    strategy("quantization_level", &TrainConfig::quantization_level, 0);
+    strategy("split_batch", &TrainConfig::split_batch, false);
+    strategy("preallocate_splat_tensors", &TrainConfig::preallocate_splat_tensors, true);
 
     // Score the splat-placement error in a way that a person walking through
     // half the photos cannot dominate.
@@ -866,8 +886,9 @@ inline std::string validation_variant(const TrainConfig& c) {
     return al ? (cc ? "alcc_" : "al_") : (cc ? "cc_" : "");
 }
 
-// background_mode once also held the suppression draws, and `sh` for skybox.
-inline void train_upgrade_background_mode(TrainConfig& c) {
+inline void train_upgrade_legacy_options(TrainConfig& c) {
+    if (c.training_strategy == "instantgs_quality") c.training_strategy = "instantgs";
+    // background_mode once also held the suppression draws, and `sh` for skybox.
     std::string& m = c.background_mode;
     if (m == "sh") m = "skybox";
     if (m == "noise" || m == "pseudorandom" || m == "random") {

@@ -143,6 +143,7 @@ void engine_copy_splats_to_host(
     BufferView<2> features_dc,
     BufferView<3> features_sh
 ) {
+    engine().ensure_instant_snapshot();
     _dv_to_host(engine().world.means, means);
     _dv_to_host(engine().world.quats, quats);
     _dv_to_host(engine().world.scales, scales);
