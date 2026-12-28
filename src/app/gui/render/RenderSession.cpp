@@ -944,7 +944,10 @@ void RenderSession::smooth_pass(double strength) {
             double t[3];
             lerp_at(i, [](const Keyframe& x, int d) { return x.target[d]; }, 3, t);
             for (int d = 0; d < 3; d++) ki.target[d] += strength * (t[d] - ki.target[d]);
-            ki.roll += strength * ((ka.roll + (kb.roll - ka.roll) * f) - ki.roll);
+            // The short way to each neighbour, and back within the slider's range.
+            const double ra = std::remainder(ka.roll - ki.roll, 360.0);
+            const double rb = std::remainder(kb.roll - ki.roll, 360.0);
+            ki.roll = std::remainder(ki.roll + strength * (ra + (rb - ra) * f), 360.0);
             update_aim(ki, _project.up);
         } else if (ki.aim) {
             update_aim(ki, _project.up);

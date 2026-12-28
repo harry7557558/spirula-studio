@@ -111,8 +111,9 @@ out its last frame, which would be its first again.
 
 Rotations are the normalized spline of hemisphere-aligned quaternions. Between
 two aimed keys the rotation is instead derived from the interpolated position,
-target and roll, which keeps an orbit on its subject. The projection and the
-distortion tier cannot be blended and change at the key; the zoom glides.
+target and roll, which keeps an orbit on its subject. Roll turns the short way
+too, and a loop keeps whatever full turns it makes in a lap. The projection and
+the distortion tier cannot be blended and change at the key; the zoom glides.
 
 The first key always has a lens of its own; any other may, or takes one in
 between (`RenderProject::lens_at`): log focal length and the distortion

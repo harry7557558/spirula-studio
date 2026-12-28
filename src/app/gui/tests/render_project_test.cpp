@@ -476,6 +476,85 @@ void test_closed_loop() {
     check(steady, "a looped full turn keeps turning the same way through the seam");
 }
 
+// Aimed keys whose rolls straddle 180 degrees, in every curve and in a loop.
+void test_roll_turns_the_short_way() {
+    const double kPi = 3.14159265358979323846;
+    // One spot, one aim: all the turning is roll. Degrees turned from t0 to t1.
+    auto rolling = [](const std::vector<double>& rolls) {
+        RenderProject p;
+        for (size_t i = 0; i < rolls.size(); i++) {
+            Keyframe k = key((double)i, 3, 0, 1);
+            k.aim = true;
+            k.roll = rolls[i];
+            update_aim(k, p.up);
+            p.keys.push_back(k);
+        }
+        p.keys[0].own_lens = true;
+        p.motion.ease = false;
+        return p;
+    };
+    auto turned = [&](const Trajectory& tr, double t0, double t1) {
+        double sum = 0.0;
+        for (int i = 0; i < 200; i++) {
+            const CameraState a = tr.at(t0 + (t1 - t0) * i / 200.0);
+            const CameraState b = tr.at(t0 + (t1 - t0) * (i + 1) / 200.0);
+            sum += 2.0 * std::acos(std::min(1.0, qsame(a.rot, b.rot))) * 180.0 / kPi;
+        }
+        return sum;
+    };
+    const struct { Curve curve; const char* name; } curves[] = {
+        {Curve::Spline, "spline"}, {Curve::CatmullRom, "Catmull-Rom"}, {Curve::Linear, "lines"}};
+    for (const auto& c : curves) {
+        const std::string name = c.name;
+        RenderProject p = rolling({150, -120});
+        p.motion.curve = c.curve;
+        check(std::fabs(turned(Trajectory(p), 0, 1) - 90) < 1, name + ": 150 to -120 degrees of roll is a quarter turn");
+        p = rolling({0, 180});
+        p.motion.curve = c.curve;
+        check(std::fabs(turned(Trajectory(p), 0, 1) - 180) < 1 &&
+              std::fabs(roll_of(Trajectory(p).at(0.5).rot, p.keys[0].pos, p.keys[0].target, p.up) - 90) < 1,
+              name + ": half a turn goes the way its sign says");
+
+        p = rolling({0, 120, -120});
+        p.motion.curve = c.curve;
+        p.motion.loop = true;
+        p.end = 3.0;
+        const Trajectory loop(p);
+        bool steady = true;
+        for (int i = 0; i < 30; i++)
+            steady = steady && std::fabs(turned(loop, 0.1 * i, 0.1 * i + 0.1) - 12) < 0.1;
+        check(steady, name + ": a looped barrel roll keeps its rate through the seam");
+        p.keys[1].hold = true;
+        const Trajectory stop(p);
+        check(std::fabs(turned(stop, 0, 3) - 360) < 1, name + ": and with a stop on the way is still one turn");
+    }
+
+    // An orbit tilted onto its side as the viewport's R does it: up stays.
+    RenderProject orbit;
+    for (int i = 0; i < 8; i++) {
+        const double a = 2.0 * kPi * i / 8.0;
+        Keyframe k = key(i, 3.0 * std::cos(a), 3.0 * std::sin(a), 1.0);
+        k.aim = true;
+        update_aim(k, orbit.up);
+        orbit.keys.push_back(k);
+    }
+    orbit.keys[0].own_lens = true;
+    orbit.motion.ease = false;
+    orbit.motion.loop = true;
+    orbit.end = 8.0;
+    RenderProject tilted = orbit;
+    const double axis[3] = {1, 0, 0}, zero[3] = {0, 0, 0};
+    transform_project(tilted, spirula::Sim3::rotation_about(axis, kPi / 2, zero));
+    for (int d = 0; d < 3; d++) tilted.up[d] = orbit.up[d];
+    for (Keyframe& k : tilted.keys) k.roll = roll_of(k.rot, k.pos, k.target, tilted.up);
+    const Trajectory level(orbit), side(tilted);
+    double worst = 0.0;
+    for (int i = 0; i < 8; i++)
+        worst = std::max(worst, turned(side, i, i + 1) - turned(level, i, i + 1));
+    std::printf("     tilted orbit: at most %.1f degrees more turning between two keys\n", worst);
+    check(worst < 45.0, "an orbit tilted 90 degrees does not spin between its keys");
+}
+
 void test_lens_kept_on_sort() {
     RenderProject p;
     p.keys = {key(1, 0, 0, 0), key(2, 1, 0, 0), key(0.5, 2, 0, 0)};
@@ -1391,6 +1470,7 @@ int main() {
     test_dataset_lenses();
     test_spline_is_c2();
     test_closed_loop();
+    test_roll_turns_the_short_way();
     test_lens_kept_on_sort();
     test_lens_glides();
     test_key_times();
