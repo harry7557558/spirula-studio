@@ -345,7 +345,7 @@ double scale_from_depth(const ModelGeometry& m, const std::vector<Anchor>& ancho
 }
 
 sfm::Sim3 refine_icp(const ModelGeometry& m, const AlignCloud& cloud,
-                     const sfm::Sim3& init, IcpStats* stats) {
+                     const sfm::Sim3& init, IcpStats* stats, const IcpWatch& watch) {
     // Points seen from three or more images; the weight saturates at ten.
     std::vector<Vec3> pts;
     std::vector<double> wt;
@@ -424,6 +424,13 @@ sfm::Sim3 refine_icp(const ModelGeometry& m, const AlignCloud& cloud,
         s *= ds;
         R = sfm::mul(dR, R);
         t = sfm::mul(dR, t) * ds + Vec3{x[3], x[4], x[5]};
+        if (watch) {
+            sfm::Sim3 now;
+            now.scale = s;
+            now.R = R;
+            now.t = t + o;
+            watch(st.iterations, now);
+        }
         const double med = median(absr);
         st.median_m = med;
         int64_t close = 0;
@@ -454,6 +461,33 @@ std::vector<float> scan_distances(const ModelGeometry& m, const AlignCloud& clou
         float d2;
         if (cloud.tree->query(q, -1, 1, &d2) && std::sqrt(d2) <= cap)
             out[(size_t)i] = std::sqrt(d2);
+    }
+    return out;
+}
+
+std::vector<double> surface_gaps(const std::vector<float>& points, const double origin[3],
+                                 const AlignCloud& cloud, const sfm::Sim3& T) {
+    const int64_t n = (int64_t)points.size() / 3;
+    std::vector<double> out((size_t)n, std::numeric_limits<double>::infinity());
+    if (cloud.size() == 0) return out;
+    const Vec3 o{cloud.origin[0], cloud.origin[1], cloud.origin[2]};
+    // Past this a scan point's plane says nothing of the surface here.
+    const double beside = std::max(0.01, 3.0 * cloud.voxel);
+#pragma omp parallel for schedule(dynamic, 1024) num_threads(spirula::omp_threads())
+    for (int64_t i = 0; i < n; i++) {
+        const float* p = &points[(size_t)i * 3];
+        const Vec3 X = sfm::transformPoint(T, {origin[0] + p[0], origin[1] + p[1], origin[2] + p[2]}) - o;
+        const float q[3] = {(float)X.x, (float)X.y, (float)X.z};
+        float d2 = 0.0f;
+        int32_t j = -1;
+        if (!cloud.tree->query(q, -1, 1, &d2, &j) || j < 0) continue;
+        const float* nv = &cloud.normal[(size_t)j * 3];
+        const float* c = &cloud.xyz[(size_t)j * 3];
+        const double d = std::sqrt((double)d2);
+        const bool flat = nv[0] != 0 || nv[1] != 0 || nv[2] != 0;
+        out[(size_t)i] = flat && d <= beside
+                             ? std::fabs(nv[0] * (X.x - c[0]) + nv[1] * (X.y - c[1]) + nv[2] * (X.z - c[2]))
+                             : d;
     }
     return out;
 }

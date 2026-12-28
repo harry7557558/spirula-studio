@@ -31,18 +31,21 @@ namespace {
 // a chunk, so a break in the path is seen as one.
 struct Inks {
     ImU32 chunk[6], kept, kept_guess, at, rig, axis[3];
+    ImU32 under;   // behind a kept frame's mark, so it reads over a dense map
 };
 const Inks kInks[2] = {
     {{IM_COL32(96, 196, 255, 255), IM_COL32(255, 176, 84, 255), IM_COL32(140, 226, 130, 255),
       IM_COL32(240, 130, 190, 255), IM_COL32(190, 160, 255, 255), IM_COL32(240, 220, 110, 255)},
-     IM_COL32(255, 255, 255, 230), IM_COL32(200, 200, 200, 140), IM_COL32(40, 255, 255, 255),
+     IM_COL32(255, 255, 255, 230), IM_COL32(220, 220, 220, 190), IM_COL32(40, 255, 255, 255),
      IM_COL32(255, 255, 255, 255),
-     {IM_COL32(255, 96, 96, 255), IM_COL32(96, 255, 96, 255), IM_COL32(110, 150, 255, 255)}},
+     {IM_COL32(255, 96, 96, 255), IM_COL32(96, 255, 96, 255), IM_COL32(110, 150, 255, 255)},
+     IM_COL32(0, 0, 0, 170)},
     {{IM_COL32(20, 130, 210, 255), IM_COL32(220, 115, 20, 255), IM_COL32(45, 150, 50, 255),
       IM_COL32(200, 60, 140, 255), IM_COL32(120, 80, 220, 255), IM_COL32(175, 145, 0, 255)},
-     IM_COL32(24, 26, 32, 230), IM_COL32(90, 96, 110, 140), IM_COL32(0, 150, 170, 255),
+     IM_COL32(24, 26, 32, 230), IM_COL32(70, 76, 90, 190), IM_COL32(0, 150, 170, 255),
      IM_COL32(24, 26, 32, 255),
-     {IM_COL32(210, 40, 40, 255), IM_COL32(30, 150, 30, 255), IM_COL32(40, 80, 220, 255)}},
+     {IM_COL32(210, 40, 40, 255), IM_COL32(30, 150, 30, 255), IM_COL32(40, 80, 220, 255)},
+     IM_COL32(255, 255, 255, 190)},
 };
 // What is being solved for now: a colour no scene has much of.
 const ImU32 kActive = IM_COL32(255, 40, 220, 255);
@@ -115,6 +118,13 @@ bool TrackViews::running() {
     for (const Shown& s : _shown)
         if (!s.view.status.done && s.view.status.frame >= 0) return true;
     return false;
+}
+
+bool TrackViews::lidar_alone() {
+    sync();
+    for (const Shown& s : _shown)
+        if (s.view.status.lidar != 1) return false;
+    return !_shown.empty();
 }
 
 // The pass asked for, else the running one that shows anything, else the
@@ -279,8 +289,17 @@ void TrackViews::draw(float height) {
     if (s.done) {
         size_t chunks = 0;
         for (const app::TrackLiveChunk& c : p.view.chunks) chunks += c.path.empty() ? 0 : 1;
-        ui::Text(dmsg::track_live_done,
-                 {p.pass->name, (long long)s.posed, (long long)(s.frame + 1), (long long)chunks});
+        if (s.lidar)
+            ui::Text(s.lidar == 1 ? dmsg::track_lidar_done : dmsg::track_rig_done,
+                     {p.pass->name, (long long)s.posed, (long long)std::max(s.frames, s.frame + 1)});
+        else
+            ui::Text(dmsg::track_live_done,
+                     {p.pass->name, (long long)s.posed, (long long)(s.frame + 1), (long long)chunks});
+    } else if (s.laid >= 0) {
+        ui::Text(dmsg::track_cloud_line, {p.pass->name, (long long)s.laid, (long long)s.sweeps});
+    } else if (s.lidar) {
+        ui::Text(s.lidar == 1 ? dmsg::track_lidar_line : dmsg::track_rig_line,
+                 {p.pass->name, (long long)(s.frame + 1), (long long)s.frames, (long long)std::lround(rate)});
     } else {
         ui::Text(dmsg::track_live_line,
                  {p.pass->name, (long long)(s.frame + 1), (long long)s.frames, (long long)std::lround(rate),
@@ -289,7 +308,9 @@ void TrackViews::draw(float height) {
     // Which unit the picture is in, and why.
     const Layout l = lay_out(p);
     const app::TrackLiveChunk* open = l.last < p.view.chunks.size() ? &p.view.chunks[l.last] : nullptr;
-    if (!s.done && s.searching)
+    if (s.lidar)
+        ui::TextDisabledWrapped(s.imu ? dmsg::track_lidar_metric : dmsg::track_lidar_no_imu);
+    else if (!s.done && s.searching)
         ui::TextDisabledWrapped(dmsg::track_live_searching);
     else if (!s.done && !s.following && s.frame > 0)
         ui::TextColoredWrapped(kWarn, dmsg::track_live_lost);
@@ -514,9 +535,10 @@ void TrackViews::draw_viewport_overlay(const ViewportOverlay& v) {
             for (auto it = lo; it != p.view.plan.end() && *it <= fr.back(); ++it) {
                 const int64_t i = at_or_before(fr, *it);
                 if (i < 0 || fr[(size_t)i] != *it || (size_t)i * 3 + 2 >= chunks[k].path.size()) continue;
-                if (project(world(p, l, k, &chunks[k].path[3 * (size_t)i]), sp))
-                    dl->AddRect(ImVec2(sp.x - px(kMark), sp.y - px(kMark)),
-                                ImVec2(sp.x + px(kMark), sp.y + px(kMark)), col);
+                if (!project(world(p, l, k, &chunks[k].path[3 * (size_t)i]), sp)) continue;
+                const float m = px(kMark), rim = px(1.0f);
+                dl->AddRect(ImVec2(sp.x - m - rim, sp.y - m - rim), ImVec2(sp.x + m + rim, sp.y + m + rim), ink.under);
+                dl->AddRect(ImVec2(sp.x - m, sp.y - m), ImVec2(sp.x + m, sp.y + m), col);
             }
         }
     }

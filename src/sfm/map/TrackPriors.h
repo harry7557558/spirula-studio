@@ -94,15 +94,21 @@ public:
         for (const TrackFile& tf : tracks) {
             const slam::Trajectory& tr = tf.track;
             videos_.emplace_back();
+            std::vector<std::string> folders;
+            for (size_t l = 0; l < tr.lens_folders.size(); l++) folders.push_back(slam::lensPrefix(tr, tf.prefix, l));
             for (uint32_t i = 0; i < names.size(); i++) {
-                if (!underPrefix(names[i], tf.prefix) || claimed[i]) continue;
+                if (claimed[i]) continue;
+                int lens = folders.empty() ? 0 : -1;
+                for (size_t l = 0; l < folders.size() && lens < 0; l++)
+                    if (underPrefix(names[i], folders[l])) lens = (int)l;
+                if (lens < 0 || (folders.empty() && !underPrefix(names[i], tf.prefix))) continue;
                 const int idx = stemIndex(names[i]);
                 if (idx < 0) continue;
                 // cam<N> right under the prefix names the lens.
                 const std::string rest =
                     names[i].substr(tf.prefix.empty() ? 0 : tf.prefix.size() + 1);
-                int lens = 0;
-                if (rest.compare(0, 3, "cam") == 0 && rest.size() > 3 && std::isdigit((unsigned char)rest[3]))
+                if (folders.empty() && rest.compare(0, 3, "cam") == 0 && rest.size() > 3 &&
+                    std::isdigit((unsigned char)rest[3]))
                     lens = std::atoi(rest.c_str() + 3);
                 if (lens >= (int)tr.lenses.size()) continue;
                 claimed[i] = 1;
@@ -127,7 +133,7 @@ public:
                 p.path = fr.path;
                 p.depth = fr.depth;
                 p.weak = fr.status != slam::FrameStatus::Tracked;
-                p.guessed = !tr.lens_from_file;
+                p.guessed = !tr.lens_from_file && !tr.ranged;
                 p.piece = tr.pieced ? fr.piece : -1;
             }
             chunk_base += (int)tr.chunks.size();

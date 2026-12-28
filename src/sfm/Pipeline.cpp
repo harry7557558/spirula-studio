@@ -333,7 +333,7 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg) {
             const slam::TrackedChunk& ch = tf.track.chunks[c];
             if (ch.first == SIZE_MAX) continue;
             chunks++;
-            const bool firm = tf.track.lens_from_file && ch.metric;
+            const bool firm = (tf.track.lens_from_file || tf.track.ranged) && ch.metric;
             const bool steady = ch.slips <= 0;
             if (cfg.track_use == "all" || (cfg.track_use != "none" && (firm || (cfg.track_use == "auto" && steady))))
                 used++;
@@ -353,55 +353,60 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg) {
 void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
                       const std::string& image_dir) {
     for (const TrackFile& tf : tracks) {
-        if (tf.track.lens_cameras.size() != 1 || tf.track.lenses.size() != 1) continue;
-        const Camera& lens = tf.track.lens_cameras[0];
-        bool given = cam.focal > 0 || !cam.params.empty();
-        CameraOverride* exact = nullptr;
-        for (CameraOverride& o : cam.overrides) {
-            if (!detail::cameraPrefixMatches(tf.prefix + "/x", o.prefix)) continue;
-            given = given || o.has_focal || !o.params.empty();
-            if (o.prefix == tf.prefix) exact = &o;
-        }
-        // A panorama has no lens to find, whatever an older track fitted to it.
-        const CamModel folder_model = exact && exact->has_model ? exact->model : cam.model;
-        if (given || lens.width <= 0 || folder_model == CamModel::Equirect) continue;
-        int w = 0, h = 0;
-        std::error_code ec;
-        std::vector<fs::path> files;
-        for (fs::directory_iterator it(fs::path(image_dir) / tf.prefix, ec), end; !ec && it != end;
-             it.increment(ec))
-            if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
-        std::sort(files.begin(), files.end());
-        for (const fs::path& f : files)
-            if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
-        if (w <= 0 || h <= 0) continue;
-        const Camera full = slam::scaledCamera(lens, w, h);
-        CameraOverride fresh;
-        fresh.prefix = tf.prefix;
-        CameraOverride& o = exact ? *exact : fresh;
-        o.from = FocalFrom::Track;
-        if (lens.model == CamModel::OpenCVFisheye) {
-            o.has_model = true;
-            o.model = CamModel::OpenCVFisheye;
-            o.params = {full.fx, full.fy, full.cx, full.cy, full.k1, full.k2, full.k3, full.k4};
-        } else {
-            o.has_focal = true;
-            o.focal = full.focal();
-            // Its radial terms too, where the folder's model has them first
-            // among its own and nobody set any.
-            const CamModel model = o.has_model ? o.model : cam.model;
-            const bool radial = model == CamModel::Radial || model == CamModel::OpenCV ||
-                                model == CamModel::FullOpenCV;
-            if (lens.model == CamModel::Radial && radial && !o.has_extra && cam.extra.empty()) {
-                o.has_extra = true;
-                o.extra = {full.k1, full.k2};
+        // One lens, or lenses with a folder each (a bag's cameras).
+        const bool apart = !tf.track.lens_folders.empty();
+        if (!apart && (tf.track.lens_cameras.size() != 1 || tf.track.lenses.size() != 1)) continue;
+        for (size_t li = 0; li < tf.track.lens_cameras.size(); li++) {
+            const Camera& lens = tf.track.lens_cameras[li];
+            const std::string prefix = slam::lensPrefix(tf.track, tf.prefix, li);
+            bool given = cam.focal > 0 || !cam.params.empty();
+            CameraOverride* exact = nullptr;
+            for (CameraOverride& o : cam.overrides) {
+                if (!detail::cameraPrefixMatches(prefix + "/x", o.prefix)) continue;
+                given = given || o.has_focal || !o.params.empty();
+                if (o.prefix == prefix) exact = &o;
             }
+            // A panorama has no lens to find, whatever an older track fitted to it.
+            const CamModel folder_model = exact && exact->has_model ? exact->model : cam.model;
+            if (given || lens.width <= 0 || folder_model == CamModel::Equirect) continue;
+            int w = 0, h = 0;
+            std::error_code ec;
+            std::vector<fs::path> files;
+            for (fs::directory_iterator it(fs::path(image_dir) / prefix, ec), end; !ec && it != end;
+                 it.increment(ec))
+                if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
+            std::sort(files.begin(), files.end());
+            for (const fs::path& f : files)
+                if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
+            if (w <= 0 || h <= 0) continue;
+            const Camera full = slam::scaledCamera(lens, w, h);
+            CameraOverride fresh;
+            fresh.prefix = prefix;
+            CameraOverride& o = exact ? *exact : fresh;
+            o.from = FocalFrom::Track;
+            if (lens.model == CamModel::OpenCVFisheye) {
+                o.has_model = true;
+                o.model = CamModel::OpenCVFisheye;
+                o.params = {full.fx, full.fy, full.cx, full.cy, full.k1, full.k2, full.k3, full.k4};
+            } else {
+                o.has_focal = true;
+                o.focal = full.focal();
+                // Its radial terms too, where the folder's model has them first
+                // among its own and nobody set any.
+                const CamModel model = o.has_model ? o.model : cam.model;
+                const bool radial = model == CamModel::Radial || model == CamModel::OpenCV ||
+                                    model == CamModel::FullOpenCV;
+                if (lens.model == CamModel::Radial && radial && !o.has_extra && cam.extra.empty()) {
+                    o.has_extra = true;
+                    o.extra = {full.k1, full.k2};
+                }
+            }
+            if (!exact) cam.overrides.push_back(fresh);
+            L::diag(Tag::Run, "[track] %s: lens from the camera track, %s, focal %.1f px of %d, k %.4f %.4f",
+                    prefix.empty() ? "." : prefix.c_str(),
+                    lens.model == CamModel::OpenCVFisheye ? "fisheye" : "rectilinear", full.focal(), w,
+                    full.k1, full.k2);
         }
-        if (!exact) cam.overrides.push_back(fresh);
-        L::diag(Tag::Run, "[track] %s: lens from the camera track, %s, focal %.1f px of %d, k %.4f %.4f",
-                tf.prefix.empty() ? "." : tf.prefix.c_str(),
-                lens.model == CamModel::OpenCVFisheye ? "fisheye" : "rectilinear", full.focal(), w,
-                full.k1, full.k2);
     }
 }
 

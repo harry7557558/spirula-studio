@@ -1,6 +1,7 @@
 #include "app/FrameMask.h"
 #include "app/InferenceWorkerDevices.h"
 #include "app/MaskWorker.h"
+#include "app/gui/BagFrames.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Subprocess.h"
 #include "i18n/catalog/Data.h"
@@ -324,6 +325,40 @@ void write_camera_bag(const fs::path& path) {
     require((bool)out, "write camera bag fixture");
 }
 
+// Try the mask reads the bag itself, a camera at a time, before any dataset.
+void bag_preview_test(const std::shared_ptr<const spirula::rosbag::Bag>& bag,
+                      const std::shared_ptr<const spirula::rosbag::BagScan>& scan,
+                      const std::string& path) {
+    gui::PreviewSource src;
+    src.input = path;
+    src.is_video = true;
+    src.builtin_decode = false;
+    std::string error;
+    src.cameras = gui::bag_cameras(bag, scan, {}, error);
+    const std::vector<std::string> folders = gui::preview_folders(src);
+    check(folders.size() == 3, "every camera topic is offered: " + error);
+    const std::atomic<bool> cancel{false};
+    for (int k = 0; k < (int)folders.size(); k++) {
+        std::vector<gui::PreviewFrame> frames;
+        gui::list_camera_frames(src, k, 0, frames);
+        const size_t want = folders[(size_t)k] == "fast" ? 144 : 72;
+        check(frames.size() == want, folders[(size_t)k] + " lists the frames of its own clock");
+        int w = 0, h = 0;
+        std::vector<uint8_t> rgb;
+        check(!frames.empty() &&
+                  gui::load_preview_frame(src, frames.back(), k, w, h, rgb, error, cancel) &&
+                  w == 32 && h == 32 && rgb.size() == 32 * 32 * 3 && rgb[0] == 117,
+              folders[(size_t)k] + " previews its last frame: " + error);
+    }
+    gui::PreviewFrame past;
+    past.index = 1000;
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgb;
+    error.clear();
+    check(!gui::load_preview_frame(src, past, 0, w, h, rgb, error, cancel) && !error.empty(),
+          "a frame past the end says why");
+}
+
 int bag_extract_test() {
     const auto devices = nn::list_devices();
     if (std::none_of(devices.begin(), devices.end(), [](const auto& d) { return d.usable; })) {
@@ -337,11 +372,12 @@ int bag_extract_test() {
         const auto path = root / "capture.mcap";
         write_camera_bag(path);
         namespace rb = spirula::rosbag;
-        rb::Bag bag;
+        auto bag = std::make_shared<rb::Bag>();
         auto scan = std::make_shared<rb::BagScan>();
         std::string error;
-        if (!bag.open(path.string(), error) || !rb::scan_bag(bag, *scan, error))
+        if (!bag->open(path.string(), error) || !rb::scan_bag(*bag, *scan, error))
             throw std::runtime_error(error);
+        bag_preview_test(bag, scan, path.string());
 
         gui::PrepJob job;
         job.workspace = (root / "dataset").string();

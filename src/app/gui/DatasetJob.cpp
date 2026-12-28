@@ -7,6 +7,10 @@
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Subprocess.h"
+#include "data/rosbag/BagScan.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "dense/Artifact.h"
 #include "i18n/catalog/Dataset.h"
 
@@ -34,7 +38,7 @@ bool GuiApp::colmap_available() const {
 
 GuiApp::Engine GuiApp::effective_engine() const {
     if (!builtin_sfm_available()) return Engine::Colmap;
-    if (!colmap_available()) return Engine::BuiltIn;
+    if (scans_only() || !colmap_available()) return Engine::BuiltIn;
     return _engine;
 }
 
@@ -244,6 +248,18 @@ void GuiApp::sync_dataset_jobs() {
     fill_masking(prep);
     _sfm_job.prep = prep;
     _sfm_job.lidar = lidar_job();
+#ifdef SS_TOOL_SFM
+    // A bag's LiDAR becomes a scan of the run, in its frames step.
+    for (const PrepInput& in : prep.inputs) {
+        if (!in.is_bag || in.bag.lidar == "none" || !in.bag_scan) continue;
+        if (in.bag.lidar == "auto" && spirula::rosbag::default_lidar(*in.bag_scan) < 0) continue;
+        const std::string cloud =
+            app::bag_cloud_path(in.path, (std::filesystem::path(prep.workspace) / "lidar").string(),
+                                /*with_frames=*/true);
+        _sfm_job.lidar.clouds.push_back(cloud);
+        _sfm_job.lidar.followed.push_back(cloud);
+    }
+#endif
     // Only for scans whose photographs become inputs; read nowhere else.
     if (_border_enable && _sfm_job.lidar.scan_photos && !_sfm_job.lidar.in_frame)
         for (const LidarInput& l : _lidar)
@@ -369,6 +385,7 @@ void GuiApp::advance_dataset_training() {
     const bool done = builtin ? _sfm.state() == SfmRunner::State::Done
                               : _colmap.state() == ColmapRunner::State::Done;
     if (!done || _batch_active || native_work_busy()) return;
+    if (builtin && !_sfm.made_cloud().empty()) return;
 
     TrainPreset& preset = _dataset_training.preset;
     TrainConfig& cfg = preset.cfg;
@@ -503,6 +520,10 @@ void GuiApp::start_dataset_job() {
         return;
     }
     _ws_state_at = -1.0;
+    if (scans_only()) {
+        launch_dataset_job();
+        return;
+    }
     const DatasetPlan& plan = dataset_plan(/*exact=*/true);
     if (plan.ask()) {
         _rebuild_plan = plan;
@@ -517,14 +538,15 @@ bool GuiApp::launch_dataset_job() {
     if (native_work_busy()) return false;
     poll_dataset_finish_command();
     _ws_state_at = -1.0;
-    if (const StepPlan& frames = dataset_plan(/*exact=*/true)[Step::Frames];
-        !_redo_frames && frames.ask && !frames.can_keep) {
+    const bool cloud_only = scans_only();
+    if (const StepPlan& frames = dataset_plan(/*exact=*/!cloud_only)[Step::Frames];
+        !cloud_only && !_redo_frames && frames.ask && !frames.can_keep) {
         log(dmsg::rerun_section_help.get());
         return false;
     }
     _dataset_training.pending = false;
     _dataset_training.error.clear();
-    if (!_batch_active && _dataset_training.enabled) {
+    if (!cloud_only && !_batch_active && _dataset_training.enabled) {
         BatchRow row;
         row.runs.push_back(_dataset_training.run);
         TrainPreset& preset = _dataset_training.preset;
@@ -544,22 +566,22 @@ bool GuiApp::launch_dataset_job() {
     }
     stop_inference_users();
     close_splat();
-    if (!freeze_native_device()) return false;
+    if (!cloud_only && !freeze_native_device()) return false;
     app::set_crash_note("building dataset " + _workspace);
     // The runner takes the dense settings when that step starts, after the request is forgotten.
     _dense_rebuild = _redo_dense;
     MaskRecordDraft mask_draft;
-    mask_draft.inputs = encode_record_inputs({_sources, _mask.clicks}, _workspace);
+    mask_draft.inputs = encode_dataset_inputs();
     sync_dataset_jobs();
     save_run_stencils();
     mask_draft.settings = dataset_settings_json(capture_dataset_settings());
     {
         const DatasetPlan& plan = dataset_plan();
         bool made[kNumSteps];
-        for (int k = 0; k < kNumSteps; k++) made[k] = makes(plan[(Step)k].act);
+        for (int k = 0; k < kNumSteps; k++) made[k] = !cloud_only && makes(plan[(Step)k].act);
         // Sorting leaves the frames as they were made but is what they are
         // now: the rule's settings come back with the dataset.
-        made[(int)Step::Frames] = made[(int)Step::Frames] || plan[Step::Frames].sort;
+        made[(int)Step::Frames] = made[(int)Step::Frames] || (!cloud_only && plan[Step::Frames].sort);
         write_record_settings(_workspace, mask_draft.settings, mask_draft.inputs, made);
     }
     if (!_workspace.empty()) {
@@ -585,7 +607,8 @@ bool GuiApp::launch_dataset_job() {
     const bool keeps_frames = !makes(dataset_plan()[Step::Frames].act);
     reset_dataset_preview(effective_engine() != Engine::BuiltIn,
                           /*keep_tracks=*/keeps_frames && _views_ws == _workspace);
-    const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks, &_track_views.set()};
+    const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks, &_track_views.set(),
+                         &_align_view.live()};
     // An earlier run's picks would otherwise be the only view with anything in
     // it for the first moments of this one, and the screen would open on them.
     // A run that keeps this folder's frames keeps what was measured on them.
@@ -599,7 +622,7 @@ bool GuiApp::launch_dataset_job() {
     _sfm_job.prep.review_frames = !_batch_active && _dataset_run_builtin &&
                                   _sfm_job.prep.skip_blurry && _sfm_job.prep.blur_review;
     _pending_dataset_finish_command = _batch_active ? std::string() : _dataset_finish_command;
-    _dataset_training.pending = !_batch_active && _dataset_training.enabled;
+    _dataset_training.pending = !cloud_only && !_batch_active && _dataset_training.enabled;
     if (_dataset_run_builtin) _sfm.start(_sfm_job, films, std::move(mask_draft));
     else                      _colmap.start(_colmap_job, films, std::move(mask_draft));
     _views_ws = _run_ws = _workspace;
@@ -612,6 +635,15 @@ bool GuiApp::launch_dataset_job() {
     // again the next time the button is pressed.
     forget_redo_requests();
     return true;
+}
+
+std::string GuiApp::encode_dataset_inputs() const {
+    RecordedScans scans;
+    scans.photos = _lidar_photos;
+    scans.in_frame = _lidar_in_frame;
+    scans.keep_poses = _lidar_keep_poses;
+    for (const LidarInput& in : _lidar) scans.rows.push_back(in);
+    return encode_record_inputs({_sources, _mask.clicks, &scans}, _workspace);
 }
 
 }  // namespace gui

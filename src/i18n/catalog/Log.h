@@ -77,34 +77,34 @@ SS_MSG(stage_extract_mask_gpu,
     TR("Kareler çıkarılıyor ve maskeleniyor (GPU)"));
 
 SS_MSG(stage_extract_candidates,
-    EN("Extracting candidate frames (ffmpeg)"),
-    JA("候補となるフレームを取り出しています（ffmpeg）"),
-    ZH_HANS("正在提取候选帧（ffmpeg）"),
-    ZH_HANT("正在擷取候選影格（ffmpeg）"),
-    KO("후보 프레임을 뽑는 중(ffmpeg)"),
-    DE("Kandidatenbilder werden entnommen (ffmpeg)"),
-    FR("Extraction des images candidates (ffmpeg)"),
-    ES("Extrayendo fotogramas candidatos (ffmpeg)"),
-    PT("Extraindo quadros candidatos (ffmpeg)"),
-    IT("Estrazione dei fotogrammi candidati (ffmpeg)"),
-    NL("Kandidaatbeelden uitpakken (ffmpeg)"),
-    RU("Извлечение кадров-кандидатов (ffmpeg)"),
-    TR("Aday kareler çıkarılıyor (ffmpeg)"));
+    EN("Extracting candidate frames (FFmpeg)"),
+    JA("候補となるフレームを取り出しています（FFmpeg）"),
+    ZH_HANS("正在提取候选帧（FFmpeg）"),
+    ZH_HANT("正在擷取候選影格（FFmpeg）"),
+    KO("후보 프레임을 뽑는 중(FFmpeg)"),
+    DE("Kandidatenbilder werden entnommen (FFmpeg)"),
+    FR("Extraction des images candidates (FFmpeg)"),
+    ES("Extrayendo fotogramas candidatos (FFmpeg)"),
+    PT("Extraindo quadros candidatos (FFmpeg)"),
+    IT("Estrazione dei fotogrammi candidati (FFmpeg)"),
+    NL("Kandidaatbeelden uitpakken (FFmpeg)"),
+    RU("Извлечение кадров-кандидатов (FFmpeg)"),
+    TR("Aday kareler çıkarılıyor (FFmpeg)"));
 
 SS_MSG(stage_extract_ffmpeg,
-    EN("Extracting frames (ffmpeg)"),
-    JA("フレームを取り出しています（ffmpeg）"),
-    ZH_HANS("正在提取帧（ffmpeg）"),
-    ZH_HANT("正在擷取影格（ffmpeg）"),
-    KO("프레임을 뽑는 중(ffmpeg)"),
-    DE("Einzelbilder werden entnommen (ffmpeg)"),
-    FR("Extraction des images (ffmpeg)"),
-    ES("Extrayendo fotogramas (ffmpeg)"),
-    PT("Extraindo quadros (ffmpeg)"),
-    IT("Estrazione dei fotogrammi (ffmpeg)"),
-    NL("Beelden uitpakken (ffmpeg)"),
-    RU("Извлечение кадров (ffmpeg)"),
-    TR("Kareler çıkarılıyor (ffmpeg)"));
+    EN("Extracting frames (FFmpeg)"),
+    JA("フレームを取り出しています（FFmpeg）"),
+    ZH_HANS("正在提取帧（FFmpeg）"),
+    ZH_HANT("正在擷取影格（FFmpeg）"),
+    KO("프레임을 뽑는 중(FFmpeg)"),
+    DE("Einzelbilder werden entnommen (FFmpeg)"),
+    FR("Extraction des images (FFmpeg)"),
+    ES("Extrayendo fotogramas (FFmpeg)"),
+    PT("Extraindo quadros (FFmpeg)"),
+    IT("Estrazione dei fotogrammi (FFmpeg)"),
+    NL("Beelden uitpakken (FFmpeg)"),
+    RU("Извлечение кадров (FFmpeg)"),
+    TR("Kareler çıkarılıyor (FFmpeg)"));
 
 // {0} is the track number inside a multi-track file (an Insta360 .insv holds
 // one per lens).
@@ -823,54 +823,54 @@ SS_MSG(resume_keep_frames_dir,
 // {0} the decoder's own message, English.
 SS_MSG(decode_fallback_ffmpeg,
     EN("Built-in decoding could not handle this file ({0}); falling back to "
-       "ffmpeg"),
-    JA("内蔵のデコーダではこのファイルを扱えませんでした（{0}）。ffmpeg に"
+       "FFmpeg"),
+    JA("内蔵のデコーダではこのファイルを扱えませんでした（{0}）。FFmpeg に"
        "切り替えます"),
-    ZH_HANS("内置解码无法处理这个文件（{0}），改用 ffmpeg"),
-    ZH_HANT("內建解碼無法處理這個檔案（{0}），改用 ffmpeg"),
-    KO("내장 디코더로는 이 파일을 다룰 수 없었습니다({0}). ffmpeg으로 "
+    ZH_HANS("内置解码无法处理这个文件（{0}），改用 FFmpeg"),
+    ZH_HANT("內建解碼無法處理這個檔案（{0}），改用 FFmpeg"),
+    KO("내장 디코더로는 이 파일을 다룰 수 없었습니다({0}). FFmpeg으로 "
        "넘어갑니다"),
     DE("Die eingebaute Dekodierung kam mit dieser Datei nicht zurecht ({0}); es "
-       "wird auf ffmpeg zurückgegriffen"),
+       "wird auf FFmpeg zurückgegriffen"),
     FR("Le décodage intégré n'a pas su traiter ce fichier ({0}) ; repli sur "
-       "ffmpeg"),
+       "FFmpeg"),
     ES("La decodificación integrada no pudo con este archivo ({0}); se recurre "
-       "a ffmpeg"),
+       "a FFmpeg"),
     PT("A decodificação integrada não deu conta deste arquivo ({0}); recorrendo "
-       "ao ffmpeg"),
+       "ao FFmpeg"),
     IT("La decodifica integrata non ha gestito questo file ({0}); si ripiega su "
-       "ffmpeg"),
+       "FFmpeg"),
     NL("De ingebouwde decodering kon dit bestand niet aan ({0}); er wordt "
-       "teruggevallen op ffmpeg"),
+       "teruggevallen op FFmpeg"),
     RU("Встроенный декодер не справился с этим файлом ({0}); переходим на "
-       "ffmpeg"),
-    TR("Yerleşik çözücü bu dosyayla baş edemedi ({0}); ffmpeg'e geçiliyor"));
+       "FFmpeg"),
+    TR("Yerleşik çözücü bu dosyayla baş edemedi ({0}); FFmpeg'e geçiliyor"));
 
 // {0} ffmpeg's own message, English.
 SS_MSG(video_select_refused,
-    EN("ffmpeg would not take the list of frames to read ({0}); reading every "
+    EN("FFmpeg would not take the list of frames to read ({0}); reading every "
        "frame instead, which is slower"),
-    JA("ffmpeg が読み込むフレームの一覧を受け付けませんでした（{0}）。代わりに"
+    JA("FFmpeg が読み込むフレームの一覧を受け付けませんでした（{0}）。代わりに"
        "すべてのフレームを読み込むため、遅くなります"),
-    ZH_HANS("ffmpeg 没有接受要读取的帧列表（{0}），改为读取每一帧，速度较慢"),
-    ZH_HANT("ffmpeg 沒有接受要讀取的影格清單（{0}），改為讀取每一個影格，速度較慢"),
-    KO("ffmpeg이 읽을 프레임 목록을 받아들이지 않았습니다({0}). 대신 모든 "
+    ZH_HANS("FFmpeg 没有接受要读取的帧列表（{0}），改为读取每一帧，速度较慢"),
+    ZH_HANT("FFmpeg 沒有接受要讀取的影格清單（{0}），改為讀取每一個影格，速度較慢"),
+    KO("FFmpeg이 읽을 프레임 목록을 받아들이지 않았습니다({0}). 대신 모든 "
        "프레임을 읽으므로 더 느립니다"),
-    DE("ffmpeg hat die Liste der zu lesenden Einzelbilder nicht angenommen "
+    DE("FFmpeg hat die Liste der zu lesenden Einzelbilder nicht angenommen "
        "({0}); stattdessen wird jedes Einzelbild gelesen, was langsamer ist"),
-    FR("ffmpeg n'a pas accepté la liste des images à lire ({0}) ; toutes les "
+    FR("FFmpeg n'a pas accepté la liste des images à lire ({0}) ; toutes les "
        "images sont lues à la place, ce qui est plus lent"),
-    ES("ffmpeg no aceptó la lista de fotogramas que leer ({0}); se leen todos "
+    ES("FFmpeg no aceptó la lista de fotogramas que leer ({0}); se leen todos "
        "los fotogramas, lo que es más lento"),
-    PT("O ffmpeg não aceitou a lista de quadros a ler ({0}); todos os quadros "
+    PT("O FFmpeg não aceitou a lista de quadros a ler ({0}); todos os quadros "
        "são lidos, o que é mais lento"),
-    IT("ffmpeg non ha accettato l'elenco dei fotogrammi da leggere ({0}); "
+    IT("FFmpeg non ha accettato l'elenco dei fotogrammi da leggere ({0}); "
        "vengono letti tutti i fotogrammi, il che è più lento"),
-    NL("ffmpeg nam de lijst met te lezen beelden niet aan ({0}); in plaats "
+    NL("FFmpeg nam de lijst met te lezen beelden niet aan ({0}); in plaats "
        "daarvan wordt elk beeld gelezen, wat langzamer is"),
-    RU("ffmpeg не принял список кадров для чтения ({0}); вместо этого читается "
+    RU("FFmpeg не принял список кадров для чтения ({0}); вместо этого читается "
        "каждый кадр, что медленнее"),
-    TR("ffmpeg okunacak karelerin listesini kabul etmedi ({0}); bunun yerine "
+    TR("FFmpeg okunacak karelerin listesini kabul etmedi ({0}); bunun yerine "
        "her kare okunuyor, bu daha yavaş"));
 
 SS_MSG(kept_frames,
@@ -1223,32 +1223,32 @@ SS_MSG(photo_kept_unconverted,
     TR("{0} yeniden kodlanmak yerine olduğu gibi kopyalandı."));
 
 SS_MSG(heif_exif_left_behind,
-    EN("HEIC photos converted by ffmpeg: {0}. ffmpeg leaves their EXIF behind, "
+    EN("HEIC photos converted by FFmpeg: {0}. FFmpeg leaves their EXIF behind, "
        "so the reconstruction has no focal length or GPS from them."),
-    JA("ffmpeg で変換した HEIC 写真: {0}。ffmpeg は EXIF を引き継がないため、"
+    JA("FFmpeg で変換した HEIC 写真: {0}。FFmpeg は EXIF を引き継がないため、"
        "再構成にはそれらの焦点距離も GPS もありません。"),
-    ZH_HANS("用 ffmpeg 转换的 HEIC 照片：{0}。ffmpeg 不会保留它们的 EXIF，"
+    ZH_HANS("用 FFmpeg 转换的 HEIC 照片：{0}。FFmpeg 不会保留它们的 EXIF，"
             "因此重建时没有这些照片的焦距和 GPS。"),
-    ZH_HANT("用 ffmpeg 轉換的 HEIC 照片：{0}。ffmpeg 不會保留它們的 EXIF，"
+    ZH_HANT("用 FFmpeg 轉換的 HEIC 照片：{0}。FFmpeg 不會保留它們的 EXIF，"
             "因此重建時沒有這些照片的焦距和 GPS。"),
-    KO("ffmpeg 으로 변환한 HEIC 사진: {0}. ffmpeg 은 EXIF 를 옮기지 않으므로 "
+    KO("FFmpeg 으로 변환한 HEIC 사진: {0}. FFmpeg 은 EXIF 를 옮기지 않으므로 "
        "재구성에는 이 사진들의 초점 거리와 GPS 가 없습니다."),
-    DE("Mit ffmpeg umgewandelte HEIC-Fotos: {0}. ffmpeg übernimmt ihre "
+    DE("Mit FFmpeg umgewandelte HEIC-Fotos: {0}. FFmpeg übernimmt ihre "
        "EXIF-Daten nicht, der Rekonstruktion fehlen daher ihre Brennweite und "
        "ihr GPS."),
-    FR("Photos HEIC converties par ffmpeg : {0}. ffmpeg ne reprend pas leurs "
+    FR("Photos HEIC converties par FFmpeg : {0}. FFmpeg ne reprend pas leurs "
        "EXIF : la reconstruction n'a ni leur focale ni leur GPS."),
-    ES("Fotos HEIC convertidas con ffmpeg: {0}. ffmpeg no conserva su EXIF, así "
+    ES("Fotos HEIC convertidas con FFmpeg: {0}. FFmpeg no conserva su EXIF, así "
        "que la reconstrucción no tiene su distancia focal ni su GPS."),
-    PT("Fotos HEIC convertidas pelo ffmpeg: {0}. O ffmpeg não conserva o EXIF "
+    PT("Fotos HEIC convertidas pelo FFmpeg: {0}. O FFmpeg não conserva o EXIF "
        "delas, por isso a reconstrução fica sem a distância focal e o GPS."),
-    IT("Foto HEIC convertite con ffmpeg: {0}. ffmpeg non ne conserva l'EXIF, "
+    IT("Foto HEIC convertite con FFmpeg: {0}. FFmpeg non ne conserva l'EXIF, "
        "quindi la ricostruzione non ha la loro focale né il GPS."),
-    NL("HEIC-foto's omgezet door ffmpeg: {0}. ffmpeg neemt hun EXIF niet mee, "
+    NL("HEIC-foto's omgezet door FFmpeg: {0}. FFmpeg neemt hun EXIF niet mee, "
        "dus de reconstructie heeft hun brandpuntsafstand en GPS niet."),
-    RU("Фото HEIC, преобразованные ffmpeg: {0}. ffmpeg не переносит их EXIF, "
+    RU("Фото HEIC, преобразованные FFmpeg: {0}. FFmpeg не переносит их EXIF, "
        "поэтому у реконструкции нет их фокусного расстояния и GPS."),
-    TR("ffmpeg ile dönüştürülen HEIC fotoğraflar: {0}. ffmpeg EXIF bilgilerini "
+    TR("FFmpeg ile dönüştürülen HEIC fotoğraflar: {0}. FFmpeg EXIF bilgilerini "
        "taşımıyor; bu yüzden yeniden yapılandırmada odak uzaklıkları ve GPS "
        "yok."));
 
@@ -1305,31 +1305,31 @@ SS_MSG(err_heif_in_dataset_folder,
        "çıktı klasörü seçin."));
 
 SS_MSG(err_ffmpeg_heif_too_old,
-    EN("ffmpeg '{0}' is version {1}, which cannot put a HEIC photo together from "
+    EN("FFmpeg '{0}' is version {1}, which cannot put a HEIC photo together from "
        "its tiles. Version 7.0 or newer can."),
-    JA("ffmpeg '{0}' のバージョンは {1} で、HEIC 写真をタイルから組み立てられ"
+    JA("FFmpeg '{0}' のバージョンは {1} で、HEIC 写真をタイルから組み立てられ"
        "ません。7.0 以降なら可能です。"),
-    ZH_HANS("ffmpeg '{0}' 的版本为 {1}，无法把 HEIC 照片的图块拼合起来。"
+    ZH_HANS("FFmpeg '{0}' 的版本为 {1}，无法把 HEIC 照片的图块拼合起来。"
             "7.0 或更新的版本可以。"),
-    ZH_HANT("ffmpeg '{0}' 的版本為 {1}，無法把 HEIC 照片的圖塊拼合起來。"
+    ZH_HANT("FFmpeg '{0}' 的版本為 {1}，無法把 HEIC 照片的圖塊拼合起來。"
             "7.0 或更新的版本可以。"),
-    KO("ffmpeg '{0}' 은(는) 버전 {1} 이라 HEIC 사진을 타일에서 조립하지 "
+    KO("FFmpeg '{0}' 은(는) 버전 {1} 이라 HEIC 사진을 타일에서 조립하지 "
        "못합니다. 7.0 이상은 가능합니다."),
-    DE("ffmpeg '{0}' hat die Version {1} und kann ein HEIC-Foto nicht aus seinen "
+    DE("FFmpeg '{0}' hat die Version {1} und kann ein HEIC-Foto nicht aus seinen "
        "Kacheln zusammensetzen. Ab Version 7.0 geht das."),
-    FR("ffmpeg '{0}' est en version {1}, qui ne sait pas assembler une photo HEIC "
+    FR("FFmpeg '{0}' est en version {1}, qui ne sait pas assembler une photo HEIC "
        "à partir de ses tuiles. La version 7.0 ou plus récente le sait."),
-    ES("ffmpeg '{0}' es la versión {1}, que no sabe montar una foto HEIC a partir "
+    ES("FFmpeg '{0}' es la versión {1}, que no sabe montar una foto HEIC a partir "
        "de sus mosaicos. La 7.0 o posterior sí sabe."),
-    PT("O ffmpeg '{0}' é a versão {1}, que não consegue montar uma foto HEIC a "
+    PT("O FFmpeg '{0}' é a versão {1}, que não consegue montar uma foto HEIC a "
        "partir dos seus blocos. A 7.0 ou mais recente consegue."),
-    IT("ffmpeg '{0}' è alla versione {1}, che non sa ricomporre una foto HEIC "
+    IT("FFmpeg '{0}' è alla versione {1}, che non sa ricomporre una foto HEIC "
        "dai suoi riquadri. La 7.0 o successiva lo sa fare."),
-    NL("ffmpeg '{0}' is versie {1}, die een HEIC-foto niet uit zijn tegels kan "
+    NL("FFmpeg '{0}' is versie {1}, die een HEIC-foto niet uit zijn tegels kan "
        "samenstellen. Versie 7.0 of nieuwer kan dat wel."),
-    RU("ffmpeg '{0}' версии {1} не умеет собирать фото HEIC из плиток. Версия "
+    RU("FFmpeg '{0}' версии {1} не умеет собирать фото HEIC из плиток. Версия "
        "7.0 или новее умеет."),
-    TR("ffmpeg '{0}' {1} sürümünde ve bir HEIC fotoğrafını karolarından "
+    TR("FFmpeg '{0}' {1} sürümünde ve bir HEIC fotoğrafını karolarından "
        "birleştiremiyor. 7.0 veya daha yeni bir sürüm bunu yapabiliyor."));
 
 SS_MSG(packed_shape_as_dual,
@@ -1461,28 +1461,28 @@ SS_MSG(warn_unreadable_skipped,
 // ---- the built-in reconstruction's notes ----------------------------------
 
 SS_MSG(sync_needs_builtin,
-    EN("note: synchronized lenses need the built-in decoder; ffmpeg picks each "
+    EN("note: synchronized lenses need the built-in decoder; FFmpeg picks each "
        "track's frames on its own"),
-    JA("注記: レンズの同期には内蔵デコーダが必要です。ffmpeg は各トラックのフレームを"
+    JA("注記: レンズの同期には内蔵デコーダが必要です。FFmpeg は各トラックのフレームを"
        "個別に選びます"),
-    ZH_HANS("注意：同步镜头需要内置解码器；ffmpeg 会各自挑选每条轨道的帧"),
-    ZH_HANT("注意：同步鏡頭需要內建解碼器；ffmpeg 會各自挑選每條軌道的幀"),
-    KO("참고: 렌즈 동기화에는 내장 디코더가 필요합니다. ffmpeg 는 트랙마다 프레임을 따로 고릅니다"),
-    DE("Hinweis: synchronisierte Objektive brauchen den eingebauten Decoder; ffmpeg "
+    ZH_HANS("注意：同步镜头需要内置解码器；FFmpeg 会各自挑选每条轨道的帧"),
+    ZH_HANT("注意：同步鏡頭需要內建解碼器；FFmpeg 會各自挑選每條軌道的幀"),
+    KO("참고: 렌즈 동기화에는 내장 디코더가 필요합니다. FFmpeg 는 트랙마다 프레임을 따로 고릅니다"),
+    DE("Hinweis: synchronisierte Objektive brauchen den eingebauten Decoder; FFmpeg "
        "wählt die Bilder jeder Spur für sich"),
-    FR("note : la synchronisation des objectifs demande le décodeur intégré ; ffmpeg "
+    FR("note : la synchronisation des objectifs demande le décodeur intégré ; FFmpeg "
        "choisit les images de chaque piste séparément"),
-    ES("nota: sincronizar las lentes requiere el decodificador integrado; ffmpeg "
+    ES("nota: sincronizar las lentes requiere el decodificador integrado; FFmpeg "
        "elige los fotogramas de cada pista por separado"),
-    PT("nota: sincronizar as lentes exige o descodificador integrado; o ffmpeg "
+    PT("nota: sincronizar as lentes exige o descodificador integrado; o FFmpeg "
        "escolhe os quadros de cada pista separadamente"),
-    IT("nota: sincronizzare gli obiettivi richiede il decoder integrato; ffmpeg "
+    IT("nota: sincronizzare gli obiettivi richiede il decoder integrato; FFmpeg "
        "sceglie i fotogrammi di ogni traccia per conto suo"),
     NL("opmerking: gesynchroniseerde lenzen hebben de ingebouwde decoder nodig; "
-       "ffmpeg kiest de frames van elk spoor apart"),
-    RU("примечание: синхронизация объективов требует встроенного декодера; ffmpeg "
+       "FFmpeg kiest de frames van elk spoor apart"),
+    RU("примечание: синхронизация объективов требует встроенного декодера; FFmpeg "
        "выбирает кадры каждой дорожки по отдельности"),
-    TR("not: eşzamanlı lensler yerleşik çözücüyü gerektirir; ffmpeg her izin karelerini "
+    TR("not: eşzamanlı lensler yerleşik çözücüyü gerektirir; FFmpeg her izin karelerini "
        "kendi başına seçer"));
 
 SS_MSG(sfm_focal_unreadable,
@@ -3735,130 +3735,186 @@ SS_MSG(err_no_frames_extracted,
     TR("Videodan hiç kare çıkmadı."));
 
 SS_MSG(err_ffmpeg_unrunnable,
-    EN("ffmpeg could not be started ({0}). Install a build for this computer (arm64 on Apple Silicon), or set the path to one under Tool locations or with --ffmpeg."),
-    JA("ffmpeg を起動できませんでした（{0}）。このコンピュータ向けのビルド（Apple Silicon では arm64）をインストールするか、「ツールの場所」または --ffmpeg でそのパスを指定してください。"),
-    ZH_HANS("无法启动 ffmpeg（{0}）。请安装适用于本机的版本（Apple Silicon 上为 arm64），或在“工具位置”或 --ffmpeg 中指定其路径。"),
-    ZH_HANT("無法啟動 ffmpeg（{0}）。請安裝適用於本機的版本（Apple Silicon 上為 arm64），或在「工具位置」或 --ffmpeg 中指定其路徑。"),
-    KO("ffmpeg 을 시작할 수 없습니다({0}). 이 컴퓨터용 빌드(Apple Silicon 에서는 arm64)를 설치하거나, \"도구 위치\" 또는 --ffmpeg 로 경로를 지정하세요."),
-    DE("ffmpeg startet nicht ({0}). Passende Version installieren (arm64 für Apple Silicon) oder Pfad unter Werkzeugpfade bzw. --ffmpeg setzen."),
-    FR("ffmpeg ne démarre pas ({0}). Installer une version adaptée (arm64 sur Apple Silicon) ou fixer son chemin dans les outils ou via --ffmpeg."),
-    ES("ffmpeg no inicia ({0}). Instala una versión adecuada (arm64 en Apple Silicon) o fija su ruta en herramientas o con --ffmpeg."),
-    PT("Não foi possível iniciar o ffmpeg ({0}). Instale uma versão compilada para este computador (arm64 em Apple Silicon), ou informe o caminho em Locais das ferramentas ou com --ffmpeg."),
-    IT("ffmpeg non parte ({0}). Installa una versione adatta (arm64 su Apple Silicon) o indica il percorso negli strumenti o con --ffmpeg."),
-    NL("ffmpeg start niet ({0}). Installeer de juiste versie (arm64 op Apple Silicon) of stel het pad in bij tools of met --ffmpeg."),
-    RU("Не удалось запустить ffmpeg ({0}). Установите сборку для этого компьютера (arm64 на Apple Silicon) или укажите путь к ней в «Расположение инструментов» либо через --ffmpeg."),
-    TR("ffmpeg başlatılamadı ({0}). Bu bilgisayar için derlenmiş bir sürüm kurun (Apple Silicon'da arm64) ya da yolunu Araç konumları altında veya --ffmpeg ile belirtin."));
+    EN("FFmpeg is installed but does not start ({0}). Reinstall it, or install a version made for this computer (arm64 on Apple Silicon)."),
+    JA("FFmpeg はインストールされていますが、起動できません（{0}）。入れ直すか、このコンピュータ向けの版（Apple Silicon では arm64）を入れてください。"),
+    ZH_HANS("FFmpeg 已安装，但无法启动（{0}）。请重新安装，或安装适用于本机的版本（Apple Silicon 上为 arm64）。"),
+    ZH_HANT("FFmpeg 已安裝，但無法啟動（{0}）。請重新安裝，或安裝適用於本機的版本（Apple Silicon 上為 arm64）。"),
+    KO("FFmpeg이 설치되어 있지만 시작되지 않습니다({0}). 다시 설치하거나 이 컴퓨터용 버전(Apple Silicon에서는 arm64)을 설치하세요."),
+    DE("FFmpeg ist installiert, startet aber nicht ({0}). Neu installieren oder eine Version für diesen Computer installieren (arm64 auf Apple Silicon)."),
+    FR("FFmpeg est installé mais ne démarre pas ({0}). Réinstallez-le, ou installez une version prévue pour cet ordinateur (arm64 sur Apple Silicon)."),
+    ES("FFmpeg está instalado, pero no arranca ({0}). Reinstálalo o instala una versión para este equipo (arm64 en Apple Silicon)."),
+    PT("O FFmpeg está instalado, mas não inicia ({0}). Reinstale-o ou instale uma versão para este computador (arm64 em Apple Silicon)."),
+    IT("FFmpeg è installato ma non si avvia ({0}). Lo reinstalli, o installi una versione per questo computer (arm64 su Apple Silicon)."),
+    NL("FFmpeg is geïnstalleerd maar start niet ({0}). Installeer het opnieuw, of kies een versie voor deze computer (arm64 op Apple Silicon)."),
+    RU("FFmpeg установлен, но не запускается ({0}). Переустановите его или установите версию для этого компьютера (arm64 на Apple Silicon)."),
+    TR("FFmpeg kurulu ama başlamıyor ({0}). Yeniden kurun ya da bu bilgisayara uygun bir sürüm kurun (Apple Silicon'da arm64)."));
 
 SS_MSG(err_ffmpeg_missing,
-    EN("ffmpeg was not found ('{0}'). Install it, set its path under Tool locations, or build with -DSS_ENABLE_PATENTED=ON to decode in-process."),
-    JA("ffmpeg が見つかりません（'{0}'）。インストールするか、「ツールの場所」でパスを設定するか、-DSS_ENABLE_PATENTED=ON でビルドしてプロセス内でデコードしてください。"),
-    ZH_HANS("找不到 ffmpeg（'{0}'）。请安装它、在“工具位置”中设置其路径，或以 -DSS_ENABLE_PATENTED=ON 构建以在进程内解码。"),
-    ZH_HANT("找不到 ffmpeg（'{0}'）。請安裝它、在「工具位置」中設定其路徑，或以 -DSS_ENABLE_PATENTED=ON 建置以在行程內解碼。"),
-    KO("ffmpeg 을 찾지 못했습니다('{0}'). 설치하거나 \"도구 위치\"에서 경로를 지정하거나, -DSS_ENABLE_PATENTED=ON 으로 빌드해 프로세스 안에서 디코딩하세요."),
-    DE("ffmpeg fehlt ('{0}'). Installieren, Pfad unter Werkzeugpfade setzen oder mit -DSS_ENABLE_PATENTED=ON für interne Dekodierung bauen."),
-    FR("ffmpeg est introuvable ('{0}'). Installez-le, indiquez son chemin sous Emplacements des outils, ou compilez avec -DSS_ENABLE_PATENTED=ON pour décoder dans le processus."),
-    ES("Falta ffmpeg ('{0}'). Instálalo, fija su ruta en herramientas o compila con -DSS_ENABLE_PATENTED=ON para decodificación interna."),
-    PT("Falta ffmpeg ('{0}'). Instale-o, defina o caminho nas ferramentas ou compile com -DSS_ENABLE_PATENTED=ON para descodificação interna."),
-    IT("ffmpeg non è stato trovato ('{0}'). Lo installi, ne indichi il percorso in Posizioni degli strumenti, oppure compili con -DSS_ENABLE_PATENTED=ON per decodificare nel processo."),
-    NL("ffmpeg is niet gevonden ('{0}'). Installeer het, geef het pad op onder Gereedschapslocaties, of bouw met -DSS_ENABLE_PATENTED=ON om in het proces te decoderen."),
-    RU("ffmpeg не найден ('{0}'). Установите его, укажите путь в «Расположение инструментов» или соберите с -DSS_ENABLE_PATENTED=ON, чтобы декодировать внутри процесса."),
-    TR("ffmpeg bulunamadı ('{0}'). Kurun, yolunu Araç konumları altında belirtin ya da süreç içinde çözmek için -DSS_ENABLE_PATENTED=ON ile derleyin."));
+    EN("FFmpeg was not found ('{0}'). It is a free program that Spirula Studio needs to read this file."),
+    JA("FFmpeg が見つかりません（'{0}'）。このファイルを読み込むには、無料のプログラム FFmpeg が必要です。"),
+    ZH_HANS("找不到 FFmpeg（'{0}'）。Spirula Studio 需要这个免费程序才能读取此文件。"),
+    ZH_HANT("找不到 FFmpeg（'{0}'）。Spirula Studio 需要這個免費程式才能讀取此檔案。"),
+    KO("FFmpeg을 찾지 못했습니다('{0}'). 이 파일을 읽으려면 무료 프로그램인 FFmpeg이 필요합니다."),
+    DE("FFmpeg wurde nicht gefunden ('{0}'). Spirula Studio braucht dieses kostenlose Programm, um diese Datei zu lesen."),
+    FR("FFmpeg est introuvable ('{0}'). Spirula Studio a besoin de ce programme gratuit pour lire ce fichier."),
+    ES("No se encontró FFmpeg ('{0}'). Spirula Studio necesita este programa gratuito para leer este archivo."),
+    PT("O FFmpeg não foi encontrado ('{0}'). O Spirula Studio precisa desse programa gratuito para ler este arquivo."),
+    IT("FFmpeg non è stato trovato ('{0}'). Spirula Studio ha bisogno di questo programma gratuito per leggere questo file."),
+    NL("FFmpeg is niet gevonden ('{0}'). Spirula Studio heeft dit gratis programma nodig om dit bestand te lezen."),
+    RU("FFmpeg не найден ('{0}'). Эта бесплатная программа нужна Spirula Studio, чтобы прочитать этот файл."),
+    TR("FFmpeg bulunamadı ('{0}'). Spirula Studio'nun bu dosyayı okumak için bu ücretsiz programa ihtiyacı var."));
+
+SS_MSG(ffmpeg_install_command,
+    EN("To install it, open the Terminal app, run this command, then restart Spirula Studio:\n{0}"),
+    JA("インストールするには、ターミナルを開いて次のコマンドを実行し、Spirula Studio を再起動してください：\n{0}"),
+    ZH_HANS("安装方法：打开“终端”，运行以下命令，然后重新启动 Spirula Studio：\n{0}"),
+    ZH_HANT("安裝方法：開啟「終端機」，執行以下命令，然後重新啟動 Spirula Studio：\n{0}"),
+    KO("설치하려면 터미널 앱을 열고 다음 명령을 실행한 뒤 Spirula Studio를 다시 시작하세요:\n{0}"),
+    DE("Zum Installieren die Terminal-App öffnen, diesen Befehl ausführen und Spirula Studio neu starten:\n{0}"),
+    FR("Pour l'installer, ouvrez l'application Terminal, lancez cette commande, puis redémarrez Spirula Studio :\n{0}"),
+    ES("Para instalarlo, abre la aplicación Terminal, ejecuta este comando y reinicia Spirula Studio:\n{0}"),
+    PT("Para instalá-lo, abra o aplicativo Terminal, execute este comando e reinicie o Spirula Studio:\n{0}"),
+    IT("Per installarlo, apra l'app Terminale, esegua questo comando e riavvii Spirula Studio:\n{0}"),
+    NL("Open om het te installeren de app Terminal, voer deze opdracht uit en start Spirula Studio opnieuw:\n{0}"),
+    RU("Чтобы установить его, откройте приложение «Терминал», выполните эту команду и перезапустите Spirula Studio:\n{0}"),
+    TR("Kurmak için Terminal uygulamasını açın, bu komutu çalıştırın ve Spirula Studio'yu yeniden başlatın:\n{0}"));
+
+SS_MSG(ffmpeg_install_homebrew,
+    EN("To install it, first install Homebrew from https://brew.sh. Then open the Terminal app, run this command and restart Spirula Studio:\n{0}"),
+    JA("インストールするには、まず https://brew.sh から Homebrew を入れます。次にターミナルで次のコマンドを実行し、Spirula Studio を再起動してください：\n{0}"),
+    ZH_HANS("安装方法：先从 https://brew.sh 安装 Homebrew，再打开“终端”运行以下命令，然后重新启动 Spirula Studio：\n{0}"),
+    ZH_HANT("安裝方法：先從 https://brew.sh 安裝 Homebrew，再開啟「終端機」執行以下命令，然後重新啟動 Spirula Studio：\n{0}"),
+    KO("설치하려면 먼저 https://brew.sh 에서 Homebrew를 설치하세요. 그런 다음 터미널 앱에서 다음 명령을 실행하고 Spirula Studio를 다시 시작하세요:\n{0}"),
+    DE("Zum Installieren zuerst Homebrew von https://brew.sh installieren. Dann im Terminal diesen Befehl ausführen und Spirula Studio neu starten:\n{0}"),
+    FR("Pour l'installer, installez d'abord Homebrew depuis https://brew.sh. Lancez ensuite cette commande dans le Terminal et redémarrez Spirula Studio :\n{0}"),
+    ES("Para instalarlo, instala primero Homebrew desde https://brew.sh. Después ejecuta este comando en Terminal y reinicia Spirula Studio:\n{0}"),
+    PT("Para instalá-lo, instale primeiro o Homebrew em https://brew.sh. Depois execute este comando no Terminal e reinicie o Spirula Studio:\n{0}"),
+    IT("Per installarlo, installi prima Homebrew da https://brew.sh. Poi esegua questo comando nel Terminale e riavvii Spirula Studio:\n{0}"),
+    NL("Installeer eerst Homebrew via https://brew.sh. Voer daarna deze opdracht uit in Terminal en start Spirula Studio opnieuw:\n{0}"),
+    RU("Сначала установите Homebrew с https://brew.sh. Затем выполните эту команду в «Терминале» и перезапустите Spirula Studio:\n{0}"),
+    TR("Kurmak için önce https://brew.sh adresinden Homebrew'u kurun. Sonra Terminal'de bu komutu çalıştırın ve Spirula Studio'yu yeniden başlatın:\n{0}"));
+
+SS_MSG(ffmpeg_install_package,
+    EN("Install the FFmpeg package with your system's package manager, then restart Spirula Studio."),
+    JA("システムのパッケージマネージャーで FFmpeg パッケージをインストールし、Spirula Studio を再起動してください。"),
+    ZH_HANS("请用系统的软件包管理器安装 FFmpeg 软件包，然后重新启动 Spirula Studio。"),
+    ZH_HANT("請用系統的套件管理員安裝 FFmpeg 套件，然後重新啟動 Spirula Studio。"),
+    KO("시스템의 패키지 관리자로 FFmpeg 패키지를 설치한 뒤 Spirula Studio를 다시 시작하세요."),
+    DE("Das Paket FFmpeg mit der Paketverwaltung des Systems installieren und Spirula Studio neu starten."),
+    FR("Installez le paquet FFmpeg avec le gestionnaire de paquets du système, puis redémarrez Spirula Studio."),
+    ES("Instala el paquete FFmpeg con el gestor de paquetes del sistema y reinicia Spirula Studio."),
+    PT("Instale o pacote FFmpeg com o gerenciador de pacotes do sistema e reinicie o Spirula Studio."),
+    IT("Installi il pacchetto FFmpeg con il gestore di pacchetti del sistema e riavvii Spirula Studio."),
+    NL("Installeer het pakket FFmpeg met het pakketbeheer van het systeem en start Spirula Studio opnieuw."),
+    RU("Установите пакет FFmpeg через менеджер пакетов системы и перезапустите Spirula Studio."),
+    TR("FFmpeg paketini sisteminizin paket yöneticisiyle kurun ve Spirula Studio'yu yeniden başlatın."));
+
+// {0} is dataset::section_tool_locations.
+SS_MSG(ffmpeg_path_in_settings,
+    EN("Installed somewhere else? Set its path in the dataset settings, under \"{0}\"."),
+    JA("別の場所にある場合は、データセット設定の「{0}」でパスを指定してください。"),
+    ZH_HANS("安装在别处？请在数据集设置的“{0}”中指定它的路径。"),
+    ZH_HANT("安裝在別處？請在資料集設定的「{0}」中指定它的路徑。"),
+    KO("다른 곳에 설치했다면 데이터셋 설정의 \"{0}\"에서 경로를 지정하세요."),
+    DE("Anderswo installiert? Den Pfad in den Datensatz-Einstellungen unter \"{0}\" angeben."),
+    FR("Installé ailleurs ? Indiquez son chemin dans les réglages du jeu de données, sous « {0} »."),
+    ES("¿Está instalado en otro lugar? Indica su ruta en los ajustes del conjunto de datos, en «{0}»."),
+    PT("Está instalado em outro lugar? Informe o caminho nas configurações do conjunto de dados, em \"{0}\"."),
+    IT("È installato altrove? Ne indichi il percorso nelle impostazioni del dataset, in \"{0}\"."),
+    NL("Ergens anders geïnstalleerd? Geef het pad op in de datasetinstellingen, onder \"{0}\"."),
+    RU("Установлен в другом месте? Укажите путь к нему в настройках набора данных, в разделе «{0}»."),
+    TR("Başka bir yerde mi kurulu? Yolunu veri kümesi ayarlarında, \"{0}\" altında belirtin."));
+
+SS_MSG(ffmpeg_path_flag,
+    EN("Installed somewhere else? Pass its path with --ffmpeg."),
+    JA("別の場所にある場合は、--ffmpeg でパスを指定してください。"),
+    ZH_HANS("安装在别处？请用 --ffmpeg 指定它的路径。"),
+    ZH_HANT("安裝在別處？請用 --ffmpeg 指定它的路徑。"),
+    KO("다른 곳에 설치했다면 --ffmpeg 로 경로를 지정하세요."),
+    DE("Anderswo installiert? Den Pfad mit --ffmpeg angeben."),
+    FR("Installé ailleurs ? Indiquez son chemin avec --ffmpeg."),
+    ES("¿Está instalado en otro lugar? Indica su ruta con --ffmpeg."),
+    PT("Está instalado em outro lugar? Informe o caminho com --ffmpeg."),
+    IT("È installato altrove? Ne indichi il percorso con --ffmpeg."),
+    NL("Ergens anders geïnstalleerd? Geef het pad op met --ffmpeg."),
+    RU("Установлен в другом месте? Укажите путь к нему через --ffmpeg."),
+    TR("Başka bir yerde mi kurulu? Yolunu --ffmpeg ile verin."));
+
+SS_MSG(ffmpeg_details,
+    EN("Details: {0}"),
+    JA("詳細: {0}"),
+    ZH_HANS("详细信息：{0}"),
+    ZH_HANT("詳細資訊：{0}"),
+    KO("자세한 내용: {0}"),
+    DE("Einzelheiten: {0}"),
+    FR("Détails : {0}"),
+    ES("Detalles: {0}"),
+    PT("Detalhes: {0}"),
+    IT("Dettagli: {0}"),
+    NL("Details: {0}"),
+    RU("Подробности: {0}"),
+    TR("Ayrıntılar: {0}"));
+
+SS_MSG(err_ffmpeg_read,
+    EN("FFmpeg could not read this video: {0}"),
+    JA("FFmpeg がこの動画を読み込めませんでした: {0}"),
+    ZH_HANS("FFmpeg 无法读取这个视频：{0}"),
+    ZH_HANT("FFmpeg 無法讀取這個影片：{0}"),
+    KO("FFmpeg이 이 동영상을 읽지 못했습니다: {0}"),
+    DE("FFmpeg konnte dieses Video nicht lesen: {0}"),
+    FR("FFmpeg n'a pas pu lire cette vidéo : {0}"),
+    ES("FFmpeg no pudo leer este vídeo: {0}"),
+    PT("O FFmpeg não conseguiu ler este vídeo: {0}"),
+    IT("FFmpeg non è riuscito a leggere questo video: {0}"),
+    NL("FFmpeg kon deze video niet lezen: {0}"),
+    RU("FFmpeg не смог прочитать это видео: {0}"),
+    TR("FFmpeg bu videoyu okuyamadı: {0}"));
 
 SS_MSG(err_ffmpeg_split_failed,
-    EN("ffmpeg could not split the tracks (see the log)."),
-    JA("ffmpeg がトラックを分割できませんでした（ログを参照）。"),
-    ZH_HANS("ffmpeg 无法拆分轨道（详见日志）。"),
-    ZH_HANT("ffmpeg 無法拆分軌道（詳見記錄）。"),
-    KO("ffmpeg 이 트랙을 나누지 못했습니다(로그 참고)."),
-    DE("ffmpeg konnte die Spuren nicht trennen (siehe Protokoll)."),
-    FR("ffmpeg n'a pas pu séparer les pistes (voir le journal)."),
-    ES("ffmpeg no pudo separar las pistas (mira el registro)."),
-    PT("O ffmpeg não conseguiu separar as trilhas (veja o registro)."),
-    IT("ffmpeg non è riuscito a separare le tracce (veda il registro)."),
-    NL("ffmpeg kon de sporen niet splitsen (zie het logboek)."),
-    RU("ffmpeg не смог разделить дорожки (см. журнал)."),
-    TR("ffmpeg izleri ayıramadı (günlüğe bakın)."));
-
-SS_MSG(err_ffmpeg_not_found,
-    EN("ffmpeg was not found ('{0}'). Install it, or pass --ffmpeg with its path."),
-    JA("ffmpeg が見つかりません（'{0}'）。インストールするか、--ffmpeg でパスを指定してください。"),
-    ZH_HANS("找不到 ffmpeg（'{0}'）。请安装它，或用 --ffmpeg 指定其路径。"),
-    ZH_HANT("找不到 ffmpeg（'{0}'）。請安裝它，或用 --ffmpeg 指定其路徑。"),
-    KO("ffmpeg 을 찾지 못했습니다('{0}'). 설치하거나 --ffmpeg 로 경로를 지정하세요."),
-    DE("ffmpeg wurde nicht gefunden ('{0}'). Installieren Sie es oder geben Sie "
-       "seinen Pfad mit --ffmpeg an."),
-    FR("ffmpeg est introuvable ('{0}'). Installez-le, ou indiquez son chemin avec "
-       "--ffmpeg."),
-    ES("No se encontró ffmpeg ('{0}'). Instálalo o indica su ruta con --ffmpeg."),
-    PT("O ffmpeg não foi encontrado ('{0}'). Instale-o ou indique o caminho com "
-       "--ffmpeg."),
-    IT("ffmpeg non trovato ('{0}'). Lo installi o ne indichi il percorso con --ffmpeg."),
-    NL("ffmpeg is niet gevonden ('{0}'). Installeer het of geef het pad op met "
-       "--ffmpeg."),
-    RU("ffmpeg не найден ('{0}'). Установите его или укажите путь через --ffmpeg."),
-    TR("ffmpeg bulunamadı ('{0}'). Kurun ya da yolunu --ffmpeg ile verin."));
-
-SS_MSG(err_no_video_decoder,
-    EN("Frames cannot be decoded in-process here ({0}), and ffmpeg was not found "
-       "('{1}'). Install ffmpeg, or pass --ffmpeg with its path."),
-    JA("ここではプロセス内でフレームをデコードできず（{0}）、ffmpeg も見つかりません"
-       "（'{1}'）。ffmpeg をインストールするか、--ffmpeg でパスを指定してください。"),
-    ZH_HANS("此处无法在进程内解码帧（{0}），也找不到 ffmpeg（'{1}'）。请安装 ffmpeg，"
-            "或用 --ffmpeg 指定其路径。"),
-    ZH_HANT("此處無法在行程內解碼影格（{0}），也找不到 ffmpeg（'{1}'）。請安裝 ffmpeg，"
-            "或用 --ffmpeg 指定其路徑。"),
-    KO("여기서는 프레임을 프로세스 안에서 디코딩할 수 없고({0}), ffmpeg 도 찾지 "
-       "못했습니다('{1}'). ffmpeg 을 설치하거나 --ffmpeg 로 경로를 지정하세요."),
-    DE("Einzelbilder lassen sich hier nicht im Prozess dekodieren ({0}), und ffmpeg "
-       "wurde nicht gefunden ('{1}'). Installieren Sie ffmpeg oder geben Sie seinen "
-       "Pfad mit --ffmpeg an."),
-    FR("Les images ne peuvent pas être décodées dans le processus ici ({0}), et "
-       "ffmpeg est introuvable ('{1}'). Installez ffmpeg, ou indiquez son chemin "
-       "avec --ffmpeg."),
-    ES("Aquí no se pueden decodificar los fotogramas dentro del proceso ({0}) y no "
-       "se encontró ffmpeg ('{1}'). Instala ffmpeg o indica su ruta con --ffmpeg."),
-    PT("Aqui os quadros não podem ser decodificados no processo ({0}) e o ffmpeg não "
-       "foi encontrado ('{1}'). Instale o ffmpeg ou indique o caminho com --ffmpeg."),
-    IT("Qui i fotogrammi non si possono decodificare nel processo ({0}) e ffmpeg non "
-       "è stato trovato ('{1}'). Installi ffmpeg o ne indichi il percorso con "
-       "--ffmpeg."),
-    NL("Beelden kunnen hier niet in het proces worden gedecodeerd ({0}) en ffmpeg is "
-       "niet gevonden ('{1}'). Installeer ffmpeg of geef het pad op met --ffmpeg."),
-    RU("Здесь кадры нельзя декодировать внутри процесса ({0}), и ffmpeg не найден "
-       "('{1}'). Установите ffmpeg или укажите путь через --ffmpeg."),
-    TR("Kareler burada süreç içinde çözülemiyor ({0}) ve ffmpeg bulunamadı ('{1}'). "
-       "ffmpeg'i kurun ya da yolunu --ffmpeg ile verin."));
+    EN("FFmpeg could not split the tracks (see the log)."),
+    JA("FFmpeg がトラックを分割できませんでした（ログを参照）。"),
+    ZH_HANS("FFmpeg 无法拆分轨道（详见日志）。"),
+    ZH_HANT("FFmpeg 無法拆分軌道（詳見記錄）。"),
+    KO("FFmpeg 이 트랙을 나누지 못했습니다(로그 참고)."),
+    DE("FFmpeg konnte die Spuren nicht trennen (siehe Protokoll)."),
+    FR("FFmpeg n'a pas pu séparer les pistes (voir le journal)."),
+    ES("FFmpeg no pudo separar las pistas (mira el registro)."),
+    PT("O FFmpeg não conseguiu separar as trilhas (veja o registro)."),
+    IT("FFmpeg non è riuscito a separare le tracce (veda il registro)."),
+    NL("FFmpeg kon de sporen niet splitsen (zie het logboek)."),
+    RU("FFmpeg не смог разделить дорожки (см. журнал)."),
+    TR("FFmpeg izleri ayıramadı (günlüğe bakın)."));
 
 SS_MSG(err_video_gpu_lost,
     EN("The GPU stopped while extracting frames. Turn on \"Extract frames with "
-       "ffmpeg\" in Advanced (--decoder ffmpeg), or update the graphics driver."),
-    JA("切り出し中に GPU が停止しました。詳細設定の「フレームの切り出しに ffmpeg "
+       "FFmpeg\" in Advanced (--decoder ffmpeg), or update the graphics driver."),
+    JA("切り出し中に GPU が停止しました。詳細設定の「フレームの切り出しに FFmpeg "
        "を使う」（--decoder ffmpeg）か、ドライバの更新を試してください。"),
-    ZH_HANS("从视频抽取帧时 GPU 停止了响应。请在高级设置中打开“用 ffmpeg 抽取帧”"
+    ZH_HANS("从视频抽取帧时 GPU 停止了响应。请在高级设置中打开“用 FFmpeg 抽取帧”"
             "（--decoder ffmpeg），或更新显卡驱动。"),
-    ZH_HANT("從影片抽取影格時 GPU 停止了回應。請在進階設定中開啟「用 ffmpeg 抽取影"
+    ZH_HANT("從影片抽取影格時 GPU 停止了回應。請在進階設定中開啟「用 FFmpeg 抽取影"
             "格」（--decoder ffmpeg），或更新顯示卡驅動程式。"),
-    KO("동영상에서 프레임을 추출하는 중에 GPU가 멈췄습니다. 고급에서 ‘ffmpeg으로 "
+    KO("동영상에서 프레임을 추출하는 중에 GPU가 멈췄습니다. 고급에서 ‘FFmpeg으로 "
        "프레임 추출’을 켜거나(--decoder ffmpeg) 그래픽 드라이버를 업데이트하세요."),
     DE("Die GPU blieb beim Extrahieren stehen. Unter Erweitert „Bilder mit "
-       "ffmpeg extrahieren“ (--decoder ffmpeg) einschalten oder den Treiber "
+       "FFmpeg extrahieren“ (--decoder ffmpeg) einschalten oder den Treiber "
        "aktualisieren."),
     FR("Le GPU s'est arrêté pendant l'extraction. Activez « Extraire les images "
-       "avec ffmpeg » dans Avancé (--decoder ffmpeg), ou mettez à jour le pilote."),
+       "avec FFmpeg » dans Avancé (--decoder ffmpeg), ou mettez à jour le pilote."),
     ES("La GPU se detuvo al extraer los fotogramas del vídeo. Activa «Extraer los "
-       "fotogramas con ffmpeg» en Avanzado (--decoder ffmpeg) o actualiza el "
+       "fotogramas con FFmpeg» en Avanzado (--decoder ffmpeg) o actualiza el "
        "controlador gráfico."),
     PT("A GPU parou ao extrair os quadros do vídeo. Ative “Extrair os quadros com "
-       "ffmpeg” em Avançado (--decoder ffmpeg) ou atualize o driver gráfico."),
+       "FFmpeg” em Avançado (--decoder ffmpeg) ou atualize o driver gráfico."),
     IT("La GPU si è fermata durante l'estrazione dei fotogrammi dal video. Attiva "
-       "«Estrarre i fotogrammi con ffmpeg» in Avanzate (--decoder ffmpeg), oppure "
+       "«Estrarre i fotogrammi con FFmpeg» in Avanzate (--decoder ffmpeg), oppure "
        "aggiorna il driver grafico."),
-    NL("De GPU is gestopt tijdens het uithalen. Zet ‘Beelden met ffmpeg uithalen’ "
+    NL("De GPU is gestopt tijdens het uithalen. Zet ‘Beelden met FFmpeg uithalen’ "
        "aan bij Geavanceerd (--decoder ffmpeg), of werk het stuurprogramma bij."),
     RU("GPU остановился при извлечении кадров из видео. Включите «Извлекать кадры "
-       "через ffmpeg» в расширенных настройках (--decoder ffmpeg) или обновите "
+       "через FFmpeg» в расширенных настройках (--decoder ffmpeg) или обновите "
        "графический драйвер."),
-    TR("Videodan kareler çıkarılırken GPU durdu. Gelişmiş’te “Kareleri ffmpeg ile "
+    TR("Videodan kareler çıkarılırken GPU durdu. Gelişmiş’te “Kareleri FFmpeg ile "
        "çıkar” seçeneğini açın (--decoder ffmpeg) veya grafik sürücüsünü "
        "güncelleyin."));
 
@@ -3891,19 +3947,19 @@ SS_MSG(vk_layer_turned_off,
        "biliniyor. Açık kalması için SS_VK_KEEP_LAYERS=1 ayarlayın."));
 
 SS_MSG(err_ffmpeg_extract_failed,
-    EN("ffmpeg could not extract the frames (see the log)."),
-    JA("ffmpeg がフレームを取り出せませんでした（ログを参照）。"),
-    ZH_HANS("ffmpeg 无法提取帧（详见日志）。"),
-    ZH_HANT("ffmpeg 無法擷取影格（詳見記錄）。"),
-    KO("ffmpeg 이 프레임을 뽑아내지 못했습니다(로그 참고)."),
-    DE("ffmpeg konnte die Einzelbilder nicht entnehmen (siehe Protokoll)."),
-    FR("ffmpeg n'a pas pu extraire les images (voir le journal)."),
-    ES("ffmpeg no pudo extraer los fotogramas (mira el registro)."),
-    PT("O ffmpeg não conseguiu extrair os quadros (veja o registro)."),
-    IT("ffmpeg non è riuscito a estrarre i fotogrammi (veda il registro)."),
-    NL("ffmpeg kon de beelden niet uitpakken (zie het logboek)."),
-    RU("ffmpeg не смог извлечь кадры (см. журнал)."),
-    TR("ffmpeg kareleri çıkaramadı (günlüğe bakın)."));
+    EN("FFmpeg could not extract the frames (see the log)."),
+    JA("FFmpeg がフレームを取り出せませんでした（ログを参照）。"),
+    ZH_HANS("FFmpeg 无法提取帧（详见日志）。"),
+    ZH_HANT("FFmpeg 無法擷取影格（詳見記錄）。"),
+    KO("FFmpeg 이 프레임을 뽑아내지 못했습니다(로그 참고)."),
+    DE("FFmpeg konnte die Einzelbilder nicht entnehmen (siehe Protokoll)."),
+    FR("FFmpeg n'a pas pu extraire les images (voir le journal)."),
+    ES("FFmpeg no pudo extraer los fotogramas (mira el registro)."),
+    PT("O FFmpeg não conseguiu extrair os quadros (veja o registro)."),
+    IT("FFmpeg non è riuscito a estrarre i fotogrammi (veda il registro)."),
+    NL("FFmpeg kon de beelden niet uitpakken (zie het logboek)."),
+    RU("FFmpeg не смог извлечь кадры (см. журнал)."),
+    TR("FFmpeg kareleri çıkaramadı (günlüğe bakın)."));
 
 SS_MSG(err_not_a_folder,
     EN("Not a folder: {0}"),

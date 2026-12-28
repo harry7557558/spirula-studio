@@ -8,6 +8,10 @@
 #include "app/CubeLut.h"
 #include "app/FfmpegVideo.h"
 #include "app/LidarDataset.h"
+#include "core/FileStamp.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "data/rosbag/BagScan.h"
 #include "app/gui/DatasetRecord.h"
 #include "dense/Artifact.h"
@@ -15,6 +19,7 @@
 #include "sfm/core/Resume.h"
 
 #include "i18n/catalog/Data.h"
+#include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/MaskEdit.h"
 #include "i18n/catalog/Rosbag.h"
@@ -291,6 +296,14 @@ bool separate_frame_dirs(const fs::path& a, const fs::path& b) {
     return false;
 }
 
+// The digits an extracted frame's name ends with, -1 for none.
+int64_t stem_number(const fs::path& file) {
+    const std::string stem = file.stem().string();
+    size_t b = stem.size();
+    while (b > 0 && std::isdigit((unsigned char)stem[b - 1])) b--;
+    return b == stem.size() ? -1 : std::strtoll(stem.c_str() + b, nullptr, 10);
+}
+
 // The frame number the masker should be given for each file, taken from the
 // digits the extractors end a frame's name with. Only when the whole list is
 // one camera: cam0/ and cam1/ restart the numbering, and a frame id that goes
@@ -301,12 +314,9 @@ bool frame_ids_from_stems(const std::vector<fs::path>& files,
     if (files.empty()) return false;
     const fs::path dir = files.front().parent_path();
     for (const fs::path& f : files) {
-        if (f.parent_path() != dir) return false;
-        const std::string stem = f.stem().string();
-        size_t b = stem.size();
-        while (b > 0 && std::isdigit((unsigned char)stem[b - 1])) b--;
-        if (b == stem.size()) return false;
-        ids.push_back(std::strtoll(stem.c_str() + b, nullptr, 10));
+        const int64_t n = f.parent_path() == dir ? stem_number(f) : -1;
+        if (n < 0) return false;
+        ids.push_back(n);
     }
     return true;
 }
@@ -385,29 +395,15 @@ bool valid_retained_mask(const fs::path& path, uint64_t size, int width, int hei
     return valid;
 }
 
-// Preview clicks -> the masker's seeds, against the list it will walk
-// (`cameras` per file, `ids` its frame number). A click resolves within its
-// OWN camera: the same fraction through a 360 plan lands in another view.
+// Preview clicks -> the masker's seeds, against the list it will walk.
 std::vector<sam::SeedPrompt> seeds_from_clicks(const std::vector<MaskClick>& clicks,
                                                const std::vector<std::string>& cameras,
                                                const std::vector<int64_t>& ids,
-                                               bool exact) {
+                                               const std::vector<int64_t>& numbers,
+                                               ClickMatch match) {
     std::vector<sam::SeedPrompt> seeds;
     for (const MaskClick& c : clicks) {
-        std::vector<size_t> mine;
-        for (size_t i = 0; i < ids.size(); i++)
-            if (i >= cameras.size() || cameras[i] == c.camera) mine.push_back(i);
-        // A capture the run split differently from what the panel offered:
-        // the whole list beats dropping the prompt on the floor.
-        if (mine.empty())
-            for (size_t i = 0; i < ids.size(); i++) mine.push_back(i);
-
-        int64_t frame = c.frame;
-        if (!exact && !mine.empty()) {
-            const double at = std::min(1.0, std::max(0.0, (double)c.position)) *
-                              (double)(mine.size() - 1);
-            frame = ids[mine[(size_t)std::llround(at)]];
-        }
+        const int64_t frame = click_seed_id(c, cameras, ids, numbers, match);
         sam::SeedPrompt* seed = nullptr;
         for (sam::SeedPrompt& s : seeds)
             if (s.object == c.object && s.frame == frame) seed = &s;
@@ -762,6 +758,29 @@ bool is_bag_path(const std::string& path) {
     return e == ".bag" || e == ".mcap" || e == ".db3";
 }
 
+int64_t click_seed_id(const MaskClick& c, const std::vector<std::string>& cameras,
+                      const std::vector<int64_t>& ids, const std::vector<int64_t>& numbers,
+                      ClickMatch match) {
+    if (match == ClickMatch::Id || ids.empty()) return c.frame;
+    // Within its OWN camera: the same place through a 360 plan lands in another view.
+    std::vector<size_t> mine;
+    for (size_t i = 0; i < ids.size(); i++)
+        if (i >= cameras.size() || cameras[i] == c.camera) mine.push_back(i);
+    // A capture the run split differently from what the panel offered:
+    // the whole list beats dropping the prompt on the floor.
+    if (mine.empty())
+        for (size_t i = 0; i < ids.size(); i++) mine.push_back(i);
+    if (match == ClickMatch::Position) {
+        const double at = std::min(1.0, std::max(0.0, (double)c.position)) * (double)(mine.size() - 1);
+        return ids[mine[(size_t)std::llround(at)]];
+    }
+    auto off = [&](size_t i) { return i < numbers.size() ? std::llabs(numbers[i] - c.frame) : INT64_MAX; };
+    size_t best = mine[0];
+    for (size_t i : mine)
+        if (off(i) < off(best)) best = i;
+    return ids[best];
+}
+
 std::vector<std::string> bag_folders(const PrepInput& in) {
     spirula::rosbag::Choice c;
     std::string error;
@@ -1016,7 +1035,9 @@ bool ffmpeg_extract_frame(const std::string& ffmpeg_exe, const std::string& vide
 bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& video,
                            double seconds, const std::vector<int>& tracks,
                            const std::vector<std::string>& out_paths,
-                           const std::atomic<bool>& cancel, const FfmpegStillOpts& opts) {
+                           const std::atomic<bool>& cancel, const FfmpegStillOpts& opts,
+                           std::string* said) {
+    if (said) said->clear();
     if (!command_exists(ffmpeg_exe) || out_paths.empty() || tracks.size() != out_paths.size())
         return false;
     std::error_code ec;
@@ -1026,11 +1047,13 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
     // -ss before -i: seek first, decode one frame, stop. The other order
     // decodes the whole file up to that point, which on a ten-minute capture
     // is the difference between a preview and a coffee break.
-    std::vector<std::string> argv{ffmpeg_exe, "-nostdin", "-y"};
+    std::vector<std::string> argv{ffmpeg_exe, "-nostdin", "-y", "-loglevel", "error"};
     // A 360 capture's geometry is the EAC layout, not the display matrix.
     if (!opts.auto_rotate || opts.eac.valid()) argv.push_back("-noautorotate");
+    // -copyts, or the sync sample before `seconds` is dropped for a negative time.
     if (opts.keyframe)
-        argv.insert(argv.end(), {"-skip_frame", "nokey", "-noaccurate_seek"});
+        argv.insert(argv.end(), {"-skip_frame", "nokey", "-noaccurate_seek", "-copyts"});
+    const size_t time_arg = argv.size() + 1;
     argv.insert(argv.end(), {"-ss", ts, "-i", video});
     if (opts.eac.valid()) {
         argv.insert(argv.end(), {"-filter_complex",
@@ -1052,11 +1075,24 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
             argv.insert(argv.end(), {"-frames:v", "1", "-q:v", "2", out_paths[i]});
         }
     }
-    const int rc = run_process(argv, "", [](const std::string&) {}, cancel);
     const size_t outputs = opts.eac.valid() ? 1 : out_paths.size();
-    bool ok = rc == 0;
-    for (size_t i = 0; i < outputs && ok; i++)
-        ok = fs::exists(out_paths[i], ec) && fs::file_size(out_paths[i], ec) > 0;
+    bool ok = false;
+    // Past the last frame a track can decode ffmpeg succeeds and writes nothing,
+    // and a container may hold a few such frames: step back from the end.
+    for (const double back : {0.0, 0.25, 1.0}) {
+        if (back > 0.0 && !(seconds > 0.0)) break;
+        std::snprintf(ts, sizeof ts, "%.3f", std::max(0.0, seconds - back));
+        argv[time_arg] = ts;
+        std::string first;
+        const int rc = run_process(argv, "", [&first](const std::string& line) {
+            if (first.empty()) first = app::ffmpeg_message(line);
+        }, cancel);
+        ok = rc == 0;
+        for (size_t i = 0; i < outputs && ok; i++)
+            ok = fs::exists(out_paths[i], ec) && fs::file_size(out_paths[i], ec) > 0;
+        if (!ok && said && said->empty()) *said = first;
+        if (ok || rc != 0) break;
+    }
     if (!ok)
         for (const std::string& p : out_paths) fs::remove(p, ec);
     return ok;
@@ -1637,6 +1673,7 @@ WorkspaceState probe_workspace(const std::string& workspace,
     app::lidar::AlignedWith aligned;
     st.aligned = app::lidar::read_aligned_with(workspace, aligned);
     st.aligned_clouds = aligned.clouds;
+    st.aligned_bag_settings = aligned.bag_settings;
     st.aligned_kept_frame = aligned.mode == app::lidar::AlignMode::Keep;
     return st;
 }
@@ -1723,7 +1760,7 @@ const Backends& backends() {
 #else
         b.video_reason = "built without the video decoder "
                          "(-DSS_ENABLE_PATENTED=OFF)";
-        b.video_note = "frames are extracted with ffmpeg";
+        b.video_note = "frames are extracted with FFmpeg";
 #endif
 #ifdef SS_BUILD_SAM
         b.builtin_masking = true;
@@ -1961,10 +1998,11 @@ static bool probe_frame_source(const PrepJob& job, const PrepInput& in,
         out = {facts.fps, facts.frames, (int)facts.tracks.size()};
         return true;
     }
-    error = cancel.load() ? lmsg::err_cancelled.get()
-            : !command_exists(job.ffmpeg_exe) ? fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe})
-            : !facts.error.empty() ? fmt(lmsg::err_ffmpeg_unrunnable, {facts.error})
-            : probe_error.empty() ? "no video track" : probe_error;
+    if (!cancel.load())
+        error = app::ffmpeg_failure_text(job.ffmpeg_exe, facts.error,
+                                         app::FfmpegPathAt::Settings, cancel, probe_error);
+    if (cancel.load()) error = lmsg::err_cancelled.get();
+    else if (error.empty()) error = probe_error.empty() ? "no video track" : probe_error;
     return false;
 }
 
@@ -2824,7 +2862,6 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
 
 #ifdef SS_BUILD_SAM
     if (!extract_video_streaming(job, in, images, out, error)) return false;
-    out.captures.push_back(video_capture(job, in, true));
     return split_packed_frames(in, images, out, error);
 #else
     if (in.is_bag) {
@@ -2855,6 +2892,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.decoder = job.force_external_decode ? app::FrameDecoder::Ffmpeg
                                           : app::FrameDecoder::Auto;
     fx.ffmpeg_exe = job.ffmpeg_exe;
+    fx.ffmpeg_path_at = app::FfmpegPathAt::Settings;
     fx.skip = frame_skip(input_fps(job, in), src_fps);
     fx.max_frames = job.max_frames;
     fx.sync_tracks = job.sync_tracks;
@@ -2880,7 +2918,9 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     if (in.is_bag) {
         fx.bag = in.bag;
         fx.bag_fps = every ? 0.0f : input_fps(job, in);
+        fx.image_subdir = in.subdir;
         fx.bag.sensor_dir = bag_sensor_dir(job.workspace, in);
+        fx.bag.lidar_dir = (fs::path(job.workspace) / "lidar").string();
         // Every camera's model as the reconstruction gets it, for the track of each group.
         fx.bag.models.clear();
         for (const std::string& f : bag_folders(in)) fx.bag.models[f] = bag_folder_lens(in, f, lens);
@@ -3076,9 +3116,31 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
             scan.update(done, total);
         };
     }
+    // A bag's LiDAR is followed first, on the same bar.
+    sinks.ranging = [this](int pass, double done) {
+        _prog->fraction(Stage::Frames, (float)done);
+        namespace ldmsg = spirula::i18n::msg::lidar;
+        _prog->detail(Stage::Frames, format(pass == 0   ? ldmsg::slam_progress_follow
+                                            : pass == 1 ? ldmsg::slam_progress_cloud
+                                                        : ldmsg::slam_progress_start,
+                                            {(long long)std::llround(done * 100.0)}));
+    };
     std::shared_ptr<app::TrackLiveSet::Pass> pass;
-    if (fx.slam && fx.plan.empty() && _films.tracks) {
-        pass = _films.tracks->begin(leaf_name(in.path), (int)row, fx.track_file);
+    const bool follows = fx.slam && fx.plan.empty();
+    // A bag's LiDAR is shown as it is followed, with or without the camera.
+    bool ranged = false;
+#ifdef SS_TOOL_SFM
+    ranged = in.is_bag && in.bag_scan && in.bag.lidar != "none" &&
+             (in.bag.lidar != "auto" || spirula::rosbag::default_lidar(*in.bag_scan) >= 0);
+#endif
+    if ((follows || ranged) && _films.tracks) {
+        std::string file = fx.track_file;
+#ifdef SS_TOOL_SFM
+        if (!follows)
+            file = app::lidar_view_path(
+                app::bag_cloud_path(in.path, (fs::path(job.workspace) / "lidar").string(), /*with_frames=*/true));
+#endif
+        pass = _films.tracks->begin(leaf_name(in.path), (int)row, file);
         sinks.tracking = &pass->live;
     }
     sinks.measured = [this, row](int64_t at, int64_t of, float c) {
@@ -3153,6 +3215,12 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
         error = lmsg::err_no_frames_extracted.get();
         return false;
     }
+    PrepCapture capture = video_capture(job, in, true);
+    if (!stats.lidar_cloud.empty()) {
+        capture.lidar_file = fs::path(stats.lidar_cloud).filename().string();
+        capture.lidar_stamp = spirula::size_time_stamp(stats.lidar_cloud);
+    }
+    out.captures.push_back(std::move(capture));
     return true;
 }
 #endif
@@ -3193,7 +3261,7 @@ bool DatasetPrep::extract_video_ffmpeg(const PrepJob& job, const PrepInput& in,
                                        PrepResult& out, std::string& error) {
     const fs::path ws = job.workspace;
     if (!command_exists(job.ffmpeg_exe)) {
-        error = fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe});
+        error = app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     log(fmt(lmsg::video_input, {in.path}), /*detail=*/false);
@@ -3410,7 +3478,7 @@ bool DatasetPrep::extract_360_ffmpeg(const PrepJob& job, const PrepInput& in,
                                      const std::string& images, PrepResult& out,
                                      std::string& error) {
     if (!command_exists(job.ffmpeg_exe)) {
-        error = fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe});
+        error = app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     const std::vector<app::Pano360View> views =
@@ -4612,7 +4680,6 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
         for (const PrepCapture& c : job.recorded_captures)
             if (c.subdir == in.subdir && same_path(c.path, in.path)) capture = c;
     std::vector<int64_t> ids;
-    // A bag's frames are previewed from disk, its clicks counted in file order.
     const bool by_stem = in.is_video && !in.is_bag && capture.source_indices() &&
                          frame_ids_from_stems(files, ids);
     if (!by_stem) {
@@ -4624,6 +4691,11 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     std::vector<std::string> cameras;
     for (const fs::path& f : files)
         cameras.push_back(under_root(f, image_root).parent_path().generic_string());
+    // A bag's cameras can run on clocks of their own, so the share of the way
+    // through does not find a click's frame; the number each file is named by does.
+    std::vector<int64_t> numbers;
+    if (in.is_bag)
+        for (const fs::path& f : files) numbers.push_back(stem_number(f));
 
     sam::MaskOptions mo;
     mo.model = job.mask_model_path;
@@ -4646,8 +4718,10 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     mo.video = mo.track_text || !clicks.empty();
     // Packed photo previews count files before the lens split.
     mo.seeds = seeds_from_clicks(
-        clicks, cameras, ids,
-        /*exact=*/(!in.is_video && in.packed_lenses < 2) || by_stem || in.is_bag);
+        clicks, cameras, ids, numbers,
+        in.is_bag                                            ? ClickMatch::FrameNumber
+        : (!in.is_video && in.packed_lenses < 2) || by_stem ? ClickMatch::Id
+                                                             : ClickMatch::Position);
 
     const bool isolated = !job.inference_devices.empty();
     // Nothing named for training still writes masks/ when there is a stencil

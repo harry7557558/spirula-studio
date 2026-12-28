@@ -252,6 +252,11 @@ slam/        the camera tracker extraction runs before choosing frames:
                one chunk), Slips (where a map's unit changed under it),
                InertialAlign, LensSearch, Trajectory (its output, and the
                file) -- docs/notes/slam-pass.md
+lidar/       a bag's raw LiDAR followed into a track and a cloud: Odometry
+               (the filter), Thin and KdForest (thinning and neighbours by
+               range), ImuMount, Loops, DenseCloud, LidarSlam (the pass),
+               RigFit (a camera on the LiDAR), ShapeFit (a model or a scan
+               placed by shape) -- docs/notes/lidar-slam.md
 shaders/     common/ (Real, df, dmath, linalg, camera, loss), ba/, sift/, match/
 tests/       one executable per file
 ```

@@ -212,6 +212,7 @@ void GuiApp::shutdown() {
     _mesh_preview_open = false;
     stop_inference_users();
     _segment.destroy_gl();
+    remove_scan_photos();
     // Same ordering as _compare above: destroy_gl while GL is still current.
     _mask_editor.destroy_gl();
     _mask_editor.close();

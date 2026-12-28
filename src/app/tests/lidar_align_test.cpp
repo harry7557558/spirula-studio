@@ -2,9 +2,11 @@
 // synthetic room whose similarity to the "reconstruction" is known: the anchor
 // fit recovers it exactly (also from anchors on one line, where centres alone
 // cannot), scans in frames of their own are told apart and placed through
-// their images, ICP recovers it from a few degrees and percent off, and LAS /
-// PLY files written here read back with their colours and scanner stations.
+// their images, ICP recovers it from a few degrees and percent off, the steps
+// it took read back as they were recorded, and LAS / PLY files written here
+// read back with their colours and scanner stations.
 
+#include "app/AlignRecorder.h"
 #include "app/LidarAlign.h"
 #include "app/ScanDepth.h"
 #include "data/PointCloudFile.h"
@@ -266,13 +268,81 @@ int main() {
         start.R = sfm::mul(axis_angle({1, 1, 0}, 3), start.R);
         start.t = start.t + Vec3{0.1, -0.08, 0.05};
         app::lidar::IcpStats st;
-        const sfm::Sim3 got = app::lidar::refine_icp(g, cloud, start, &st);
+        app::AlignLive live;
+        app::lidar::AlignRecorder rec(live, 1, 1);
+        rec.add_scan("room.las", xyz, rgb);
+        const int model = rec.add_model(0, g);
+        const auto told = [&](app::AlignStage stage, int iteration, const sfm::Sim3& at) {
+            app::lidar::AlignMove m;
+            m.stage = stage;
+            m.T = at;
+            m.iteration = iteration;
+            rec.step(model, m, cloud);
+        };
+        told(app::AlignStage::Anchors, 0, start);
+        int steps = 0;
+        const sfm::Sim3 got = app::lidar::refine_icp(g, cloud, start, &st, [&](int i, const sfm::Sim3& at) {
+            steps++;
+            told(app::AlignStage::Surface, i, at);
+        });
+        live.finish();
+        check(steps == st.iterations, "ICP: every iteration is told");
         // Where a model point at the room's far corner lands, against the truth.
         const Vec3 corner = sfm::transformPoint(invw, {1010, 2008, 3});
         const double err = (sfm::transformPoint(got, corner) - sfm::transformPoint(Tw, corner)).norm();
         std::printf("     icp: %d iterations, scale %.5f (true %.5f), %.4f deg, corner %.4f m\n",
                     st.iterations, got.scale, Tw.scale, rot_deg(got.R, Tw.R), err);
         check(err < 0.01 && rot_deg(got.R, Tw.R) < 0.05, "ICP: recovered from 3 deg, 3%, 13 cm off");
+        const sfm::Sim3 alone = app::lidar::refine_icp(g, cloud, start);
+        check(alone.R == got.R && alone.scale == got.scale && (alone.t - got.t).norm() == 0,
+              "ICP: the same whether it is watched or not");
+
+        app::AlignLive::View v;
+        check(live.read(v) && !live.read(v), "steps: read once, then nothing new");
+        check(v.done && v.bodies.size() == 2 && v.bodies[0]->scan && !v.bodies[1]->scan &&
+                  (int)v.steps.size() == steps + 1,
+              "steps: the scan, the model, the anchors' placement and each iteration");
+        const app::AlignStep &first = *v.steps.front(), &last = *v.steps.back();
+        std::printf("     steps: median %.4f m at the start, %.4f m at the end\n", first.median, last.median);
+        check(first.median > 0.02 && last.median < 0.01 && last.gap.size() == v.bodies[1]->xyz.size() / 3,
+              "steps: the distances to the scan close");
+        check(last.pose.R == got.R && last.pose.scale == got.scale && (last.pose.t - got.t).norm() == 0,
+              "steps: the last placement is the result");
+
+        const std::string file = (fs::temp_directory_path() / "lidar_align_test" / "a.steps").string();
+        app::AlignLive back;
+        check(app::write_align_steps(file, "this one", live) && !app::read_align_steps(file, "another", back),
+              "steps: another alignment's are refused");
+        app::AlignLive::View r;
+        bool same = app::read_align_steps(file, "this one", back) && back.read(r) && r.done &&
+                    r.bodies.size() == v.bodies.size() && r.steps.size() == v.steps.size();
+        for (size_t i = 0; same && i < r.bodies.size(); i++)
+            same = r.bodies[i]->xyz == v.bodies[i]->xyz && r.bodies[i]->rgb == v.bodies[i]->rgb &&
+                   r.bodies[i]->name == v.bodies[i]->name && r.bodies[i]->origin[1] == v.bodies[i]->origin[1];
+        for (size_t i = 0; same && i < r.steps.size(); i++)
+            same = r.steps[i]->gap == v.steps[i]->gap && r.steps[i]->stage == v.steps[i]->stage &&
+                   r.steps[i]->iteration == v.steps[i]->iteration && r.steps[i]->pose.R == v.steps[i]->pose.R;
+        check(same, "steps: written and read back the same");
+        fs::resize_file(file, fs::file_size(file) - 5);
+        check(!app::read_align_steps(file, "this one", back), "steps: a file cut short is refused");
+    }
+    {
+        const app::lidar::AlignCloud cloud = [&] {
+            std::vector<double> xyz;
+            for (const Vec3& p : scan) xyz.insert(xyz.end(), {p.x, p.y, p.z});
+            std::vector<uint8_t> rgb(xyz.size(), 128);
+            return app::lidar::make_align_cloud(xyz, rgb, 100000);
+        }();
+        // Over the open floor: on it, 1 cm and 20 cm above it.
+        const double origin[3] = {5, 1, 0};
+        const std::vector<double> gaps =
+            app::lidar::surface_gaps({0, 0, 0, 0, 0, 0.01f, 0, 0, 0.2f}, origin, cloud, sfm::Sim3{});
+        check(gaps.size() == 3 && gaps[0] < 1e-3 && std::fabs(gaps[1] - 0.01) < 1e-3 && std::fabs(gaps[2] - 0.2) < 0.01,
+              "gaps: the height over a floor");
+        bool even = app::align_gap_code(0) == 0 && app::align_gap_code(1e9) == 255 && app::align_gap_code(INFINITY) == 255;
+        for (double m = 0.002; m < 9; m *= 1.3)
+            even = even && std::fabs(app::align_gap_metres(app::align_gap_code(m)) / m - 1) < 0.03;
+        check(even, "gaps: a byte holds a distance to 3%");
     }
 
     // ---- LAS and PLY ----

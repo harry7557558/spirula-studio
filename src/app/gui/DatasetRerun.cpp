@@ -633,6 +633,31 @@ void GuiApp::forget_redo_requests() {
 }
 
 void GuiApp::restore_record_rows(const DatasetRecord& rec) {
+    const auto scans = decode_record_inputs(rec.inputs, _workspace).scans;
+    if (scans) {
+        const bool populate = _lidar.empty();
+        if (populate || std::any_of(_lidar.begin(), _lidar.end(), [&](const LidarInput& in) {
+                return std::any_of(scans->rows.begin(), scans->rows.end(),
+                                   [&](const RecordedScan& saved) { return saved.path == in.path; });
+            })) {
+            _lidar_photos = scans->photos;
+            _lidar_in_frame = scans->in_frame;
+            _lidar_keep_poses = scans->keep_poses;
+        }
+        for (const RecordedScan& saved : scans->rows) {
+            if (populate) {
+                LidarInput in;
+                in.readable = read_lidar_input(saved.path, in);
+                static_cast<RecordedScan&>(in) = saved;
+                in.edit = saved.path;
+                _lidar.push_back(std::move(in));
+            } else {
+                for (LidarInput& in : _lidar)
+                    if (in.path == saved.path) static_cast<RecordedScan&>(in) = saved;
+            }
+        }
+        if (populate && _sources.empty() && !_lidar.empty()) select_source(_lidar.front().path, true);
+    }
     PrepJob job = _sfm_job.prep;
     job.inputs = _sources;
     job.workspace = _workspace;

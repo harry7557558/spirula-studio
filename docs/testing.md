@@ -306,6 +306,7 @@ as GPU image caching. It runs without a GPU on either backend.
 | what a crash report names its frames (`app/CrashLog.cpp`) | `crash_log_test` (CPU, not Windows): a child dies three known ways and the parent reads its report |
 | `run_process`, `ProcessPipe`, `ProcessReader` or `ProcessDuplex` | `subprocess_lifecycle_test` (CPU): cancellation and owner death stop nested children too |
 | the web viewer's `HttpServer` | `http_server_test` (CPU, not Windows): a connection that never sends stalls neither other requests nor `stop()` |
+| how a laser scan's depth and normal maps are drawn (`app/ScanDepth.h`, `scandepth/`) | `scan_depth_test` (CPU); `scan_depth_gpu_test` holds the device to the host for every lens model, on each vendor's GPU at hand (`SS_VK_DEVICE`) |
 | how masking or depth/normal work is split across GPUs | `inference_worker_test`, `inference_worker_devices_test`, `mask_worker_manifest_test`, `geometry_model_budget_test` (CPU); `mask_worker_parity_test` with a cached model on one GPU, then two |
 | anything | one short training run per backend on a public scene |
 

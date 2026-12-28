@@ -409,9 +409,10 @@ void GuiApp::draw_train_settings() {
     ui::BeginCard("##basic");
     ui::CardTitle(msg::section_basic_options);
     draw_basic_options();
-    // Without a dense cloud the only choice is the dataset's own points,
-    // so the section stays out of the way; Advanced still has the flag.
-    if (dense_cloud_present() ||
+    // Without a dense cloud or a laser scan's points the only choice is the
+    // dataset's own, so the section stays out of the way; Advanced still has the flag.
+    dataset_seed_files();
+    if (dense_cloud_present() || _seed_scan_points ||
         (!_cfg.seed_pointcloud.empty() && _cfg.seed_pointcloud != spirula::dense::kSparseSeed))
         draw_seed_cloud();
     draw_roi_row(px(170.0f));

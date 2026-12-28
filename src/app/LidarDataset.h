@@ -6,6 +6,7 @@
 // the images that see it as its track, so partitioning works on them -- and
 // depth and normal maps rendered from the scan. docs/notes/lidar-alignment.md.
 
+#include "app/AlignLive.h"
 #include "app/LidarAlign.h"
 #include "data/Json.h"
 
@@ -35,6 +36,7 @@ struct DatasetOptions {
     std::string image_dir = "images";    // relative to `dataset`, or absolute
     std::string mask_dir = "masks";      // the same; the maps are blank where they mask
     std::vector<std::string> clouds;     // .e57 / .las / .ply
+    std::string bag_settings;            // scan-only topics and clips for the rerun plan
     ScanFrameMode frames = ScanFrameMode::Auto;
     std::string anchors;                 // "" = <dataset>/lidar/anchors.json, if there
     AlignMode mode = AlignMode::Auto;
@@ -55,15 +57,25 @@ struct DatasetResult {
     bool cancelled = false;
 };
 
+// Which part write_lidar_dataset is in, and how far through it, 0..1.
+enum class DatasetPhase { Reading, Placing, Maps };
+using DatasetProgress = std::function<void(DatasetPhase, double)>;
+
 // In place: the reconstruction it starts from is kept at sparse_unaligned/,
 // which a second run reads again; nothing changes until the result is ready.
-// Throws on what it cannot read.
+// `live` is shown the placing as it goes. Throws on what it cannot read.
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,
-                                  const std::atomic<bool>* cancel = nullptr);
+                                  const std::atomic<bool>* cancel = nullptr,
+                                  const DatasetProgress& progress = nullptr,
+                                  app::AlignLive* live = nullptr);
 
 // Beside sparse/0's model once write_lidar_dataset aligned it.
 inline constexpr const char* kAlignedMarker = "lidar_alignment.json";
+
+// The reconstruction's own points in the scan's frame, under the dataset: the
+// aligned model holds the scan's instead, and a run may start from either.
+inline constexpr const char* kSfmPoints = "lidar/sfm_points.ply";
 
 inline const char* align_mode_name(AlignMode m) {
     return m == AlignMode::Keep      ? "keep"
@@ -76,6 +88,7 @@ inline const char* align_mode_name(AlignMode m) {
 // false when it has none. Whether a run reuses it is the run's to decide.
 struct AlignedWith {
     std::vector<std::string> clouds;
+    std::string bag_settings;
     AlignMode mode = AlignMode::Auto;
 };
 inline bool read_aligned_with(const std::string& dataset, AlignedWith& out) {
@@ -88,6 +101,7 @@ inline bool read_aligned_with(const std::string& dataset, AlignedWith& out) {
         const JsonValue v = json_parse_file(marker.string());
         if (const JsonValue* cs = v.find("clouds"); cs && cs->is_array())
             for (const JsonValue& c : cs->arr) out.clouds.push_back(c.as_string());
+        if (const JsonValue* settings = v.find("bag_settings")) out.bag_settings = settings->as_string();
         if (const JsonValue* m = v.find("mode"))
             for (AlignMode a : {AlignMode::Keep, AlignMode::Refine, AlignMode::Anchors})
                 if (m->as_string() == align_mode_name(a)) out.mode = a;
@@ -120,7 +134,31 @@ int64_t render_anchor_views(const std::vector<std::string>& clouds, bool each_sc
 // scans_share_frame() of the files' own stations.
 bool scans_share_frame(const std::vector<std::string>& clouds);
 
+// Scans with no picture among them, as one cloud: each in a frame of its own
+// is put in the first's by the shape they share, and all are written to `out`
+// (x y z and colour, or the intensity as grey). The same scans again keep it.
+struct MergeOptions {
+    std::vector<std::string> clouds;     // .e57 / .las / .ply
+    std::string out;                     // the merged .ply
+    ScanFrameMode frames = ScanFrameMode::Auto;
+    bool overwrite = false;
+};
+struct MergeResult {
+    int placed = 0, left_out = 0;        // scans; the first counts as placed
+    int64_t points = 0;
+    bool reused = false, cancelled = false;
+};
+// `progress` is told the share done, 0 to 1. Throws on what it cannot read.
+MergeResult merge_scans(const MergeOptions& opt, const std::function<void(const std::string&)>& log,
+                        const std::function<void(double)>& progress = nullptr,
+                        const std::atomic<bool>* cancel = nullptr);
+// Where a run with scans alone leaves them merged, under the dataset folder.
+inline constexpr const char* kMergedCloud = "lidar/merged.ply";
+
 std::vector<Anchor> read_anchors(const std::string& path);
 void write_anchors(const std::string& path, const std::vector<Anchor>& anchors);
+// Anchors that belong to one cloud and are kept beside it (a bag's cameras,
+// app/BagLidar.h): read with the dataset's own whenever the cloud is used.
+std::string cloud_anchors_path(const std::string& cloud);
 
 }  // namespace app::lidar

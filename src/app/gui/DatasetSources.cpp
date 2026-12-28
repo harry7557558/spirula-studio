@@ -153,7 +153,11 @@ void GuiApp::adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag:
 
 void GuiApp::pump_source_probes() {
     if (native_work_busy()) return;
+    move_scan_bags();
     bool pending = false;
+    for (const LidarInput& in : _lidar)
+        if (in.bag && in.readable && in.select.lidar != "none")
+            pending = !_bag_probe.get(in.path).done || pending;
     bool pano_changed = false, lut_changed = false;
     for (size_t i = 0; i < _sources.size(); i++) {
         PrepInput& s = _sources[i];
@@ -365,7 +369,7 @@ void GuiApp::clear_sources() {
 }
 
 void GuiApp::add_existing_dataset(const std::string& dir) {
-    if (dir.empty() || add_xgrids_export(dir)) return;
+    if (dir.empty() || reopen_scan_workspace(dir) || add_xgrids_export(dir)) return;
     add_dataset_folder(dir);
 }
 
@@ -767,7 +771,7 @@ void GuiApp::draw_dataset_source() {
     if (ui::IconTextButton(ldmsg::add_scan, Icon::Points)) {
         _pick_lidar = -1;
         open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
-                  {".e57", ".las", ".ply"}, "", /*multi_select=*/true);
+                  {".e57", ".las", ".ply", ".bag", ".mcap", ".db3"}, "", /*multi_select=*/true);
     }
     ui::help_on_hover(ldmsg::add_scan_help);
     if (_sources.empty() && _lidar.empty()) {
@@ -801,7 +805,7 @@ void GuiApp::draw_dataset_source() {
                                (!_lidar.empty() && !_lidar_in_frame));
     }
 
-    form_label(dmsg::output_folder.get());
+    form_label(scans_only() ? msg::pick_output_folder.get() : dmsg::output_folder.get());
     {
         const ImGuiStyle& st = ImGui::GetStyle();
         const float browse = ui::IconTextButtonWidth(dmsg::browse);

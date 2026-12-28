@@ -1,10 +1,17 @@
 #include "app/gui/LidarStep.h"
 
 #include "app/LidarDataset.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#include "app/TrackFile.h"
+#endif
 #include "data/PointCloudFile.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
+#ifdef SS_HAVE_SCAN_GPU
+#include "nn/Device.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -60,6 +67,7 @@ bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
         const std::vector<std::string> subs = scan_photo_subdirs(job.clouds);
         for (size_t i = 0; i < job.clouds.size(); i++) {
             const std::string& c = job.clouds[i];
+            if (std::find(job.followed.begin(), job.followed.end(), c) != job.followed.end()) continue;
             spirula::cloud::Reader r(c);
             if (!r.e57() || r.e57()->images().empty()) continue;
             const std::string& sub = subs[i];
@@ -97,22 +105,25 @@ bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
     return true;
 }
 
-bool extract_scan_photos(const std::vector<std::string>& clouds, size_t scan,
-                         const std::string& workspace, std::string& dir, std::string& error) {
-    if (scan >= clouds.size() || workspace.empty()) return false;
-    const fs::path photos = fs::path(workspace) / "lidar" / "photos";
-    const std::string sub = scan_photo_subdirs(clouds)[scan];
-    const fs::path anchors = fs::path(workspace) / "lidar" / ("preview-" + sub + ".json");
+std::string scan_photo_dir(const std::vector<std::string>& clouds, size_t scan,
+                           const std::string& workspace) {
+    if (scan >= clouds.size() || workspace.empty()) return {};
+    return (fs::path(workspace) / "lidar" / "photos" / scan_photo_subdirs(clouds)[scan]).string();
+}
+
+bool extract_scan_photos(const std::string& cloud, const std::string& into, std::string& dir,
+                         std::string& error) {
+    const fs::path anchors = fs::path(into) / "anchors.json";
     std::error_code ec;
     try {
-        app::lidar::extract_e57_anchors(clouds[scan], photos.string(), sub, anchors.string());
+        app::lidar::extract_e57_anchors(cloud, into, "photos", anchors.string());
     } catch (const std::exception& e) {
         error = e.what();
         fs::remove(anchors, ec);
         return false;
     }
     fs::remove(anchors, ec);
-    dir = (photos / sub).string();
+    dir = (fs::path(into) / "photos").string();
     return true;
 }
 
@@ -128,9 +139,14 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
     if (!job.enabled() || job.in_frame) return true;
     auto log = [&](const std::string& s) { prog.note(s, false); };
     try {
-        const bool shared = app::lidar::scans_share_frame(job.clouds);
-        std::vector<std::string> clouds;
+        // A bag's cloud is anchored by the bag's cameras, and is in no other's frame.
+        std::vector<std::string> given;
         for (const std::string& c : job.clouds)
+            if (std::find(job.followed.begin(), job.followed.end(), c) == job.followed.end()) given.push_back(c);
+        if (given.empty()) return true;
+        const bool shared = app::lidar::scans_share_frame(given);
+        std::vector<std::string> clouds;
+        for (const std::string& c : given)
             if (std::find(out.photographed.begin(), out.photographed.end(), c) ==
                 out.photographed.end())
                 clouds.push_back(c);
@@ -151,9 +167,84 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
     return true;
 }
 
+bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
+                      std::string& error, app::TrackLiveSet* tracks) {
+    int order = 0;
+    for (const ScanBag& b : job.bags) {
+#ifdef SS_TOOL_SFM
+        prog.enter(Stage::Frames, format(ldmsg::stage_follow, {fs::path(b.bag).filename().string()}));
+        app::BagLidarOptions bo;
+        if (b.lidar != "auto") bo.lidar_topic = b.lidar;
+        if (b.imu != "auto") bo.imu_topic = b.imu;
+        bo.begin_s = b.from;
+        bo.end_s = b.to;
+        app::BagLidarSinks sinks;
+        sinks.log = [&](const std::string& line) { prog.note(line, false); };
+        sinks.cancel = &cancel;
+        sinks.progress = [&](int pass, double done) {
+            prog.fraction(Stage::Frames, (float)done);
+            prog.detail(Stage::Frames, format(pass == 0   ? ldmsg::slam_progress_follow
+                                              : pass == 1 ? ldmsg::slam_progress_cloud
+                                                          : ldmsg::slam_progress_start,
+                                              {(long long)std::llround(done * 100.0)}));
+        };
+        std::shared_ptr<app::TrackLiveSet::Pass> pass;
+        if (tracks) {
+            pass = tracks->begin(fs::path(b.bag).filename().string(), 1000 + order++, app::lidar_view_path(b.cloud));
+            sinks.live = &pass->live;
+        }
+        std::string cloud;
+        bool reused = false;
+        if (!app::follow_bag_cloud(b.bag, fs::path(b.cloud).parent_path().string(), bo, sinks, false, cloud,
+                                   reused, error)) {
+            if (cancel.load()) error = lmsg::err_cancelled.get();
+            return false;
+        }
+        prog.note(format(reused ? ldmsg::slam_reused : ldmsg::slam_wrote, {cloud}), false);
+        // A cloud kept was not followed: its pass is as the earlier run left it.
+        std::string unread;
+        if (reused && pass) app::read_track_live(pass->file, {}, pass->live, unread);
+#else
+        error = ldmsg::slam_not_built.get();
+        return false;
+#endif
+    }
+    return true;
+}
+
+bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
+                       const std::atomic<bool>& cancel, std::string& cloud, int& placed, std::string& error) {
+    if (job.clouds.size() == 1) {
+        cloud = job.clouds[0];
+        placed = 1;
+        return true;
+    }
+    prog.enter(Stage::Align, ldmsg::stage_merge.get());
+    app::lidar::MergeOptions opt;
+    opt.clouds = job.clouds;
+    opt.out = (fs::path(workspace) / app::lidar::kMergedCloud).string();
+    opt.overwrite = job.overwrite;
+    app::lidar::MergeResult r;
+    try {
+        r = app::lidar::merge_scans(opt, [&](const std::string& line) { prog.note(line, false); },
+                                    [&](double f) { prog.fraction(Stage::Align, (float)f); }, &cancel);
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    if (r.cancelled || cancel.load()) {
+        error = lmsg::err_cancelled.get();
+        return false;
+    }
+    prog.mark(Stage::Align, StageStatus::Done);
+    cloud = opt.out;
+    placed = r.placed;
+    return true;
+}
+
 bool run_lidar_step(const LidarJob& job, const std::string& dataset,
                     const std::string& image_dir, RunProgress& prog, FilmReel* reel,
-                    const std::atomic<bool>& cancel, std::string& error) {
+                    app::AlignLive* live, const std::atomic<bool>& cancel, std::string& error) {
     prog.enter(Stage::Align, ldmsg::stage_align.get());
     // In process, not as `spirula lidar`: a command line naming every scan
     // passes Windows' 32,767-character limit at a few hundred scans.
@@ -162,6 +253,7 @@ bool run_lidar_step(const LidarJob& job, const std::string& dataset,
     if (!image_dir.empty()) opt.image_dir = image_dir;
     if (!job.mask_dir.empty()) opt.mask_dir = job.mask_dir;
     opt.clouds = job.clouds;
+    opt.bag_settings = job.bag_settings;
     if (job.in_frame) opt.mode = app::lidar::AlignMode::Keep;
     opt.flip_masks = job.flip_masks;
     opt.scanner_poses_only = job.scanner_poses_only;
@@ -179,10 +271,27 @@ bool run_lidar_step(const LidarJob& job, const std::string& dataset,
         }
         watch.poll();
     };
+    // Each part has a bar of its own: a new label starts the step's clock over.
+    int part = -1;
+    auto progress = [&](app::lidar::DatasetPhase phase, double f) {
+        if ((int)phase != part) {
+            part = (int)phase;
+            if (phase == app::lidar::DatasetPhase::Reading) prog.enter(Stage::Align, ldmsg::stage_reading.get());
+            if (phase == app::lidar::DatasetPhase::Placing) prog.enter(Stage::Align, ldmsg::stage_placing.get());
+            if (phase == app::lidar::DatasetPhase::Maps) prog.enter(Stage::Align, ldmsg::stage_maps.get());
+        }
+        if (phase != app::lidar::DatasetPhase::Maps) prog.fraction(Stage::Align, (float)f);
+    };
     app::lidar::DatasetResult r;
     bool threw = false;
+#ifdef SS_HAVE_SCAN_GPU
+    // The maps' device, handed back as DatasetPrep::run does its own.
+    struct ReleaseDevice {
+        ~ReleaseDevice() { nn::shutdown(); }
+    } release_device;
+#endif
     try {
-        r = app::lidar::write_lidar_dataset(opt, log, &cancel);
+        r = app::lidar::write_lidar_dataset(opt, log, &cancel, progress, live);
     } catch (const std::exception& e) {
         error = e.what();
         threw = true;

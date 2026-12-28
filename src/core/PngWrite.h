@@ -40,17 +40,21 @@ inline uint8_t paeth(int a, int b, int c) {
 
 }  // namespace detail
 
+// Applied to every row. Paeth packs a photo ~30% smaller than none; Sub at
+// level 1 writes a rendered map 3x sooner, at about the size.
+enum class Filter : uint8_t { Sub = 1, Paeth = 4 };
+
 // `data` is w*h*channels interleaved samples, uint8 or host-order uint16 as
 // `bits` says; `level` is deflate's effort, 1 to 9. Empty on failure.
 inline std::vector<uint8_t> encode(const void* data, int width, int height, int channels,
-                                   int bits, int level = MZ_DEFAULT_LEVEL) {
+                                   int bits, int level = MZ_DEFAULT_LEVEL,
+                                   Filter filter = Filter::Paeth) {
     if (!data || width <= 0 || height <= 0 || channels < 1 || channels > 4 ||
         (bits != 8 && bits != 16))
         return {};
     const size_t bpp = (size_t)channels * (bits / 8);
     const size_t stride = (size_t)width * bpp;
     std::vector<uint8_t> prev(stride, 0), cur(stride);
-    // Paeth on every row: a photo compresses ~30% smaller than unfiltered.
     std::vector<uint8_t> raw((size_t)height * (1 + stride));
     for (int y = 0; y < height; ++y) {
         if (bits == 8) {
@@ -64,7 +68,12 @@ inline std::vector<uint8_t> encode(const void* data, int width, int height, int 
             }
         }
         uint8_t* row = raw.data() + (size_t)y * (1 + stride);
-        *row++ = 4;
+        *row++ = (uint8_t)filter;
+        if (filter == Filter::Sub) {
+            for (size_t i = 0; i < bpp; ++i) row[i] = cur[i];
+            for (size_t i = bpp; i < stride; ++i) row[i] = (uint8_t)(cur[i] - cur[i - bpp]);
+            continue;
+        }
         for (size_t i = 0; i < stride; ++i) {
             const int a = i >= bpp ? cur[i - bpp] : 0;
             const int c = i >= bpp ? prev[i - bpp] : 0;

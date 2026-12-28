@@ -266,6 +266,12 @@ SS_MSG(gamut_dcip3,
     DE("DCI-P3"), FR("DCI-P3"), ES("DCI-P3"), PT("DCI-P3"), IT("DCI-P3"),
     NL("DCI-P3"), RU("DCI-P3"), TR("DCI-P3"));
 
+SS_MSG(build_point_cloud,
+    EN("Build Point Cloud"), JA("点群を作成"), ZH_HANS("生成点云"), ZH_HANT("建立點雲"),
+    KO("점군 만들기"), DE("Punktwolke erstellen"), FR("Créer un nuage de points"),
+    ES("Crear nube de puntos"), PT("Criar nuvem de pontos"), IT("Crea nuvola di punti"),
+    NL("Puntenwolk maken"), RU("Создать облако точек"), TR("Nokta bulutu oluştur"));
+
 SS_MSG(create_dataset,
     EN("Create Dataset"), JA("データセットを作成"), ZH_HANS("创建数据集"),
     ZH_HANT("建立資料集"), KO("데이터셋 만들기"), DE("Datensatz erstellen"),
@@ -1620,6 +1626,36 @@ SS_MSG(done_at,
     PT("Pronto: {0}"),   IT("Fatto: {0}"),   NL("Klaar: {0}"),   RU("Готово: {0}"),
     TR("Bitti: {0}"));
 
+SS_MSG(cloud_partial_at,
+    EN("Point cloud saved with {1} of {2} scans: {0}"),
+    JA("{2} 件中 {1} 件のスキャンを含む点群を保存: {0}"),
+    ZH_HANS("点云已保存，包含 {2} 份扫描中的 {1} 份：{0}"),
+    ZH_HANT("點雲已儲存，共 {2} 份掃描，納入 {1} 份：{0}"),
+    KO("스캔 {2}개 중 {1}개로 점군 저장: {0}"),
+    DE("Punktwolke mit {1} von {2} Scans gespeichert: {0}"),
+    FR("Nuage enregistré avec {1} scan(s) sur {2} : {0}"),
+    ES("Nube guardada con {1} de {2} escaneos: {0}"),
+    PT("Nuvem guardada com {1} de {2} digitalizações: {0}"),
+    IT("Nuvola salvata con {1} scansioni su {2}: {0}"),
+    NL("Puntenwolk opgeslagen met {1} van {2} scans: {0}"),
+    RU("Облако сохранено, сканов {1} из {2}: {0}"),
+    TR("Nokta bulutu {2} taramanın {1} tanesiyle kaydedildi: {0}"));
+
+SS_MSG(cloud_done_at,
+    EN("Point cloud ready: {0}"),
+    JA("点群ができました: {0}"),
+    ZH_HANS("点云已就绪：{0}"),
+    ZH_HANT("點雲已就緒：{0}"),
+    KO("점군 준비됨: {0}"),
+    DE("Punktwolke fertig: {0}"),
+    FR("Nuage de points prêt : {0}"),
+    ES("Nube de puntos lista: {0}"),
+    PT("Nuvem de pontos pronta: {0}"),
+    IT("Nuvola di punti pronta: {0}"),
+    NL("Puntenwolk klaar: {0}"),
+    RU("Облако точек готово: {0}"),
+    TR("Nokta bulutu hazır: {0}"));
+
 SS_MSG(failed,
     EN("Failed: {0}"),   JA("失敗: {0}"),     ZH_HANS("失败：{0}"), ZH_HANT("失敗：{0}"),
     KO("실패: {0}"),      DE("Fehlgeschlagen: {0}"), FR("Échec : {0}"),
@@ -2615,6 +2651,66 @@ SS_MSG(view_track,
     RU("Траектория"),
     TR("Kamera izi"));
 
+SS_MSG(view_cloud,
+    EN("Point cloud"),
+    JA("点群"),
+    ZH_HANS("点云"),
+    ZH_HANT("點雲"),
+    KO("점군"),
+    DE("Punktwolke"),
+    FR("Nuage de points"),
+    ES("Nube de puntos"),
+    PT("Nuvem de pontos"),
+    IT("Nuvola di punti"),
+    NL("Puntenwolk"),
+    RU("Облако точек"),
+    TR("Nokta bulutu"));
+
+SS_MSG(cloud_merged,
+    EN("Scans merged"),
+    JA("結合したスキャン"),
+    ZH_HANS("合并后的扫描"),
+    ZH_HANT("合併後的掃描"),
+    KO("병합한 스캔"),
+    DE("Scans zusammengeführt"),
+    FR("Scans fusionnés"),
+    ES("Escaneos fusionados"),
+    PT("Scans unidos"),
+    IT("Scansioni unite"),
+    NL("Scans samengevoegd"),
+    RU("Объединённые сканы"),
+    TR("Birleştirilen taramalar"));
+
+SS_MSG(cloud_aligned,
+    EN("Cameras in the scan"),
+    JA("スキャン内のカメラ"),
+    ZH_HANS("扫描中的相机"),
+    ZH_HANT("掃描中的相機"),
+    KO("스캔 속 카메라"),
+    DE("Kameras im Scan"),
+    FR("Caméras dans le scan"),
+    ES("Cámaras en el escaneo"),
+    PT("Câmaras no scan"),
+    IT("Camere nella scansione"),
+    NL("Camera's in de scan"),
+    RU("Камеры в скане"),
+    TR("Taramadaki kameralar"));
+
+SS_MSG(view_lidar_track,
+    EN("LiDAR track"),
+    JA("LiDAR 軌跡"),
+    ZH_HANS("LiDAR 轨迹"),
+    ZH_HANT("LiDAR 軌跡"),
+    KO("LiDAR 궤적"),
+    DE("LiDAR-Bahn"),
+    FR("Trajectoire LiDAR"),
+    ES("Trayectoria LiDAR"),
+    PT("Trajetória LiDAR"),
+    IT("Traiettoria LiDAR"),
+    NL("LiDAR-baan"),
+    RU("Траектория LiDAR"),
+    TR("LiDAR izi"));
+
 SS_MSG(track_live_line,
     EN("{0}: frame {1} of {2}, {3} frames a second, {4} keyframes, chunk {5}"),
     JA("{0}: {2} フレーム中 {1}、毎秒 {3} フレーム、キーフレーム {4}、区間 {5}"),
@@ -2659,6 +2755,111 @@ SS_MSG(track_live_metric,
     NL("In meters en rechtop: wordt opnieuw aan de versnellingsmeter aangepast terwijl het stuk groeit."),
     RU("В метрах и по вертикали: подгоняется к акселерометру по мере роста участка."),
     TR("Metre cinsinden ve dik: parça büyüdükçe ivmeölçere yeniden uydurulur."));
+
+SS_MSG(track_lidar_line,
+    EN("{0}: sweep {1} of {2}, {3} sweeps a second"),
+    JA("{0}: {2} スイープ中 {1}、毎秒 {3} スイープ"),
+    ZH_HANS("{0}：第 {1} / {2} 帧扫描，每秒 {3} 帧"),
+    ZH_HANT("{0}：第 {1} / {2} 幀掃描，每秒 {3} 幀"),
+    KO("{0}: {2}개 중 {1}번째 스윕, 초당 {3}스윕"),
+    DE("{0}: Sweep {1} von {2}, {3} Sweeps pro Sekunde"),
+    FR("{0} : balayage {1} sur {2}, {3} balayages par seconde"),
+    ES("{0}: barrido {1} de {2}, {3} barridos por segundo"),
+    PT("{0}: passada {1} de {2}, {3} passadas por segundo"),
+    IT("{0}: spazzata {1} di {2}, {3} spazzate al secondo"),
+    NL("{0}: sweep {1} van {2}, {3} sweeps per seconde"),
+    RU("{0}: развёртка {1} из {2}, {3} развёрток в секунду"),
+    TR("{0}: {2} süpürmeden {1}., saniyede {3} süpürme"));
+
+SS_MSG(track_cloud_line,
+    EN("{0}: building the cloud, sweep {1} of {2}"),
+    JA("{0}: 点群を構築中、{2} スイープ中 {1}"),
+    ZH_HANS("{0}：正在构建点云，第 {1} / {2} 帧扫描"),
+    ZH_HANT("{0}：正在建立點雲，第 {1} / {2} 幀掃描"),
+    KO("{0}: 점군 생성 중, {2}개 중 {1}번째 스윕"),
+    DE("{0}: Punktwolke wird aufgebaut, Sweep {1} von {2}"),
+    FR("{0} : construction du nuage, balayage {1} sur {2}"),
+    ES("{0}: creando la nube, barrido {1} de {2}"),
+    PT("{0}: a construir a nuvem, passada {1} de {2}"),
+    IT("{0}: costruzione della nuvola, spazzata {1} di {2}"),
+    NL("{0}: wolk wordt opgebouwd, sweep {1} van {2}"),
+    RU("{0}: построение облака, развёртка {1} из {2}"),
+    TR("{0}: bulut oluşturuluyor, {2} süpürmeden {1}."));
+
+SS_MSG(track_rig_line,
+    EN("{0}: frame {1} of {2}, {3} frames a second, followed with the LiDAR"),
+    JA("{0}: {2} フレーム中 {1}、毎秒 {3} フレーム、LiDAR と一緒に追跡"),
+    ZH_HANS("{0}：第 {1} / {2} 帧，每秒 {3} 帧，与 LiDAR 一起跟踪"),
+    ZH_HANT("{0}：第 {1} / {2} 個影格，每秒 {3} 個，與 LiDAR 一起追蹤"),
+    KO("{0}: {2}개 중 {1}번째 프레임, 초당 {3}프레임, LiDAR와 함께 추적"),
+    DE("{0}: Bild {1} von {2}, {3} Bilder pro Sekunde, gemeinsam mit dem LiDAR verfolgt"),
+    FR("{0} : image {1} sur {2}, {3} images par seconde, suivie avec le LiDAR"),
+    ES("{0}: fotograma {1} de {2}, {3} fotogramas por segundo, seguido con el LiDAR"),
+    PT("{0}: quadro {1} de {2}, {3} quadros por segundo, seguido com o LiDAR"),
+    IT("{0}: fotogramma {1} di {2}, {3} fotogrammi al secondo, seguito con il LiDAR"),
+    NL("{0}: beeld {1} van {2}, {3} beelden per seconde, samen met de LiDAR gevolgd"),
+    RU("{0}: кадр {1} из {2}, {3} кадров в секунду, отслеживание вместе с LiDAR"),
+    TR("{0}: {2} kareden {1}., saniyede {3} kare, LiDAR ile birlikte izleniyor"));
+
+SS_MSG(track_lidar_done,
+    EN("{0}: {1} of {2} sweeps followed"),
+    JA("{0}: {2} スイープ中 {1} スイープを追跡しました"),
+    ZH_HANS("{0}：{2} 帧扫描中已跟踪 {1} 帧"),
+    ZH_HANT("{0}：{2} 幀掃描中已追蹤 {1} 幀"),
+    KO("{0}: {2}개 스윕 중 {1}개를 추적했습니다"),
+    DE("{0}: {1} von {2} Sweeps verfolgt"),
+    FR("{0} : {1} balayages suivis sur {2}"),
+    ES("{0}: {1} de {2} barridos seguidos"),
+    PT("{0}: {1} de {2} passadas seguidas"),
+    IT("{0}: {1} spazzate seguite su {2}"),
+    NL("{0}: {1} van {2} sweeps gevolgd"),
+    RU("{0}: отслежено развёрток: {1} из {2}"),
+    TR("{0}: {2} süpürmeden {1} tanesi izlendi"));
+
+SS_MSG(track_rig_done,
+    EN("{0}: {1} of {2} frames posed with the LiDAR"),
+    JA("{0}: {2} フレーム中 {1} フレームの姿勢を LiDAR と一緒に求めました"),
+    ZH_HANS("{0}：{2} 帧中有 {1} 帧与 LiDAR 一起得到位姿"),
+    ZH_HANT("{0}：{2} 個影格中有 {1} 個與 LiDAR 一起得到位姿"),
+    KO("{0}: {2}개 프레임 중 {1}개의 자세를 LiDAR와 함께 구했습니다"),
+    DE("{0}: {1} von {2} Bildern gemeinsam mit dem LiDAR verortet"),
+    FR("{0} : {1} images sur {2} positionnées avec le LiDAR"),
+    ES("{0}: {1} de {2} fotogramas con pose junto con el LiDAR"),
+    PT("{0}: {1} de {2} quadros com pose junto com o LiDAR"),
+    IT("{0}: {1} fotogrammi su {2} con posa insieme al LiDAR"),
+    NL("{0}: {1} van {2} beelden geplaatst samen met de LiDAR"),
+    RU("{0}: позы для {1} из {2} кадров получены вместе с LiDAR"),
+    TR("{0}: {2} kareden {1} tanesi LiDAR ile birlikte konumlandı"));
+
+SS_MSG(track_lidar_metric,
+    EN("In metres and upright: the LiDAR measures distance and its IMU finds up."),
+    JA("メートル単位・鉛直合わせ済み: LiDAR が距離を測り、その IMU が鉛直を求めます。"),
+    ZH_HANS("以米为单位并已扶正：LiDAR 测量距离，其 IMU 确定竖直方向。"),
+    ZH_HANT("以公尺為單位並已扶正：LiDAR 測量距離，其 IMU 確定垂直方向。"),
+    KO("미터 단위이며 수직 정렬됨: LiDAR가 거리를 재고 IMU가 수직을 찾습니다."),
+    DE("In Metern und aufrecht: Das LiDAR misst die Entfernung, seine IMU bestimmt die Senkrechte."),
+    FR("En mètres et à la verticale : le LiDAR mesure les distances et son IMU trouve la verticale."),
+    ES("En metros y vertical: el LiDAR mide la distancia y su IMU halla la vertical."),
+    PT("Em metros e na vertical: o LiDAR mede a distância e sua IMU encontra a vertical."),
+    IT("In metri e in verticale: il LiDAR misura la distanza e la sua IMU trova la verticale."),
+    NL("In meters en rechtop: de LiDAR meet de afstand en zijn IMU bepaalt wat boven is."),
+    RU("В метрах и по вертикали: LiDAR измеряет расстояния, а его IMU определяет вертикаль."),
+    TR("Metre cinsinden ve dik: LiDAR mesafeyi ölçer, IMU’su dikeyi bulur."));
+
+SS_MSG(track_lidar_no_imu,
+    EN("In metres, by the LiDAR's ranges. No IMU: up is the LiDAR's own axis."),
+    JA("LiDAR の測距によるメートル単位。IMU なし: 上方向は LiDAR 自身の軸です。"),
+    ZH_HANS("以米为单位，来自 LiDAR 测距。没有 IMU：竖直方向取 LiDAR 自身的轴。"),
+    ZH_HANT("以公尺為單位，來自 LiDAR 測距。沒有 IMU：垂直方向取 LiDAR 自身的軸。"),
+    KO("LiDAR 거리 측정에 따른 미터 단위. IMU 없음: 위쪽은 LiDAR 자체의 축입니다."),
+    DE("In Metern, nach den Entfernungen des LiDAR. Keine IMU: Oben ist die Achse des LiDAR."),
+    FR("En mètres, d’après les distances du LiDAR. Pas d’IMU : le haut est l’axe du LiDAR."),
+    ES("En metros, según las distancias del LiDAR. Sin IMU: arriba es el eje del propio LiDAR."),
+    PT("Em metros, pelas distâncias do LiDAR. Sem IMU: para cima é o eixo do próprio LiDAR."),
+    IT("In metri, dalle distanze del LiDAR. Nessuna IMU: l’alto è l’asse del LiDAR."),
+    NL("In meters, volgens de afstanden van de LiDAR. Geen IMU: boven is de as van de LiDAR zelf."),
+    RU("В метрах, по дальностям LiDAR. IMU нет: верх — собственная ось LiDAR."),
+    TR("Metre cinsinden, LiDAR mesafelerine göre. IMU yok: yukarı, LiDAR’ın kendi eksenidir."));
 
 SS_MSG(track_live_raw,
     EN("In the tracker's own unit, which drifts, until the accelerometer fits."),
@@ -7388,24 +7589,6 @@ SS_MSG(preview_try_it,
     PT("Testar"),        IT("Prova"),        NL("Uitproberen"),  RU("Проверить"),
     TR("Dene"));
 
-// Shown in the preview when this machine has no in-process video decoding, so
-// the frame has to come from ffmpeg, and ffmpeg is not there either.
-// {0} the command that was looked for.
-SS_MSG(preview_needs_ffmpeg,
-    EN("This video can only be read here with ffmpeg, which was not found ('{0}').\nInstall it, or set its path under Tool locations."),
-    JA("この動画をここで読むには ffmpeg が必要ですが、見つかりませんでした（{0}）。\nffmpeg を入れるか、「外部ツールの場所」でパスを指定してください。"),
-    ZH_HANS("这里只能用 ffmpeg 读取该视频，但没有找到它（{0}）。\n请安装 ffmpeg，或在“工具位置”中指定它的路径。"),
-    ZH_HANT("這裡只能用 ffmpeg 讀取該影片，但沒有找到它（{0}）。\n請安裝 ffmpeg，或在「工具位置」中指定它的路徑。"),
-    KO("이 동영상은 여기서 ffmpeg으로만 읽을 수 있는데 ffmpeg을 찾지 못했습니다({0}). ffmpeg을 설치하거나 '도구 위치'에서 경로를 지정하세요."),
-    DE("Dieses Video lässt sich hier nur mit ffmpeg lesen, und ffmpeg wurde nicht gefunden ('{0}').\nInstallieren Sie es, oder tragen Sie seinen Pfad unter \"Speicherorte der Werkzeuge\" ein."),
-    FR("Cette vidéo ne peut être lue ici qu'avec ffmpeg, qui est introuvable (« {0} »).\nInstallez-le, ou indiquez son chemin sous « Emplacement des outils »."),
-    ES("Aquí este vídeo solo se puede leer con ffmpeg, que no se ha encontrado («{0}»).\nInstálelo, o indique su ruta en «Ubicación de las herramientas»."),
-    PT("Aqui este vídeo só pode ser lido com o ffmpeg, que não foi encontrado (\"{0}\").\nInstale-o, ou informe o caminho dele em \"Local das ferramentas\"."),
-    IT("Qui questo video si può leggere solo con ffmpeg, che non è stato trovato (\"{0}\").\nLo installi, oppure indichi il suo percorso in \"Percorsi degli strumenti\"."),
-    NL("Deze video kan hier alleen met ffmpeg worden gelezen, en ffmpeg is niet gevonden ('{0}').\nInstalleer het, of geef het pad op onder \"Locatie van hulpprogramma's\"."),
-    RU("Здесь это видео читается только через ffmpeg, а он не найден («{0}»).\nУстановите его или укажите путь в разделе «Расположение инструментов»."),
-    TR("Bu video burada yalnızca ffmpeg ile okunabilir, ffmpeg ise bulunamadı ('{0}').\nKurun ya da yolunu \"Araç konumları\" altında belirtin."));
-
 // Neither the built-in decoder nor ffmpeg produced a picture.
 SS_MSG(preview_frame_unreadable,
     EN("No frame could be read from this video."),
@@ -7479,6 +7662,75 @@ SS_MSG(preview_kept_fraction,
     NL("{0}% van het beeld blijft over"),
     RU("остаётся {0}% кадра"),
     TR("karenin %{0}'i tutuluyor"));
+
+// "Try the mask" on a frame without the thing to remove, which is no error:
+// nothing else is masked, only fixed areas are, or only features-only areas.
+SS_MSG(preview_nothing_to_remove,
+    EN("Nothing to remove was found on this frame."),
+    JA("このフレームには取り除く対象が見つかりませんでした。"),
+    ZH_HANS("这一帧上没有找到要移除的内容。"),
+    ZH_HANT("這一影格上沒有找到要移除的內容。"),
+    KO("이 프레임에서 제거할 것을 찾지 못했습니다."),
+    DE("Auf diesem Bild wurde nichts zu Entfernendes gefunden."),
+    FR("Rien à retirer n'a été trouvé sur cette image."),
+    ES("No se encontró nada que quitar en este fotograma."),
+    PT("Nada a remover foi encontrado neste quadro."),
+    IT("In questo fotogramma non è stato trovato nulla da rimuovere."),
+    NL("Op dit beeld is niets gevonden om te verwijderen."),
+    RU("На этом кадре не найдено ничего, что нужно убрать."),
+    TR("Bu karede kaldırılacak bir şey bulunamadı."));
+
+SS_MSG(preview_only_fixed_areas,
+    EN("Only the fixed areas are removed; nothing else to remove was found on "
+       "this frame."),
+    JA("固定領域だけが取り除かれます。このフレームには他に取り除く対象が"
+       "見つかりませんでした。"),
+    ZH_HANS("只移除了固定区域；这一帧上没有找到其他要移除的内容。"),
+    ZH_HANT("只移除了固定區域；這一影格上沒有找到其他要移除的內容。"),
+    KO("고정 영역만 제거됩니다. 이 프레임에서 그 밖에 제거할 것은 찾지 "
+       "못했습니다."),
+    DE("Nur die festen Bereiche werden entfernt; sonst wurde auf diesem Bild "
+       "nichts zu Entfernendes gefunden."),
+    FR("Seules les zones fixes sont retirées ; rien d'autre à retirer n'a été "
+       "trouvé sur cette image."),
+    ES("Solo se quitan las zonas fijas; no se encontró nada más que quitar en "
+       "este fotograma."),
+    PT("Só as áreas fixas são removidas; nada mais a remover foi encontrado "
+       "neste quadro."),
+    IT("Vengono rimosse solo le zone fisse; in questo fotogramma non è stato "
+       "trovato altro da rimuovere."),
+    NL("Alleen de vaste gebieden worden verwijderd; verder is op dit beeld "
+       "niets gevonden om te verwijderen."),
+    RU("Убраны только постоянные участки; ничего другого, что нужно убрать, "
+       "на этом кадре не найдено."),
+    TR("Yalnızca sabit alanlar kaldırılıyor; bu karede kaldırılacak başka bir "
+       "şey bulunamadı."));
+
+SS_MSG(preview_only_features_found,
+    EN("Nothing to remove was found on this frame, only areas hidden from the "
+       "reconstruction (hatched amber)."),
+    JA("このフレームには取り除く対象が見つからず、再構成から隠す部分（琥珀色の"
+       "斜線）だけが見つかりました。"),
+    ZH_HANS("这一帧上没有找到要移除的内容，只找到重建时避开的区域（琥珀色斜线）。"),
+    ZH_HANT("這一影格上沒有找到要移除的內容，只找到重建時避開的區域（琥珀色斜線）。"),
+    KO("이 프레임에서 제거할 것은 찾지 못했고, 재구성에서 빼는 부분(호박색 "
+       "빗금)만 찾았습니다."),
+    DE("Auf diesem Bild wurde nichts zu Entfernendes gefunden, nur Bereiche, die "
+       "vor der Rekonstruktion verborgen werden (bernsteinfarben schraffiert)."),
+    FR("Rien à retirer n'a été trouvé sur cette image, seulement des zones "
+       "cachées à la reconstruction (hachurées d'ambre)."),
+    ES("No se encontró nada que quitar en este fotograma, solo zonas que se "
+       "ocultan a la reconstrucción (rayadas en ámbar)."),
+    PT("Nada a remover foi encontrado neste quadro, só áreas escondidas da "
+       "reconstrução (hachuradas em âmbar)."),
+    IT("In questo fotogramma non è stato trovato nulla da rimuovere, solo aree "
+       "nascoste alla ricostruzione (tratteggio ambra)."),
+    NL("Op dit beeld is niets gevonden om te verwijderen, alleen gebieden die "
+       "voor de reconstructie verborgen zijn (amberkleurig gearceerd)."),
+    RU("На этом кадре не найдено ничего, что нужно убрать, — только области, "
+       "скрытые от реконструкции (янтарная штриховка)."),
+    TR("Bu karede kaldırılacak bir şey bulunamadı, yalnızca yeniden kurmadan "
+       "gizlenen alanlar var (kehribar tarama)."));
 
 SS_MSG(preview_features_only_help,
     EN("What the reconstruction takes no feature point from, though training "
@@ -9738,68 +9990,68 @@ SS_MSG(sfm_ba_cpu_help,
     TR("En büyük adımı CPU üzerinde çözer. Daha yavaştır, ancak GPU sürücü sıfırlaması ve kaynak çekişmesini önler. GPU hataları da otomatik geçiş başlatır."));
 
 SS_MSG(use_ffmpeg,
-    EN("Extract frames with ffmpeg"),
-    JA("フレームの切り出しに ffmpeg を使う"),
-    ZH_HANS("用 ffmpeg 抽取帧"),
-    ZH_HANT("用 ffmpeg 抽取影格"),
-    KO("ffmpeg으로 프레임 추출"),
-    DE("Bilder mit ffmpeg extrahieren"),
-    FR("Extraire les images avec ffmpeg"),
-    ES("Extraer los fotogramas con ffmpeg"),
-    PT("Extrair os quadros com ffmpeg"),
-    IT("Estrarre i fotogrammi con ffmpeg"),
-    NL("Beelden met ffmpeg uithalen"),
-    RU("Извлекать кадры через ffmpeg"),
-    TR("Kareleri ffmpeg ile çıkar"));
+    EN("Extract frames with FFmpeg"),
+    JA("フレームの切り出しに FFmpeg を使う"),
+    ZH_HANS("用 FFmpeg 抽取帧"),
+    ZH_HANT("用 FFmpeg 抽取影格"),
+    KO("FFmpeg으로 프레임 추출"),
+    DE("Bilder mit FFmpeg extrahieren"),
+    FR("Extraire les images avec FFmpeg"),
+    ES("Extraer los fotogramas con FFmpeg"),
+    PT("Extrair os quadros com FFmpeg"),
+    IT("Estrarre i fotogrammi con FFmpeg"),
+    NL("Beelden met FFmpeg uithalen"),
+    RU("Извлекать кадры через FFmpeg"),
+    TR("Kareleri FFmpeg ile çıkar"));
 
 SS_MSG(use_ffmpeg_help,
-    EN("Use an external ffmpeg instead of decoding on the GPU. Worth trying "
+    EN("Use an external FFmpeg instead of decoding on the GPU. Worth trying "
        "for a codec or colour transfer the driver mishandles."),
-    JA("GPU でデコードする代わりに外部の ffmpeg を使います。ドライバの扱いが"
+    JA("GPU でデコードする代わりに外部の FFmpeg を使います。ドライバの扱いが"
        "おかしいコーデックや色変換特性のときに試す価値があります。"),
-    ZH_HANS("改用外部 ffmpeg，而不在 GPU 上解码。遇到驱动处理不当的编解码器或"
+    ZH_HANS("改用外部 FFmpeg，而不在 GPU 上解码。遇到驱动处理不当的编解码器或"
             "色彩传递特性时值得一试。"),
-    ZH_HANT("改用外部 ffmpeg，而不在 GPU 上解碼。遇到驅動處理不當的編解碼器或"
+    ZH_HANT("改用外部 FFmpeg，而不在 GPU 上解碼。遇到驅動處理不當的編解碼器或"
             "色彩傳遞特性時值得一試。"),
-    KO("GPU에서 디코딩하는 대신 외부 ffmpeg을 씁니다. 드라이버가 잘못 다루는 "
+    KO("GPU에서 디코딩하는 대신 외부 FFmpeg을 씁니다. 드라이버가 잘못 다루는 "
        "코덱이나 색 전달 특성일 때 시도해 볼 만합니다."),
-    DE("Ein externes ffmpeg statt der GPU-Dekodierung benutzen. Einen Versuch "
+    DE("Ein externes FFmpeg statt der GPU-Dekodierung benutzen. Einen Versuch "
        "wert bei einem Codec oder einer Farbübertragung, mit denen der Treiber "
        "nicht zurechtkommt."),
-    FR("Utiliser un ffmpeg externe plutôt que le décodage sur le GPU. À "
+    FR("Utiliser un FFmpeg externe plutôt que le décodage sur le GPU. À "
        "essayer pour un codec ou une fonction de transfert que le pilote gère "
        "mal."),
-    ES("Usar un ffmpeg externo en lugar de decodificar en la GPU. Vale la pena "
+    ES("Usar un FFmpeg externo en lugar de decodificar en la GPU. Vale la pena "
        "probarlo con un códec o una transferencia de color que el controlador "
        "maneje mal."),
-    PT("Usar um ffmpeg externo em vez de decodificar na GPU. Vale tentar com "
+    PT("Usar um FFmpeg externo em vez de decodificar na GPU. Vale tentar com "
        "um codec ou uma transferência de cor que o driver trate mal."),
-    IT("Usare un ffmpeg esterno invece della decodifica su GPU. Vale la pena "
+    IT("Usare un FFmpeg esterno invece della decodifica su GPU. Vale la pena "
        "provarlo per un codec o una funzione di trasferimento che il driver "
        "gestisce male."),
-    NL("Een externe ffmpeg gebruiken in plaats van decoderen op de GPU. Het "
+    NL("Een externe FFmpeg gebruiken in plaats van decoderen op de GPU. Het "
        "proberen waard bij een codec of kleuroverdracht die het "
        "stuurprogramma verkeerd aanpakt."),
-    RU("Использовать внешний ffmpeg вместо декодирования на GPU. Стоит "
+    RU("Использовать внешний FFmpeg вместо декодирования на GPU. Стоит "
        "попробовать при кодеке или передаточной функции цвета, с которыми "
        "драйвер справляется плохо."),
-    TR("GPU'da çözmek yerine harici bir ffmpeg kullanın. Sürücünün yanlış "
+    TR("GPU'da çözmek yerine harici bir FFmpeg kullanın. Sürücünün yanlış "
        "işlediği bir kodek veya renk aktarımı için denemeye değer."));
 
 SS_MSG(use_ffmpeg_always,
-    EN("This build always uses ffmpeg for video."),
-    JA("このビルドは動画に常に ffmpeg を使います。"),
-    ZH_HANS("这个版本处理视频时始终使用 ffmpeg。"),
-    ZH_HANT("這個版本處理影片時始終使用 ffmpeg。"),
-    KO("이 빌드는 동영상에 항상 ffmpeg을 씁니다."),
-    DE("Dieser Build benutzt für Video immer ffmpeg."),
-    FR("Cette version utilise toujours ffmpeg pour la vidéo."),
-    ES("Esta compilación siempre usa ffmpeg para el vídeo."),
-    PT("Esta compilação sempre usa ffmpeg para vídeo."),
-    IT("Questa build usa sempre ffmpeg per il video."),
-    NL("Deze build gebruikt voor video altijd ffmpeg."),
-    RU("Эта сборка всегда использует ffmpeg для видео."),
-    TR("Bu sürüm video için her zaman ffmpeg kullanır."));
+    EN("This build always uses FFmpeg for video."),
+    JA("このビルドは動画に常に FFmpeg を使います。"),
+    ZH_HANS("这个版本处理视频时始终使用 FFmpeg。"),
+    ZH_HANT("這個版本處理影片時始終使用 FFmpeg。"),
+    KO("이 빌드는 동영상에 항상 FFmpeg을 씁니다."),
+    DE("Dieser Build benutzt für Video immer FFmpeg."),
+    FR("Cette version utilise toujours FFmpeg pour la vidéo."),
+    ES("Esta compilación siempre usa FFmpeg para el vídeo."),
+    PT("Esta compilação sempre usa FFmpeg para vídeo."),
+    IT("Questa build usa sempre FFmpeg per il video."),
+    NL("Deze build gebruikt voor video altijd FFmpeg."),
+    RU("Эта сборка всегда использует FFmpeg для видео."),
+    TR("Bu sürüm video için her zaman FFmpeg kullanır."));
 
 // ===========================================================================
 // Advanced: external COLMAP
@@ -10650,35 +10902,35 @@ SS_MSG(colmap_executable,
     TR("colmap çalıştırılabiliri"));
 
 SS_MSG(ffmpeg_executable,
-    EN("ffmpeg executable"),
-    JA("ffmpeg の実行ファイル"),
-    ZH_HANS("ffmpeg 可执行文件"),
-    ZH_HANT("ffmpeg 執行檔"),
-    KO("ffmpeg 실행 파일"),
-    DE("ffmpeg-Programmdatei"),
-    FR("exécutable ffmpeg"),
-    ES("ejecutable de ffmpeg"),
-    PT("executável do ffmpeg"),
-    IT("eseguibile ffmpeg"),
-    NL("ffmpeg-programma"),
-    RU("исполняемый файл ffmpeg"),
-    TR("ffmpeg çalıştırılabiliri"));
+    EN("FFmpeg executable"),
+    JA("FFmpeg の実行ファイル"),
+    ZH_HANS("FFmpeg 可执行文件"),
+    ZH_HANT("FFmpeg 執行檔"),
+    KO("FFmpeg 실행 파일"),
+    DE("FFmpeg-Programmdatei"),
+    FR("exécutable FFmpeg"),
+    ES("ejecutable de FFmpeg"),
+    PT("executável do FFmpeg"),
+    IT("eseguibile FFmpeg"),
+    NL("FFmpeg-programma"),
+    RU("исполняемый файл FFmpeg"),
+    TR("FFmpeg çalıştırılabiliri"));
 
 SS_MSG(ffmpeg_executable_help_fallback,
-    EN("Only used when frame extraction falls back to ffmpeg."),
-    JA("フレームの切り出しが ffmpeg にフォールバックしたときだけ使われます。"),
-    ZH_HANS("只有当抽帧回退到 ffmpeg 时才会用到。"),
-    ZH_HANT("只有當抽格回退到 ffmpeg 時才會用到。"),
-    KO("프레임 추출이 ffmpeg으로 넘어갈 때만 쓰입니다."),
-    DE("Wird nur benutzt, wenn die Bildextraktion auf ffmpeg zurückfällt."),
-    FR("Utilisé seulement quand l'extraction des images retombe sur ffmpeg."),
-    ES("Solo se usa cuando la extracción de fotogramas recurre a ffmpeg."),
-    PT("Só é usado quando a extração de quadros recorre ao ffmpeg."),
-    IT("Usato solo quando l'estrazione dei fotogrammi ripiega su ffmpeg."),
+    EN("Only used when frame extraction falls back to FFmpeg."),
+    JA("フレームの切り出しが FFmpeg にフォールバックしたときだけ使われます。"),
+    ZH_HANS("只有当抽帧回退到 FFmpeg 时才会用到。"),
+    ZH_HANT("只有當抽格回退到 FFmpeg 時才會用到。"),
+    KO("프레임 추출이 FFmpeg으로 넘어갈 때만 쓰입니다."),
+    DE("Wird nur benutzt, wenn die Bildextraktion auf FFmpeg zurückfällt."),
+    FR("Utilisé seulement quand l'extraction des images retombe sur FFmpeg."),
+    ES("Solo se usa cuando la extracción de fotogramas recurre a FFmpeg."),
+    PT("Só é usado quando a extração de quadros recorre ao FFmpeg."),
+    IT("Usato solo quando l'estrazione dei fotogrammi ripiega su FFmpeg."),
     NL("Wordt alleen gebruikt als het uithalen van beelden terugvalt op "
-       "ffmpeg."),
-    RU("Используется, только если извлечение кадров переходит на ffmpeg."),
-    TR("Yalnızca kare çıkarma ffmpeg'e düştüğünde kullanılır."));
+       "FFmpeg."),
+    RU("Используется, только если извлечение кадров переходит на FFmpeg."),
+    TR("Yalnızca kare çıkarma FFmpeg'e düştüğünde kullanılır."));
 
 SS_MSG(ffmpeg_executable_help_always,
     EN("Used to extract frames from video."),

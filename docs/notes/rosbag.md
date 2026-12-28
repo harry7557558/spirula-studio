@@ -5,8 +5,9 @@ A robot's recording -- a ROS 1 `.bag`, an `.mcap`, or a rosbag2 folder
 GNSS and transforms as timestamped messages. `spirula rosbag <bag>` lists
 them; `spirula sam extract <bag>` and the GUI's dataset preparation turn the
 camera topics into a dataset whose frames the reconstruction and the camera
-tracker time against the IMU exactly as they time a video's. LiDAR topics are
-listed and not used yet (TODO).
+tracker time against the IMU exactly as they time a video's. A raw LiDAR
+topic is followed into a point cloud and a track, with the camera where the
+two move as one rig: [lidar-slam.md](lidar-slam.md).
 
 Code: `src/data/rosbag/` (containers, messages, the scan), `src/app/BagDecode.*`
 (extraction), `src/sfm/core/SensorLog.*` (the sensor sidecar).
@@ -190,6 +191,14 @@ background (`gui/BagProbe`). The preview's tabs, opening on the first:
   topics; then tables of every topic (type, count, rate, frame_id, what it
   carries), the per-topic clock offsets, the fixed tf edges, and the scan's
   notes.
+
+Try the mask and the geometry preview read the bag too (`gui/BagFrames`), so
+they need no dataset. "Which camera" lists the written topics by folder, and the
+panel opens on the camera and frame the Video tab shows. Each rig keeps its own
+clock: switching to a camera of another one lists that camera's frames and stays
+at the same place in time. A click names its camera and frame number, and the
+run seeds it on that camera's file with the nearest number (`click_seed_id`),
+since a topic can lack a message where its rig's first camera has one.
 
 Extraction is the CLI's (`app::extract_bag`). The SfM manifest takes the bag's
 `sensors/<subdir|images>/manifest.yaml`: a capture per topic, its rigs and its

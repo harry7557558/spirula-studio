@@ -1323,8 +1323,11 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
     glx::Uniform4f(_u_color, 0, 0, 0, 0);
     glx::BindVertexArray(_vao_pts);
     glx::BindBuffer(GL_ARRAY_BUFFER, _vbo_pts);
+    const int64_t plain = st.bold_from < 0 ? _num_points : std::min(st.bold_from, _num_points);
     for (int64_t begin = 0; begin < _num_points;) {
-        const GLsizei count = (GLsizei)std::min<int64_t>(_num_points - begin, std::numeric_limits<GLsizei>::max());
+        if (begin >= plain) glx::Uniform1f(_u_psize, std::max(st.point_px * st.bold, 1.0f));
+        const int64_t end = begin < plain ? plain : _num_points;
+        const GLsizei count = (GLsizei)std::min<int64_t>(end - begin, std::numeric_limits<GLsizei>::max());
         const size_t offset = (size_t)begin * sizeof(V);
         glx::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(offset));
         glx::VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(offset + 3 * sizeof(float)));
