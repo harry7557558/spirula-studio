@@ -2,7 +2,9 @@
 // track (map/PoseChain.h, map/TrackPriors.h), each on synthetic data: feature
 // tracking on a shifted texture, the window bundle and its focal, the lens
 // search, the track file and frame plan, the Insta360 lens string, and a
-// drifted loop closed with a look-alike tie refused. No GPU, no video.
+// drifted loop closed with a look-alike tie refused, places known again by
+// their keypoints and copies of them left alone, seconds in the dark crossed
+// on the IMU. No GPU, no video.
 //
 //   sfm_slam_test [--verbose]
 //
@@ -27,10 +29,13 @@
 #include "sfm/slam/ChunkBundle.h"
 #include "sfm/slam/Gaps.h"
 #include "sfm/slam/Slips.h"
+#include "sfm/slam/TrackLoops.h"
+#include "sfm/slam/ImuBridge.h"
 #include "sfm/slam/InertialAlign.h"
 #include "sfm/slam/Klt.h"
 #include "sfm/slam/LensSearch.h"
 #include "sfm/slam/LocalBundle.h"
+#include "sfm/slam/MotionPrior.h"
 #include "sfm/slam/Trajectory.h"
 #include "sfm/tests/SyntheticTelemetry.h"
 #include "sfm/tests/TestMain.h"
@@ -1449,6 +1454,143 @@ static void testCutVideo() {
 }
 
 // ---------------------------------------------------------------------------
+// The IMU between two chunks, and inside one
+// ---------------------------------------------------------------------------
+
+static void testImuBridge() {
+    std::printf("bridged by the IMU\n");
+    const Mat3 R_ci = angleAxisToRotation(Vec3{0.3, -1.2, 0.7});
+    synth_telemetry::Scenario sc;
+    sc.duration = 120;
+    sc.gps = false;
+    const Telemetry tel = synth_telemetry::synthesize(sc, R_ci);
+    SensorTimeline tl;
+    std::string err;
+    check(tl.init(tel, telemetry_check(tel), err), "the synthetic IMU is read: " + err);
+    const Mat3 W = so3Exp(Vec3{0, 0, 2.1});
+    // The walk in metres, dark from 60 s for `gap`; what follows is a chunk of
+    // its own, turned about up, elsewhere, and `size` times as large.
+    auto walk = [&](double gap, double size) {
+        Trajectory tr;
+        tr.fps = 24;
+        tr.chunks.resize(2);
+        for (int i = 0; i / tr.fps < sc.duration; i++) {
+            TrackedFrame f;
+            f.index = i;
+            f.t = i / tr.fps;
+            f.depth = f.near_depth = 1.0f;
+            Mat3 R_wc;
+            Vec3 p;
+            synth_telemetry::poseAt(sc, f.t, R_wc, p);
+            f.R = transpose(R_wc);
+            f.c = p;
+            if (f.t >= 60) {
+                f.R = mul(f.R, transpose(W));
+                f.c = mul(W, p) * size + Vec3{40, -7, 3};
+            }
+            f.chunk = f.t < 60 ? 0 : f.t < 60 + gap ? -1 : 1;
+            f.status = f.chunk < 0 ? FrameStatus::Untracked : FrameStatus::Tracked;
+            tr.frames.push_back(f);
+            if (f.chunk < 0) continue;
+            TrackedChunk& c = tr.chunks[(size_t)f.chunk];
+            if (c.last == 0) c.first = tr.frames.size() - 1;
+            c.last = tr.frames.size() - 1;
+            c.metric = c.upright = true;
+        }
+        tr.chunks[0].first = 0;
+        return tr;
+    };
+    std::vector<std::vector<Vec3>> points;
+    std::vector<std::vector<uint32_t>> slots, ids;
+    for (const double gap : {1.0, 3.0, 5.0}) {
+        points.clear(), slots.clear(), ids.clear();
+        Trajectory tr = walk(gap, 1.0);
+        const ImuBridgeStats st = bridgeChunks(tr, {points, slots, ids}, tl, R_ci, 1.0, 0.0);
+        double off = 0;
+        bool whole = st.joined == 1 && tr.chunks.size() == 1;
+        for (const TrackedFrame& f : tr.frames) {
+            Mat3 R;
+            Vec3 p;
+            synth_telemetry::poseAt(sc, f.t, R, p);
+            off = std::max(off, (f.c - p).norm());
+            whole = whole && f.chunk == 0 && f.status != FrameStatus::Untracked;
+        }
+        const std::string what = std::to_string((int)gap) + " s in the dark";
+        check(whole, what + ": one chunk, every frame placed");
+        check(off < 0.1 * gap, what + ": within " + std::to_string(off) + " m of the walk");
+    }
+    points.clear(), slots.clear(), ids.clear();
+    Trajectory longer = walk(9.0, 1.0), wrong = walk(2.0, 4.0);
+    check(bridgeChunks(longer, {points, slots, ids}, tl, R_ci, 1.0, 0.0).joined == 0, "nine seconds are too many");
+    check(bridgeChunks(wrong, {points, slots, ids}, tl, R_ci, 1.0, 0.0).joined == 0 && wrong.chunks.size() == 2,
+          "ends whose speeds do not meet are left apart");
+}
+
+static void testMotionPrior() {
+    std::printf("three frames held by the accelerometer\n");
+    const Mat3 R_ci = angleAxisToRotation(Vec3{0.3, -1.2, 0.7});
+    synth_telemetry::Scenario sc;
+    sc.duration = 40;
+    sc.gps = false;
+    const Telemetry tel = synth_telemetry::synthesize(sc, R_ci);
+    SensorTimeline tl;
+    std::string err;
+    check(tl.init(tel, telemetry_check(tel), err), "the synthetic IMU is read: " + err);
+    const Trajectory tr = cameraOnlyTrack(sc, angleAxisToRotation(Vec3{1.1, 0.4, -0.9}), 24, false, 1.0);
+    std::vector<SensorFrame> fr;
+    for (size_t i = 0; i < 24 * 25; i += 5) {
+        SensorFrame f;
+        f.t = tr.frames[i].t;
+        f.R = tr.frames[i].R;
+        f.c = tr.frames[i].c;
+        f.up = tl.upAt(f.t);
+        fr.push_back(f);
+    }
+    const MotionFit fit = fitMotion(fr, tl, R_ci, 1.0);
+    check(fit.ok && std::fabs(fit.s * 0.3 - 1) < 0.03, "a metre is read from 25 s of poses (" + std::to_string(fit.s * 0.3) + ")");
+    std::vector<BundleFrame> frames(3);
+    BundleMotionPrior pr;
+    check(motionPrior(fit, tl, R_ci, 1.0, fr[60], fr[62], fr[64], pr), "and three of them are tied");
+    pr.i = 0, pr.j = 1, pr.k = 2;
+    const Vec3 miss = (fr[64].c - fr[62].c) * pr.d1 - (fr[62].c - fr[60].c) * pr.d2 - pr.want;
+    check(miss.norm() < 4 * pr.sigma, "where they stand is where it says");
+    // Points two frames see well and the middle one badly: the tie places it.
+    std::mt19937 rng(3);
+    std::normal_distribution<double> bad(0, 0.05);
+    std::vector<Vec3> X;
+    std::vector<BundleObs> obs;
+    for (int k = 0; k < 3; k++) {
+        frames[(size_t)k].R = fr[(size_t)(60 + 2 * k)].R;
+        frames[(size_t)k].c = fr[(size_t)(60 + 2 * k)].c;
+        frames[(size_t)k].fixed = k != 1;
+    }
+    for (int i = 0; i < 30; i++) {
+        X.push_back(frames[1].c + Vec3{std::cos(i * 0.7), std::sin(i * 0.7), 0.05 * (i - 15)});
+        for (int k = 0; k < 3; k++) {
+            BundleObs o;
+            o.frame = k;
+            o.point = i;
+            o.b = mul(frames[(size_t)k].R, X.back() - frames[(size_t)k].c).normalized();
+            if (k == 1) o.b = (o.b + Vec3{bad(rng), bad(rng), bad(rng)}).normalized();
+            o.sigma = k == 1 ? 0.05f : 0.005f;
+            obs.push_back(o);
+        }
+    }
+    const Vec3 truth = frames[1].c;
+    frames[1].c = frames[1].c + Vec3{0.02, -0.03, 0.02};
+    const std::vector<BundleMotionPrior> ties{pr};
+    LocalBundleOptions bo;
+    bo.max_iterations = 20;
+    std::vector<BundleFrame> loose = frames;
+    std::vector<Vec3> X2 = X;
+    solveLocalBundle(loose, X2, obs, {}, bo);
+    bo.motion = &ties;
+    solveLocalBundle(frames, X, obs, {}, bo);
+    const double with = (frames[1].c - truth).norm(), without = (loose[1].c - truth).norm();
+    check(with < 0.5 * without, "a frame that sees badly is put nearer its place (" + std::to_string(without) + " -> " + std::to_string(with) + ")");
+}
+
+// ---------------------------------------------------------------------------
 // A chunk solved whole, its lens with it
 // ---------------------------------------------------------------------------
 
@@ -1515,20 +1657,229 @@ static void testChunkBundle() {
     check(std::fabs(span1 / span0 - 1.0) < 0.05, "the path keeps its size (" + std::to_string(span1 / span0) + ")");
 }
 
+// ---------------------------------------------------------------------------
+// Loops closed by how places look, and look-alikes left alone
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct LoopScene {
+    std::vector<Vec3> X;
+    std::vector<uint8_t> desc;
+    std::mt19937 rng{5};
+    void add(const Vec3& x, const uint8_t* like = nullptr) {
+        X.push_back(x);
+        std::normal_distribution<double> g(0, 1);
+        double v[kKeyDim], n = 0;
+        for (double& e : v) e = std::fabs(g(rng)), n += e * e;
+        for (double e : v) desc.push_back((uint8_t)std::min(255.0, 512 * e / std::sqrt(n)));
+        if (like) std::copy_n(like, kKeyDim, desc.end() - kKeyDim);
+    }
+};
+
+TrackRig loopRig() {
+    TrackRig rig;
+    TrackLens l;
+    l.cam = Camera::defaultFor(0, 640, 480, 400, CamModel::SimplePinhole);
+    buildLensMask(l);
+    rig.lens.push_back(l);
+    return rig;
+}
+
+// The camera at `c` looking along `yaw` (world Z up), what it sees of the
+// scene, and the track's own idea of where that was.
+void shoot(const LoopScene& sc, const TrackRig& rig, double yaw, const Vec3& c, const Mat3& R_said,
+           const Vec3& c_said, Trajectory& tr, std::vector<TrackPlace>& places, double path, std::mt19937& rng) {
+    const Vec3 z{std::cos(yaw), std::sin(yaw), 0}, y{0, 0, -1}, x = y.cross(z);
+    const Mat3 R{x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z};
+    TrackedFrame f;
+    f.index = (int64_t)tr.frames.size();
+    f.t = 0.5 * (double)f.index;
+    f.chunk = 0;
+    f.status = FrameStatus::Tracked;
+    f.R = mul(R, transpose(R_said));
+    f.c = c_said;
+    f.depth = 4;
+    f.path = path;
+    tr.frames.push_back(f);
+    TrackPlace p;
+    p.slot = tr.frames.size() - 1;
+    p.keys.resize(1);
+    FrameKeys& k = p.keys[0];
+    k.width = 640;
+    k.height = 480;
+    std::normal_distribution<double> px(0, 0.3), wobble(0, 6);
+    for (size_t i = 0; i < sc.X.size(); i++) {
+        Pt at;
+        const Vec3 d = mul(R, sc.X[i] - c);
+        if (d.norm() > 9 || !rig.lens[0].project(d, at)) continue;
+        k.at.push_back({(float)(at.x + px(rng)), (float)(at.y + px(rng))});
+        k.scale.push_back(2);
+        for (int e = 0; e < kKeyDim; e++)
+            k.desc.push_back((uint8_t)std::clamp(sc.desc[i * kKeyDim + (size_t)e] + wobble(rng), 0.0, 255.0));
+    }
+    k.bin();
+    places.push_back(std::move(p));
+}
+
+}  // namespace
+
+static void testTrackLoops() {
+    std::printf("loops by appearance\n");
+    const TrackRig rig = loopRig();
+    TrackLoopOptions opt;
+    opt.sigma = rig.pixelAngle();
+    std::vector<std::vector<Vec3>> points;
+    std::vector<std::vector<uint32_t>> slots, ids;
+    std::uniform_real_distribution<double> u(0, 1);
+    {
+        // Twice around a ring inside a round wall, one panel of it repeated
+        // every eighth of the way; the track turns and swells as it goes.
+        LoopScene sc;
+        for (int i = 0; i < 2600; i++) {
+            const double a = 2 * M_PI * u(sc.rng);
+            sc.add({10 * std::cos(a), 10 * std::sin(a), 4 * u(sc.rng) - 2});
+        }
+        const size_t panel = sc.X.size();
+        for (int i = 0; i < 60; i++) {
+            const double a = 0.3 * u(sc.rng), h = 3 * u(sc.rng) - 1.5;
+            for (int k = 0; k < 8; k++)
+                sc.add({9.8 * std::cos(a + k * M_PI / 4), 9.8 * std::sin(a + k * M_PI / 4), h},
+                       k ? &sc.desc[(panel + (size_t)i * 8) * kKeyDim] : nullptr);
+        }
+        Trajectory tr;
+        std::vector<TrackPlace> places;
+        std::vector<Vec3> truth;
+        std::mt19937 rng(9);
+        Vec3 said{6, 0, 0}, was{6, 0, 0};
+        double path = 0, worst = 0;
+        for (int i = 0; i < 150; i++) {
+            const double a = 2 * 2 * M_PI * i / 150, err = 0.0012 * i;
+            const Vec3 c{6 * std::cos(a), 6 * std::sin(a), 0};
+            const Mat3 Q = so3Exp({0, 0, err});
+            said = said + mul(Q, c - was) * (1 + 0.0008 * i);
+            path += (c - was).norm();
+            was = c;
+            shoot(sc, rig, a, c, Q, said, tr, places, path, rng);
+            truth.push_back(c);
+            worst = std::max(worst, (said - c).norm());
+        }
+        tr.chunks.push_back({0, tr.frames.size() - 1});
+        const TrackLoopStats st = closeTrackLoops(tr, points, slots, ids, rig, places, opt);
+        double left = 0;
+        for (size_t i = 0; i < truth.size(); i++) left = std::max(left, (tr.frames[i].c - truth[i]).norm());
+        check(st.closed >= 1 && st.settled > 40, "a second lap closes on the first (" + std::to_string(st.closed) + " runs, " + std::to_string(st.settled) + " settled)");
+        check(left < 0.45 * worst, "the drift is taken out: " + std::to_string(worst) + " -> " + std::to_string(left));
+    }
+    {
+        // A corridor whose second half is the first again, to the last mark:
+        // only how far the camera has walked says it is not the same place.
+        LoopScene sc;
+        const double again = 24;
+        for (int i = 0; i < 700; i++) {
+            const Vec3 x{again * u(sc.rng), u(sc.rng) < 0.5 ? 4.0 : 4.6, 4 * u(sc.rng) - 2};
+            sc.add(x);
+            const std::vector<uint8_t> d(sc.desc.end() - kKeyDim, sc.desc.end());
+            sc.add({x.x + again, x.y, x.z}, d.data());
+        }
+        Trajectory tr;
+        std::vector<TrackPlace> places;
+        std::mt19937 rng(9);
+        for (int i = 0; i < 90; i++) {
+            const Vec3 c{0.5 * i, 0, 0};
+            shoot(sc, rig, M_PI / 2, c, mat3Identity(), c, tr, places, 0.5 * i, rng);
+        }
+        tr.chunks.push_back({0, tr.frames.size() - 1});
+        const TrackLoopStats st = closeTrackLoops(tr, points, slots, ids, rig, places, opt);
+        double moved = 0;
+        for (size_t i = 0; i < tr.frames.size(); i++) moved = std::max(moved, (tr.frames[i].c - Vec3{0.5 * (double)i, 0, 0}).norm());
+        check(st.found > 5, "the copy is taken for the place it copies (" + std::to_string(st.found) + " sightings)");
+        check(st.closed == 0 && moved == 0, "... and refused: the track cannot be out by that much");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Images that stand away from the path they were followed along
+// ---------------------------------------------------------------------------
+
+static void testOffPath() {
+    std::printf("off the path\n");
+    // Followed with no metres, its unit growing 2 % a frame, and seen by a
+    // model of another gauge.
+    for (const bool lens_known : {true, false}) {
+        Trajectory tr = straightTrack(60, 0.5, 4.0, 10);
+        tr.lens_from_file = lens_known;
+        tr.pieced = true;
+        tr.chunks[0].metric = tr.chunks[0].upright = false;
+        std::vector<Vec3> truth;
+        for (int i = 0; i < 60; i++) truth.push_back({0.5 * i, std::sin(0.3 * i), 0.2 * std::cos(0.5 * i)});
+        double unit = 1;
+        for (int i = 0; i < 60; i++) {
+            TrackedFrame& f = tr.frames[(size_t)i];
+            if (i > 0) f.c = tr.frames[(size_t)i - 1].c + (truth[(size_t)i] - truth[(size_t)i - 1]) * unit;
+            else f.c = truth[0];
+            f.depth = (float)(4.0 * unit);
+            unit *= 1.02;
+        }
+        std::vector<std::string> names;
+        for (const TrackedFrame& f : tr.frames) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%05lld", (long long)f.index);
+            names.push_back(buf);
+        }
+        const TrackPriors priors({TrackFile{"", tr}}, names, nullptr);
+        const Mat3 G = so3Exp(Vec3{0.3, -0.2, 0.5});
+        auto model = [&](uint32_t moved, uint32_t turned) {
+            std::vector<PosedImage> posed;
+            for (uint32_t i = 0; i < 60; i++) {
+                PosedImage p;
+                p.image = i;
+                p.pose.R = mul(priors.placed(i).pose.R, transpose(G));
+                if (i == turned) p.pose.R = mul(so3Exp(Vec3{0, 0.2, 0}), p.pose.R);
+                const Vec3 c = mul(G, truth[i] + (i == moved ? Vec3{0, 0.8, 1.0} : Vec3{0, 0, 0})) * 2.0;
+                p.pose.t = mul(p.pose.R, c) * -1.0;
+                posed.push_back(p);
+            }
+            return posed;
+        };
+        if (!lens_known) {
+            check(priors.offPath(model(20, 40)).empty(), "a guessed lens names nobody");
+            continue;
+        }
+        check(priors.offPath(model(~0u, ~0u)).empty(), "every image on it: none named, whatever the unit does");
+        check(priors.offPath(model(20, 40)) == std::vector<uint32_t>({19, 20, 21, 39, 40, 41}),
+              "one moved and one turned: they and those beside them");
+        const std::vector<uint32_t> local{15, 17, 19, 20, 22, 23, 24, 25, 26, 27, 28};
+        TrackPriors whole({TrackFile{"", tr}}, names, nullptr);
+        const RemappedPriorSource part(whole, local);
+        std::vector<PosedImage> few;
+        const std::vector<PosedImage> all = model(20, ~0u);
+        for (uint32_t k = 0; k < local.size(); k++) {
+            few.push_back(all[local[k]]);
+            few.back().image = k;
+        }
+        check(part.offPath(few) == std::vector<uint32_t>({2, 3, 4}), "and through a renumbering, by its numbers");
+    }
+}
+
 static int cmdTest(int argc, char** argv) {
     for (int i = 1; i < argc; i++)
         if (std::string(argv[i]) == "--verbose") verbose = true;
     testKlt();
     testBundle();
     testChunkBundle();
+    testTrackLoops();
     testLensSearch();
     testTrajectory();
     testLensString();
     testPoseChain();
     testLevelVote();
     testTrackPriors();
+    testOffPath();
     testInertialAlign();
     testCutVideo();
+    testImuBridge();
+    testMotionPrior();
     testAlongSequence();
     testGaps();
     testSlips();

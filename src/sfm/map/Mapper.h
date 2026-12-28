@@ -293,6 +293,7 @@ struct MapperOptions {
     int audit_min_evidence = 40;
     int audit_min_alternative = 25;
     double audit_alternative_factor = 3.0;
+    double audit_suspect_factor = 1.5;   // ... of an image its camera track calls out of place
     double audit_min_rotation_deg = 5.0;
     // ... or a camera-center shift of this fraction of the model's own scale
     // (the RMS spread of its camera centers), which is what catches an image
@@ -1854,8 +1855,10 @@ public:
     // bonus is a full incremental growth pass hiding inside a repair, at the
     // repair's cadence rather than the caller's. Measured, one took a model
     // from 1752 to 3933 images.
-    Reconstruction audit(const Reconstruction& m, AuditStats* out = nullptr,
-                         uint32_t max_reg = 0) {
+    Reconstruction audit(const Reconstruction& m, AuditStats* out = nullptr, uint32_t max_reg = 0,
+                         const std::vector<uint32_t>* suspects = nullptr) {
+        // `suspects` are believed sooner than the rest; given any list, even an
+        // empty one, a model with nothing to move comes back as it was.
         ensureSetup();
         resetModel();
         adopt(m);
@@ -1886,9 +1889,14 @@ public:
         if (audit_dump_) nt = 1;
         nt = std::max(1, std::min<int>(nt, (int)std::max<size_t>(ids.size(), 1)));
         std::atomic<size_t> next{0};
+        auto factorOf = [&](uint32_t img) {
+            if (!suspects) return 0.0;
+            return std::binary_search(suspects->begin(), suspects->end(), img) ? opt_.audit_suspect_factor
+                                                                              : opt_.audit_alternative_factor;
+        };
         auto worker = [&] {
             for (size_t i = next++; i < ids.size(); i = next++)
-                hit[i] = poseContradicted(ids[i], alts[i]) ? 1 : 0;
+                hit[i] = poseContradicted(ids[i], alts[i], factorOf(ids[i])) ? 1 : 0;
         };
         if (nt == 1) {
             worker();
@@ -1903,6 +1911,10 @@ public:
         st.unsupported = (uint32_t)repairs.size();
         auto audit_t1 = std::chrono::steady_clock::now();
         g_map_prof.audit_check += std::chrono::duration<double>(audit_t1 - audit_t0).count();
+        if (suspects && repairs.empty()) {
+            if (out) *out = st;
+            return m;
+        }
         ProfTimer audit_pt(g_map_prof.audit_fix);
         if (!repairs.empty()) {
             if (opt_.verbose)
@@ -2517,11 +2529,21 @@ public:
     // construction weaker than registration demands, but it is decisively
     // better than the pose in place, and the refinement that follows filters
     // the result honestly.
-    bool poseContradicted(uint32_t img, Pose& alternative) const {
+    bool poseContradicted(uint32_t img, Pose& alternative, double settle_factor = 0) const {
         std::vector<Vec3> X, br;
         const Image& im = rec_.images.at(img);
+        // Settling a seeded model, points of its own that two others see as well
+        // are evidence too: without them one or two sound images in 200 moved.
+        const bool settling = settle_factor > 0;
+        const double factor = settling ? settle_factor : opt_.audit_alternative_factor;
         for (uint32_t f = 0; f < feats_[img].count(); f++) {
-            if (im.point3D_ids[f] != kInvalidPoint3D) continue;  // evidence it brought itself
+            if (im.point3D_ids[f] != kInvalidPoint3D) {   // evidence it brought itself
+                const auto own = settling ? rec_.points3D.find(im.point3D_ids[f]) : rec_.points3D.end();
+                if (own == rec_.points3D.end() || own->second.track.size() < 3) continue;
+                X.push_back(own->second.xyz);
+                br.push_back(bearing(img, f));
+                continue;
+            }
             for (const Correspondence& c : graph_.at(img, f)) {
                 if (c.image_id == img) continue;
                 const Image& oi = rec_.images.at(c.image_id);
@@ -2553,7 +2575,7 @@ public:
         // takes this exit. Measured on a 7620-image capture, where the audit
         // ran a RANSAC over 5107 images to move 6 of them, and was the single
         // largest line in the finishing bill on every large capture.
-        if (n <= (int)(opt_.audit_alternative_factor * cur) || n < opt_.audit_min_alternative) {
+        if (n <= (int)(factor * cur) || n < opt_.audit_min_alternative) {
             if (audit_dump_)
                 slog::diag(slog::Tag::Map,
                            "[audit] %s: pool %d, current %d -> ok (no alternative can win)",
@@ -2570,7 +2592,7 @@ public:
         // it was spliced, so a ratio gate hides the very case this exists for.
         // Absolute support, and dominance over the pose in place, are the honest tests.
         if (r.success && r.num_inliers >= opt_.audit_min_alternative &&
-            r.num_inliers > (int)(opt_.audit_alternative_factor * cur)) {
+            r.num_inliers > (int)(factor * cur)) {
             // A pose is only "different" if it is different: the alternative
             // usually *is* the current pose, recovered from the same geometry,
             // and finding it again is a confirmation rather than a problem.

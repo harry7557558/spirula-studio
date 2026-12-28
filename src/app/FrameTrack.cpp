@@ -8,6 +8,7 @@
 #include "sfm/core/SensorTimeline.h"
 #include "sfm/core/Telemetry.h"
 #include "sfm/slam/InertialAlign.h"
+#include "sfm/slam/SiftKeys.h"
 
 #include <algorithm>
 #include <cmath>
@@ -271,6 +272,14 @@ public:
             for (int c = open_ >= 0 ? std::min(open_, last) : last; c <= last; c++) closeChunk(c);
             return;
         }
+        if (e == sfm::slam::TrackEvent::Loops) {
+            const int n = (int)tr.chunks.size();
+            live_.write([&](std::vector<TrackLiveChunk>& chunks, std::vector<float>&, TrackLiveStatus&) {
+                chunks.resize((size_t)n);
+            });
+            for (int c = 0; c < n; c++) closeChunk(c);
+            return;
+        }
         if (e == sfm::slam::TrackEvent::Rewrite) {
             // Read again at the keyframe that follows: the path, and the map.
             synced_ = false;
@@ -284,7 +293,6 @@ public:
             from_ = 0;
             seen_ = 0;
             raw_cloud_.clear();
-            colour_.clear();
             emitted_.clear();
             coloured_ = 0;
             stride_ = 1;
@@ -377,14 +385,14 @@ private:
 
     void colour(const sfm::slam::TrackedFrame& fr, const std::vector<const uint8_t*>& grey,
                 const std::vector<nn::Image>& rgb) {
-        const size_t n = tracker_.mapSize();
-        if (colour_.size() < n) colour_.resize(n, 0);
+        const size_t n = tracker_.mapSize(), base = tracker_.mapBase();
+        if (colour_.size() < base + n) colour_.resize(base + n, 0);
         for (size_t i = coloured_; i < n; i++) {
             Vec3 X;
             if (!tracker_.mapPoint(i, X)) continue;
             uint8_t c[3];
             if (pic_.colourAt(tracker_.rig(), mul(fr.R, X - fr.c), grey, rgb, c))
-                colour_[i] = 0xff000000u | ((uint32_t)c[0] << 16) | ((uint32_t)c[1] << 8) | c[2];
+                colour_[base + i] = 0xff000000u | ((uint32_t)c[0] << 16) | ((uint32_t)c[1] << 8) | c[2];
         }
         coloured_ = n;
     }
@@ -503,12 +511,12 @@ private:
         std::vector<char> now(size, 0);
         for (size_t i : followed)
             if (i < size) now[i] = 1;
-        const size_t before = raw_cloud_.size();
+        const size_t before = raw_cloud_.size(), base = tracker_.mapBase();
         for (size_t i = from_; i < size; i++) {
             if (emitted_[i] || now[i]) continue;
             Vec3 X;
             if (tracker_.mapPoint(i, X) && seen_++ % stride_ == 0)
-                raw_cloud_.push_back({X, i < colour_.size() && colour_[i] ? colour_[i] : 0x808080u});
+                raw_cloud_.push_back({X, base + i < colour_.size() && colour_[base + i] ? colour_[base + i] : 0x808080u});
             emitted_[i] = 1;
         }
         while (from_ < size && emitted_[from_]) from_++;
@@ -753,7 +761,7 @@ private:
     size_t from_ = 0, seen_ = 0, stride_ = 1, fitted_ = 0, coloured_ = 0;
     bool synced_ = false, rgb_never_ = false, redraw_ = false;
     std::vector<RawPoint> raw_cloud_;
-    std::vector<uint32_t> colour_;   // per map point of the open chunk; 0 not yet seen
+    std::vector<uint32_t> colour_;   // per map point of every chunk; 0 not yet seen
     std::vector<char> emitted_;      // ... and whether it has joined the shown map
     Carry carry_;
     double picture_every_ = 0.2, next_picture_ = 0, last_plan_ = 0, plan_ms_ = 0;
@@ -793,6 +801,32 @@ void maskDrawn(sfm::slam::TrackRig& rig, const FrameStencil& drawn, const FrameL
             }
     }
 }
+
+}  // namespace
+
+namespace {
+
+// For experiments: SS_SLAM_BLIND=a:b,c:d hands the tracker a blank picture for
+// those source frames, as a dark stair or a hand over the lens would.
+struct Blindfold {
+    std::vector<std::pair<int64_t, int64_t>> spans;
+    std::vector<uint8_t> blank;
+    Blindfold() {
+        const char* e = spirula::env("SLAM_BLIND");
+        long long a = 0, b = 0;
+        for (int n = 0; e && std::sscanf(e, "%lld:%lld%n", &a, &b, &n) == 2; e += n + (e[n] == ',' ? 1 : 0))
+            spans.push_back({a, b});
+    }
+    bool covers(int64_t i) const {
+        return std::any_of(spans.begin(), spans.end(), [&](const auto& s) { return i >= s.first && i < s.second; });
+    }
+    void cover(const sfm::slam::TrackRig& rig, std::vector<const uint8_t*>& grey) {
+        size_t most = 0;
+        for (const sfm::slam::TrackLens& l : rig.lens) most = std::max(most, (size_t)l.cam.width * l.cam.height);
+        blank.resize(most, 16);
+        for (const uint8_t*& g : grey) g = blank.data();
+    }
+};
 
 }  // namespace
 
@@ -853,6 +887,8 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
         out.frames = frames_total = src.frames;
         // Every frame up to 30 a second: the tracker's reach is a frame's motion.
         fmt.stride = std::max(1, (int)std::lround(fps / 30.0));
+        // For experiments: a camera so many times as fast.
+        if (const char* e = spirula::env("SLAM_STRIDE")) fmt.stride *= std::max(1, std::atoi(e));
         out.stride = fmt.stride;
         sfm::slam::TrackRig rig;
         if (pic.shape == TrackShape::Sphere) {
@@ -920,6 +956,12 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
         topt.video_seconds = fps > 0 ? (double)frames_total / fps : 0;
         tracker = std::make_unique<sfm::slam::Tracker>(std::move(rig), topt,
                                                        have_imu ? &timeline : nullptr);
+        if (!spirula::env("SLAM_NO_SIFT")) {
+            std::string why;
+            tracker->setKeys(sfm::slam::siftKeySource(2000, why));
+            if (!why.empty() && spirula::env("SLAM_TRACE"))
+                std::fprintf(stderr, "[slam] no keypoints, so no loops: %s\n", why.c_str());
+        }
         if (live) {
             // Colour five times a second, for the points' colours and the
             // pictures; at 480 px and box-filtered down, not single pixels.
@@ -942,8 +984,10 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
     };
 
     std::vector<const uint8_t*> grey;
+    Blindfold blind;
     GreyQueue queue([&](GreyInstant& at) {
         pic.lenses(at.grey, grey);
+        if (blind.covers(at.index)) blind.cover(tracker->rig(), grey);
         tracker->push(at.index, sfm::telemetry_frame_time(tel.frame_times, fps, at.index) +
                                     0.5 * tel.frame_readout, grey);
         if (feed) feed->after(grey, at.rgb, at.index);

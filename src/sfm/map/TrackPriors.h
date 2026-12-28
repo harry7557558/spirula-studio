@@ -64,6 +64,9 @@ struct TrackPriorOptions {
     // A path with no scale in metres: its unit wanders by a fiftieth a step,
     // and a place may be a quarter of the way between off.
     double free_step = 0.05, free_rate = 0.25, free_scale_step = 0.02;
+    // Off the path by this share of the scene's depth, or turned this far
+    // against it, an image is looked at again (offPath).
+    double off_depth = 0.15, off_turn_deg = 5.0;
     int window = 6;                  // kept frames either side matched along the path
     int revisit_neighbours = 12;     // other passes' frames proposed per image
 };
@@ -392,6 +395,30 @@ public:
     bool holds(uint32_t img) const override { return firm(img) || (base_ && base_->holds(img)); }
     uint32_t nextOnPath(uint32_t img) const override { return img < next_.size() ? next_[img] : ~0u; }
 
+    // Every image of a lens the file calibrated, scaled or not, against the six
+    // posed ones either side of it: a camera-only path's unit wanders, but not
+    // within a few seconds. Medians throughout, so one that is off has no say.
+    std::vector<uint32_t> offPath(const std::vector<PosedImage>& imgs) const override {
+        std::vector<uint32_t> out = base_ ? base_->offPath(imgs) : std::vector<uint32_t>();
+        std::unordered_map<uint32_t, const PosedImage*> at;
+        for (const PosedImage& p : imgs) at[p.image] = &p;
+        for (const std::vector<uint32_t>& c : chunks_) {
+            std::map<int, std::vector<uint32_t>> lanes;
+            for (uint32_t img : c)
+                if (at.count(img) && !placed_[img].guessed) lanes[placed_[img].lens].push_back(img);
+            for (const auto& lane : lanes) {
+                const std::vector<uint32_t>& l = lane.second;
+                for (size_t i = 0; i < l.size(); i++) {
+                    if (placed_[l[i]].weak || !strays(l, i, at)) continue;
+                    for (size_t k = i > 0 ? i - 1 : 0; k <= i + 1 && k < l.size(); k++) out.push_back(l[k]);
+                }
+            }
+        }
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }
+
     // Each firm chunk fitted onto the model's cameras says how many metres a
     // model unit is and which way is up; the chunks are weighed by their frames.
     bool measuredFrame(const std::vector<PosedImage>& imgs, MeasuredFrame& out) const override {
@@ -557,6 +584,60 @@ public:
         return out;
     }
     int lastSteps() const { return last_steps_; }
+
+private:
+    static double middle(std::vector<double> v) {
+        std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
+        return v[v.size() / 2];
+    }
+    // Whether posed image `l[i]` is away from where its neighbours along `l` put it.
+    bool strays(const std::vector<uint32_t>& l, size_t i,
+                const std::unordered_map<uint32_t, const PosedImage*>& at) const {
+        const Placed& me = placed_[l[i]];
+        std::vector<uint32_t> by;
+        for (int way : {-1, 1})
+            for (size_t k = i, n = 0; n < 6; n++) {
+                if ((way < 0 && k == 0) || (way > 0 && k + 1 >= l.size())) break;
+                k = (size_t)((std::ptrdiff_t)k + way);
+                const Placed& p = placed_[l[k]];
+                if (!p.weak && (me.metric || p.piece == me.piece)) by.push_back(l[k]);
+            }
+        if (by.size() < 5) return false;
+        // model <- track: the turn the others agree on best, then size and place.
+        std::vector<Mat3> turns;
+        for (uint32_t b : by) turns.push_back(mul(transpose(at.at(b)->pose.R), placed_[b].pose.R));
+        auto apart = [](const Mat3& A, const Mat3& B) { return so3Log(mul(transpose(A), B)).norm() * 180.0 / M_PI; };
+        size_t best = 0;
+        double least = 1e300;
+        for (size_t a = 0; a < turns.size(); a++) {
+            double sum = 0;
+            for (const Mat3& T : turns) sum += std::min(20.0, apart(turns[a], T));
+            if (sum < least) least = sum, best = a;
+        }
+        const Mat3& Q = turns[best];
+        std::vector<double> ratio, depth, off[3];
+        std::vector<Vec3> there;
+        for (size_t a = 0; a < by.size(); a++) {
+            there.push_back(cameraCenter(at.at(by[a])->pose));
+            if (placed_[by[a]].depth > 0) depth.push_back(placed_[by[a]].depth);
+            for (size_t b = 0; b < a; b++) {
+                const double d = (placed_[by[a]].c - placed_[by[b]].c).norm();
+                if (d > 1e-9) ratio.push_back((there[a] - there[b]).norm() / d);
+            }
+        }
+        if (ratio.empty() || depth.empty()) return false;
+        const double s = middle(ratio);
+        for (size_t a = 0; a < by.size(); a++) {
+            const Vec3 e = there[a] - mul(Q, placed_[by[a]].c) * s;
+            off[0].push_back(e.x), off[1].push_back(e.y), off[2].push_back(e.z);
+        }
+        const Vec3 t{middle(off[0]), middle(off[1]), middle(off[2])};
+        const Pose& pose = at.at(l[i])->pose;
+        return (cameraCenter(pose) - mul(Q, me.c) * s - t).norm() > opt_.off_depth * s * middle(depth) ||
+               apart(Q, mul(transpose(pose.R), me.pose.R)) > opt_.off_turn_deg;
+    }
+
+public:
 
     // The scale at which the ties from `first` on pull the model neither way:
     // its displacements squared over their products with the ties'. At the

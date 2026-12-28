@@ -114,6 +114,14 @@ bool solveSpd(std::vector<double>& A, std::vector<double>& b, int n) {
     return true;
 }
 
+// A motion prior's miss, over its sigma, held to `kMotionHuber`: a knock on the
+// camera is an acceleration the poses never show.
+constexpr double kMotionHuber = 2.0;
+Vec3 motionMiss(const std::vector<BundleFrame>& fr, const BundleMotionPrior& p) {
+    const Vec3 &a = fr[(size_t)p.i].c, &b = fr[(size_t)p.j].c, &c = fr[(size_t)p.k].c;
+    return ((c - b) * p.d1 - (b - a) * p.d2 - p.want) * (1.0 / p.sigma);
+}
+
 struct PriorLin {
     Vec3 r;        // Log(R_j R_i^T R_ji^T) / sigma
     Mat3 Ji;       // by frame i's rotation step, already over sigma
@@ -427,6 +435,19 @@ void WindowSolve::addPriors() {
             }
         }
     }
+    if (opt_.motion)
+        for (const BundleMotionPrior& p : *opt_.motion) {
+            const Vec3 r = motionMiss(frames_, p);
+            const double e = r.norm(), w = e <= kMotionHuber ? 1.0 : kMotionHuber / e, is = 1.0 / p.sigma;
+            const int col[3] = {col_[(size_t)p.i], col_[(size_t)p.j], col_[(size_t)p.k]};
+            const double j[3] = {p.d2 * is, -(p.d1 + p.d2) * is, p.d1 * is}, rv[3] = {r.x, r.y, r.z};
+            for (int a = 0; a < 3; a++)
+                for (int x = 0; x < 3 && col[a] >= 0; x++) {
+                    g_[(size_t)col[a] + 3 + x] += w * j[a] * rv[x];
+                    for (int b = 0; b < 3; b++)
+                        if (col[b] >= 0) S_[(size_t)(col[a] + 3 + x) * nc + col[b] + 3 + x] += w * j[a] * j[b];
+                }
+        }
     if (refine_) {
         const double is = 1.0 / opt_.focal_prior_sigma;
         S_[(size_t)scale_col_ * nc + scale_col_] += is * is;
@@ -473,6 +494,11 @@ double WindowSolve::totalCost(const std::vector<BundleFrame>& fr, double scale) 
         const Vec3 r = lineariseRotation(fr[(size_t)p.i], fr[(size_t)p.j], p).r;
         c += 0.5 * r.dot(r);
     }
+    if (opt_.motion)
+        for (const BundleMotionPrior& p : *opt_.motion) {
+            const double e = motionMiss(fr, p).norm();
+            c += e <= kMotionHuber ? 0.5 * e * e : kMotionHuber * (e - 0.5 * kMotionHuber);
+        }
     if (refine_) {
         const double z = std::log(scale) / opt_.focal_prior_sigma;
         c += 0.5 * z * z;
