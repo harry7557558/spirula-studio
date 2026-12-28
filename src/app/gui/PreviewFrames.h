@@ -144,12 +144,13 @@ struct PreviewPixels {
     int w = 0, h = 0;
     std::vector<uint8_t> rgb;
 };
-// `folders` of a video at `seconds`, from ONE ffmpeg run, each as
-// load_preview_frame's ffmpeg path leaves it. `keyframe` settles for the sync
-// sample at or before it; `max_side` > 0 scales a track down in ffmpeg.
+// `folders` of a video at `seconds` from ONE ffmpeg run, as load_preview_frame
+// leaves them. `keyframe` settles for the sync sample at or before; `max_side`
+// > 0 scales a track down; `said` is ffmpeg's own complaint when it fails.
 bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
                         const std::vector<int>& folders, bool keyframe, int max_side,
-                        std::vector<PreviewPixels>& out, const std::atomic<bool>& cancel);
+                        std::vector<PreviewPixels>& out, const std::atomic<bool>& cancel,
+                        std::string* said = nullptr);
 
 // A spread for a fit that wants several frames (the fisheye border): `samples`
 // of `files`, or for a video the first few hundred frames -- as far forward as

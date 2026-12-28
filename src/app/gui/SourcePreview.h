@@ -71,7 +71,7 @@ public:
 
     // Whether frames may be decoded on the inference device now; yield_gpu()
     // also waits for a decode in flight.
-    void set_gpu(bool allowed, bool have_ffmpeg);
+    void set_gpu(bool allowed, bool have_ffmpeg, const std::string& ffmpeg_exe);
     void yield_gpu();
     // Not on screen this frame: reads nothing new until drawn again.
     void pause() { _video.set_paused(true); }

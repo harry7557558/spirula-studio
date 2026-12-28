@@ -298,9 +298,9 @@ void SourcePreview::destroy_gl() {
     _cloud_attached = false;
 }
 
-void SourcePreview::set_gpu(bool allowed, bool have_ffmpeg) {
+void SourcePreview::set_gpu(bool allowed, bool have_ffmpeg, const std::string& ffmpeg_exe) {
     _gate->allowed = allowed;
-    _video.set_fallback(have_ffmpeg);
+    _video.set_fallback(have_ffmpeg, ffmpeg_exe);
 }
 
 void SourcePreview::yield_gpu() {

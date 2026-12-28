@@ -3,6 +3,8 @@
 #include "app/FfmpegVideo.h"
 
 #include "app/gui/Subprocess.h"
+#include "i18n/catalog/Dataset.h"
+#include "i18n/catalog/Log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,21 +13,106 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace lmsg = spirula::i18n::msg::log;
+
 namespace app {
 
 using gui::command_exists;
 using gui::run_process;
+
+namespace {
+
+std::string install_ffmpeg_text() {
+#if defined(_WIN32)
+    return spirula::i18n::format(lmsg::ffmpeg_install_command,
+                                 {"winget install -e --id Gyan.FFmpeg"});
+#elif defined(__APPLE__)
+    return spirula::i18n::format(command_exists("brew") ? lmsg::ffmpeg_install_command
+                                                        : lmsg::ffmpeg_install_homebrew,
+                                 {"brew install ffmpeg"});
+#else
+    if (command_exists("apt"))
+        return spirula::i18n::format(lmsg::ffmpeg_install_command,
+                                     {"sudo apt install ffmpeg"});
+    return lmsg::ffmpeg_install_package.get();
+#endif
+}
+
+// What `exe -version` printed instead of a version; empty when it starts.
+std::string start_error(const std::string& exe, const std::atomic<bool>& cancel) {
+    std::string first;
+    const int rc = run_process({exe, "-version"}, "",
+                               [&first](const std::string& line) {
+                                   if (first.empty()) first = line;
+                               },
+                               cancel);
+    if (rc == gui::kCancelled || first.rfind("ffmpeg version", 0) == 0) return "";
+    return first.empty() ? exe : first;
+}
+
+// The lines after the first: where to name an ffmpeg, and `why` it was wanted.
+std::string with_advice(std::string text, FfmpegPathAt at, const std::string& why) {
+    text += "\n";
+    text += at == FfmpegPathAt::Flag
+                ? std::string(lmsg::ffmpeg_path_flag.get())
+                : spirula::i18n::format(
+                      lmsg::ffmpeg_path_in_settings,
+                      {spirula::i18n::msg::dataset::section_tool_locations.get()});
+    if (!why.empty()) text += "\n" + spirula::i18n::format(lmsg::ffmpeg_details, {why});
+    return text;
+}
+
+}  // namespace
+
+std::string ffmpeg_missing_text(const std::string& exe, FfmpegPathAt at,
+                                const std::string& why) {
+    return with_advice(spirula::i18n::format(lmsg::err_ffmpeg_missing, {exe}) + "\n" +
+                           install_ffmpeg_text(),
+                       at, why);
+}
+
+bool is_ffmpeg_missing_text(const std::string& text) {
+    const std::string first = text.substr(0, text.find('\n'));
+    std::vector<std::string> exe;
+    for (const char* sentence : lmsg::err_ffmpeg_missing.v)
+        if (spirula::i18n::scan(sentence, first, exe)) return true;
+    return false;
+}
+
+std::string ffmpeg_failure_text(const std::string& exe, const std::string& said,
+                                FfmpegPathAt at, const std::atomic<bool>& cancel,
+                                const std::string& why) {
+    if (!command_exists(exe)) return ffmpeg_missing_text(exe, at, why);
+    const std::string broken = start_error(exe, cancel);
+    if (!broken.empty())
+        return with_advice(spirula::i18n::format(lmsg::err_ffmpeg_unrunnable, {broken}), at,
+                           why);
+    if (said.empty()) return "";
+    return spirula::i18n::format(lmsg::err_ffmpeg_read, {said});
+}
+
+std::string ffmpeg_message(const std::string& line) {
+    size_t at = 0;
+    while (at < line.size() && line[at] == '[') {
+        const size_t end = line.find("] ", at);
+        if (end == std::string::npos) break;
+        at = end + 2;
+    }
+    return line.substr(at);
+}
 
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                         VideoFacts& out, const std::atomic<bool>& cancel) {
     out = VideoFacts{};
     if (!command_exists(ffmpeg_exe)) return false;
     // No output file, so ffmpeg prints the stream table and exits non-zero
-    // for want of one: the lines are the answer; only a failed spawn counts.
+    // for want of one: the lines are the answer.
+    bool opened = false;
     const int rc = run_process(
         {ffmpeg_exe, "-nostdin", "-hide_banner", "-i", path}, "",
         [&](const std::string& line) {
-            if (line.rfind("cannot run ", 0) == 0) out.error = line;
+            if (line.rfind("Input #", 0) == 0) opened = true;
+            else if (!opened && out.error.empty()) out.error = ffmpeg_message(line);
             const size_t d = line.find("Duration:");
             if (d != std::string::npos) {
                 int hh = 0, mm = 0;
@@ -90,6 +177,7 @@ bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
         out.error = "cannot run " + ffmpeg_exe;
     if (out.duration > 0.0 && out.fps > 0.0)
         out.frames = (long long)(out.duration * out.fps);
+    if (opened) out.error.clear();   // only a warning on the way in
     return out.duration > 0.0;
 }
 
@@ -159,8 +247,8 @@ bool FfmpegFrames::finish(std::string& error) {
     const int rc = _proc->finish();
     _proc.reset();
     if (rc == 0) return true;
-    error = rc == gui::kSpawnFailed ? "ffmpeg could not be started"
-                                    : "ffmpeg failed: " + _last_line;
+    error = rc == gui::kSpawnFailed ? "FFmpeg could not be started"
+                                    : "FFmpeg failed: " + _last_line;
     return false;
 }
 
@@ -180,12 +268,12 @@ bool FfmpegFrames::next(std::vector<uint8_t>& px, int& width, int& height,
         !read_int(height) || !read_int(maxval) || maxval != expected_maxval ||
         width <= 0 || height <= 0) {
         close();
-        error = "ffmpeg wrote a picture this could not read";
+        error = "FFmpeg wrote a picture this could not read";
         return false;
     }
     px.resize((size_t)width * height * (gray ? 1 : 3) * sample_bytes());
     if (!read_exact(px.data(), px.size())) {
-        if (finish(error)) error = "ffmpeg stopped mid-picture";
+        if (finish(error)) error = "FFmpeg stopped mid-picture";
         return false;
     }
     return true;

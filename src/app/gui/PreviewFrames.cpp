@@ -4,6 +4,7 @@
 #include "app/gui/PreviewFrames.h"
 
 #include "app/CubeLut.h"
+#include "app/FfmpegVideo.h"
 #include "app/FrameMask.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/HeifPhoto.h"
@@ -117,9 +118,9 @@ bool load_photo(const PreviewSource& src, const std::string& path,
 // ffmpeg path leaves it.
 bool load_ffmpeg_frame(const PreviewSource& src, double at, int folder, int& w,
                        int& h, std::vector<uint8_t>& rgb,
-                       const std::atomic<bool>& cancel) {
+                       const std::atomic<bool>& cancel, std::string& said) {
     std::vector<PreviewPixels> out;
-    if (!load_ffmpeg_stills(src, at, {folder}, false, 0, out, cancel)) return false;
+    if (!load_ffmpeg_stills(src, at, {folder}, false, 0, out, cancel, &said)) return false;
     w = out[0].w;
     h = out[0].h;
     rgb = std::move(out[0].rgb);
@@ -156,7 +157,8 @@ void preview_to_srgb(const PreviewSource& src, std::vector<uint8_t>& rgb) {
 // because ffmpeg's own sampler insets every face.
 bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
                         const std::vector<int>& folders, bool keyframe, int max_side,
-                        std::vector<PreviewPixels>& out, const std::atomic<bool>& cancel) {
+                        std::vector<PreviewPixels>& out, const std::atomic<bool>& cancel,
+                        std::string* said) {
     out.clear();
     if (folders.empty()) return false;
     FfmpegStillOpts opts;
@@ -174,7 +176,7 @@ bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
     for (size_t i = 0; i < tracks.size(); i++)
         paths.push_back(temp_still(("preview" + std::to_string(i)).c_str()).string());
     const bool ok = ffmpeg_extract_frames(src.ffmpeg_exe, src.input, seconds, tracks, paths,
-                                          cancel, opts);
+                                          cancel, opts, said);
     std::vector<PreviewPixels> read(tracks.size());
     for (size_t i = 0; ok && i < tracks.size() && !cancel.load(); i++) {
         PreviewPixels& p = read[i];
@@ -389,12 +391,12 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
         }
     }
 #endif
+    std::string builtin_error;
 #ifdef SS_HAVE_VIDEO
     if (src.builtin_decode) {
         nn::Image img;
-        std::string err;
         if (app::extract_one_frame(src.input, src.look, frame.index, folder, img,
-                                   &cancel, err, src.device)) {
+                                   &cancel, builtin_error, src.device)) {
             w = img.width;
             h = img.height;
             rgb = std::move(img.data);
@@ -406,10 +408,11 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
     // The same fallback the dataset run takes when the driver cannot decode
     // (DatasetPrep::extract_video). A whole subprocess for one still, which is
     // why it is not the first choice.
+    std::string said;
     if (rgb.empty()) {
         if (!command_exists(src.ffmpeg_exe)) {
-            error = spirula::i18n::format(dmsg::preview_needs_ffmpeg,
-                                          {src.ffmpeg_exe});
+            error = app::ffmpeg_missing_text(src.ffmpeg_exe, app::FfmpegPathAt::Settings,
+                                             builtin_error);
             return false;
         }
         // ffmpeg seeks by time, and the very end of a file is past the last
@@ -420,11 +423,13 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
         const double from = std::min(src.clip_start, end);
         const double at = std::min(from + (double)frame.position * (end - from),
                                    std::max(0.0, src.video_seconds - 0.1));
-        load_ffmpeg_frame(src, at, folder, w, h, rgb, cancel);
+        load_ffmpeg_frame(src, at, folder, w, h, rgb, cancel, said);
         if (cancel.load()) return false;
     }
     if (rgb.empty()) {
-        error = dmsg::preview_frame_unreadable.get();
+        error = app::ffmpeg_failure_text(src.ffmpeg_exe, said, app::FfmpegPathAt::Settings,
+                                         cancel, builtin_error);
+        if (error.empty()) error = dmsg::preview_frame_unreadable.get();
         return false;
     }
     return true;

@@ -817,12 +817,13 @@ bool ffmpeg_extract_frame(const std::string& ffmpeg_exe, const std::string& vide
                           const std::atomic<bool>& cancel,
                           const FfmpegStillOpts& opts = {});
 // Track `tracks[i]` to `out_paths[i]` from ONE run, so a rig's streams cost one
-// seek. `opts.track` is unused; a 360 canvas fills `out_paths[0]` alone.
+// seek. `opts.track` is unused; a 360 canvas fills `out_paths[0]` alone. `said`
+// is the first thing ffmpeg complained of when it fails.
 bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& video,
                            double seconds, const std::vector<int>& tracks,
                            const std::vector<std::string>& out_paths,
                            const std::atomic<bool>& cancel,
-                           const FfmpegStillOpts& opts = {});
+                           const FfmpegStillOpts& opts = {}, std::string* said = nullptr);
 
 // The 360 packing a video carries (app/Pano360Probe.h). `builtin` lets its
 // frames be decoded in process where a MAX 2's tags fit both packings.

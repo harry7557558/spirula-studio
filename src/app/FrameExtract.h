@@ -12,6 +12,7 @@
 // decoder ran.
 
 #include "app/BagSelect.h"
+#include "app/FfmpegVideo.h"
 #include "app/FrameClip.h"
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
@@ -47,6 +48,7 @@ struct FrameExtractJob : FrameLook {
 
     FrameDecoder decoder = FrameDecoder::Auto;
     std::string ffmpeg_exe = "ffmpeg";
+    FfmpegPathAt ffmpeg_path_at = FfmpegPathAt::Flag;   // named so in errors
 
     // The part of the video read, in seconds of it; `clip_end` 0 is its end.
     // Frames keep their source index as their name, so a clip's frames meet

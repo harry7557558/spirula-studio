@@ -126,10 +126,8 @@ bool use_ffmpeg(const FrameExtractJob& job, const FrameExtractSinks& sinks,
         d.video_lock.unlock();
     if (cancelled(sinks, error)) return false;
     if (!gui::command_exists(job.ffmpeg_exe)) {
-        error = job.decoder == FrameDecoder::Ffmpeg
-                    ? spirula::i18n::format(lmsg::err_ffmpeg_not_found, {job.ffmpeg_exe})
-                    : spirula::i18n::format(lmsg::err_no_video_decoder,
-                                            {why, job.ffmpeg_exe});
+        error = ffmpeg_missing_text(job.ffmpeg_exe, job.ffmpeg_path_at,
+                                    job.decoder == FrameDecoder::Ffmpeg ? "" : why);
         return false;
     }
     if (job.decoder == FrameDecoder::Auto)
@@ -143,10 +141,9 @@ bool use_ffmpeg(const FrameExtractJob& job, const FrameExtractSinks& sinks,
     if (cancelled(sinks, error)) return false;
     ff.sizes = ff.facts.tracks;
     if (ff.sizes.empty()) {
-        error = ff.facts.error.empty()
-                    ? "no video track in " + job.input
-                    : spirula::i18n::format(lmsg::err_ffmpeg_unrunnable,
-                                            {ff.facts.error});
+        error = ffmpeg_failure_text(job.ffmpeg_exe, ff.facts.error, job.ffmpeg_path_at,
+                                    sinks.cancel ? *sinks.cancel : never);
+        if (error.empty()) error = "no video track in " + job.input;
         return false;
     }
     d = std::move(ff);

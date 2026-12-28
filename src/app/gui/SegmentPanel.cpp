@@ -3,6 +3,7 @@
 #include "app/gui/SegmentPanel.h"
 #include "i18n/catalog/Log.h"
 
+#include "app/FfmpegVideo.h"
 #include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/MaskPrompt.h"
@@ -2397,7 +2398,7 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
         model_missing = _model_missing;
         // Segmentation errors and progress come from the inference layer.
         if (!_error.empty())
-            ui::TextColoredWrappedRaw(kErr, _error);
+            ui::TextColoredWrappedRaw(app::is_ffmpeg_missing_text(_error) ? kWarn : kErr, _error);
         else if (!_notice.empty())
             ui::TextColoredWrappedRaw(kWarn, _notice);
         else if (!_status.empty() && !model_missing)

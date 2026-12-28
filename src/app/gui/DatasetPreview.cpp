@@ -276,16 +276,21 @@ void GuiApp::update_source_preview_gpu() {
         nn::shutdown();
     }
 #endif
-    if (_ffmpeg_checked != _ffmpeg_exe) {
+    // While it is missing it is looked for again: it may be installed meanwhile.
+    const double now = ImGui::GetTime();
+    const bool same_exe = _ffmpeg_checked == _ffmpeg_exe;
+    if (!same_exe || (!_ffmpeg_found && now - _ffmpeg_checked_at > 2.0)) {
         _ffmpeg_checked = _ffmpeg_exe;
+        _ffmpeg_checked_at = now;
         _ffmpeg_found = command_exists(_ffmpeg_exe);
+        if (same_exe && _ffmpeg_found) mark_source_metadata_dirty();
     }
     // The inference device is one set of queues: nothing else may be on it,
     // and the choice of device must already be made, which a preview never
     // makes on its own (the button under the frame does, on request).
     const bool gpu = _native_device_frozen && !native_work_busy() && !_segment.is_open() &&
                      !_geometry_panel.is_open() && !_mask_editor.is_open();
-    _source_view.set_gpu(gpu, _ffmpeg_found);
+    _source_view.set_gpu(gpu, _ffmpeg_found, _ffmpeg_exe);
 }
 
 void GuiApp::note_lost_device(const std::string& detail) {

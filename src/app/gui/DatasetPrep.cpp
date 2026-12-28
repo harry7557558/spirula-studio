@@ -1035,7 +1035,9 @@ bool ffmpeg_extract_frame(const std::string& ffmpeg_exe, const std::string& vide
 bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& video,
                            double seconds, const std::vector<int>& tracks,
                            const std::vector<std::string>& out_paths,
-                           const std::atomic<bool>& cancel, const FfmpegStillOpts& opts) {
+                           const std::atomic<bool>& cancel, const FfmpegStillOpts& opts,
+                           std::string* said) {
+    if (said) said->clear();
     if (!command_exists(ffmpeg_exe) || out_paths.empty() || tracks.size() != out_paths.size())
         return false;
     std::error_code ec;
@@ -1045,11 +1047,13 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
     // -ss before -i: seek first, decode one frame, stop. The other order
     // decodes the whole file up to that point, which on a ten-minute capture
     // is the difference between a preview and a coffee break.
-    std::vector<std::string> argv{ffmpeg_exe, "-nostdin", "-y"};
+    std::vector<std::string> argv{ffmpeg_exe, "-nostdin", "-y", "-loglevel", "error"};
     // A 360 capture's geometry is the EAC layout, not the display matrix.
     if (!opts.auto_rotate || opts.eac.valid()) argv.push_back("-noautorotate");
+    // -copyts, or the sync sample before `seconds` is dropped for a negative time.
     if (opts.keyframe)
-        argv.insert(argv.end(), {"-skip_frame", "nokey", "-noaccurate_seek"});
+        argv.insert(argv.end(), {"-skip_frame", "nokey", "-noaccurate_seek", "-copyts"});
+    const size_t time_arg = argv.size() + 1;
     argv.insert(argv.end(), {"-ss", ts, "-i", video});
     if (opts.eac.valid()) {
         argv.insert(argv.end(), {"-filter_complex",
@@ -1071,11 +1075,24 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
             argv.insert(argv.end(), {"-frames:v", "1", "-q:v", "2", out_paths[i]});
         }
     }
-    const int rc = run_process(argv, "", [](const std::string&) {}, cancel);
     const size_t outputs = opts.eac.valid() ? 1 : out_paths.size();
-    bool ok = rc == 0;
-    for (size_t i = 0; i < outputs && ok; i++)
-        ok = fs::exists(out_paths[i], ec) && fs::file_size(out_paths[i], ec) > 0;
+    bool ok = false;
+    // Past the last frame a track can decode ffmpeg succeeds and writes nothing,
+    // and a container may hold a few such frames: step back from the end.
+    for (const double back : {0.0, 0.25, 1.0}) {
+        if (back > 0.0 && !(seconds > 0.0)) break;
+        std::snprintf(ts, sizeof ts, "%.3f", std::max(0.0, seconds - back));
+        argv[time_arg] = ts;
+        std::string first;
+        const int rc = run_process(argv, "", [&first](const std::string& line) {
+            if (first.empty()) first = app::ffmpeg_message(line);
+        }, cancel);
+        ok = rc == 0;
+        for (size_t i = 0; i < outputs && ok; i++)
+            ok = fs::exists(out_paths[i], ec) && fs::file_size(out_paths[i], ec) > 0;
+        if (!ok && said && said->empty()) *said = first;
+        if (ok || rc != 0) break;
+    }
     if (!ok)
         for (const std::string& p : out_paths) fs::remove(p, ec);
     return ok;
@@ -1743,7 +1760,7 @@ const Backends& backends() {
 #else
         b.video_reason = "built without the video decoder "
                          "(-DSS_ENABLE_PATENTED=OFF)";
-        b.video_note = "frames are extracted with ffmpeg";
+        b.video_note = "frames are extracted with FFmpeg";
 #endif
 #ifdef SS_BUILD_SAM
         b.builtin_masking = true;
@@ -1981,10 +1998,11 @@ static bool probe_frame_source(const PrepJob& job, const PrepInput& in,
         out = {facts.fps, facts.frames, (int)facts.tracks.size()};
         return true;
     }
-    error = cancel.load() ? lmsg::err_cancelled.get()
-            : !command_exists(job.ffmpeg_exe) ? fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe})
-            : !facts.error.empty() ? fmt(lmsg::err_ffmpeg_unrunnable, {facts.error})
-            : probe_error.empty() ? "no video track" : probe_error;
+    if (!cancel.load())
+        error = app::ffmpeg_failure_text(job.ffmpeg_exe, facts.error,
+                                         app::FfmpegPathAt::Settings, cancel, probe_error);
+    if (cancel.load()) error = lmsg::err_cancelled.get();
+    else if (error.empty()) error = probe_error.empty() ? "no video track" : probe_error;
     return false;
 }
 
@@ -2874,6 +2892,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.decoder = job.force_external_decode ? app::FrameDecoder::Ffmpeg
                                           : app::FrameDecoder::Auto;
     fx.ffmpeg_exe = job.ffmpeg_exe;
+    fx.ffmpeg_path_at = app::FfmpegPathAt::Settings;
     fx.skip = frame_skip(input_fps(job, in), src_fps);
     fx.max_frames = job.max_frames;
     fx.sync_tracks = job.sync_tracks;
@@ -3242,7 +3261,7 @@ bool DatasetPrep::extract_video_ffmpeg(const PrepJob& job, const PrepInput& in,
                                        PrepResult& out, std::string& error) {
     const fs::path ws = job.workspace;
     if (!command_exists(job.ffmpeg_exe)) {
-        error = fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe});
+        error = app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     log(fmt(lmsg::video_input, {in.path}), /*detail=*/false);
@@ -3459,7 +3478,7 @@ bool DatasetPrep::extract_360_ffmpeg(const PrepJob& job, const PrepInput& in,
                                      const std::string& images, PrepResult& out,
                                      std::string& error) {
     if (!command_exists(job.ffmpeg_exe)) {
-        error = fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe});
+        error = app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     const std::vector<app::Pano360View> views =

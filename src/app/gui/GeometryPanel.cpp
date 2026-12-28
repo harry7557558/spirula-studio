@@ -659,7 +659,7 @@ void GeometryPanel::draw(const GeometryJob& job) {
         n_frames = (int)_frames.size();
         if (!_source_note.empty()) ui::TextDisabledRaw(_source_note);
         if (!_error.empty())
-            ui::TextColoredWrappedRaw(kErr, _error);
+            ui::TextColoredWrappedRaw(app::is_ffmpeg_missing_text(_error) ? kWarn : kErr, _error);
         else if (!_status.empty())
             ui::TextDisabledRaw(_status);
         else if (!_cost_note.empty())

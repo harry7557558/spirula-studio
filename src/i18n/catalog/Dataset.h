@@ -7589,24 +7589,6 @@ SS_MSG(preview_try_it,
     PT("Testar"),        IT("Prova"),        NL("Uitproberen"),  RU("Проверить"),
     TR("Dene"));
 
-// Shown in the preview when this machine has no in-process video decoding, so
-// the frame has to come from ffmpeg, and ffmpeg is not there either.
-// {0} the command that was looked for.
-SS_MSG(preview_needs_ffmpeg,
-    EN("This video can only be read here with ffmpeg, which was not found ('{0}').\nInstall it, or set its path under Tool locations."),
-    JA("この動画をここで読むには ffmpeg が必要ですが、見つかりませんでした（{0}）。\nffmpeg を入れるか、「外部ツールの場所」でパスを指定してください。"),
-    ZH_HANS("这里只能用 ffmpeg 读取该视频，但没有找到它（{0}）。\n请安装 ffmpeg，或在“工具位置”中指定它的路径。"),
-    ZH_HANT("這裡只能用 ffmpeg 讀取該影片，但沒有找到它（{0}）。\n請安裝 ffmpeg，或在「工具位置」中指定它的路徑。"),
-    KO("이 동영상은 여기서 ffmpeg으로만 읽을 수 있는데 ffmpeg을 찾지 못했습니다({0}). ffmpeg을 설치하거나 '도구 위치'에서 경로를 지정하세요."),
-    DE("Dieses Video lässt sich hier nur mit ffmpeg lesen, und ffmpeg wurde nicht gefunden ('{0}').\nInstallieren Sie es, oder tragen Sie seinen Pfad unter \"Speicherorte der Werkzeuge\" ein."),
-    FR("Cette vidéo ne peut être lue ici qu'avec ffmpeg, qui est introuvable (« {0} »).\nInstallez-le, ou indiquez son chemin sous « Emplacement des outils »."),
-    ES("Aquí este vídeo solo se puede leer con ffmpeg, que no se ha encontrado («{0}»).\nInstálelo, o indique su ruta en «Ubicación de las herramientas»."),
-    PT("Aqui este vídeo só pode ser lido com o ffmpeg, que não foi encontrado (\"{0}\").\nInstale-o, ou informe o caminho dele em \"Local das ferramentas\"."),
-    IT("Qui questo video si può leggere solo con ffmpeg, che non è stato trovato (\"{0}\").\nLo installi, oppure indichi il suo percorso in \"Percorsi degli strumenti\"."),
-    NL("Deze video kan hier alleen met ffmpeg worden gelezen, en ffmpeg is niet gevonden ('{0}').\nInstalleer het, of geef het pad op onder \"Locatie van hulpprogramma's\"."),
-    RU("Здесь это видео читается только через ffmpeg, а он не найден («{0}»).\nУстановите его или укажите путь в разделе «Расположение инструментов»."),
-    TR("Bu video burada yalnızca ffmpeg ile okunabilir, ffmpeg ise bulunamadı ('{0}').\nKurun ya da yolunu \"Araç konumları\" altında belirtin."));
-
 // Neither the built-in decoder nor ffmpeg produced a picture.
 SS_MSG(preview_frame_unreadable,
     EN("No frame could be read from this video."),
@@ -10008,68 +9990,68 @@ SS_MSG(sfm_ba_cpu_help,
     TR("En büyük adımı CPU üzerinde çözer. Daha yavaştır, ancak GPU sürücü sıfırlaması ve kaynak çekişmesini önler. GPU hataları da otomatik geçiş başlatır."));
 
 SS_MSG(use_ffmpeg,
-    EN("Extract frames with ffmpeg"),
-    JA("フレームの切り出しに ffmpeg を使う"),
-    ZH_HANS("用 ffmpeg 抽取帧"),
-    ZH_HANT("用 ffmpeg 抽取影格"),
-    KO("ffmpeg으로 프레임 추출"),
-    DE("Bilder mit ffmpeg extrahieren"),
-    FR("Extraire les images avec ffmpeg"),
-    ES("Extraer los fotogramas con ffmpeg"),
-    PT("Extrair os quadros com ffmpeg"),
-    IT("Estrarre i fotogrammi con ffmpeg"),
-    NL("Beelden met ffmpeg uithalen"),
-    RU("Извлекать кадры через ffmpeg"),
-    TR("Kareleri ffmpeg ile çıkar"));
+    EN("Extract frames with FFmpeg"),
+    JA("フレームの切り出しに FFmpeg を使う"),
+    ZH_HANS("用 FFmpeg 抽取帧"),
+    ZH_HANT("用 FFmpeg 抽取影格"),
+    KO("FFmpeg으로 프레임 추출"),
+    DE("Bilder mit FFmpeg extrahieren"),
+    FR("Extraire les images avec FFmpeg"),
+    ES("Extraer los fotogramas con FFmpeg"),
+    PT("Extrair os quadros com FFmpeg"),
+    IT("Estrarre i fotogrammi con FFmpeg"),
+    NL("Beelden met FFmpeg uithalen"),
+    RU("Извлекать кадры через FFmpeg"),
+    TR("Kareleri FFmpeg ile çıkar"));
 
 SS_MSG(use_ffmpeg_help,
-    EN("Use an external ffmpeg instead of decoding on the GPU. Worth trying "
+    EN("Use an external FFmpeg instead of decoding on the GPU. Worth trying "
        "for a codec or colour transfer the driver mishandles."),
-    JA("GPU でデコードする代わりに外部の ffmpeg を使います。ドライバの扱いが"
+    JA("GPU でデコードする代わりに外部の FFmpeg を使います。ドライバの扱いが"
        "おかしいコーデックや色変換特性のときに試す価値があります。"),
-    ZH_HANS("改用外部 ffmpeg，而不在 GPU 上解码。遇到驱动处理不当的编解码器或"
+    ZH_HANS("改用外部 FFmpeg，而不在 GPU 上解码。遇到驱动处理不当的编解码器或"
             "色彩传递特性时值得一试。"),
-    ZH_HANT("改用外部 ffmpeg，而不在 GPU 上解碼。遇到驅動處理不當的編解碼器或"
+    ZH_HANT("改用外部 FFmpeg，而不在 GPU 上解碼。遇到驅動處理不當的編解碼器或"
             "色彩傳遞特性時值得一試。"),
-    KO("GPU에서 디코딩하는 대신 외부 ffmpeg을 씁니다. 드라이버가 잘못 다루는 "
+    KO("GPU에서 디코딩하는 대신 외부 FFmpeg을 씁니다. 드라이버가 잘못 다루는 "
        "코덱이나 색 전달 특성일 때 시도해 볼 만합니다."),
-    DE("Ein externes ffmpeg statt der GPU-Dekodierung benutzen. Einen Versuch "
+    DE("Ein externes FFmpeg statt der GPU-Dekodierung benutzen. Einen Versuch "
        "wert bei einem Codec oder einer Farbübertragung, mit denen der Treiber "
        "nicht zurechtkommt."),
-    FR("Utiliser un ffmpeg externe plutôt que le décodage sur le GPU. À "
+    FR("Utiliser un FFmpeg externe plutôt que le décodage sur le GPU. À "
        "essayer pour un codec ou une fonction de transfert que le pilote gère "
        "mal."),
-    ES("Usar un ffmpeg externo en lugar de decodificar en la GPU. Vale la pena "
+    ES("Usar un FFmpeg externo en lugar de decodificar en la GPU. Vale la pena "
        "probarlo con un códec o una transferencia de color que el controlador "
        "maneje mal."),
-    PT("Usar um ffmpeg externo em vez de decodificar na GPU. Vale tentar com "
+    PT("Usar um FFmpeg externo em vez de decodificar na GPU. Vale tentar com "
        "um codec ou uma transferência de cor que o driver trate mal."),
-    IT("Usare un ffmpeg esterno invece della decodifica su GPU. Vale la pena "
+    IT("Usare un FFmpeg esterno invece della decodifica su GPU. Vale la pena "
        "provarlo per un codec o una funzione di trasferimento che il driver "
        "gestisce male."),
-    NL("Een externe ffmpeg gebruiken in plaats van decoderen op de GPU. Het "
+    NL("Een externe FFmpeg gebruiken in plaats van decoderen op de GPU. Het "
        "proberen waard bij een codec of kleuroverdracht die het "
        "stuurprogramma verkeerd aanpakt."),
-    RU("Использовать внешний ffmpeg вместо декодирования на GPU. Стоит "
+    RU("Использовать внешний FFmpeg вместо декодирования на GPU. Стоит "
        "попробовать при кодеке или передаточной функции цвета, с которыми "
        "драйвер справляется плохо."),
-    TR("GPU'da çözmek yerine harici bir ffmpeg kullanın. Sürücünün yanlış "
+    TR("GPU'da çözmek yerine harici bir FFmpeg kullanın. Sürücünün yanlış "
        "işlediği bir kodek veya renk aktarımı için denemeye değer."));
 
 SS_MSG(use_ffmpeg_always,
-    EN("This build always uses ffmpeg for video."),
-    JA("このビルドは動画に常に ffmpeg を使います。"),
-    ZH_HANS("这个版本处理视频时始终使用 ffmpeg。"),
-    ZH_HANT("這個版本處理影片時始終使用 ffmpeg。"),
-    KO("이 빌드는 동영상에 항상 ffmpeg을 씁니다."),
-    DE("Dieser Build benutzt für Video immer ffmpeg."),
-    FR("Cette version utilise toujours ffmpeg pour la vidéo."),
-    ES("Esta compilación siempre usa ffmpeg para el vídeo."),
-    PT("Esta compilação sempre usa ffmpeg para vídeo."),
-    IT("Questa build usa sempre ffmpeg per il video."),
-    NL("Deze build gebruikt voor video altijd ffmpeg."),
-    RU("Эта сборка всегда использует ffmpeg для видео."),
-    TR("Bu sürüm video için her zaman ffmpeg kullanır."));
+    EN("This build always uses FFmpeg for video."),
+    JA("このビルドは動画に常に FFmpeg を使います。"),
+    ZH_HANS("这个版本处理视频时始终使用 FFmpeg。"),
+    ZH_HANT("這個版本處理影片時始終使用 FFmpeg。"),
+    KO("이 빌드는 동영상에 항상 FFmpeg을 씁니다."),
+    DE("Dieser Build benutzt für Video immer FFmpeg."),
+    FR("Cette version utilise toujours FFmpeg pour la vidéo."),
+    ES("Esta compilación siempre usa FFmpeg para el vídeo."),
+    PT("Esta compilação sempre usa FFmpeg para vídeo."),
+    IT("Questa build usa sempre FFmpeg per il video."),
+    NL("Deze build gebruikt voor video altijd FFmpeg."),
+    RU("Эта сборка всегда использует FFmpeg для видео."),
+    TR("Bu sürüm video için her zaman FFmpeg kullanır."));
 
 // ===========================================================================
 // Advanced: external COLMAP
@@ -10920,35 +10902,35 @@ SS_MSG(colmap_executable,
     TR("colmap çalıştırılabiliri"));
 
 SS_MSG(ffmpeg_executable,
-    EN("ffmpeg executable"),
-    JA("ffmpeg の実行ファイル"),
-    ZH_HANS("ffmpeg 可执行文件"),
-    ZH_HANT("ffmpeg 執行檔"),
-    KO("ffmpeg 실행 파일"),
-    DE("ffmpeg-Programmdatei"),
-    FR("exécutable ffmpeg"),
-    ES("ejecutable de ffmpeg"),
-    PT("executável do ffmpeg"),
-    IT("eseguibile ffmpeg"),
-    NL("ffmpeg-programma"),
-    RU("исполняемый файл ffmpeg"),
-    TR("ffmpeg çalıştırılabiliri"));
+    EN("FFmpeg executable"),
+    JA("FFmpeg の実行ファイル"),
+    ZH_HANS("FFmpeg 可执行文件"),
+    ZH_HANT("FFmpeg 執行檔"),
+    KO("FFmpeg 실행 파일"),
+    DE("FFmpeg-Programmdatei"),
+    FR("exécutable FFmpeg"),
+    ES("ejecutable de FFmpeg"),
+    PT("executável do FFmpeg"),
+    IT("eseguibile FFmpeg"),
+    NL("FFmpeg-programma"),
+    RU("исполняемый файл FFmpeg"),
+    TR("FFmpeg çalıştırılabiliri"));
 
 SS_MSG(ffmpeg_executable_help_fallback,
-    EN("Only used when frame extraction falls back to ffmpeg."),
-    JA("フレームの切り出しが ffmpeg にフォールバックしたときだけ使われます。"),
-    ZH_HANS("只有当抽帧回退到 ffmpeg 时才会用到。"),
-    ZH_HANT("只有當抽格回退到 ffmpeg 時才會用到。"),
-    KO("프레임 추출이 ffmpeg으로 넘어갈 때만 쓰입니다."),
-    DE("Wird nur benutzt, wenn die Bildextraktion auf ffmpeg zurückfällt."),
-    FR("Utilisé seulement quand l'extraction des images retombe sur ffmpeg."),
-    ES("Solo se usa cuando la extracción de fotogramas recurre a ffmpeg."),
-    PT("Só é usado quando a extração de quadros recorre ao ffmpeg."),
-    IT("Usato solo quando l'estrazione dei fotogrammi ripiega su ffmpeg."),
+    EN("Only used when frame extraction falls back to FFmpeg."),
+    JA("フレームの切り出しが FFmpeg にフォールバックしたときだけ使われます。"),
+    ZH_HANS("只有当抽帧回退到 FFmpeg 时才会用到。"),
+    ZH_HANT("只有當抽格回退到 FFmpeg 時才會用到。"),
+    KO("프레임 추출이 FFmpeg으로 넘어갈 때만 쓰입니다."),
+    DE("Wird nur benutzt, wenn die Bildextraktion auf FFmpeg zurückfällt."),
+    FR("Utilisé seulement quand l'extraction des images retombe sur FFmpeg."),
+    ES("Solo se usa cuando la extracción de fotogramas recurre a FFmpeg."),
+    PT("Só é usado quando a extração de quadros recorre ao FFmpeg."),
+    IT("Usato solo quando l'estrazione dei fotogrammi ripiega su FFmpeg."),
     NL("Wordt alleen gebruikt als het uithalen van beelden terugvalt op "
-       "ffmpeg."),
-    RU("Используется, только если извлечение кадров переходит на ffmpeg."),
-    TR("Yalnızca kare çıkarma ffmpeg'e düştüğünde kullanılır."));
+       "FFmpeg."),
+    RU("Используется, только если извлечение кадров переходит на FFmpeg."),
+    TR("Yalnızca kare çıkarma FFmpeg'e düştüğünde kullanılır."));
 
 SS_MSG(ffmpeg_executable_help_always,
     EN("Used to extract frames from video."),

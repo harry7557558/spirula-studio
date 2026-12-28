@@ -354,7 +354,8 @@ void GuiApp::draw_dataset_action(bool running, bool cloud_only) {
         else
             ui::TextColoredWrapped(kOk, dmsg::cloud_done_at, {cloud});
     } else if (st.failed) {
-        ui::TextColoredWrapped(kErr, dmsg::failed, {st.err});
+        ui::TextColoredWrapped(app::is_ffmpeg_missing_text(st.err) ? kWarn : kErr, dmsg::failed,
+                               {st.err});
     } else if (st.cancelled) {
         ui::TextColored(kDim, dmsg::cancelled);
     }

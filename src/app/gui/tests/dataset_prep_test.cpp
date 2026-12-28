@@ -462,6 +462,35 @@ void test_model_masking_needs_segmentation() {
 
 // A HEIC folder is never read in place, and a run with nothing that can read
 // it names the decoder it needed and leaves no half-written JPEG behind.
+#ifndef _WIN32
+// Stands in for ffmpeg: a frame for any seek up to 9.9 s, nothing after it.
+void test_ffmpeg_still_failures() {
+    const fs::path dir = scratch("still");
+    const fs::path fake = dir / "ffmpeg", still = dir / "still.jpg";
+    auto script = [&](const std::string& body) {
+        std::ofstream(fake) << "#!/bin/sh\n" << body;
+        fs::permissions(fake, fs::perms::owner_all);
+    };
+    const std::atomic<bool> never{false};
+    std::string said;
+    auto extract = [&](double at) {
+        return gui::ffmpeg_extract_frames(fake.string(), "clip.mp4", at, {0}, {still.string()},
+                                          never, {}, &said);
+    };
+    script("while [ $# -gt 1 ]; do [ \"$1\" = -ss ] && at=$2; shift; done\n"
+           "[ \"$(echo \"$at\" | tr -d .)\" -gt 9900 ] || echo frame > \"$1\"\n");
+    check(extract(5.0) && said.empty(), "a frame inside the clip is read");
+    check(extract(10.0), "past the last frame, one just before it is read");
+    check(!extract(20.0) && said.empty(), "far past it nothing is");
+
+    script("echo '[in#0 @ 0x55d0] Error opening input: Operation not permitted' >&2\n"
+           "echo 'Error opening input files.' >&2\nexit 255\n");
+    const bool refused = !extract(0.0);
+    check(refused && said == "Error opening input: Operation not permitted",
+          "ffmpeg's own reason comes back: " + said);
+}
+#endif
+
 void test_heif_folder() {
     const fs::path root = scratch("heif");
     const fs::path photos = root / "photos", ws = root / "dataset";
@@ -485,9 +514,8 @@ void test_heif_folder() {
     gui::RunProgress prog;
     std::string err;
     const bool ran = run_prep(job, prog, err);
-    check(!ran && err == spirula::i18n::format(spirula::i18n::msg::log::err_ffmpeg_missing,
-                                               {job.ffmpeg_exe}),
-          "without a decoder the run names ffmpeg: " + err);
+    check(!ran && err == app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings),
+          "without a decoder the run asks for ffmpeg: " + err);
     std::error_code ec;
     check(!fs::exists(ws / "images" / "d.jpg", ec) &&
               !fs::exists(ws / "images" / "d.jpg.part", ec),
@@ -1218,6 +1246,9 @@ int main() {
     test_segment_masks_workspace();
     test_model_masking_needs_segmentation();
     test_heif_folder();
+#ifndef _WIN32
+    test_ffmpeg_still_failures();
+#endif
     test_skipped_photos();
     test_move_across_drives();
     test_frames_reel_counts_images();

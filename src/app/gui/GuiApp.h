@@ -1245,6 +1245,7 @@ private:
     float _source_preview_h = 540.0f;   // unscaled; the one-column layout's share
     std::string _ffmpeg_checked;
     bool _ffmpeg_found = false;
+    double _ffmpeg_checked_at = 0.0;
     bool _source_gpu_asked = false;   // a video preview froze the device, or tried to
     bool _lost_device_pending = false; // the inference device is lost and not yet freed
     void select_source(const std::string& path, bool scan);
