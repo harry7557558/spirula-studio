@@ -1137,6 +1137,9 @@ static bool loses_fields(const JsonValue& input, const JsonValue& saved, const s
                     if (identity) continue;
                 }
             }
+            // Default camera size is omitted from both source and keyframe styles.
+            if (parent == "style" && name == "camera_scale" &&
+                child.type == JsonValue::Type::Number && child.num == 1.0) continue;
             if (parent == "keyframes") {
                 if ((name == "hold" && flag && !child.b) || (name == "roll" && zero)) continue;
                 if (name == "looks" && child.is_array() && child.arr.empty()) continue;
