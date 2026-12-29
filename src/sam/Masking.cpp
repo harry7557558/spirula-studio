@@ -627,7 +627,14 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
             s.error = e.what();
             return failed();
         }
+        // Grounding DINO boxes the whole frame for a phrase it cannot place (0.32
+        // for "sky" indoors, 0.59 on real sky), and SAM fills that box: as a
+        // feature mask it hides the frame. SAM 3 has no such failure.
+        const float whole_w = 0.95f * scaled_w, whole_h = 0.95f * scaled_h;
         for (const gdino::Detection& b : boxes) {
+            const size_t k = (size_t)b.phrase;
+            const bool feature = k >= s.pos.size() + s.neg.size();
+            if (feature && b.x1 - b.x0 >= whole_w && b.y1 - b.y0 >= whole_h) continue;
             sam::VisualPrompt vp;
             vp.box = {b.x0, b.y0, b.x1, b.y1};
             vp.use_box = true;
@@ -639,11 +646,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
             r.detections.resize(1);
             r.detections[0].box = vp.box;
             r.detections[0].score = b.score;
-            const size_t k = (size_t)b.phrase;
-            Impl::append(k < s.pos.size()                ? all
-                         : k < s.pos.size() + s.neg.size() ? neg
-                                                           : feat_found,
-                         r);
+            Impl::append(feature ? feat_found : k < s.pos.size() ? all : neg, r);
         }
     }
 
@@ -725,18 +728,6 @@ bool Masker::finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
     // With nothing to keep by name, "keep the named" would keep nothing.
     emit(hit, s.opts.keep_prompted && hasTarget(), out);
     if (want_features) {
-        // Grounding DINO answers a phrase it cannot place with a box round the
-        // whole frame (0.32 for "sky" indoors, 0.59 on real sky), which SAM
-        // fills with everything: as a feature mask that hides the frame.
-        const float fw = 0.95f * scaled_w, fh = 0.95f * scaled_h;
-        auto& fd = st.feat_found.detections;
-        if (!s.class_mode)
-            fd.erase(std::remove_if(fd.begin(), fd.end(),
-                                    [&](const sam::Detection& d) {
-                                        return d.box.x1 - d.box.x0 >= fw &&
-                                               d.box.y1 - d.box.y0 >= fh;
-                                    }),
-                     fd.end());
         // No margin: it covers the halo round a moving object, and grown into
         // the skyline it would take the rooftops a distant scene registers by.
         std::vector<uint8_t> covered(n, 0);
