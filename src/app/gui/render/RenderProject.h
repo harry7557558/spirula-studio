@@ -165,6 +165,11 @@ struct ShotMix {
 };
 ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end);
 
+// Whether shot `i`'s way in, or its own way out, plays whole: NoTime when the
+// video is too short for it, CutOff when another shot or transition is on.
+enum class TransitionFit { Whole, NoTime, CutOff };
+TransitionFit transition_fit(const std::vector<Shot>& shots, int i, bool out, double end);
+
 struct Source {
     std::string path;                   // what was opened, as the viewer took it
     SourceStyle style;

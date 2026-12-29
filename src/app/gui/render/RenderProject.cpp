@@ -338,6 +338,17 @@ void shot_defaults(Shot& s) { transition_defaults(s.transition, s.param, s.colou
 
 void exit_defaults(ShotExit& e) { transition_defaults(e.transition, e.param, e.colour, e.camera); }
 
+static double exit_length(const ShotExit& e) {
+    return e.transition == Transition::Cut ? 0.0 : e.duration;
+}
+
+// When shot `i` starts to leave its own way.
+static double exit_from(const std::vector<Shot>& shots, int i, double end) {
+    const ShotExit& e = shots[(size_t)i].exit;
+    return i + 1 < (int)shots.size() ? shots[(size_t)i + 1].start + e.offset
+                                     : end - exit_length(e) + e.offset;
+}
+
 ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end) {
     ShotMix m;
     const int n = (int)shots.size();
@@ -352,14 +363,9 @@ ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end) {
         p = std::min((t - sh.start) / sh.duration, 1.0);
     m.in = j;
     m.u_in = p;
-    auto from_of = [&](int i) {
-        const ShotExit& e = shots[(size_t)i].exit;
-        const double dur = e.transition == Transition::Cut ? 0.0 : e.duration;
-        return i + 1 < n ? shots[(size_t)i + 1].start + e.offset : end - dur + e.offset;
-    };
     auto leaving = [&](int i) {
         const ShotExit& e = shots[(size_t)i].exit;
-        const double from = from_of(i);
+        const double from = exit_from(shots, i, end);
         if (e.transition == Transition::Cut || e.duration <= 1e-6) return t >= from ? 1.0 : 0.0;
         return std::clamp((t - from) / e.duration, 0.0, 1.0);
     };
@@ -372,7 +378,7 @@ ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end) {
         }
     }
     // Gone early, before the next one arrives; or the last, on its way out.
-    if (m.out < 0 && shots[(size_t)j].exit.own && t >= from_of(j) &&
+    if (m.out < 0 && shots[(size_t)j].exit.own && t >= exit_from(shots, j, end) &&
         (j + 1 < n ? t < shots[(size_t)j + 1].start : true)) {
         m.own = true;
         m.out = j;
@@ -384,6 +390,29 @@ ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end) {
         m.u_out = p;
     }
     return m;
+}
+
+TransitionFit transition_fit(const std::vector<Shot>& shots, int i, bool out, double end) {
+    const int n = (int)shots.size();
+    const Shot& s = shots[(size_t)i];
+    const double eps = 1e-6;
+    const double len = out ? exit_length(s.exit) : s.transition == Transition::Cut ? 0.0 : s.duration;
+    if (len <= eps || (out && !s.exit.own)) return TransitionFit::Whole;
+    const bool last = i + 1 >= n;
+    const double from = out ? exit_from(shots, i, end) : s.start, to = from + len;
+    // A way in lasts until the next shot, a way out until the one after that.
+    const int over = i + (out ? 2 : 1);
+    const double taken = over < n ? shots[(size_t)over].start : end;
+    if (to > std::min(taken, end) + eps) return taken < end ? TransitionFit::CutOff : TransitionFit::NoTime;
+    if (from < s.start - eps) return last ? TransitionFit::NoTime : TransitionFit::CutOff;
+    // Until the shot before has left, this one does not start to leave.
+    double held = s.start;
+    if (i > 0 && shots[(size_t)i - 1].exit.own)
+        held = std::max(held, exit_from(shots, i - 1, end) + exit_length(shots[(size_t)i - 1].exit));
+    if (out && !last) held = std::min(held, shots[(size_t)i + 1].start);
+    const bool cut = out ? from < held - eps
+                         : s.exit.own && to > std::max(exit_from(shots, i, end), held) + eps;
+    return cut ? TransitionFit::CutOff : TransitionFit::Whole;
 }
 
 void settle_shots(RenderProject& p) {
@@ -715,6 +744,8 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     } else {
         const bool frames = fps > 0 && text.back() == 'f';
         if (frames || (fps > 0 && text.back() == 's')) text.pop_back();
+        // MSVC streams also accept hexadecimal floats.
+        if (text.find_first_not_of("0123456789.eE+-") != std::string::npos) return false;
         std::istringstream input(text);
         input.imbue(std::locale::classic());
         if (!(input >> std::noskipws >> result) || !input.eof()) return false;

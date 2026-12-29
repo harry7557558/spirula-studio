@@ -203,6 +203,18 @@ void RenderSession::draw_timeline() {
             if (vin > 0.0)
                 dl->AddRectFilled(ImVec2(x, in_top), ImVec2(x1, lane1), shot_col(m.in, 255));
             if (pick_transition && mouse.x >= x && mouse.x < x1) {
+                // With no playback time, a ramp can be thinner than a pixel.
+                // Let the whole lane open it, splitting top and bottom if both apply.
+                if (_project.duration() == 0.0 && shots.size() == 1) {
+                    const Shot& sh = shots.front();
+                    const bool enter = sh.transition != Transition::Cut;
+                    const bool exit = sh.exit.own && sh.exit.transition != Transition::Cut;
+                    if (enter || exit) {
+                        transition_shot = 0;
+                        transition_exit = exit && (!enter || mouse.y < lane0 + lh * 0.5f);
+                        continue;
+                    }
+                }
                 // Incoming paint covers outgoing paint where the two overlap.
                 if (vin > 0.0 && mouse.y >= in_top) {
                     if (m.u_in < 1.0) transition_shot = m.in;
@@ -231,16 +243,24 @@ void RenderSession::draw_timeline() {
         dl->AddLine(ImVec2(x, lane0 - px(2.0f)), ImVec2(x, lane1 + px(1.0f)),
                     hot ? IM_COL32(255, 235, 90, 255) : col, px(hot ? 2.0f : 1.0f));
     };
+    // The last exit's end changes its offset. Like the panel, disable it
+    // when even a zero offset cannot fit the exit in the shot.
+    auto exit_fits = [&](size_t i) {
+        return i + 1 < shots.size() || exit_start((int)i) >= shots[i].start - 1e-6;
+    };
+    // An end past its room has no handle: a drag would shorten it unasked.
     for (size_t i = 0; i < shots.size(); i++) {
         const Shot& sh = shots[i];
-        if (sh.transition != Transition::Cut && sh.duration > 1e-6)
-            handle((int)i, 1, sh.start + sh.duration, IM_COL32(230, 230, 230, 150));
-        if (sh.exit.own && sh.exit.transition != Transition::Cut)
-            handle((int)i, 3, exit_start((int)i) + sh.exit.duration, IM_COL32(230, 230, 230, 150));
+        const double next = i + 1 < shots.size() ? shots[i + 1].start : T;
+        const double in_end = sh.start + sh.duration, out_end = exit_start((int)i) + sh.exit.duration;
+        if (sh.transition != Transition::Cut && sh.duration > 1e-6 && in_end <= next + 1e-6)
+            handle((int)i, 1, in_end, IM_COL32(230, 230, 230, 150));
+        if (sh.exit.own && sh.exit.transition != Transition::Cut && exit_fits(i) && out_end <= T + 1e-6)
+            handle((int)i, 3, out_end, IM_COL32(230, 230, 230, 150));
     }
     for (size_t i = 1; i < shots.size(); i++) handle((int)i, 0, shots[i].start, IM_COL32(20, 20, 24, 255));
     for (size_t i = 0; i < shots.size(); i++)
-        if (shots[i].exit.own)
+        if (shots[i].exit.own && exit_fits(i))
             handle((int)i, 2, exit_start((int)i), IM_COL32(230, 230, 230, 110));
     for (size_t i = 0; i < shots.size(); i++) {
         const std::string name = source_name(shots[i].source);
@@ -386,12 +406,14 @@ void RenderSession::draw_timeline() {
             case 2:
                 // It may leave before the next one comes, not before it came;
                 // the last one's way out keeps its end and so its length moves.
-                if (last) e.duration = std::clamp(T + e.offset - v, frame, std::max(frame, T));
+                if (last) e.duration = std::clamp(T + e.offset - v, frame,
+                                                  std::max(frame, T + e.offset - sh.start));
                 else e.offset = std::clamp(v, sh.start, T) - next;
                 break;
             default:
-                if (last) e.offset = std::clamp(v - T, -T, 0.0);
-                else e.duration = std::clamp(v - exit_start((int)i), frame, std::max(frame, T));
+                if (last) e.offset = std::clamp(v - T, std::min(0.0, sh.start + e.duration - T), 0.0);
+                else e.duration = std::clamp(v - exit_start((int)i), frame,
+                                             std::max(frame, T - exit_start((int)i)));
                 break;
         }
         project_changed();
@@ -427,19 +449,14 @@ void RenderSession::draw_timeline() {
     if (_precision_id == editor && _precision_shot >= 0 && _precision_shot < (int)shots.size()) {
         const size_t i = (size_t)_precision_shot;
         Shot& sh = _project.shots[i];
-        const bool last = i + 1 == shots.size();
-        const double next = last ? T : shots[i + 1].start;
         const double start = _precision_exit ? exit_start((int)i) : sh.start;
-        const double space = !_precision_exit ? next - sh.start :
-                             last ? T + sh.exit.offset - sh.start : T - start;
         const ImVec2 cursor = ImGui::GetCursorScreenPos();
         const float width = std::min(px(148.0f), w);
         ImGui::SetCursorScreenPos(ImVec2(std::clamp(x_of(start), a.x, std::max(a.x, b.x - width)),
                                          lane0 - ImGui::GetFrameHeight()));
         ImGui::SetNextItemWidth(width);
         ImGui::PushID("timeline");
-        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0,
-                            std::clamp(space, 0.0, 3600.0)))
+        if (precision_field(_precision_exit ? sh.exit.duration : sh.duration, fps, 0, 3600.0))
             project_changed();
         ImGui::PopID();
         ImGui::SetCursorScreenPos(cursor);
