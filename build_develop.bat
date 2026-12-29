@@ -77,25 +77,12 @@ exit /b 1
 rem ---------------------------------------------------------------------------
 rem Codegen (optional -- the generated files are committed)
 rem ---------------------------------------------------------------------------
-where python >nul 2>&1 || goto :skip_codegen
-python tools\codegen\generate_headers.py || goto :codegen_warn
-python tools\codegen\generate_kernel_instantiation.py || goto :codegen_warn
-goto :comment_check
-:codegen_warn
-echo codegen failed -- continuing with committed generated files
-goto :comment_check
-:skip_codegen
-echo python not found -- skipping codegen (using committed generated files)
-
-rem ---------------------------------------------------------------------------
-rem Comment-length gate (AGENTS.md), and no source naming a windows.h macro.
-rem Both are also wired into CMake (cmake/SsChecks.cmake), which covers a bare
-rem cmake/ninja build; running them here fails before the configure step.
-rem ---------------------------------------------------------------------------
-:comment_check
-where python >nul 2>&1 || goto :msvc_env
-python tools\check_comment_length.py || exit /b 1
-python tools\check_winmacro.py --quiet || exit /b 1
+where python >nul 2>&1
+if errorlevel 1 (
+    echo python not found -- skipping codegen ^(using committed generated files^)
+) else (
+    python tools\codegen\generate_headers.py && python tools\codegen\generate_kernel_instantiation.py || echo codegen failed -- continuing with committed generated files
+)
 
 rem ---------------------------------------------------------------------------
 rem MSVC environment. vcvars64 is called even when cl is already on PATH: a
@@ -103,7 +90,6 @@ rem machine-wide cl/INCLUDE (e.g. exported from an old developer prompt) can
 rem point at an uninstalled Windows SDK, which breaks compiles with missing
 rem stddef.h/stdlib.h. Re-initializing is harmless in a developer prompt.
 rem ---------------------------------------------------------------------------
-:msvc_env
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VSROOT="
 if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"

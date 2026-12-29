@@ -94,14 +94,6 @@ if command -v python3 >/dev/null 2>&1; then
         { echo "src/core/LicenseTexts.cpp is stale: python3 tools/gen_license_texts.py"; exit 1; }
 fi
 
-# Comment blocks in uncommitted work must fit the AGENTS.md budget, and no
-# source may name a <windows.h> macro. CMake (cmake/SsChecks.cmake) runs both
-# too; running them here fails before the configure step rather than after it.
-if command -v python3 >/dev/null 2>&1; then
-    python3 tools/check_comment_length.py || exit 1
-    python3 tools/check_winmacro.py --quiet || exit 1
-fi
-
 # Homebrew's libomp is keg-only: nothing points at it, so CMake finds no
 # OpenMP and meshing, UV unwrap and metrics run serial (cmake/SsMacBundle.cmake
 # then has no dylib to make static either).
