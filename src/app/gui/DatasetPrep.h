@@ -477,7 +477,6 @@ struct PrepJob {
     // the mask is written, so the PNGs on disk carry it. SIGNED as
     // sam::MaskOptions::dilate_ratio is: negative trims inward.
     float mask_dilate_ratio = 0.05f;
-    int  mask_max_image_size = 1600;
     float mask_threshold = 0.5f;     // detection score a match must reach
     // Box IoU above which the weaker of two detections of one phrase is
     // dropped. Low values thin out a crowd: two people who overlap by a fifth

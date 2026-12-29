@@ -80,90 +80,6 @@ std::vector<std::string> split_phrases(const std::string& s) {
     return out;
 }
 
-std::pair<int, int> mask_grid_size(int width, int height, int max_size) {
-    const int longest = std::max(width, height);
-    if (max_size <= 0 || longest <= max_size || width <= 0 || height <= 0)
-        return {width, height};
-    // Keep the truncation used by the masking script for both axes.
-    const double sc = (double)max_size / (double)longest;
-    return {std::max(1, (int)(width * sc)), std::max(1, (int)(height * sc))};
-}
-
-nn::Image downscale_to_fit(const nn::Image& src, int max_size) {
-    const auto [width, height] = mask_grid_size(src.width, src.height, max_size);
-    if (src.empty() || (width == src.width && height == src.height)) return src;
-    nn::Image out;
-    out.width = width;
-    out.height = height;
-    out.channels = src.channels;
-    out.data.resize((size_t)out.width * out.height * 3);
-
-    const double sx = (double)src.width / out.width;
-    const double sy = (double)src.height / out.height;
-    // Row-parallel: at 4K in, this is tens of milliseconds of the per-frame
-    // budget on one thread and a rounding error on many, and every caller runs
-    // it once per frame with the GPU idle behind it.
-    nn::parallel_for(out.height, [&](int64_t y_lo, int64_t y_hi) {
-    for (int y = (int)y_lo; y < (int)y_hi; ++y) {
-        double fy = (y + 0.5) * sy - 0.5;
-        if (fy < 0.0) fy = 0.0;
-        const int y0 = (int)fy;
-        const int y1 = (y0 < src.height - 1) ? y0 + 1 : y0;
-        const double wy = fy - y0;
-        for (int x = 0; x < out.width; ++x) {
-            double fx = (x + 0.5) * sx - 0.5;
-            if (fx < 0.0) fx = 0.0;
-            const int x0 = (int)fx;
-            const int x1 = (x0 < src.width - 1) ? x0 + 1 : x0;
-            const double wx = fx - x0;
-            for (int c = 0; c < 3; ++c) {
-                const double p00 = src.data[((size_t)y0 * src.width + x0) * 3 + c];
-                const double p01 = src.data[((size_t)y0 * src.width + x1) * 3 + c];
-                const double p10 = src.data[((size_t)y1 * src.width + x0) * 3 + c];
-                const double p11 = src.data[((size_t)y1 * src.width + x1) * 3 + c];
-                const double v = (1 - wy) * ((1 - wx) * p00 + wx * p01) +
-                                 wy * ((1 - wx) * p10 + wx * p11);
-                out.data[((size_t)y * out.width + x) * 3 + c] =
-                    (uint8_t)std::min(255, std::max(0, (int)(v + 0.5)));
-            }
-        }
-    }
-    }, /*min_chunk=*/16);
-    return out;
-}
-
-namespace {
-
-// Nearest-neighbour preserves the binary mask on the source grid.
-void upscale_nearest(const std::vector<uint8_t>& src, int sw, int sh,
-                     std::vector<uint8_t>& dst, int dw, int dh) {
-    dst.resize((size_t)dw * dh);
-    if (dst.empty()) return;
-    std::vector<int> sx;
-    if (sw != dw) {
-        sx.resize(dw);
-        for (int x = 0; x < dw; ++x) sx[x] = (int)((int64_t)x * sw / dw);
-    }
-    nn::parallel_for(dh, [&](int64_t y_lo, int64_t y_hi) {
-        int previous_sy = -1;
-        for (int64_t y = y_lo; y < y_hi; ++y) {
-            const int sy = (int)(y * sh / dh);
-            const uint8_t* src_row = src.data() + (size_t)sy * sw;
-            uint8_t* dst_row = dst.data() + (size_t)y * dw;
-            if (sy == previous_sy) {
-                std::memcpy(dst_row, dst_row - dw, dw);
-            } else if (sw == dw) {
-                std::memcpy(dst_row, src_row, dw);
-            } else {
-                for (int x = 0; x < dw; ++x) dst_row[x] = src_row[sx[x]];
-            }
-            previous_sy = sy;
-        }
-    }, /*min_chunk=*/64);
-}
-
-}  // namespace
-
 struct Masker::Impl {
     sam::Session session;
     birefnet::Predictor subject;
@@ -196,19 +112,6 @@ struct Masker::Impl {
                               r.detections.end());
     }
 
-    // Convert clicks and boxes from source pixels to the mask grid.
-    static sam::VisualPrompt scaled_prompt(const sam::VisualPrompt& in, double fx,
-                                           double fy) {
-        sam::VisualPrompt vp = in;
-        for (auto& p : vp.pos_points) { p.x = (float)(p.x * fx); p.y = (float)(p.y * fy); }
-        for (auto& p : vp.neg_points) { p.x = (float)(p.x * fx); p.y = (float)(p.y * fy); }
-        vp.box.x0 = (float)(vp.box.x0 * fx);
-        vp.box.x1 = (float)(vp.box.x1 * fx);
-        vp.box.y0 = (float)(vp.box.y0 * fy);
-        vp.box.y1 = (float)(vp.box.y1 * fy);
-        return vp;
-    }
-
     // Phrases to the loaded pack's channels, once each.
     bool class_channels(const std::vector<std::string>& phrases, std::vector<Channel>& out,
                         std::string& err) const {
@@ -229,20 +132,41 @@ struct Masker::Impl {
         return true;
     }
 
-    // For the overlay and the subject mask's margin; the pipeline's own
-    // mask_bounding_box lives behind sam/pipeline/, which this file is not part of.
+    // For the overlay and the subject mask's margin; false and {} when empty. The
+    // pipeline's mask_bounding_box lives behind sam/pipeline/, which this file is not part of.
+    static bool find_box(const sam::Mask& m, sam::Box& box) {
+        box = {};
+        const int w = m.width, h = m.height;
+        if (w <= 0 || h <= 0) return false;
+        // Each row's first and last set pixel, rows in parallel: a frame-sized mask a class.
+        std::vector<int> first((size_t)h, -1), last((size_t)h, -1);
+        nn::parallel_for(h, [&](int64_t lo, int64_t hi) {
+            for (int64_t y = lo; y < hi; ++y) {
+                const uint8_t* row = m.data.data() + (size_t)y * w;
+                int a = 0, b = w - 1;
+                while (a < w && row[a] <= 127) ++a;
+                if (a == w) continue;
+                while (row[b] <= 127) --b;
+                first[(size_t)y] = a;
+                last[(size_t)y] = b;
+            }
+        }, /*min_chunk=*/64);
+        int x0 = w, y0 = -1, x1 = -1, y1 = -1;
+        for (int y = 0; y < h; ++y) {
+            if (first[(size_t)y] < 0) continue;
+            if (y0 < 0) y0 = y;
+            y1 = y;
+            x0 = std::min(x0, first[(size_t)y]);
+            x1 = std::max(x1, last[(size_t)y]);
+        }
+        if (y0 < 0) return false;
+        box = {(float)x0, (float)y0, (float)x1, (float)y1};
+        return true;
+    }
     static sam::Box bounding_box(const sam::Mask& m) {
-        int x0 = m.width, y0 = m.height, x1 = -1, y1 = -1;
-        for (int y = 0; y < m.height; ++y)
-            for (int x = 0; x < m.width; ++x)
-                if (m.data[(size_t)y * m.width + x] > 127) {
-                    if (x < x0) x0 = x;
-                    if (x > x1) x1 = x;
-                    if (y < y0) y0 = y;
-                    if (y > y1) y1 = y;
-                }
-        if (x1 < 0) return {};
-        return {(float)x0, (float)y0, (float)x1, (float)y1};
+        sam::Box box;
+        find_box(m, box);
+        return box;
     }
 };
 
@@ -410,11 +334,11 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
 }
 
 struct MaskStage::Data {
-    int width = 0, height = 0;         // the caller's image
-    int scaled_w = 0, scaled_h = 0;    // the mask grid
-    nn::Image scaled;                  // the RGB on the grid, where a model reads it capped
-    ssnet::Input input;                // the class pack's, until infer() runs it
-    std::vector<float> logits;         // and what it answered, on the grid
+    int width = 0, height = 0;         // the caller's image, and every mask's
+    std::vector<float> subject;        // BiRefNet's input, until infer() runs it
+    ssnet::Input input;                // the class pack's, until infer() queues it
+    ssnet::Pending pass;               // ... and its head, until finish() reads it
+    std::vector<std::pair<int, bool>> picks;  // that pass's planes: channel, invert
     bool features = false;
     sam::Result all, neg, feat_found;
     std::string error;
@@ -443,24 +367,12 @@ bool Masker::prepare(const nn::Image& image, MaskStage& stage) const {
     st = MaskStage::Data();
     st.width = image.width;
     st.height = image.height;
-    const auto scaled_size = mask_grid_size(image.width, image.height, s.opts.max_size);
-    st.scaled_w = scaled_size.first;
-    st.scaled_h = scaled_size.second;
-    const bool capped = st.scaled_w != image.width || st.scaled_h != image.height;
+    // Each model resizes the frame once, from the source, to the size it runs at.
     try {
-        if (capped && (s.subject_mode || s.class_mode || !s.opts.detector.empty()))
-            st.scaled = downscale_to_fit(image, s.opts.max_size);
-        if (s.class_mode) {
-            const nn::Image& rgb = st.scaled.empty() ? image : st.scaled;
-            std::vector<float> f(rgb.data.size());
-            const uint8_t* src = rgb.data.data();
-            float* dst = f.data();
-            nn::parallel_for((int64_t)f.size(), [src, dst](int64_t lo, int64_t hi) {
-                for (int64_t i = lo; i < hi; ++i) dst[i] = src[i] * (1.0f / 255.0f);
-            }, /*min_chunk=*/65536);
-            st.input = s.classes.prepare(f.data(), rgb.width, rgb.height, st.scaled_w, st.scaled_h);
-            st.scaled = nn::Image();
-        }
+        if (s.subject_mode) st.subject = birefnet::Predictor::prepare(image);
+        if (s.class_mode)
+            st.input = s.classes.prepare(image.data.data(), image.width, image.height,
+                                         image.width, image.height);
     } catch (const std::exception& e) {
         st.error = e.what();
         return false;
@@ -477,10 +389,6 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
     // No decoder passes for a second mask nobody reads.
     const std::vector<std::string> no_phrases;
     const std::vector<std::string>& feat = features ? s.feat : no_phrases;
-    const int scaled_w = st.scaled_w, scaled_h = st.scaled_h;
-    const nn::Image& rgb = st.scaled.empty() ? image : st.scaled;
-    const double fx = (double)scaled_w / std::max(1, image.width);
-    const double fy = (double)scaled_h / std::max(1, image.height);
     sam::Result& all = st.all;
     sam::Result& neg = st.neg;
     sam::Result& feat_found = st.feat_found;
@@ -495,9 +403,10 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         // polarity below treat it exactly as they treat a prompted object.
         try {
             sam::Detection d;
-            d.mask.width = scaled_w;
-            d.mask.height = scaled_h;
-            d.mask.data = s.subject.segment(rgb);
+            d.mask.width = image.width;
+            d.mask.height = image.height;
+            d.mask.data = s.subject.segment(st.subject, image.width, image.height);
+            st.subject = std::vector<float>();
             d.box = Impl::bounding_box(d.mask);
             d.score = d.mask.iou_score = 1.0f;
             const bool any = std::any_of(d.mask.data.begin(), d.mask.data.end(),
@@ -509,13 +418,27 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         }
     } else if (s.class_mode) {
         try {
-            st.logits = s.classes.forward(st.input);
+            st.picks.clear();
+            for (const auto* chs : {&s.pos_ch, &s.neg_ch, features ? &s.feat_ch : nullptr})
+                if (chs)
+                    for (const Impl::Channel& c : *chs)
+                        st.picks.emplace_back(c.index, c.invert);
+            std::sort(st.picks.begin(), st.picks.end());
+            st.picks.erase(std::unique(st.picks.begin(), st.picks.end()), st.picks.end());
+            // Thresholding the logit at logit(p) is thresholding the sigmoid at p.
+            const float p = std::min(0.999f, std::max(0.001f, s.opts.threshold));
+            const float t = std::log(p / (1.0f - p));
+            std::vector<ssnet::MaskPick> picks;
+            for (const auto& [index, invert] : st.picks)
+                picks.push_back({index, invert ? -t : t, invert});
+            // Nothing reads the head of feature phrases a run does not write.
+            if (!picks.empty()) st.pass = s.classes.submitMasks(st.input, picks);
             st.input = ssnet::Input();
         } catch (const std::exception& e) {
             s.error = e.what();
             return failed();
         }
-    } else if (!s.session.encodeImage(rgb, scaled_w, scaled_h)) {
+    } else if (!s.session.encodeImage(image)) {
         return failed();
     }
 
@@ -566,8 +489,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
             while (!s.pending.empty() && s.pending.front().frame <= frame_id) {
                 const SeedPrompt seed = s.pending.front();
                 s.pending.erase(s.pending.begin());
-                const sam::VisualPrompt vp =
-                    Impl::scaled_prompt(seed.prompt, fx, fy);
+                const sam::VisualPrompt& vp = seed.prompt;
                 // The propagation above ran before this instance existed, so
                 // its mask for THIS frame comes back from the seeding call
                 // itself rather than from that Result.
@@ -597,7 +519,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         for (const SeedPrompt& seed : s.opts.seeds) {
             if (seed.frame != frame_id) continue;
             sam::VisualPrompt& vp = per_object[seed.object];
-            const sam::VisualPrompt sc = Impl::scaled_prompt(seed.prompt, fx, fy);
+            const sam::VisualPrompt& sc = seed.prompt;
             vp.pos_points.insert(vp.pos_points.end(), sc.pos_points.begin(),
                                  sc.pos_points.end());
             vp.neg_points.insert(vp.neg_points.end(), sc.neg_points.begin(),
@@ -622,7 +544,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         try {
             gdino::DetectOptions go;
             go.box_threshold = s.opts.detector_threshold;
-            boxes = s.detector.detect(rgb, phrases, go);
+            boxes = s.detector.detect(image, phrases, go);
         } catch (const std::exception& e) {
             s.error = e.what();
             return failed();
@@ -630,7 +552,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         // Grounding DINO boxes the whole frame for a phrase it cannot place (0.32
         // for "sky" indoors, 0.59 on real sky), and SAM fills that box: as a
         // feature mask it hides the frame. SAM 3 has no such failure.
-        const float whole_w = 0.95f * scaled_w, whole_h = 0.95f * scaled_h;
+        const float whole_w = 0.95f * image.width, whole_h = 0.95f * image.height;
         for (const gdino::Detection& b : boxes) {
             const size_t k = (size_t)b.phrase;
             const bool feature = k >= s.pos.size() + s.neg.size();
@@ -654,7 +576,6 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         Impl::append(neg, phrase_results[i]);
     for (size_t i = positive_count + negative_count; i < phrase_results.size(); ++i)
         Impl::append(feat_found, phrase_results[i]);
-    st.scaled = nn::Image();
     s.frame = frame_id + 1;
     return true;
 }
@@ -665,36 +586,44 @@ bool Masker::finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
     MaskStage::Data& st = *stage.d_;
     if (features_out) *features_out = sam::Mask{};
     const int width = st.width, height = st.height;
-    const int scaled_w = st.scaled_w, scaled_h = st.scaled_h;
-    const bool capped = scaled_w != width || scaled_h != height;
-    const size_t n = (size_t)scaled_w * scaled_h;
+    const size_t n = (size_t)width * height;
     const bool want_features = features_out && st.features && !s.feat.empty();
     sam::Result& all = st.all;
 
     if (s.class_mode) {
         // One detection per class: the margin dilates each of its components
         // on its own, as it does SAM's instances.
-        const size_t C = (size_t)s.classes.channels();
-        if (st.logits.size() != n * C) {
-            st.error = "ssnet: the class logits do not cover the mask grid";
+        std::vector<std::vector<uint8_t>> planes;
+        try {
+            if (st.pass.valid()) planes = s.classes.masks(std::move(st.pass));
+        } catch (const std::exception& e) {
+            st.error = e.what();
             return false;
         }
-        const float p = std::min(0.999f, std::max(0.001f, s.opts.threshold));
-        const float t = std::log(p / (1.0f - p));
+        if (planes.size() != st.picks.size() ||
+            std::any_of(planes.begin(), planes.end(),
+                        [n](const std::vector<uint8_t>& m) { return m.size() != n; })) {
+            st.error = "ssnet: the class masks do not cover the frame";
+            return false;
+        }
+        // A plane serves every phrase of its class; the last of them takes it.
+        std::vector<int> uses(planes.size(), 0);
+        auto plane_of = [&](const Impl::Channel& c) {
+            return (size_t)(std::lower_bound(st.picks.begin(), st.picks.end(),
+                                             std::make_pair(c.index, c.invert)) -
+                            st.picks.begin());
+        };
+        for (const auto* chs : {&s.pos_ch, &s.neg_ch, want_features ? &s.feat_ch : nullptr})
+            if (chs)
+                for (const Impl::Channel& c : *chs) ++uses[plane_of(c)];
         auto detect = [&](const Impl::Channel& c, sam::Result& into) {
+            const size_t k = plane_of(c);
             sam::Detection d;
-            d.mask.width = scaled_w;
-            d.mask.height = scaled_h;
-            d.mask.data.resize(n);
-            bool any = false;
-            for (size_t i = 0; i < n; ++i) {
-                const float v = st.logits[i * C + (size_t)c.index];
-                const bool on = c.invert ? v < -t : v > t;
-                d.mask.data[i] = on ? 255 : 0;
-                any |= on;
-            }
-            if (!any) return;
-            d.box = Impl::bounding_box(d.mask);
+            d.mask.width = width;
+            d.mask.height = height;
+            if (--uses[k] == 0) d.mask.data = std::move(planes[k]);
+            else d.mask.data = planes[k];
+            if (!Impl::find_box(d.mask, d.box)) return;
             d.score = d.mask.iou_score = 1.0f;
             into.detections.push_back(std::move(d));
         };
@@ -702,14 +631,12 @@ bool Masker::finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
         for (const Impl::Channel& c : s.neg_ch) detect(c, st.neg);
         if (want_features)
             for (const Impl::Channel& c : s.feat_ch) detect(c, st.feat_found);
-        st.logits = std::vector<float>();
     }
 
-    // Component bounds and margins are measured in scaled-image pixels.
     std::vector<uint8_t> hit(n, 0);
     compose_hit(all, st.neg, s.opts.dilate_ratio, hit);
 
-    // Covered -> 0 (255 under `keep`), at the caller's resolution.
+    // Covered -> 0 (255 under `keep`).
     auto emit = [&](const std::vector<uint8_t>& covered, bool keep, sam::Mask& m) {
         std::vector<uint8_t> mask(n);
         const uint8_t* src = covered.data();
@@ -720,10 +647,7 @@ bool Masker::finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
         }, /*min_chunk=*/65536);
         m.width = width;
         m.height = height;
-        if (!capped)
-            m.data = std::move(mask);
-        else
-            upscale_nearest(mask, scaled_w, scaled_h, m.data, width, height);
+        m.data = std::move(mask);
     };
     // With nothing to keep by name, "keep the named" would keep nothing.
     emit(hit, s.opts.keep_prompted && hasTarget(), out);
@@ -736,24 +660,6 @@ bool Masker::finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
     }
 
     if (overlay_out) {
-        // The overlay is drawn over the caller's image, so per-instance masks
-        // have to come back to its resolution too.
-        if (capped) {
-            for (auto& d : all.detections) {
-                if (d.mask.data.size() != n) continue;
-                std::vector<uint8_t> up;
-                upscale_nearest(d.mask.data, scaled_w, scaled_h, up, width, height);
-                d.mask.data = std::move(up);
-                d.mask.width = width;
-                d.mask.height = height;
-                const double fx = (double)width / scaled_w;
-                const double fy = (double)height / scaled_h;
-                d.box.x0 = (float)(d.box.x0 * fx);
-                d.box.x1 = (float)(d.box.x1 * fx);
-                d.box.y0 = (float)(d.box.y0 * fy);
-                d.box.y1 = (float)(d.box.y1 * fy);
-            }
-        }
         *overlay_out = std::move(all);
     }
     return true;

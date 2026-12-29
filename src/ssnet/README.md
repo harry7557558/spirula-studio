@@ -55,12 +55,47 @@ rounded half-even to a multiple of 16, resized with the antialiased bilinear
 filter torch and PIL use (`nn::resize_rgb_bilinear`); the logits come back at
 the size asked for. `ssnet::prepare` is that resize and normalization alone,
 with no device, so a caller makes the next frame's input while a pass runs
-(`sam::Masker::prepare`, `app::GeometryModel::prepareInputs`). At load, the
+(`sam::Masker::prepare`, `app::GeometryModel::prepareInputs`); of 8-bit RGB it
+resizes from the bytes, with no float copy of the frame. At load, the
 transposed-conv weights are repacked for `nn::conv_transpose_patch`, and the
 two convs that read a concatenation (`up_half.0`, `fine.0`) are split in two
 and summed, so the concat never exists. `Network::planArena` mirrors every
 allocation of a pass; `Predictor` reserves that plus a small margin and checks
 it after the pass.
+
+`Predictor::submit` / `submitGeometry` queue a pass and return; `forward` /
+`geometry` of the `Pending` wait for it and read the head on any thread, so the
+next pass runs while this one is read (the mask finish and geometry finishing
+threads do). The device copies only the channels asked for, gathered and then
+resized on the GPU, into a host-visible slot per pass in flight: masks read
+the prompt's classes, geometry three to nine of its ten. The single queue runs
+in order with a barrier after every command, so the next pass reuses the arena
+without a second one. On 470 1920² fisheye frames (RTX 5070): fast masks 58 ->
+32 ms a frame (GPU 58% -> 99%), fast geometry normals 42 -> 34 ms (74% -> 90%);
+the full packs 8-14% faster. With `--depth` the run is bound by PNG encoding.
+
+Two kernels of its own (`shaders/ssnet.slang`) follow the head. `submitMasks` /
+`masks` run `mask_planes`: every pick's 0/255 plane at the output size in one
+pass, so a class costs one byte a pixel to read back, not four, and the host
+never sees a float map. `GeometryOptions::normal_bytes` runs `normal_bytes`:
+the mask, the normal and the trainer's 8-bit encoding, three bytes a pixel.
+`spirula geometry` asks for it when a frame is read as it is (a native fisheye)
+and not turned; against the host encode, a level apart on ~3 values in a
+million.
+
+The 3x3 convs below 128 channels (the detail branch, the DPT's last levels, the
+refiner) take `ConvOpts::direct`, one kernel with no column buffer: GPU time of
+a 1008x1008 small fast geometry pass 26.0 -> 15.4 ms, im2col and GEMM's 17.5 ms
+now 5.1 in the direct kernel and 1.9 in the wider convs. It sums
+in another order: on the 470 frames below, normals differ in 0.001% of values
+and masks in 5-11 pixels of 1.7 G.
+
+With "person; border" and sky on 470 1920x1920 fisheye frames (RTX 5070),
+fast masks went 61 -> 35 ms a frame with device thresholding, a faster margin
+and two frames finishing at once (`app::mask_frames`), then to 22 (base) and
+19 ms (small) with the direct convs, miniz PNGs and three finishing. Fast
+geometry normals at 1008x1008 went 34 -> 21 (base) and 17 ms (small), the GPU
+at 100%.
 
 ### Precision
 

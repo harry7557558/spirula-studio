@@ -154,8 +154,9 @@ set_property(TARGET ss_nn PROPERTY CXX_STANDARD 17)
 # ---------------------------------------------------------------------------
 # ss_swin -- the Swin backbone BiRefNet and Grounding DINO share; ss_birefnet,
 # ss_gdino, ss_ssnet -- subject masks, text boxes, Spirula's own networks.
-# No shaders of their own: every op they needed went into nn/.
+# Their forward passes are nn/ ops; ssnet's shaders turn its head into bytes.
 # ---------------------------------------------------------------------------
+ss_nn_shaders(ssnet ${SS_SRC}/ssnet/shaders SS_SSNET_EMBED)
 foreach(_lib swin birefnet gdino ssnet)
     file(GLOB_RECURSE _srcs CONFIGURE_DEPENDS ${SS_SRC}/${_lib}/*.cpp)
     list(FILTER _srcs EXCLUDE REGEX "/tests/")
@@ -167,6 +168,7 @@ endforeach()
 target_link_libraries(ss_swin PUBLIC ss_nn)
 target_link_libraries(ss_birefnet PUBLIC ss_swin)
 target_link_libraries(ss_gdino PUBLIC ss_swin)
+target_sources(ss_ssnet PRIVATE ${SS_SSNET_EMBED})
 target_link_libraries(ss_ssnet PUBLIC ss_nn)
 
 # ---------------------------------------------------------------------------

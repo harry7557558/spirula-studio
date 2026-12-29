@@ -224,7 +224,6 @@ struct MaskSam::Job {
     Paint mode = Paint::ForceDrop;
     float margin = 0.0f;
     bool text = false;
-    int max_size = 0;
     float score_threshold = 0.5f, nms_threshold = 0.1f;
 };
 
@@ -313,7 +312,6 @@ bool MaskSam::start_text(const std::string& frame_key,
     j.negative = _s->prompt.negative_prompt;
     j.margin = margin;
     j.text = true;
-    j.max_size = _s->prompt.max_image_size;
     j.score_threshold = _s->prompt.threshold;
     j.nms_threshold = _s->prompt.nms;
     return launch(std::move(j));
@@ -440,8 +438,7 @@ void MaskSam::run_stages(State& s, Job j, const std::function<void(const std::st
         finish(msg::sam_text_unsupported.get());
         return;
     }
-    const auto [mask_w, mask_h] = sam::mask_grid_size(j.fw, j.fh, j.text ? j.max_size : 0);
-    const std::string key = j.frame_key + "#" + std::to_string(mask_w) + "x" + std::to_string(mask_h);
+    const std::string& key = j.frame_key;
     if (s.encoded_key != key) {
         s.encoded_key.clear();
         nn::Image img;
@@ -454,7 +451,7 @@ void MaskSam::run_stages(State& s, Job j, const std::function<void(const std::st
             finish(std::string());
             return;
         }
-        if (!s.session->encodeImage(img, mask_w, mask_h)) {
+        if (!s.session->encodeImage(img)) {
             finish(s.session->lastError());
             return;
         }

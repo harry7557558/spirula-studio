@@ -649,21 +649,6 @@ SS_MSG(common_image_exposure,
     RU("осветлить в линейном свете то, что видит модель: auto или ступени"),
     TR("modelin gördüğünü doğrusal ışıkta aydınlat: auto ya da durak sayısı"));
 
-SS_MSG(mask_max_size,
-    EN("longest side of the working mask (default 1600, 0 = off)"),
-    JA("処理用マスクの長辺の上限（既定 1600、0 で無効）"),
-    ZH_HANS("处理时蒙版的最长边上限（默认 1600，0 表示不限）"),
-    ZH_HANT("處理時遮罩的最長邊上限（預設 1600，0 表示不限）"),
-    KO("처리용 마스크의 긴 변 제한(기본 1600, 0이면 제한 없음)"),
-    DE("Längste Seite der Arbeitsmaske (Vorgabe 1600, 0 = aus)"),
-    FR("côté long maximal du masque de travail (défaut 1600, 0 = désactivé)"),
-    ES("límite del lado largo de la máscara de trabajo (por defecto 1600, 0 = sin límite)"),
-    PT("limite do lado maior da máscara de trabalho (padrão 1600, 0 = sem limite)"),
-    IT("lato lungo massimo della maschera di lavoro (predefinito 1600, 0 = nessun limite)"),
-    NL("maximale lange zijde van het werkmasker (standaard 1600, 0 = uit)"),
-    RU("предел длинной стороны рабочей маски (по умолчанию 1600, 0 — без предела)"),
-    TR("işleme maskesinin uzun kenar sınırı (varsayılan 1600, 0 = sınırsız)"));
-
 // ===========================================================================
 // `spirula sam extract --help`
 // ===========================================================================

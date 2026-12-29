@@ -566,10 +566,6 @@ void GuiApp::draw_class_masking() {
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::SliderFloat(dmsg::mask_threshold, &_mask.threshold, 0.05f, 0.95f, "%.2f");
     ui::help_on_hover(dmsg::mask_threshold_help);
-    ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-        _mask.max_image_size = std::max(0, _mask.max_image_size);
-    ui::help_on_hover(dmsg::mask_max_size_help);
     draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, false, px(220.0f),
                        /*inline_label=*/true);
 }
@@ -713,10 +709,6 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         const bool keep_subject = _mask.keep_subject;
         if (subject) {
             if (ui::CollapsingHeader(dmsg::mask_advanced)) {
-                ImGui::SetNextItemWidth(px(kFieldW));
-                if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-                    _mask.max_image_size = std::max(0, _mask.max_image_size);
-                ui::help_on_hover(dmsg::mask_max_size_help);
                 draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject,
                                    px(220.0f), /*inline_label=*/true);
             }
@@ -777,10 +769,6 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
                 ui::SliderFloat(dmsg::mask_nms, &_mask.nms, 0.05f, 0.95f, "%.2f");
                 ui::help_on_hover(dmsg::mask_nms_help);
             }
-            ImGui::SetNextItemWidth(px(kFieldW));
-            if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-                _mask.max_image_size = std::max(0, _mask.max_image_size);
-            ui::help_on_hover(dmsg::mask_max_size_help);
             draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject, px(220.0f),
                                /*inline_label=*/true);
 

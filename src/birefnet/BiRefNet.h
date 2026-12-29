@@ -50,6 +50,11 @@ public:
     // The subject's mask at the image's own size, 255 where the network's
     // probability exceeds `threshold`.
     std::vector<uint8_t> segment(const nn::Image& image, float threshold = 0.5f);
+    // segment() in two halves: prepare() resizes and normalizes on the host, on
+    // any thread; the second runs the network on what it made of a w x h image.
+    static std::vector<float> prepare(const nn::Image& image);
+    std::vector<uint8_t> segment(const std::vector<float>& prepared, int width, int height,
+                                 float threshold = 0.5f);
 
     // The network on an input that is already resized and normalized: `hwc` is
     // [S, S, 3] f32. Returns the [S, S] logits. For parity checks.

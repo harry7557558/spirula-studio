@@ -1121,6 +1121,17 @@ void test_geometry_reel_outputs() {
     check(reel.size() == 1, "atomic geometry appears immediately without markers or temporary files");
     watch.poll(true);
     check(reel.size() == 1, "geometry flush does not duplicate published frames");
+
+    // A redo (fresh_only) follows the maps it rewrites, not the ones before it.
+    gui::FilmReel redo;
+    gui::OutputWatch rewrite(&redo, maps, {}, {}, true, true);
+    rewrite.poll(true);
+    check(redo.size() == 0, "a redo's reel skips the maps already there");
+    write_png(maps / "next.png", 16, 16, 64);
+    fs::last_write_time(maps / "frame.png",
+                        fs::last_write_time(maps / "frame.png") + std::chrono::seconds(5));
+    rewrite.poll(true);
+    check(redo.size() == 2, "a redo's reel shows rewritten and new maps");
 }
 
 // A sequential photo folder: flights numbered from 00000 each are a sequence

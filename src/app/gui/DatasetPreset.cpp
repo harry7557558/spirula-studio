@@ -92,7 +92,6 @@ namespace {
     X("mask_keep_subject",          mask.keep_subject)                        \
     X("mask_dilate_ratio",          mask.dilate_ratio)                        \
     X("mask_shrink_ratio",          mask.shrink_ratio)                        \
-    X("mask_max_image_size",        mask.max_image_size)                      \
     X("mask_threshold",             mask.threshold)                           \
     X("mask_nms",                   mask.nms)                                 \
     X("mask_box_threshold",         mask.box_threshold)                       \
@@ -322,7 +321,6 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     // A hand-edited word no box offers could never be unticked.
     m.classes = known_classes(m.classes, kRemovableClasses);
     m.feature_classes = known_classes(m.feature_classes, kFeatureClasses);
-    clamp_to(m.max_image_size, 64, 8192);
     m.dilate_ratio = std::clamp(m.dilate_ratio, 0.0f, 1.0f);
     m.shrink_ratio = std::clamp(m.shrink_ratio, 0.0f, 1.0f);
     m.threshold = std::clamp(m.threshold, 0.0f, 1.0f);

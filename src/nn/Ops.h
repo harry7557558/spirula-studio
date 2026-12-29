@@ -251,6 +251,9 @@ struct ConvOpts {
     bool pad_replicate = false;
     // [Ho, Wo, Co], added after the bias and before `act`. conv2d only.
     Tensor residual;
+    // A 3x3, stride-1, zero-padded conv2d to fewer than 128 channels runs as one
+    // kernel with no column buffer: 2-3x sooner, summed in another order.
+    bool direct = false;
 };
 
 // out[Ho, Wo, Co] = conv2d(in[Hi, Wi, Ci], w[Co, Ci, kh, kw]), sized by `out`;

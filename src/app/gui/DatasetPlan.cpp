@@ -979,7 +979,6 @@ StepFields masks_fields(const PrepJob& job) {
         if (in.color || !color.gamut.empty() || color.linear)
             add_source_color(f, scope_of(in.subdir), color);
     }
-    add(f, "mask_max_size", "", num(job.mask_max_image_size));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
     add(f, "mask_threshold", "", num(job.mask_threshold));
     add(f, "mask_nms", "", num(job.mask_nms));
@@ -1246,6 +1245,11 @@ DatasetRecord read_plan_record(const std::string& workspace, const PrepJob& job)
                                     return f.key == "max_frames" && f.value == retired_cap;
                                 }),
                  frames.end());
+    // The retired mask size cap: masks made under it are still the frame's size.
+    StepFields& masks = rec.steps[(int)Step::Masks].fields;
+    masks.erase(std::remove_if(masks.begin(), masks.end(),
+                               [](const StepField& f) { return f.key == "mask_max_size"; }),
+                masks.end());
     migrate_model_fields(rec.steps[(int)Step::Model].fields);
     return rec;
 }

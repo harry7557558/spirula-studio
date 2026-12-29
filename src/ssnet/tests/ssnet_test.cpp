@@ -99,6 +99,49 @@ void dump_heads(const std::string& path, const std::string& refiner, const std::
                 images.size(), dir.c_str(), total / std::max<size_t>(1, images.size()));
 }
 
+// submitMasks against forward()'s maps thresholded here: they may differ only
+// within rounding of a threshold. Picks out of channel order, one channel twice.
+bool masks_match(ssnet::Predictor& p, const ssnet::Input& in, const std::vector<float>& raw) {
+    const int C = p.channels();
+    const std::vector<ssnet::MaskPick> picks = {
+        {C - 1, 0.5f, true}, {0, 0.0f, false}, {0, 1.0f, false}};
+    const std::vector<std::vector<uint8_t>> m = p.masks(p.submitMasks(in, picks));
+    const size_t n = raw.size() / (size_t)C;
+    if (m.size() != picks.size()) return false;
+    for (size_t j = 0; j < picks.size(); ++j) {
+        if (m[j].size() != n) return false;
+        for (size_t i = 0; i < n; ++i) {
+            const float v = raw[i * (size_t)C + (size_t)picks[j].channel];
+            const bool on = picks[j].below ? v < picks[j].logit : v > picks[j].logit;
+            if (m[j][i] != (on ? 255 : 0) && std::fabs(v - picks[j].logit) > 1e-4f) return false;
+        }
+    }
+    return true;
+}
+
+// GeometryOptions::normal_bytes against geometry()'s float normals encoded as
+// the geometry writer does: a level apart at most, on few values, unless the
+// mask sits on its threshold.
+bool normal_bytes_match(ssnet::Predictor& p, const std::vector<float>& rgb, int w, int h, int ow,
+                        int oh, ssnet::GeometryOptions o, const ssnet::Geometry& g, size_t& off) {
+    o.want_depth = false;
+    o.normal_bytes = true;
+    const ssnet::Geometry b = p.geometry(rgb.data(), w, h, ow, oh, o);
+    off = 0;
+    if (b.normal_bytes.size() != g.normal.size() || !b.normal.empty() || !b.mask.empty())
+        return false;
+    for (size_t i = 0; i < g.mask.size(); ++i)
+        for (int c = 0; c < 3; ++c) {
+            const float v = g.normal[i * 3 + c];
+            const long want = g.mask[i] < 0.5f
+                ? 0 : std::lround(std::fmin(255.0f, std::fmax(0.0f, 127.5f + 127.5f * v)));
+            const long d = std::labs((long)b.normal_bytes[i * 3 + c] - want);
+            if (d > 1 && std::fabs(g.mask[i] - 0.5f) > 1e-3f) return false;
+            off += d != 0;
+        }
+    return off * 1000 <= g.normal.size();
+}
+
 void test_model(const std::string& path, const std::string& refiner, const std::string& image,
                 int repeat) {
     const std::string named = refiner.empty() ? path : refiner;
@@ -147,6 +190,12 @@ void test_model(const std::string& path, const std::string& refiner, const std::
             check(g.width == c.ow && g.height == c.oh && finite == kept && unit == kept &&
                       std::isfinite(g.log_scale),
                   what);
+            size_t off = 0;
+            const bool same = normal_bytes_match(p, rgb, c.w, c.h, c.ow, c.oh, o, g, off);
+            std::snprintf(what, sizeof what,
+                          "  encoded on the device, %zu of %zu values a level off", off,
+                          g.normal.size());
+            check(same, what);
         } else {
             const std::vector<float> raw = p.forward(rgb.data(), c.w, c.h, c.ow, c.oh, o);
             size_t finite = 0;
@@ -154,6 +203,8 @@ void test_model(const std::string& path, const std::string& refiner, const std::
             std::snprintf(what, sizeof what, "%dx%d -> %dx%d: %d channels, %.0f ms", c.w, c.h,
                           c.ow, c.oh, p.channels(), nn::now_ms() - t0);
             check(raw.size() == (size_t)c.ow * c.oh * p.channels() && finite == raw.size(), what);
+            check(masks_match(p, p.prepare(rgb.data(), c.w, c.h, c.ow, c.oh, o), raw),
+                  "  thresholded on the device, the same masks");
         }
     }
 

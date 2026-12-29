@@ -222,7 +222,6 @@ void usage() {
     help_row("    --mask-out <dir>", H::xh_mask_out);
     help_row("    --detect-every <n>", H::xh_detect_every);
     help_row("    --memory-frames <n>", H::xh_memory_frames);
-    help_row("    --max-size <n>", H::mask_max_size);
     help_row("    --threshold <f>", H::xh_threshold);
     help_row("    --nms <f>", H::xh_nms);
     help_row("    --dilate-ratio <f>", H::mask_dilate);
@@ -288,7 +287,7 @@ struct Options {
     float  detector_threshold = 0.3f;   // sam::MaskOptions, same default
     std::string mask_mode = "image";
     std::optional<bool> keep_subject;   // unset: BiRefNet keeps, SAM removes
-    int    detect_every = 1, memory_frames = 0, max_size = 1600;
+    int    detect_every = 1, memory_frames = 0;
     float  threshold = 0.5f, nms = 0.1f;
     float  dilate_ratio = 0.05f;   // sam::MaskOptions, same default
     bool   overlay = false, profile = false, validate = false;
@@ -462,7 +461,6 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--mask-out") o.mask_dir = next("--mask-out");
         else if (a == "--detect-every") o.detect_every = std::atoi(next("--detect-every"));
         else if (a == "--memory-frames") o.memory_frames = std::atoi(next("--memory-frames"));
-        else if (a == "--max-size") o.max_size = std::atoi(next("--max-size"));
         else if (a == "--threshold") o.threshold = std::strtof(next("--threshold"), nullptr);
         else if (a == "--nms") o.nms = std::strtof(next("--nms"), nullptr);
         else if (a == "--dilate-ratio")
@@ -643,7 +641,6 @@ int sam_cli_extract(int argc, char** argv) {
         job.mask.dilate_ratio = o.dilate_ratio;
         job.mask.detect_every = o.detect_every;
         job.mask.memory_frames = o.memory_frames;
-        job.mask.max_size = o.max_size;
         job.mask.validate = o.validate;
     }
 

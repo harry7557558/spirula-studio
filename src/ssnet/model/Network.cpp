@@ -307,6 +307,7 @@ void Network::conv(const Tensor& out, const Tensor& in, const std::string& name,
     if (bias) o.bias = get(name + ".bias");
     o.residual = residual;
     o.act = relu ? nn::Act::Relu : nn::Act::None;
+    o.direct = true;
     nn::conv2d(arena, out, in, get(name + ".weight"), k, k, o);
 }
 
@@ -556,6 +557,7 @@ void Network::forwardHalf(const Tensor& vit, const Tensor& detail, const Tensor&
         o.pad_y = o.pad_x = 1;
         o.bias = r.w.get(n + ".bias");
         o.act = nn::Act::GeluErf;
+        o.direct = true;
         nn::conv2d(arena, out, in, r.w.get(n + ".weight"), 3, 3, o);
         in = out;
     }

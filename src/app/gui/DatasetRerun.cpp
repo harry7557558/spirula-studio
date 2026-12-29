@@ -377,7 +377,7 @@ std::string plan_key_label(const std::string& key) {
         {"blur_neighbour", &dmsg::blur_neighbour},
         {"similar_bits", &dmsg::similar_bits},
         {"pano_mode", &dmsg::pano360_output}, {"pano_layout", &dmsg::pano360_output},
-        {"pano_size", &dmsg::pano360_size}, {"mask_max_size", &dmsg::mask_max_size},
+        {"pano_size", &dmsg::pano360_size},
         {"mask_nms", &dmsg::mask_nms}, {"mask_detect_every", &dmsg::mask_detect_every},
         {"mask_memory_frames", &dmsg::mask_memory_frames},
         {"mask_text_tracking", &dmsg::mask_memory},

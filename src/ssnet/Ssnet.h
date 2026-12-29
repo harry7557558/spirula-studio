@@ -75,6 +75,9 @@ struct GeometryOptions : Options {
     // the predicted rays.
     bool distance = false;
     double fx = 0.0, fy = 0.0, cx = -1.0, cy = -1.0;
+    // The normals as the trainer reads them, made on the device in place of
+    // Geometry::normal; with no depth wanted, nothing else comes back.
+    bool normal_bytes = false;
 };
 
 // The host half of a pass: the frame resized and normalized for the network.
@@ -94,6 +97,17 @@ struct Input {
 // `rgb` is width*height*3 floats in 0..1 (sRGB), its head wanted at out_w x out_h.
 Input prepare(const float* rgb, int width, int height, int out_w, int out_h,
               const Options& opts = {});
+// Of 8-bit sRGB, read as v / 255 with no float copy of the frame.
+Input prepare(const uint8_t* rgb, int width, int height, int out_w, int out_h,
+              const Options& opts = {});
+
+// A head channel thresholded on the device: 255 where it is above `logit`, or
+// below it with `below`.
+struct MaskPick {
+    int channel = 0;
+    float logit = 0.0f;
+    bool below = false;
+};
 
 struct Geometry {
     int width = 0, height = 0;
@@ -103,12 +117,33 @@ struct Geometry {
     std::vector<float> normal;
     // [H*W] min(P(valid), 1 - P(sky)): where the frame holds a surface.
     std::vector<float> mask;
+    // [H*W*3] with GeometryOptions::normal_bytes: 127.5 + 127.5 n per byte,
+    // black where `mask` is under 0.5.
+    std::vector<uint8_t> normal_bytes;
     // The scale head's log distance and the median it replaced.
     float log_scale = 0.0f, median = 0.0f;
 };
 
-// Owns one pack's weights and working memory. Not thread-safe; shares the
-// process-wide inference device.
+// A pass queued on the device by Predictor::submit, its head not yet read.
+// Taken once by forward() or geometry(), on any thread; dropping one waits for
+// the device.
+class Pending {
+public:
+    Pending();
+    ~Pending();
+    Pending(Pending&&) noexcept;
+    Pending& operator=(Pending&&) noexcept;
+    bool valid() const { return d_ != nullptr; }
+
+private:
+    friend class Predictor;
+    struct Data;
+    std::unique_ptr<Data> d_;
+};
+
+// Owns one pack's weights and working memory. Not thread-safe, except that a
+// Pending may be taken on another thread; shares the process-wide inference
+// device. Every Pending is taken or dropped before unload().
 class Predictor {
 public:
     Predictor();
@@ -124,6 +159,8 @@ public:
     bool fast() const;
     // ssnet::prepare with Options::half set for the loaded pack; any thread.
     Input prepare(const float* rgb, int width, int height, int out_w, int out_h,
+                  Options opts = {}) const;
+    Input prepare(const uint8_t* rgb, int width, int height, int out_w, int out_h,
                   Options opts = {}) const;
     void unload();
     uint64_t deviceBytes() const;
@@ -145,6 +182,19 @@ public:
     Geometry geometry(const Input& in, const GeometryOptions& opts = {});
     Geometry geometry(const float* rgb, int width, int height, int out_w, int out_h,
                       const GeometryOptions& opts = {});
+
+    // Either of the above split at the device, so the next pass can be queued
+    // while this one's head is read. `channels`, ascending, are the head
+    // channels forward() returns, [H, W, channels.size()]; empty is all.
+    Pending submit(const Input& in, std::vector<int> channels = {});
+    Pending submitGeometry(const Input& in, const GeometryOptions& opts = {});
+    std::vector<float> forward(Pending&& pass) const;
+    Geometry geometry(Pending&& pass) const;
+
+    // One out_w x out_h mask per pick, thresholded where the head is resized:
+    // a quarter of forward()'s readback, and no float map on the host.
+    Pending submitMasks(const Input& in, const std::vector<MaskPick>& picks);
+    std::vector<std::vector<uint8_t>> masks(Pending&& pass) const;
 
 private:
     struct Impl;

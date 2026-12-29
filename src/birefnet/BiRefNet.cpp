@@ -564,7 +564,10 @@ std::vector<float> Predictor::forwardNormalized(const std::vector<float>& hwc, i
 }
 
 std::vector<uint8_t> Predictor::segment(const nn::Image& image, float threshold) {
-    NN_CHECK(loaded(), "birefnet: no model loaded");
+    return segment(prepare(image), image.width, image.height, threshold);
+}
+
+std::vector<float> Predictor::prepare(const nn::Image& image) {
     const int S = inputSize();
     const nn::Image resized = nn::resize_image(image, S, S);
     static const float kMean[3] = {0.485f, 0.456f, 0.406f}, kStd[3] = {0.229f, 0.224f, 0.225f};
@@ -572,11 +575,21 @@ std::vector<uint8_t> Predictor::segment(const nn::Image& image, float threshold)
     for (size_t i = 0; i < (size_t)S * S; ++i)
         for (int c = 0; c < 3; ++c)
             hwc[i * 3 + c] = (resized.data[i * 3 + c] / 255.0f - kMean[c]) / kStd[c];
+    return hwc;
+}
 
+std::vector<uint8_t> Predictor::segment(const std::vector<float>& hwc, int width, int height,
+                                        float threshold) {
+    NN_CHECK(loaded(), "birefnet: no model loaded");
+    const int S = inputSize();
+    NN_CHECK(hwc.size() == (size_t)S * S * 3 && width > 0 && height > 0,
+             "birefnet: an input not from prepare(), or an empty frame");
     Model& m = impl_->m;
-    m.arena.reserve(m.planArena(S));
+    // The mask is the frame's size, which planArena does not know.
+    const uint64_t mask_bytes = ((uint64_t)width * height + 3) / 4 * 4;
+    m.arena.reserve(m.planArena(S) + mask_bytes + 256);
     const uint64_t cap = m.arena.capacity();
-    std::vector<uint8_t> mask((size_t)image.width * image.height);
+    std::vector<uint8_t> mask((size_t)width * height);
     {
         vk::ArenaScope scope(m.arena);
         Tensor img = nn::arena_tensor(m.arena, DType::F32, S, S, 3, 1, 3);
@@ -584,9 +597,8 @@ std::vector<uint8_t> Predictor::segment(const nn::Image& image, float threshold)
         Tensor logits = m.forward(img, S);
         // Thresholding the logit at logit(p) is thresholding the sigmoid at p.
         const float t = std::min(0.999f, std::max(0.001f, threshold));
-        Tensor bytes = nn::arena_tensor(m.arena, DType::U8,
-                                        ((int64_t)image.width * image.height + 3) / 4 * 4);
-        nn::resize_binarize(bytes, logits.view(S, S, 1), image.height, image.width,
+        Tensor bytes = nn::arena_tensor(m.arena, DType::U8, (int64_t)mask_bytes);
+        nn::resize_binarize(bytes, logits.view(S, S, 1), height, width,
                             std::log(t / (1.0f - t)));
         vk::Stream::get().download(mask.data(), bytes.ptr, mask.size());
     }

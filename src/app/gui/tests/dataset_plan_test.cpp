@@ -268,6 +268,36 @@ int main() {
         fs::remove_all(none_ws);
     }
 
+    {
+        // A record from before the mask size cap was retired still names it.
+        const fs::path cap_ws = fs::temp_directory_path() / "spirula_dataset_plan_cap";
+        SfmJob j = made;
+        j.prep.workspace = cap_ws.string();
+        build(cap_ws, j);
+        const fs::path file = cap_ws / kDatasetRecordFile;
+        JsonValue root = json_parse_file(file.string());
+        JsonValue cap;
+        cap.type = JsonValue::Type::Array;
+        for (const char* v : {"mask_max_size", "", "1600"}) {
+            JsonValue e;
+            e.type = JsonValue::Type::String;
+            e.str = v;
+            cap.arr.push_back(e);
+        }
+        for (auto& [k, steps] : root.obj)
+            for (auto& [name, step] : steps.obj)
+                for (auto& [key, fields] : step.obj)
+                    if (k == "steps" && name == "masks" && key == "fields") fields.arr.push_back(cap);
+        JsonWriter w;
+        json_write(w, root);
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << w.str();
+        expect(read_dataset_record(cap_ws.string()).step(Step::Masks).fields.size() ==
+                   masks_fields(j.prep).size() + 1,
+               "the old record names the size cap");
+        expect(plan(j)[Step::Masks].act == Act::Reuse, "masks made under the size cap are kept");
+        fs::remove_all(cap_ws);
+    }
+
     // ---- the fields --------------------------------------------------------
     {
         SfmJob a = made, b = made;

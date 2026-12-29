@@ -443,7 +443,6 @@ gui::PrepJob mask_job(const fs::path& root, int frames, const fs::path& model, c
     job.mask_model_path = model.string();
     job.mask_prompt = "red rectangle";
     job.mask_feature_prompt = "blue background";
-    job.mask_max_image_size = photo_width;
     job.inference_devices = device;
     return job;
 }

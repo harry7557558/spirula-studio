@@ -63,6 +63,50 @@ uint64_t conv2d_im2col_bytes(int64_t positions, int64_t row_elements) {
     return im2col_rows(positions, row_elements) * row_elements * sizeof(float);
 }
 
+namespace {
+
+// conv.slang's input tile and weight taps in workgroup memory.
+constexpr int64_t kTileX = 32, kTileY = 16, kCo = 16, kCi = 8;
+constexpr uint32_t kDirectSharedBytes = 4 * kCi * ((kTileX + 2) * (kTileY + 2) + 9 * kCo);
+
+struct Conv3x3Params {
+    uint64_t out, x, w, bias, residual;
+    uint32_t H, W, Ci, Co, tile_y0;
+};
+
+void conv3x3(const Tensor& out, const Tensor& in, const Tensor& w, const ConvOpts& o) {
+    const KernelName entry = span_entry("conv.conv3x3", {out, in, w, o.residual});
+    const int64_t H = out.shape[0], W = out.shape[1], Ci = in.shape[2], Co = out.shape[2];
+    Conv3x3Params p{};
+    p.out = out.ptr;
+    p.x = in.ptr;
+    p.w = w.ptr;
+    p.bias = vk::or_fallback(o.bias.ptr);
+    p.residual = vk::or_fallback(o.residual.ptr);
+    p.H = (uint32_t)H;
+    p.W = (uint32_t)W;
+    p.Ci = (uint32_t)Ci;
+    p.Co = (uint32_t)Co;
+    vk::SpecList spec{(uint32_t)(in.dtype == DType::F16), (uint32_t)o.act, 0u,
+                      (uint32_t)(w.dtype == DType::F16), (uint32_t)o.bias.valid(),
+                      (uint32_t)o.residual.valid()};
+    vk::Stream& st = vk::Stream::get();
+    const uint32_t gx = (uint32_t)((W + kTileX - 1) / kTileX);
+    const uint32_t gz = (uint32_t)((Co + kCo - 1) / kCo);
+    const int64_t rows = (H + kTileY - 1) / kTileY;
+    // Tile rows split the work as the watchdog's budget asks.
+    const double row_work = 2.0 * kTileY * W * Co * Ci * 9;
+    const int64_t per = std::clamp<int64_t>(
+        (int64_t)(st.workCap(entry, spec) / row_work), 1, 65535);
+    for (int64_t r0 = 0; r0 < rows; r0 += per) {
+        const int64_t n = std::min(per, rows - r0);
+        p.tile_y0 = (uint32_t)r0;
+        st.dispatch(entry, spec, gx, (uint32_t)n, gz, &p, sizeof(p), row_work * n);
+    }
+}
+
+}  // namespace
+
 void conv2d(vk::Arena& arena, const Tensor& out, const Tensor& in, const Tensor& w_in,
             int kh, int kw, const ConvOpts& o) {
     NN_CHECK(out.ndim == 3 && in.ndim == 3, "conv2d expects [H, W, C] tensors");
@@ -84,6 +128,13 @@ void conv2d(vk::Arena& arena, const Tensor& out, const Tensor& in, const Tensor&
         lo.act = o.act;
         lo.residual = o.residual;
         linear(out.view(Ho * Wo, Co), in.view(Hi * Wi, Ci), w, lo);
+        return;
+    }
+
+    if (o.direct && kh == 3 && kw == 3 && o.stride_y == 1 && o.stride_x == 1 && o.pad_y == 1 &&
+        o.pad_x == 1 && !o.pad_replicate && Ho == Hi && Wo == Wi && Co < 128 &&
+        out.dtype == DType::F32 && vk::Context::get().maxComputeSharedMemory() >= kDirectSharedBytes) {
+        conv3x3(out, in, w, o);
         return;
     }
 

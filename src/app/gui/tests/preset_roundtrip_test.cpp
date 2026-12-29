@@ -106,7 +106,6 @@ static void test_dataset_preset() {
     s.mask.keep_subject = true;
     s.mask.dilate_ratio = 0.25f;
     s.mask.shrink_ratio = 0.125f;
-    s.mask.max_image_size = 1024;
     s.mask.threshold = 0.75f;
     s.mask.nms = 0.4f;
     s.mask.box_threshold = 0.45f;
@@ -255,7 +254,6 @@ static void test_dataset_preset() {
     CHECK_EQ(b.mask.keep_subject, s.mask.keep_subject);
     CHECK_EQ(b.mask.dilate_ratio, s.mask.dilate_ratio);
     CHECK_EQ(b.mask.shrink_ratio, s.mask.shrink_ratio);
-    CHECK_EQ(b.mask.max_image_size, s.mask.max_image_size);
     CHECK_EQ(b.mask.threshold, s.mask.threshold);
     CHECK_EQ(b.mask.nms, s.mask.nms);
     CHECK_EQ(b.mask.box_threshold, s.mask.box_threshold);

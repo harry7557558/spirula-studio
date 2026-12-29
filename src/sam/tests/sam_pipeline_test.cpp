@@ -1390,7 +1390,6 @@ int main(int argc, char** argv) {
         sam::MaskOptions mo;
         mo.model = path;
         mo.video = false;
-        mo.max_size = 93;
         mo.threshold = 0.0f;
         mo.keep_prompted = true;   // with nothing named, must still keep all
         mo.feature_text = "sky; cloud";
@@ -1509,7 +1508,6 @@ int main(int argc, char** argv) {
             sam::MaskOptions mo;
             mo.model = p2;
             mo.video = true;
-            mo.max_size = 93;
             sam::SeedPrompt a;                      // object 0, frame 0
             a.prompt.pos_points.push_back({80.0f, 60.0f});
             sam::SeedPrompt b;                      // object 1, frame 2

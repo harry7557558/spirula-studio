@@ -319,11 +319,12 @@ bool run_geometry_step(const GeometryJob& job, const std::string& dataset,
     log(cmd, true);
 
     // The normals are what a reconstruction usually wants and so what the run
-    // is watched by; a depth-only run has only the other folder.
+    // is watched by; a depth-only run has only the other folder. A redo
+    // rewrites maps already listed, so it shows only what it writes.
     const fs::path root(dataset);
     OutputWatch watch(reel, root / (job.want_normal ? "normals" : "depths"),
                       images, job.want_depth ? root / "depths" : fs::path(),
-                      /*fresh_only=*/false, /*atomic_outputs=*/true);
+                      /*fresh_only=*/job.overwrite, /*atomic_outputs=*/true);
     const int rc = run_process(argv, "", [&](const std::string& raw) {
         const std::string line = trim_right(raw);
         if (line.empty()) return;

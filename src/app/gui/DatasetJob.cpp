@@ -172,7 +172,6 @@ void GuiApp::fill_masking(PrepJob& prep) const {
     prep.mask_negative_prompt = mask_model.text ? m.negative_prompt : "";
     prep.mask_feature_prompt = mask_model.text ? m.feature_prompt : "";
     prep.mask_keep_subject = m.keep_subject;
-    prep.mask_max_image_size = m.max_image_size;
     prep.mask_dilate_ratio = m.boundary_ratio();
     prep.mask_threshold = m.threshold;
     prep.mask_nms = m.nms;
@@ -294,7 +293,6 @@ void GuiApp::sync_dataset_jobs() {
     _colmap_job.mask_negative_prompt = prep.mask_negative_prompt;
     _colmap_job.mask_feature_prompt = prep.mask_feature_prompt;
     _colmap_job.mask_keep_subject = prep.mask_keep_subject;
-    _colmap_job.mask_max_image_size = prep.mask_max_image_size;
     _colmap_job.mask_dilate_ratio = prep.mask_dilate_ratio;
     _colmap_job.mask_threshold = prep.mask_threshold;
     _colmap_job.mask_nms = prep.mask_nms;

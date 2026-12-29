@@ -1272,7 +1272,7 @@ int spirula_geometry_main(int argc, char** argv) {
 
         const double t_start = nn::now_ms();
         int64_t written = 0, skipped = 0, modeled = 0;
-        double model_ms = 0;
+        double t_model = -1;   // when the first batch was queued
 
         // Settled before any frame is read, so the next one can be decoded
         // while the network runs on this one.
@@ -1470,7 +1470,7 @@ int spirula_geometry_main(int argc, char** argv) {
             b.j1 = j1;
             for (size_t j = j0; j < j1; ++j) {
                 const int64_t i = todo[j].i;
-                const std::vector<float> src = reads[j - j0].get();
+                std::vector<float> src = reads[j - j0].get();
                 NN_CHECK(!src.empty(), "cannot decode geometry source %s",
                          ds.image_filenames[(size_t)i].c_str());
                 // The network was trained upright, and a face cut from a photo
@@ -1479,13 +1479,18 @@ int spirula_geometry_main(int argc, char** argv) {
                 const sfm::ExifTransform turn =
                     app::photo_turn(ds.image_filenames[(size_t)i]);
                 b.frames.push_back({j, app::inverse_turn(turn), b.reqs.size()});
+                const bool copy = warp.gathersAsCopy();
                 for (int k = 0; k < warp.faces(); ++k) {
                     std::vector<float> rgb;
-                    warp.sampleFace(k, src.data(), rgb);
+                    if (copy) rgb = std::move(src);
+                    else warp.sampleFace(k, src.data(), rgb);
                     app::GeometryRequest rq = app::face_request(warp, k, o.num_tokens);
                     rq.refine_steps = o.refine_steps;
                     rq.want_depth = todo[j].depth;
                     rq.want_normal = todo[j].normal;
+                    // Encoded where the head is: nothing between it and the file but
+                    // a turn this frame does not take.
+                    rq.normal_bytes = copy && turn.identity();
                     int fw = rq.width, fh = rq.height;
                     app::turn_pixels(turn, 3, rgb, fw, fh);
                     b.reqs.push_back(app::turn_request(rq, turn));
@@ -1529,24 +1534,25 @@ int spirula_geometry_main(int argc, char** argv) {
             }
             std::vector<Frame>& frames = batch.frames;
             std::vector<app::GeometryRequest>& reqs = batch.reqs;
-            const double t0 = nn::now_ms();
+            if (t_model < 0) t_model = nn::now_ms();
             std::vector<const float*> faces;
             for (const std::vector<float>& f : batch.face_rgb) faces.push_back(f.data());
-            std::vector<app::GeometryPrediction> preds =
-                faces.empty() ? std::vector<app::GeometryPrediction>()
-                              : pred.predictBatch(faces, reqs, &batch.inputs);
+            // Read on the finishing thread, while the next batch runs.
+            app::GeometryPending queued;
+            if (!faces.empty()) queued = pred.submitBatch(faces, reqs, &batch.inputs);
             batch.face_rgb.clear();
-            NN_CHECK(preds.size() == reqs.size(), "the network returned %zu of %zu faces",
-                     preds.size(), reqs.size());
-            model_ms += nn::now_ms() - t0;
-            modeled += (int64_t)frames.size();
-            const double each = model_ms / (double)std::max<int64_t>(modeled, 1);
 
             settle();
-            finishing = std::async(std::launch::async, [&, &warp = warp, each,
+            finishing = std::async(std::launch::async, [&, &warp = warp,
                                                         frames = std::move(frames),
-                                                        preds = std::move(preds),
+                                                        queued = std::move(queued),
                                                         reqs = std::move(reqs)]() mutable {
+            std::vector<app::GeometryPrediction> preds = pred.collectBatch(std::move(queued));
+            NN_CHECK(preds.size() == reqs.size(), "the network returned %zu of %zu faces",
+                     preds.size(), reqs.size());
+            modeled += (int64_t)frames.size();
+            // Wall time from the first batch: with passes overlapped, no one call is the cost.
+            const double each = (nn::now_ms() - t_model) / (double)std::max<int64_t>(modeled, 1);
             for (const Frame& f : frames) {
                 const size_t j = f.j;
                 const fs::path& np = todo[j].np;
@@ -1555,6 +1561,7 @@ int spirula_geometry_main(int argc, char** argv) {
                 const bool need_depth = todo[j].depth;
                 const sfm::ExifTransform& back = f.back;
                 std::vector<std::vector<float>> face_depth, face_normal, face_mask;
+                std::vector<uint8_t> normal_bytes;   // the one face's, encoded on the device
                 for (int k = 0; k < warp.faces(); ++k) {
                     app::GeometryPrediction& p = preds[f.first + (size_t)k];
                     const app::GeometryRequest& rq = reqs[f.first + (size_t)k];
@@ -1563,9 +1570,11 @@ int spirula_geometry_main(int argc, char** argv) {
                              p.height, rq.width, rq.height);
                     const size_t pixels = (size_t)p.width * p.height;
                     NN_CHECK((!need_depth || p.depth.size() == pixels) &&
-                             (!need_normal || p.normal.size() == pixels * 3) &&
+                             (!need_normal || p.normal.size() == pixels * 3 ||
+                              (p.normal_bytes.size() == pixels * 3 && warp.faces() == 1)) &&
                              (p.mask.empty() || p.mask.size() == pixels),
                              "the network returned incomplete geometry for face %d", k);
+                    normal_bytes = std::move(p.normal_bytes);
                     int dw = p.width, dh = p.height;
                     app::turn_pixels(back, 1, p.depth, dw, dh);
                     dw = p.width;
@@ -1588,10 +1597,12 @@ int spirula_geometry_main(int argc, char** argv) {
                 const bool ray = o.ray_depth == Tri::Auto ? warp.defaultRayDepth()
                                                           : o.ray_depth == Tri::Yes;
                 std::vector<float> depth, normal;
-                warp.gather(face_depth, face_normal, face_mask, ray,
-                            need_depth ? &depth : nullptr, need_normal ? &normal : nullptr);
+                const bool float_normal = need_normal && normal_bytes.empty();
+                if (need_depth || float_normal)
+                    warp.gather(face_depth, face_normal, face_mask, ray,
+                                need_depth ? &depth : nullptr, float_normal ? &normal : nullptr);
                 NN_CHECK((!need_depth || depth.size() == (size_t)warp.outWidth() * warp.outHeight()) &&
-                         (!need_normal || normal.size() == (size_t)warp.outWidth() * warp.outHeight() * 3),
+                         (!float_normal || normal.size() == (size_t)warp.outWidth() * warp.outHeight() * 3),
                          "the gathered geometry is incomplete");
 
                 if (need_normal) {
@@ -1607,20 +1618,28 @@ int spirula_geometry_main(int argc, char** argv) {
                     job.image.width = warp.outWidth();
                     job.image.height = warp.outHeight();
                     job.image.channels = 3;
-                    job.image.data.resize(normal.size());
-                    // BLACK is the trainer's "no normal here": it decodes
-                    // byte/127.5 - 1 and masks on a sum <= -2.366 or a length
-                    // under 0.25 (core/Interpolation.cuh's gt_normal_valid).
-                    for (size_t p = 0; p * 3 < normal.size(); ++p) {
-                        const float* v = &normal[p * 3];
-                        uint8_t* out = &job.image.data[p * 3];
-                        if (v[0]*v[0] + v[1]*v[1] + v[2]*v[2] < 0.25f) {
-                            out[0] = out[1] = out[2] = 0;
-                            continue;
-                        }
-                        for (int c = 0; c < 3; ++c)
-                            out[c] = (uint8_t)std::lround(
-                                std::fmin(255.0f, std::fmax(0.0f, 127.5f + 127.5f * v[c])));
+                    if (!float_normal) {
+                        // As the loop below encodes, within a level on a few in a million.
+                        warp.blackUnreached(normal_bytes.data());
+                        job.image.data = std::move(normal_bytes);
+                    } else {
+                        job.image.data.resize(normal.size());
+                        // BLACK is the trainer's "no normal here": it decodes
+                        // byte/127.5 - 1 and masks on a sum <= -2.366 or a length
+                        // under 0.25 (core/Interpolation.cuh's gt_normal_valid).
+                        nn::parallel_for((int64_t)(normal.size() / 3), [&](int64_t lo, int64_t hi) {
+                            for (int64_t p = lo; p < hi; ++p) {
+                                const float* v = &normal[(size_t)p * 3];
+                                uint8_t* out = &job.image.data[(size_t)p * 3];
+                                if (v[0]*v[0] + v[1]*v[1] + v[2]*v[2] < 0.25f) {
+                                    out[0] = out[1] = out[2] = 0;
+                                    continue;
+                                }
+                                for (int c = 0; c < 3; ++c)
+                                    out[c] = (uint8_t)std::lround(
+                                        std::fmin(255.0f, std::fmax(0.0f, 127.5f + 127.5f * v[c])));
+                            }
+                        }, /*min_chunk=*/16384);
                     }
                     writers.submit(std::move(job));
                 }

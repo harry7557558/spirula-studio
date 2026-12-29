@@ -625,7 +625,6 @@ void SegmentPanel::start_job(const MaskSettings& s,
             // are the expensive part and only the model path moves them.
             std::string sig = prompt + "|" + negative + "|" + feature + "|" +
                               std::to_string((int)settings.keep_subject) + "|" +
-                              std::to_string(settings.max_image_size) + "|" +
                               std::to_string(settings.threshold) + "|" +
                               std::to_string(settings.nms) + "|" +
                               std::to_string(settings.box_threshold) + "|" +
@@ -646,7 +645,6 @@ void SegmentPanel::start_job(const MaskSettings& s,
                 mo.neg_text = negative;
                 mo.feature_text = feature;
                 mo.keep_prompted = settings.keep_subject;
-                mo.max_size = settings.max_image_size;
                 mo.threshold = settings.threshold;
                 mo.nms = settings.nms;
                 mo.dilate_ratio = settings.boundary_ratio();

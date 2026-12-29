@@ -237,6 +237,16 @@ GeometryInputs::~GeometryInputs() = default;
 GeometryInputs::GeometryInputs(GeometryInputs&&) noexcept = default;
 GeometryInputs& GeometryInputs::operator=(GeometryInputs&&) noexcept = default;
 
+struct GeometryPending::Data {
+    std::vector<ssnet::Pending> ssnet;      // one per face, or
+    std::vector<GeometryPrediction> made;   // a family's whole answer
+};
+
+GeometryPending::GeometryPending() = default;
+GeometryPending::~GeometryPending() = default;
+GeometryPending::GeometryPending(GeometryPending&&) noexcept = default;
+GeometryPending& GeometryPending::operator=(GeometryPending&&) noexcept = default;
+
 GeometryModel::GeometryModel() : impl_(new Impl) {}
 GeometryModel::~GeometryModel() { delete impl_; }
 
@@ -302,9 +312,8 @@ int GeometryModel::batchCapacity(const GeometryRequest& req) {
 
 namespace {
 
-GeometryPrediction ssnet_prediction(ssnet::Predictor& net, const ssnet::Input& in,
-                                    const GeometryRequest& req) {
-    // The token budget is MoGe's; this network sets its own size.
+// The token budget is MoGe's; this network sets its own size.
+ssnet::GeometryOptions ssnet_options(const GeometryRequest& req) {
     ssnet::GeometryOptions go;
     go.want_depth = req.want_depth;
     go.want_normal = req.want_normal;
@@ -313,17 +322,51 @@ GeometryPrediction ssnet_prediction(ssnet::Predictor& net, const ssnet::Input& i
     go.fy = req.fy;
     go.cx = req.cx;
     go.cy = req.cy;
-    ssnet::Geometry g = net.geometry(in, go);
+    go.normal_bytes = req.normal_bytes;
+    return go;
+}
+
+GeometryPrediction ssnet_prediction(ssnet::Geometry g) {
     GeometryPrediction out;
     out.width = g.width;
     out.height = g.height;
     out.depth = std::move(g.depth);
     out.normal = std::move(g.normal);
     out.mask = std::move(g.mask);
+    out.normal_bytes = std::move(g.normal_bytes);
     return out;
 }
 
 }  // namespace
+
+GeometryPending GeometryModel::submitBatch(const std::vector<const float*>& rgb,
+                                           const std::vector<GeometryRequest>& reqs,
+                                           GeometryInputs* prepared) {
+    GeometryPending p;
+    p.d_.reset(new GeometryPending::Data());
+    if (!impl_->is_ssnet) {
+        p.d_->made = predictBatch(rgb, reqs, prepared);
+        return p;
+    }
+    const bool ready = prepared && prepared->d_ && prepared->d_->ssnet.size() == rgb.size();
+    for (size_t i = 0; i < rgb.size() && i < reqs.size(); ++i) {
+        const GeometryRequest& r = reqs[i];
+        ssnet::Input in = ready ? std::move(prepared->d_->ssnet[i])
+                                : impl_->ssnet.prepare(rgb[i], r.width, r.height, r.width, r.height);
+        p.d_->ssnet.push_back(impl_->ssnet.submitGeometry(in, ssnet_options(r)));
+    }
+    return p;
+}
+
+std::vector<GeometryPrediction> GeometryModel::collectBatch(GeometryPending&& pending) const {
+    GeometryPending p = std::move(pending);
+    if (!p.d_) return {};
+    if (p.d_->ssnet.empty()) return std::move(p.d_->made);
+    std::vector<GeometryPrediction> out;
+    for (ssnet::Pending& face : p.d_->ssnet)
+        out.push_back(ssnet_prediction(impl_->ssnet.geometry(std::move(face))));
+    return out;
+}
 
 GeometryInputs GeometryModel::prepareInputs(const std::vector<const float*>& rgb,
                                             const std::vector<GeometryRequest>& reqs) const {
@@ -340,13 +383,8 @@ std::vector<GeometryPrediction> GeometryModel::predictBatch(
     const std::vector<const float*>& rgb, const std::vector<GeometryRequest>& reqs,
     GeometryInputs* prepared) {
     std::vector<GeometryPrediction> out(rgb.size());
-    if (impl_->is_ssnet && prepared && prepared->d_ && prepared->d_->ssnet.size() == rgb.size()) {
-        for (size_t i = 0; i < rgb.size(); ++i) {
-            out[i] = ssnet_prediction(impl_->ssnet, prepared->d_->ssnet[i], reqs[i]);
-            prepared->d_->ssnet[i] = ssnet::Input();
-        }
-        return out;
-    }
+    if (impl_->is_ssnet && prepared && prepared->d_ && prepared->d_->ssnet.size() == rgb.size())
+        return collectBatch(submitBatch(rgb, reqs, prepared));
     if (!impl_->is_marigold) {
         for (size_t i = 0; i < rgb.size(); ++i) out[i] = predict(rgb[i], reqs[i]);
         return out;
@@ -392,9 +430,9 @@ GeometryPrediction GeometryModel::predict(const float* rgb, const GeometryReques
     if (impl_->is_marigold) return std::move(predictBatch({rgb}, {req})[0]);
     GeometryPrediction out;
     if (impl_->is_ssnet)
-        return ssnet_prediction(
-            impl_->ssnet, impl_->ssnet.prepare(rgb, req.width, req.height, req.width, req.height),
-            req);
+        return ssnet_prediction(impl_->ssnet.geometry(
+            impl_->ssnet.prepare(rgb, req.width, req.height, req.width, req.height),
+            ssnet_options(req)));
     if (impl_->is_moge) {
         moge::PredictOptions po;
         po.want_depth = req.want_depth;

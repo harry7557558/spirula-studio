@@ -117,7 +117,6 @@ void usage() {
     help_row("--detect-every <n>", H::trk_detect_every);
     help_row("--memory-frames <n>", H::trk_memory_frames);
     help_row("--max-frames <n>", H::trk_max_frames);
-    help_row("--max-size <n>", H::mask_max_size);
     help_row("--out <dir>", H::trk_out);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--keep-prompted", H::trk_keep_prompted);
@@ -206,7 +205,7 @@ struct Options {
     float dilate_ratio = 0.05f;   // sam::MaskOptions, same default
     int max_frames = 0;
     int img_size = 0;
-    int detect_every = 1, memory_frames = 0, max_size = 1600;
+    int detect_every = 1, memory_frames = 0;
     std::string mask_mode;
 
     // The frames' colour space; they convert to sRGB before the model sees them.
@@ -265,7 +264,6 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--mask-mode") o.mask_mode = next("--mask-mode");
         else if (a == "--detect-every") o.detect_every = std::atoi(next("--detect-every"));
         else if (a == "--memory-frames") o.memory_frames = std::atoi(next("--memory-frames"));
-        else if (a == "--max-size") o.max_size = std::atoi(next("--max-size"));
         else if (a == "--keep-prompted") o.keep = true;
         else if (a == "--remove-prompted") o.keep = false;
         else if (a == "--detector") o.detector = next("--detector");
@@ -417,7 +415,6 @@ sam::MaskOptions mask_options(const Options& o) {
     mo.video = mo.track_text || (o.mask_mode.empty() && !o.seeds.empty());
     mo.detect_every = o.detect_every;
     mo.memory_frames = o.memory_frames;
-    mo.max_size = o.max_size;
     mo.img_size = o.img_size;
     mo.validate = o.validate;
     mo.profile = o.profile;
@@ -433,8 +430,6 @@ int segment_with_masker(const Options& o) {
     if (image.empty()) return 1;
     sam::MaskOptions mo = mask_options(o);
     mo.video = false;
-    // A class pack's logits come back at the working size, 9 floats a pixel.
-    if (!sam::is_class_model(o.model)) mo.max_size = 0;
     sam::Masker masker;
     std::string error;
     sam::Mask mask;
