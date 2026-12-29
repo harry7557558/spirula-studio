@@ -651,6 +651,7 @@ CompareView::Sidebar CompareView::sidebar() const {
 }
 
 void CompareView::begin_render(int index) {
+    _render.set_render_engine(&_engine_mutex);
     _render.set_switch_to_edit([this] {
         if (_render_index >= 0) begin_edit(_render_index);
     });

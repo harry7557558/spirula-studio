@@ -18,6 +18,7 @@
 #include "app/gui/render/FrameSink.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/ModelSource.h"
 #include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
@@ -63,6 +64,7 @@ struct SourceInfo {
 class RenderSession : public ViewportInteractor {
 public:
     RenderSession();
+    void set_render_engine(std::mutex* engine) { _pool.engine = engine; }
     ~RenderSession() override;
 
     // Take over `panel`, the primary model's pane. With no project yet, one
@@ -373,6 +375,8 @@ private:
     bool _loop = true;
 
     // Preview.
+    ModelPool _pool;
+    bool uses_model_pool() const { return _project.library || _project.sources.size() > 4; }
     FrameRenderer _frames;
     PreviewMode _preview_mode = PreviewMode::Corner;
     float _preview_scale = 0.5f;         // of the output size, capped
