@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -29,7 +30,7 @@ struct TarView {
 TarView open_state_tar(const fs::path& ckpt_dir) {
     fs::path tarpath = resolve_checkpoint(ckpt_dir).tar_path;
     TarView v;
-    v.in.open(tarpath.string(), std::ios::binary);
+    v.in.open(tarpath, std::ios::binary);
     if (!v.in)
         throw std::runtime_error("cannot open " + tarpath.string() +
                                  " (not a checkpoint directory)");
@@ -127,6 +128,51 @@ void check_resumable(const fs::path& ckpt_dir) {
             "meshing with its PLY only.");
 }
 
+
+void verify_checkpoint(const fs::path& tar_path, bool require_checksums) {
+    auto damaged = [&](const std::string& member) {
+        return std::runtime_error("damaged checkpoint '" + tar_path.string() + "': " + member);
+    };
+    auto v = open_state_tar(tar_path);
+    const auto metadata = [&](const char* name) -> const TarMember* {
+        const auto it = std::find_if(v.members.begin(), v.members.end(),
+                                     [&](const TarMember& m) { return m.name == name; });
+        if (it == v.members.end()) return nullptr;
+        if (it->size == 0 || it->size > 1024 * 1024) throw damaged(name);
+        return &*it;
+    };
+    const auto* state = metadata("state.json");
+    if (!state) throw damaged("state.json");
+    const int version = read_state_int(json_parse(tar_read_member(v.in, *state)), "format_version", 2, 1);
+    const auto* list = metadata("checksums.json");
+    if (!list) {
+        if (version >= 2 || require_checksums) throw damaged("checksums.json");
+        return;
+    }
+    if (version != 2) throw damaged("state.json");
+    const auto sums = json_parse(tar_read_member(v.in, *list));
+    if (!sums.is_object() || sums.obj.size() != v.members.size() - 1)
+        throw damaged("checksums.json");
+
+    std::vector<char> chunk(spirula::kFileBufferBytes);
+    std::set<std::string_view> verified;
+    for (const auto& m : v.members) {
+        if (!verified.insert(m.name).second) throw damaged(m.name);
+        if (m.name == "checksums.json") continue;
+        const JsonValue* want = sums.find(m.name);
+        v.in.clear();
+        if (!want || want->type != JsonValue::Type::String ||
+            !v.in.seekg(static_cast<std::streamoff>(m.data_offset))) throw damaged(m.name);
+        spirula::Sha256 sha;
+        for (uint64_t left = m.size; left > 0;) {
+            const auto n = std::min<uint64_t>(left, chunk.size());
+            if (!v.in.read(chunk.data(), static_cast<std::streamsize>(n))) throw damaged(m.name);
+            sha.update(reinterpret_cast<const uint8_t*>(chunk.data()), static_cast<size_t>(n));
+            left -= n;
+        }
+        if (sha.hex() != want->str) throw damaged(m.name);
+    }
+}
 
 static void restore_fields(const JsonValue& root, TrainConfig& c) {
     // A run from before --scene-center trained uncentred; `auto` could move it.

@@ -130,10 +130,11 @@ void seed(int64_t n = 1) {
     set_background(-.25f);
 }
 
-std::future<void> save_async(const fs::path& root, bool full, int step) {
+std::future<void> save_async(const fs::path& root, bool full, int step,
+                             const CheckpointExport& files = {16, "run", true, true}) {
     std::mutex engine_mutex;
     return engine_try_save_checkpoint_async(engine_mutex, 0,
-        root.string(), full, step, {16, "run", true, true}).pending;
+        root.string(), full, step, files).pending;
 }
 
 void snapshot(const fs::path& root) {
@@ -143,8 +144,10 @@ void snapshot(const fs::path& root) {
         seed();
         engine().optim.use_fused_proj_bwd_optim = full;
         engine_ensure_optim_state(8, full ? 8 : 16, 32, false);
-        engine_save_checkpoint(reference.string(), full, 10, {16, "run", true, true});
-        auto save = save_async(dest, full, 10);
+        CheckpointExport files{16, "run", true, true};
+        files.verified = full;
+        engine_save_checkpoint(reference.string(), full, 10, files);
+        auto save = save_async(dest, full, 10, files);
         require(save.valid(), "host memory observations did not admit the tiny checkpoint snapshot");
         set_background(.75f);
         const float3 position{1, 0, 3};
@@ -153,6 +156,7 @@ void snapshot(const fs::path& root) {
         save.get();
         require(read(products(reference, "run")) == read(products(dest, "run")),
                 "snapshot and streaming serializers disagreed");
+        ckpt::verify_checkpoint(dest / "run.tar", full);
         assert_clean(products(dest, "run"));
     }
     std::mutex engine_mutex;

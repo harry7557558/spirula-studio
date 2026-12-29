@@ -4,6 +4,7 @@
 // Two reusable chunks overlap disk I/O with device transfers.
 
 #include "core/BufferedFile.h"
+#include "core/Sha256.h"
 #include <future>
 #include <algorithm>
 #include <cstdint>
@@ -74,9 +75,10 @@ inline void tar_pad(std::ostream& out, size_t size) {
 
 // --- Append an in-memory member (e.g. state.json). ---
 inline void tar_write_bytes(std::ostream& out, const std::string& name,
-                            const char* data, size_t size) {
+                            const char* data, size_t size, spirula::Sha256* sha = nullptr) {
     tar_header(out, name, size);
     out.write(data, size);
+    if (sha) sha->update(reinterpret_cast<const uint8_t*>(data), size);
     tar_pad(out, size);
 }
 
@@ -89,7 +91,10 @@ inline void tar_finish(std::ostream& out) {
 
 inline void tar_write_npy(std::ostream& out, const std::string& name,
                           const void* ptr, size_t nbytes, uint8_t dtype_tag,
-                          std::vector<char>* device_stage) {
+                          std::vector<char>* device_stage, spirula::Sha256* sha = nullptr) {
+    auto hash = [sha](const char* data, size_t n) {
+        if (sha) sha->update(reinterpret_cast<const uint8_t*>(data), n);
+    };
     auto descr_size = npy_scalar_descr((NpyScalar)dtype_tag);
     const char* descr = descr_size.first;
     size_t esize      = descr_size.second;
@@ -99,10 +104,12 @@ inline void tar_write_npy(std::ostream& out, const std::string& name,
     size_t member   = hdr.size() + nbytes;
     tar_header(out, name, member);
     out.write(hdr.data(), (std::streamsize)hdr.size());
+    hash(hdr.data(), hdr.size());
 
     const char* src = static_cast<const char*>(ptr);
     if (!device_stage) {
         out.write(src, (std::streamsize)nbytes);
+        hash(src, nbytes);
     } else {
         const size_t chunk = std::min(nbytes, spirula::kFileBufferBytes);
         auto& host = *device_stage;
@@ -116,6 +123,7 @@ inline void tar_write_npy(std::ostream& out, const std::string& name,
             if (pending.valid()) pending.get();
             pending = std::async(std::launch::async, [&, data, n] {
                 out.write(data, (std::streamsize)n);
+                hash(data, n);
                 if (!out) throw std::runtime_error("failed to write checkpoint buffer " + name);
             });
             slot = 1-slot;

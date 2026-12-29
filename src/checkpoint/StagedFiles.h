@@ -23,7 +23,7 @@ class StagedFiles {
 
 public:
     template<class Write>
-    void write(std::filesystem::path final, Write&& write_bytes) {
+    void write(std::filesystem::path final, Write&& write_bytes, bool durable = false) {
         namespace fs = std::filesystem;
         auto temporary = fs::path(final).concat(".tmp");
         std::error_code ec;
@@ -36,6 +36,7 @@ public:
         if (!stream_) throw std::runtime_error("cannot open checkpoint staging: " + file.temporary.string());
         write_bytes(stream_);
         spirula::close_checked(stream_, file.temporary);
+        if (durable) spirula::sync_file(file.temporary);
         paths_.files.back().closed = true;
     }
 

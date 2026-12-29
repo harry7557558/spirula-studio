@@ -1,12 +1,17 @@
 #include "checkpoint/Adapt.h"
+#include "checkpoint/Resume.h"
+#include "core/CheckpointIO.h"
 #include "engine/Engine.h"
 #include "engine/EngineState.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -47,6 +52,10 @@ int main() {
         engine_reset(); seed({0,0});
         put_projective(expected,information);
         engine_save_checkpoint((root/"same").string(),true,123);
+        const auto legacy = root/"same"/"state.tar";
+        if (ckpt::read_state_int(ckpt::read_state_json(legacy), "format_version", 2) != 1)
+            throw std::runtime_error("ordinary checkpoint departs from format v1");
+        ckpt::verify_checkpoint(legacy);
         engine_reset(); seed({0,0});
         if (engine_load_checkpoint((root/"same").string()) != 123)
             throw std::runtime_error("projective checkpoint lost the training step");
@@ -55,7 +64,10 @@ int main() {
         // Resuming under a lower cap drops the two faintest splats, rows 1 and 3.
         engine_reset(); seed({0,-3,1,-5});
         put_projective({1,.25f,.5f,17, 2,-.25f,1,23, 3,.75f,2,29, 4,-.5f,3,31},{7,11,13,19});
-        engine_save_checkpoint((root/"cap4").string(),true,456,{512,"named",true});
+        CheckpointExport files{512,"named",true};
+        files.verified = true;
+        engine_save_checkpoint((root/"cap4").string(),true,456,files);
+        ckpt::verify_checkpoint(root/"cap4"/"named.tar", true);
         engine_reset(); seed({0,0});
         ckpt::TargetLayout target;
         target.max_num_splats = engine_get_max_num_splats();
@@ -66,6 +78,25 @@ int main() {
         if (engine_load_checkpoint((root/"cap2").string()) != 456)
             throw std::runtime_error("adapted projective checkpoint lost the training step");
         check_projective({1,.25f,.5f,17, 3,.75f,2,29},{7,13},"adapted checkpoint kept the wrong projective rows");
+
+        // A stop received before the first training step still needs Adam state.
+        engine_reset(); seed({0,0});
+        OptimConfig optim;
+        optim.sh_value_bits = optim.sh_optim_bits = optim.non_sh_optim_bits = 32;
+        optim.use_fused_proj_bwd_optim = false;
+        engine_init_checkpoint_optimizer(optim);
+        engine_save_checkpoint((root/"before-step").string(),true,0,files);
+        const auto stopped = root/"before-step"/"named.tar";
+        ckpt::verify_checkpoint(stopped, true);
+        std::ifstream in(stopped, std::ios::binary);
+        const auto members = ckpt::tar_index(in);
+        for (const std::string_view name : {"eng.g1_means.npy", "eng.g2_means.npy"})
+            if (std::none_of(members.begin(), members.end(), [&](const auto& m) { return m.name == name; }))
+                throw std::runtime_error("zero-step checkpoint lost its optimizer state");
+        in.close();
+        engine_reset(); seed({0,0});
+        if (engine_load_checkpoint(stopped.string()) != 0)
+            throw std::runtime_error("zero-step checkpoint lost its training step");
         engine_reset();
     } catch (const std::exception& error) {
         std::fprintf(stderr,"%s\n",error.what()); fs::remove_all(root); return 1;

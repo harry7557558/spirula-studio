@@ -1,5 +1,6 @@
 #include "app/SystemRecorder.h"
 
+#include "core/CpuName.h"
 #include "core/HardwareThreads.h"
 #include "core/HostMemory.h"
 
@@ -67,16 +68,6 @@ std::string num(double v, bool known = true) {
     std::snprintf(buf, sizeof buf, "%.3f", v);
     return buf;
 }
-
-#if defined(_WIN32)
-std::string utf8(const wchar_t* w) {
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    if (n <= 1) return {};
-    std::string s((size_t)n - 1, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
-    return s;
-}
-#endif
 
 // NVML, loaded at run time: a machine without the NVIDIA driver still records
 // everything else. Only the handful of calls nvidia-smi's query fields need.
@@ -385,7 +376,7 @@ private:
     void gpu_rows(DWORD pid, Proc& p, std::vector<std::string>& out) {
         std::map<std::pair<std::string, std::string>, double> busiest;
         const bool any = for_each_instance(p.gpu, [&](const wchar_t* wname, double v) {
-            const std::string name = utf8(wname);
+            const std::string name = detail::windows_utf8(wname);
             const size_t l = name.find("luid_"), ph = name.find("_phys"), et = name.find("engtype_");
             if (l == std::string::npos || ph == std::string::npos || et == std::string::npos || ph < l) return;
             if (!(v >= 0.0 && v <= 100.5)) return;   // Windows glitches when an engine's history resets
@@ -408,21 +399,12 @@ private:
     std::map<DWORD, Proc> _procs;
 };
 
-std::string cpu_name() {
-    wchar_t buf[256] = {};
-    DWORD bytes = sizeof buf;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
-                     L"ProcessorNameString", RRF_RT_REG_SZ, nullptr, buf, &bytes) == ERROR_SUCCESS)
-        return utf8(buf);
-    return {};
-}
-
 std::vector<std::string> gpu_names() {
     std::vector<std::string> out;
     DISPLAY_DEVICEW d{};
     d.cb = sizeof d;
     for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &d, 0); ++i) {
-        const std::string n = csv_safe(utf8(d.DeviceString));
+        const std::string n = csv_safe(detail::windows_utf8(d.DeviceString));
         if (!n.empty() && std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
         d.cb = sizeof d;
     }
@@ -552,14 +534,6 @@ private:
     double _cpu_s = -1.0, _read = -1.0, _write = -1.0;
 };
 
-std::string cpu_name() {
-    const std::string info = read_file("/proc/cpuinfo");
-    const size_t at = info.find("model name");
-    if (at == std::string::npos) return {};
-    const size_t colon = info.find(':', at), end = info.find('\n', at);
-    return colon < end ? csv_safe(info.substr(colon + 1, end - colon - 1)) : std::string{};
-}
-
 std::vector<std::string> gpu_names() { return {}; }
 
 std::string os_name() {
@@ -584,7 +558,6 @@ public:
         s.ws_bytes = (double)spirula::processRamBytes();
     }
 };
-std::string cpu_name() { return {}; }
 std::vector<std::string> gpu_names() { return {}; }
 std::string os_name() { return "macOS"; }
 #endif

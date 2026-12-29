@@ -71,6 +71,9 @@ struct DeviceInfo {
     uint64_t vram_bytes;  // device-local memory
     bool usable;          // meets the backend's feature requirements
     DeviceIssue issue = DeviceIssue::NoneKnown;
+#ifdef SS_BACKEND_VULKAN
+    const char* driver = "";  // reported name and version (static storage)
+#endif
 };
 // Number of devices visible to the backend (0: none / no driver).
 int device_count();
@@ -86,6 +89,9 @@ bool device_select(int index);
 bool device_bind();
 #endif
 #ifdef SS_BACKEND_VULKAN
+// Fresh device-local allocation headroom for an enumerated ordinal. Does not
+// select or initialize a device. Zero means exhausted or unavailable.
+uint64_t device_vram_headroom(int index);
 // Selects by a Vulkan selector; prefer it over device_select, since an ordinal
 // is reinterpreted by every enumeration. Returns false on an unknown,
 // ambiguous or unusable selector.

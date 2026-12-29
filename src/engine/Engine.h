@@ -854,7 +854,11 @@ struct CheckpointExport {
     bool background_y_up = false;  // background.webp upright as SuperSplat shows the Y-up PLY
     std::string region_camera_hash;
     bool refinement_score = false;
+    bool verified = false;       // v2 member checksums and durable staging
 };
+
+// Materialize the optimizer for a resumable stop before the first training step.
+void engine_init_checkpoint_optimizer(const OptimConfig& config);
 
 // Writes basename.ply/.tar and, for skybox backgrounds, background.webp.
 // full_dump includes optimizer state for resume; otherwise saves appearance only.
