@@ -169,9 +169,14 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
 
 bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
                       std::string& error, app::TrackLiveSet* tracks) {
+#ifndef SS_TOOL_SFM
+    (void)prog; (void)cancel; (void)tracks;
+    if (job.bags.empty()) return true;
+    error = ldmsg::slam_not_built.get();
+    return false;
+#else
     int order = 0;
     for (const ScanBag& b : job.bags) {
-#ifdef SS_TOOL_SFM
         prog.enter(Stage::Frames, format(ldmsg::stage_follow, {fs::path(b.bag).filename().string()}));
         app::BagLidarOptions bo;
         if (b.lidar != "auto") bo.lidar_topic = b.lidar;
@@ -204,12 +209,9 @@ bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<
         // A cloud kept was not followed: its pass is as the earlier run left it.
         std::string unread;
         if (reused && pass) app::read_track_live(pass->file, {}, pass->live, unread);
-#else
-        error = ldmsg::slam_not_built.get();
-        return false;
-#endif
     }
     return true;
+#endif
 }
 
 bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
