@@ -260,8 +260,10 @@ Measurement mesh(const fs::path& root, const std::string& device) {
     const auto surface = root / "surface.ply";
     write_splat_ply(cloud, source.string());
     const auto start = Clock::now();
+    // Camera-free simplification can shrink this tiny surface below the floater cutoff.
     invoke(spirula_mesh_main, {"mesh", source.string(), "--no-data", "--device", device,
-                               "--color", "none", "--format", "ply", "--output", surface.string()});
+                               "--merge-factor", "0", "--color", "none", "--format", "ply",
+                               "--output", surface.string()});
     const double seconds = elapsed(start);
     if (!meshing::ply_is_mesh(surface.string())) throw std::runtime_error("mesh probe produced no faces");
     return {seconds, 1};
