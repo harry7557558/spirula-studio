@@ -280,6 +280,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, loss_scale_min_pixels, 1920, "loss", "advanced", "")              \
     X(int, num_loss_scales, 0, "loss", "advanced", "")                       \
     X(float, alpha_loss_weight, 0.5f, "loss", "basic", "")                   \
+    X(int, alpha_loss_warmup, 2500, "loss", "advanced", "")                  \
+    X(std::string, alpha_loss_warmup_schedule, "quadratic", "loss", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, alpha_loss_weight_under, 0.0f, "loss", "basic", "")             \
     X(float, loss_saturation_threshold, -1.0f, "loss", "advanced", "")       \
     X(float, loss_luminance_normalization, 0.0f, "loss", "advanced", "")     \
@@ -494,6 +496,7 @@ struct TrainConfig {
 #define SS_SCHEDULE_STEP_FIELDS(X) \
     X(refine_every) X(refine_start_iter) X(refine_stop_num_iter) X(refine_stop_iter) \
     X(distortion_reg_warmup) X(alpha_reg_warmup) X(median_warmup) \
+    X(alpha_loss_warmup) \
     X(pca_reg_start_iter) X(erank_reg_warmup) X(erank_reg_s3_warmup) \
     X(bilagrid_lr_warmup) X(bilagrid_depth_lr_warmup) X(bilagrid_normal_lr_warmup) \
     X(ppisp_lr_warmup) X(calib_warp_start_iter) X(background_noise_warmup) \
@@ -609,6 +612,8 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.cap_max = 200000;
         c.apply_loss_for_mask = true;
         c.background_mode = "skybox";
+        c.alpha_loss_warmup = 1000;
+        c.alpha_loss_warmup_schedule = "cosine";
         c.depth_distortion_reg = 0.01f;
         // c.rgb_distortion_reg = 0.01f;
         c.erank_reg = 0.05f;

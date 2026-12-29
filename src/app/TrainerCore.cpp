@@ -680,6 +680,8 @@ build_loss_weights(const TrainConfig& c, int step) {
         warmup_ramp(step, c.median_warmup, c.median_warmup_schedule);
     const float alpha_reg_factor =
         warmup_ramp(step, c.alpha_reg_warmup, c.alpha_reg_warmup_schedule);
+    const float alpha_loss_factor =
+        warmup_ramp(step, c.alpha_loss_warmup, c.alpha_loss_warmup_schedule);
     float mask = train_mask_applies_alpha_loss(c) ? 1.0f : 0.0f;
 
     float w_rgb_l1 = std::max(0.0f, c.l1_weight);
@@ -700,7 +702,7 @@ build_loss_weights(const TrainConfig& c, int step) {
     w[(int)LossWeightIndex::VSupL2]        = w_v_l2 * scale;
     w[(int)LossWeightIndex::DepthSup]      = c.depth_supervision_weight;
     w[(int)LossWeightIndex::NormalSup]     = c.normal_supervision_weight;
-    w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight;
+    w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight * alpha_loss_factor;
     w[(int)LossWeightIndex::AlphaSupUnder] = mask * c.alpha_loss_weight_under;
     w[(int)LossWeightIndex::NormalReg]     = c.normal_reg_weight * dist_factor;
     w[(int)LossWeightIndex::AlphaReg]      = c.alpha_reg_weight * alpha_reg_factor;
