@@ -19,6 +19,8 @@
 #include "sfm/core/Exif.h"
 #include "sfm/core/Manifest.h"
 #include "sfm/core/Rig.h"
+#include "sfm/core/SensorLog.h"
+#include "sfm/slam/Trajectory.h"
 #include "sfm/tests/TestMain.h"
 
 using namespace sfm;
@@ -42,6 +44,86 @@ static int cmdManifestTest(int, char**) {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir, ec);
+
+    // A piece can reuse its own stamped features without a GPU. Its absent
+    // collision partners still determine the names, and another piece's
+    // features in the same output directory must survive.
+    {
+        namespace fs = std::filesystem;
+        const fs::path images = fs::path(dir) / "photos", out = fs::path(dir) / "features";
+        const auto list = dir + "/photos.json";
+        for (const auto& root : {images, out}) {
+            fs::create_directories(root / "a");
+            fs::create_directories(root / "b");
+        }
+        write_file((images / "a/foo.png").string(), "");
+        write_file((images / "a/foo.ppm").string(), "P6\n1 1\n255\nabc");
+        write_file((images / "a/foo.ppm.ppm").string(), "");
+        write_file((images / "b/foo.n.ppm").string(), "not an image");
+        write_file((images / "b/foo.ppm").string(), "P6\n2 1\n255\nabcdef");
+        const auto rows = extractionImages(images);
+        check(rows.size() == 5 && rows[1].name == "a/foo.ppm" &&
+                  rows[1].feature == "a/foo.ppm.bin" && rows[2].feature == "a/foo.ppm.ppm.bin" &&
+                  rows[3].image_id == 4 && rows[4].image_id == 3 && rows[4].feature == "b/foo.bin",
+              "full capture fixes nested collisions and ranks by feature file, not photo name");
+        std::vector<Reconstruction> models(1);
+        models[0].images[0].name = "a/foo.ppm";
+        models[0].images[1].name = "a/foo.ppm.ppm";
+        models[0].images[2].name = "b/foo";
+        resolveImageNames(models, images.string());
+        check(models[0].images.at(0).name == "a/foo.ppm" &&
+                  models[0].images.at(1).name == "a/foo.ppm.ppm" &&
+                  models[0].images.at(2).name == "b/foo.ppm",
+              "model outputs round-trip both collision-expanded and legacy feature stems");
+        fs::remove(images / "a/foo.png");
+        fs::remove(images / "a/foo.ppm.ppm");
+        FeatureSet f;
+        f.width = f.height = 1;
+        writeFeatures((out / "a/foo.ppm.bin").string(), f);
+        writeFeatures((out / "a/foo.png.bin").string(), f);
+        f.width = 2;
+        writeFeatures((out / "b/foo.bin").string(), f);
+        write_file(list, R"([{"name":"a/foo.png","take":false},{"name":"a/foo.ppm","take":true},
+                             {"name":"a/foo.ppm.ppm","take":false},{"name":"b/foo.n.ppm","take":false},
+                             {"name":"b/foo.ppm","take":true}])");
+        SfmConfig config;
+        ExtractStats stats;
+        check(extractDirectory(images.string(), out, config, stats, true, nullptr, list) == 0 &&
+                  stats.reused == 2 && !stats.unreadable && fs::exists(out / "a/foo.png.bin"),
+              "extract reads only selected images and keeps sibling features");
+        const fs::path masks = fs::path(dir) / "masks";
+        fs::create_directories(masks / "a");
+        const fs::path mask = masks / "a/foo.ppm.png";
+        write_file(mask.string(), "P5\n1 1\n255\nx");
+        const MaskIndex index(masks.string());
+        check(index.find("a/foo.ppm", true) == mask.string() && index.find("b/foo.ppm", true).empty(),
+              "a normalized mask belongs only to its camera, even when unique on the shard");
+        f.width = 1;
+        writeFeatures((out / "a/foo.ppm.bin").string(), f);
+        config.mask_dir = masks.string();
+        ExtractStats masked;
+        check(extractDirectory(images.string(), out, config, masked, true, nullptr, list) == 0 &&
+                  masked.reused == 2 && masked.masked_images == 1 && masked.unmasked_images == 1,
+              "a same-name unmasked photo reuses its own unmasked features in a masked shard");
+        write_file((masks / "a/other.png").string(), "");
+        check(!index.find("a/other.jpg", true).empty(), "a normalized stem mask is accepted");
+        config.mask_dir.clear();
+        for (const char* bad : {
+                 R"([])", R"([{"name":"a/foo.ppm","take":false}])",
+                 R"([{"name":"a/foo.ppm","take":1}])",
+                 R"([{"name":"a/foo.ppm","take":true,"extra":0}])",
+                 R"([{"name":"a/foo.ppm","take":true},{"name":"a/foo.ppm","take":false}])",
+                 R"([{"name":"a/foo.ppm","take":true},{"name":"b/missing.jpg","take":true}])",
+                 R"([{"name":"b/foo.ppm","take":true},{"name":"a/foo.ppm","take":true}])",
+                 R"([{"name":"../outside.jpg","take":false},{"name":"a/foo.ppm","take":true}])",
+                 R"([{"name":"a/foo.ppm","take":true},{"name":"b/foo.n.ppm","take":true}])"}) {
+            write_file(list, bad);
+            ExtractStats rejected;
+            check(extractDirectory(images.string(), out, config, rejected, true, nullptr, list) != 0 &&
+                      !rejected.images && fs::exists(out / "a/foo.png.bin"),
+                  std::string("reject before extraction: ") + bad);
+        }
+    }
 
     // ---- the YAML subset ----
     const JsonValue doc = yaml_parse(
@@ -241,6 +323,81 @@ static int cmdManifestTest(int, char**) {
     check(cfg2.mask_dir == "given", "a --masks flag beats the file");
     check(image_dir2 == "given/images", "a positional image directory beats the file");
     check(cfg2.camera_mode != "single", "a --camera-mode flag beats the file");
+
+    // A standalone worker receives the capture's sensors and feature files,
+    // not the frames. The same file must also drive a later map on another host.
+    {
+        const std::string capture = dir + "/capture.json";
+        write_file(capture, R"({
+            "image_dir":"absent", "camera_mode":"folder",
+            "cameras":[{"model":"opencv"}],
+            "rigs":[{"members":["left","right"]}],
+            "sequences":[{"members":["left","right"]}],
+            "captures":[{"prefix":"left","telemetry":"left.sensors","imu":false},
+                        {"prefix":"right","track":"right.track"}]
+        })");
+        LensCalibration lens;
+        lens.form = LensForm::OpenCV;
+        lens.width = 800;
+        lens.height = 600;
+        lens.fx = lens.fy = 530;
+        lens.cx = 400;
+        lens.cy = 300;
+        write_file(dir + "/left.sensors", sensor_log_text(Telemetry{}, {lens}));
+        slam::Trajectory trajectory;
+        trajectory.fps = 24;
+        trajectory.lenses.resize(1);
+        trajectory.lens_cameras.push_back(Camera::defaultFor(1, 320, 240, 210));
+        check(slam::writeTrajectory(dir + "/right.track", trajectory), "write the capture's track");
+
+        MatchesDatabase db;
+        db.images = {{"left/0001", 0}, {"right/0001", 0}};
+        std::vector<FeatureSet> features(2);
+        features[0].width = 800;
+        features[0].height = 600;
+        features[1].width = 640;
+        features[1].height = 480;
+        for (uint32_t cmd : {CMD_MATCH, CMD_MAP}) {
+            SfmConfig stage;
+            const auto error = finalizeStageConfig(stage, cmd, {}, capture);
+            check(error.empty(), "standalone capture: " + error);
+            check(stage.camera.model == CamModel::OpenCV && stage.camera.mode_explicit &&
+                      stage.mapper.camera_model == CamModel::OpenCV && stage.rigs.size() == 1 &&
+                      stage.sequences.size() == 1 && stage.telemetry_inputs.size() == 2 &&
+                      !stage.telemetry_inputs.front().imu &&
+                      stage.mapper.init_min_tri_angle_deg == MapperOptions().init_min_tri_angle_deg / 2,
+                  "camera, rig, sequence defaults and sensor switches precede stage finalization");
+            const auto tracks = loadTracks(stage);
+            applyFeatureLenses(stage.camera, stage.telemetry_inputs, tracks, db, features);
+            const auto setup = buildCameras(db.images, features, stage.camera);
+            check(tracks.size() == 1 && setup.count() == 2 &&
+                      setup.cameras.at(setup.ids[0]).focal() == 530 &&
+                      setup.cameras.at(setup.ids[1]).focal() == 420,
+                  "telemetry and scaled track intrinsics survive without image files");
+
+            SfmConfig explicit_cfg;
+            explicit_cfg.camera_model = "radial";
+            explicit_cfg.focal = 965;
+            explicit_cfg.image_dir = "local/images";
+            explicit_cfg.mapper.init_min_tri_angle_deg = 11;
+            const std::set<std::string> flags = {"camera-model", "focal", "images", "init-min-tri-angle"};
+            check(finalizeStageConfig(explicit_cfg, cmd, flags, yml).empty() &&
+                      explicit_cfg.camera.model == CamModel::Radial && explicit_cfg.camera.focal == 965 &&
+                      explicit_cfg.image_dir == "local/images" && explicit_cfg.camera.overrides.size() == 2,
+                  "explicit stage settings win without dropping the file's per-camera settings");
+            SfmConfig bad;
+            write_file(dir + "/invalid.json", R"({"camera_mode":"unknown"})");
+            check(!finalizeStageConfig(bad, cmd, {}, dir + "/invalid.json").empty(),
+                  "reject an invalid capture before starting a stage");
+        }
+        SfmConfig map;
+        map.mapper.init_min_tri_angle_deg = 11;
+        map.metric_gps = "full";
+        check(finalizeStageConfig(map, CMD_MAP, {"init-min-tri-angle"}, capture).empty() &&
+                  map.mapper.init_min_tri_angle_deg == 11 &&
+                  map.image_dir == (std::filesystem::path(dir) / "absent").string(),
+              "the manifest supplies images before GPS validation but cannot override the seed angle");
+    }
 
     // --no-masks against a manifest that names a mask_dir. The flag has to
     // CLAIM the field, not merely clear it: the file fills in afterwards, and

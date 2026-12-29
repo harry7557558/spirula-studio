@@ -229,9 +229,9 @@ public:
     bool valid() const { return valid_; }
     const std::filesystem::path& dir() const { return dir_; }
 
-    // Absolute-or-relative path of the mask for `rel_name`, or "" if there is
-    // none. `rel_name` uses '/' separators (generic_string()).
-    std::string find(const std::string& rel_name) const {
+    // Normalized shards require mirrored PNG paths: a basename unique on
+    // this shard could belong to another camera in the capture.
+    std::string find(const std::string& rel_name, bool normalized = false) const {
         if (!valid_) return "";
         namespace fs = std::filesystem;
         const std::string stem = detail::stripExt(rel_name);
@@ -242,6 +242,7 @@ public:
             if (fs::exists(p, ec)) return p.string();
             p = dir_ / (stem + e);
             if (fs::exists(p, ec)) return p.string();
+            if (normalized) return "";
         }
         for (const char* e : kExts) {
             fs::path p = dir_ / (rel_name + ".mask" + e);

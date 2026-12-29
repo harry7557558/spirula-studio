@@ -1,9 +1,12 @@
 #pragma once
 
 #include <cstring>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
+#include <type_traits>
 #include <vector>
 
 namespace sfm {
@@ -18,6 +21,37 @@ inline bool hasFeatureMagic(const std::filesystem::path& path, bool strict = fal
         throw std::filesystem::filesystem_error("read feature header", path,
                                                  std::make_error_code(std::errc::io_error));
     return file && std::memcmp(magic, kFeatureMagic, sizeof magic) == 0;
+}
+
+// The feature file of each image, both relative: <stem>.bin, or <name.ext>.bin
+// for all images whose stems differ at most in case.
+inline std::vector<std::filesystem::path> featureFileNames(
+    const std::vector<std::filesystem::path>& images) {
+    using Char = std::filesystem::path::value_type;
+    const auto key = [](const std::filesystem::path& p) {
+        auto s = p.native();
+        for (Char& c : s) c = (Char)std::towlower((std::wint_t)(std::make_unsigned_t<Char>)c);
+        return s;
+    };
+    std::vector<std::filesystem::path> names = images;
+    std::map<std::filesystem::path::string_type, int> uses;
+    for (auto& p : names) uses[key(p.replace_extension())]++;
+    // A full name can in turn be another image's stem, so repeat until none is.
+    std::set<std::filesystem::path::string_type> taken;
+    std::vector<char> full(images.size());
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < images.size(); i++) {
+            const auto stem = key(names[i]);
+            if (full[i] || (uses[stem] < 2 && !taken.count(stem))) continue;
+            names[i] = images[i];
+            full[i] = 1;
+            taken.insert(key(images[i]));
+            more = true;
+        }
+    }
+    for (auto& p : names) p += ".bin";
+    return names;
 }
 
 inline bool isStoredFeature(const std::filesystem::directory_entry& entry, bool strict = false) {

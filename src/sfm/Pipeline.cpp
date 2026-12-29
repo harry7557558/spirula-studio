@@ -10,6 +10,8 @@
 
 #include "sfm/Pipeline.h"
 #include "data/ImageDiscovery.h"
+#include "data/Json.h"
+#include "data/SelectedImages.h"
 
 #include <algorithm>
 #include <array>
@@ -27,7 +29,9 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -54,6 +58,7 @@
 #include "sfm/core/Matches.h"
 #include "sfm/core/SerialWorker.h"
 #include "sfm/feature/Matcher.h"
+#include "sfm/feature/MatchPartition.h"
 #include "sfm/feature/PairSelection.h"
 #include "sfm/feature/PairExpansion.h"
 #include "sfm/core/Experiment.h"
@@ -76,7 +81,9 @@
 #include "sfm/map/Merge.h"
 
 #include "i18n/TimeFormat.h"
+#include "i18n/catalog/Data.h"
 #include "i18n/catalog/Sfm.h"
+#include "i18n/catalog/SfmHelp.h"
 #include "sfm/core/WorkspaceLock.h"
 
 namespace fs = std::filesystem;
@@ -350,8 +357,8 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg) {
 
 // A lens the tracker had to find starts the folder's camera, where nothing a
 // person gave covers it: a rectilinear one as a focal, a fisheye as the model.
-void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
-                      const std::string& image_dir) {
+static void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
+                             const LensFrameSize& frame_size) {
     for (const TrackFile& tf : tracks) {
         // One lens, or lenses with a folder each (a bag's cameras).
         const bool apart = !tf.track.lens_folders.empty();
@@ -370,14 +377,7 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
             const CamModel folder_model = exact && exact->has_model ? exact->model : cam.model;
             if (given || lens.width <= 0 || folder_model == CamModel::Equirect) continue;
             int w = 0, h = 0;
-            std::error_code ec;
-            std::vector<fs::path> files;
-            for (fs::directory_iterator it(fs::path(image_dir) / prefix, ec), end; !ec && it != end;
-                 it.increment(ec))
-                if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
-            std::sort(files.begin(), files.end());
-            for (const fs::path& f : files)
-                if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
+            frame_size(prefix, w, h);
             if (w <= 0 || h <= 0) continue;
             const Camera full = slam::scaledCamera(lens, w, h);
             CameraOverride fresh;
@@ -408,6 +408,44 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
                     full.k1, full.k2);
         }
     }
+}
+
+void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
+                      const std::string& image_dir) {
+    applyTrackLenses(cam, tracks, [&](const std::string& prefix, int& w, int& h) {
+        std::error_code ec;
+        std::vector<fs::path> files;
+        for (fs::directory_iterator it(fs::path(image_dir) / prefix, ec), end; !ec && it != end;
+             it.increment(ec))
+            if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
+        std::sort(files.begin(), files.end());
+        for (const fs::path& f : files)
+            if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
+    });
+}
+
+void applyFeatureLenses(CameraSetupOptions& cam, const std::vector<TelemetryInput>& inputs,
+                        const std::vector<TrackFile>& tracks, const MatchesDatabase& db,
+                        const std::vector<FeatureSet>& feats) {
+    if (inputs.empty() && tracks.empty()) return;
+    // As in auto, take the first readable frame in the lens's own folder.
+    std::map<std::string_view, size_t> first;
+    for (size_t i = 0; i < db.images.size(); ++i) {
+        if (feats[i].width <= 0 || feats[i].height <= 0) continue;
+        const std::string_view name = db.images[i].name;
+        const auto slash = name.rfind('/');
+        first.try_emplace(name.substr(0, slash == name.npos ? 0 : slash), i);
+    }
+    const LensFrameSize size = [&](const std::string& prefix, int& w, int& h) {
+        const auto it = first.find(prefix);
+        if (it == first.end()) return;
+        w = feats[it->second].width;
+        h = feats[it->second].height;
+    };
+    auto plans = collectLensPlans(inputs, {}, video_lenses, size);
+    applyLensPlans(cam, plans);
+    for (const LensPlan& p : plans) logLensPlan(p);
+    applyTrackLenses(cam, tracks, size);
 }
 
 std::unique_ptr<TrackPriors> makeTrackPriors(const std::vector<TrackFile>& tracks,
@@ -1454,19 +1492,25 @@ void printFolderCoverage(const std::vector<Reconstruction>& models,
         if (kv.second.first == 0) L::warn(Tag::Run, M::sum_folder_empty, {kv.first});
 }
 
-// Feature stems carry no extension; map every file under the images folder
-// from "<relative path without extension>" to its real name.
+// Map feature names (with or without a photo extension) to photo paths.
 static std::map<std::string, std::string> imageStemMap(const std::string& imagedir) {
     std::map<std::string, std::string> stem2name;
     if (imagedir.empty()) return stem2name;
+    std::vector<fs::path> photos;
     for (fs::recursive_directory_iterator it(imagedir), end; it != end; ++it) {
         if (image_discovery::skip_ignored(it)) continue;
-        if (it->is_regular_file() && !isSidecar(it->path())) {
-            fs::path rel = relativeTo(it->path(), imagedir);
-            fs::path stem = rel;
-            stem.replace_extension();
-            stem2name[stem.generic_string()] = rel.generic_string();
-        }
+        if (it->is_regular_file() && isImageExt(it->path().extension().string()) &&
+            !isSidecar(it->path()))
+            photos.push_back(relativeTo(it->path(), imagedir));
+    }
+    auto features = featureFileNames(photos);
+    for (size_t i = 0; i < photos.size(); ++i)
+        stem2name[features[i].replace_extension().generic_string()] = photos[i].generic_string();
+    for (auto& photo : photos) {
+        const auto name = photo.generic_string();
+        stem2name.try_emplace(name, name);
+        // Older databases may have stored the stem even for colliding photos.
+        stem2name.try_emplace(photo.replace_extension().generic_string(), name);
     }
     return stem2name;
 }
@@ -1780,9 +1824,8 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
     return models;
 }
 
-// Feature stems carry no extension; put the real filename back into every
-// model for COLMAP tooling. Walked once, not once per model -- a fragmented
-// capture can produce dozens (D41).
+// Put the real filename back into every model for COLMAP tooling. Walk the
+// capture once, not once per partial model.
 void resolveImageNames(std::vector<Reconstruction>& models, const std::string& imagedir) {
     if (imagedir.empty()) return;
     const std::map<std::string, std::string> stem2name = imageStemMap(imagedir);
@@ -1931,75 +1974,164 @@ bool featuresAreCurrent(const fs::path& feat, const fs::path& img,
 
 }  // namespace
 
+static std::vector<fs::path> discoverExtractionImages(const fs::path& imagedir,
+                                                     const fs::path& maskdir) {
+    // Skip a nested mask directory, since masks also have image extensions.
+    std::error_code skip_ec;
+    const bool skip_masks = !maskdir.empty() && fs::is_directory(maskdir, skip_ec);
+    std::vector<fs::path> found;
+    for (auto it = fs::recursive_directory_iterator(imagedir, fs::directory_options::follow_directory_symlink);
+         it != fs::recursive_directory_iterator(); ++it) {
+        if (image_discovery::skip_ignored(it)) continue;
+        if (skip_masks && it->is_directory() && fs::equivalent(it->path(), maskdir, skip_ec)) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file() && isImageExt(it->path().extension().string()) &&
+            !isSidecar(it->path()))
+            found.push_back(relativeTo(it->path(), imagedir));
+    }
+    return found;
+}
+
+std::vector<ExtractionImage> extractionImages(const fs::path& imagedir, const fs::path& maskdir) {
+    const auto images = discoverExtractionImages(imagedir, maskdir);
+    auto features = featureFileNames(images);
+    std::vector<ExtractionImage> rows;
+    rows.reserve(images.size());
+    for (size_t i = 0; i < images.size(); ++i)
+        rows.push_back({images[i].generic_u8string(), std::move(features[i]), 0});
+    // Appending or replacing the extension can change the relative order.
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        return a.feature < b.feature;
+    });
+    for (size_t i = 0; i < rows.size(); ++i) rows[i].image_id = i;
+    std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        return a.name < b.name;
+    });
+    return rows;
+}
+
+static bool readExtractionList(const fs::path& file, const fs::path& root,
+                               std::vector<fs::path>& images, std::vector<char>& take) {
+    size_t row_number = 0;
+    auto invalid = [&] {
+        auto where = file.u8string();
+        if (row_number) where += "[" + std::to_string(row_number - 1) + "]";
+        L::fail(Tag::Extract, spirula::i18n::msg::sfmhelp::extract_list_invalid, {where});
+        return false;
+    };
+    const auto& unreadable = spirula::i18n::msg::data::file_unreadable;
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) {
+        L::fail(Tag::Extract, unreadable, {file.u8string()});
+        return false;
+    }
+    try {
+        const JsonValue doc = json_parse_file(file.u8string());
+        spirula::ImageSelection selection;
+        std::string_view previous;
+        bool any = false;
+        images.reserve(doc.arr.size());
+        take.reserve(doc.arr.size());
+        for (const auto& row : doc.arr) {
+            ++row_number;
+            const auto* name = row.find("name");
+            const auto* selected = row.find("take");
+            if (row.obj.size() != 2 || !name || name->type != JsonValue::Type::String ||
+                !selected || selected->type != JsonValue::Type::Bool ||
+                std::string_view(name->str) <= previous)
+                return invalid();
+            previous = name->str;
+            selection.add(root, name->str, selected->b);
+            auto rel = fs::u8path(name->str);
+            if (!isImageExt(rel.extension().u8string()) || image_discovery::ignored_relative(rel) ||
+                std::any_of(rel.begin(), rel.end(), image_discovery::is_hidden))
+                return invalid();
+            images.push_back(std::move(rel));
+            take.push_back(selected->b);
+            any |= selected->b;
+        }
+        row_number = 0;
+        return any || invalid();
+    } catch (const fs::filesystem_error& e) {
+        L::fail(Tag::Extract, unreadable, {e.path1().u8string()});
+        return false;
+    } catch (const std::invalid_argument&) {
+        return invalid();
+    } catch (const std::runtime_error&) {
+        return invalid();
+    }
+}
+
+static bool plainFeatureParents(fs::path dir, const fs::path& name) {
+    if (isFeatureDirectoryLink(dir)) return false;
+    for (const auto& part : name.parent_path()) {
+        dir /= part;
+        const auto status = fs::symlink_status(dir);
+        if (!fs::exists(status)) break;
+        if (!fs::is_directory(status)) return false;
+    }
+    return true;
+}
+
 static int extractDirectoryImpl(const std::string& imagedir, const fs::path& outdir,
                                 const SfmConfig& cfg, ExtractStats& stats, bool reuse,
                                 std::vector<fs::path>* trusted, bool reset,
-                                const std::function<void()>& on_ready) {
+                                const std::function<void()>& on_ready,
+                                const fs::path& file_list = {}) {
     if (containsImageDirectory(outdir, imagedir)) {
         L::fail(Tag::Extract, M::extract_output_contains_images, {outdir.string()});
         return 1;
     }
     const SiftOptions& opt = cfg.sift;
     const std::string& maskdir = cfg.mask_dir;
-    // Recursive: per-folder intrinsics (ppisp) keep images in images/<camera>/
-    // and the folder is the grouping key (D17). A mask directory nested inside
-    // is skipped -- masks are PNGs too, and would double the image count with
-    // garbage views.
-    std::error_code skip_ec;
-    std::vector<std::string> skip;
-    if (!maskdir.empty() && fs::is_directory(maskdir, skip_ec)) skip.push_back(maskdir);
-    std::vector<fs::path> found;
-    for (auto it = fs::recursive_directory_iterator(imagedir, fs::directory_options::follow_directory_symlink);
-         it != fs::recursive_directory_iterator(); ++it) {
-        if (image_discovery::skip_ignored(it)) continue;
-        if (it->is_directory() &&
-            std::any_of(skip.begin(), skip.end(), [&](const std::string& d) {
-                return fs::equivalent(it->path(), d, skip_ec);
-            })) {
-            it.disable_recursion_pending();
-            continue;
+    const fs::path root(imagedir);
+    std::vector<fs::path> rels;
+    std::vector<char> take;
+    if (!file_list.empty()) {
+        if (!readExtractionList(file_list, root, rels, take)) return 1;
+    } else {
+        rels = discoverExtractionImages(root, maskdir);
+        if (rels.empty()) {
+            L::fail(Tag::Extract, M::extract_no_images, {imagedir});
+            return 1;
         }
-        if (it->is_regular_file() && isImageExt(it->path().extension().string()) &&
-            !isSidecar(it->path()))
-            found.push_back(it->path());
+        std::sort(rels.begin(), rels.end());
     }
-    if (found.empty()) {
-        L::fail(Tag::Extract, M::extract_no_images, {imagedir});
-        return 1;
-    }
-    std::sort(found.begin(), found.end());
 
-    // Probe every header once (the old comparator re-probed O(n log n) times),
-    // both to order the batch and to size the decoder's memory.
-    std::vector<fs::path> imgs;
-    std::vector<std::pair<int, int>> dims;
-    for (const fs::path& p : found) {
+    // The full capture determines names even if a collision partner was not sent.
+    struct Input { size_t index; int w, h; };
+    std::vector<Input> order;
+    for (size_t i = 0; i < rels.size(); ++i) {
+        if (!take.empty() && !take[i]) continue;
+        const fs::path p = root / rels[i];
         int w = 0, h = 0;
         if (!imageSize(p.string(), w, h) || w <= 0 || h <= 0) {
-            L::warn(Tag::Extract, M::extract_skipping_file,
-                    {p.filename().string()});
             stats.unreadable++;
+            if (!take.empty()) {
+                L::fail(Tag::Extract, spirula::i18n::msg::data::file_unreadable, {p.u8string()});
+                return 1;
+            }
+            L::warn(Tag::Extract, M::extract_skipping_file, {p.filename().string()});
             continue;
         }
-        imgs.push_back(p);
-        dims.emplace_back(w, h);
+        order.push_back({i, w, h});
     }
-    if (imgs.empty()) {
+    if (order.empty()) {
         L::fail(Tag::Extract, M::extract_no_decodable, {imagedir});
         return 1;
     }
 
     // Largest-first so the extractor allocates device buffers exactly once.
-    std::vector<size_t> order(imgs.size());
-    for (size_t i = 0; i < order.size(); i++) order[i] = i;
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-        return (int64_t)dims[a].first * dims[a].second > (int64_t)dims[b].first * dims[b].second;
+    std::stable_sort(order.begin(), order.end(), [](const Input& a, const Input& b) {
+        return (int64_t)a.w * a.h > (int64_t)b.w * b.h;
     });
     std::vector<std::string> paths(order.size());
     std::vector<std::pair<int, int>> sorted_dims(order.size());
     for (size_t k = 0; k < order.size(); k++) {
-        paths[k] = imgs[order[k]].string();
-        sorted_dims[k] = dims[order[k]];
+        paths[k] = (root / rels[order[k].index]).string();
+        sorted_dims[k] = {order[k].w, order[k].h};
     }
 
     ImageLoadOptions lopt;
@@ -2028,8 +2160,8 @@ static int extractDirectoryImpl(const std::string& imagedir, const fs::path& out
     if (masks.valid()) {
         lopt.mask_paths.assign(paths.size(), std::string());
         for (size_t k = 0; k < paths.size(); k++) {
-            std::string rel = relativeTo(paths[k], imagedir).generic_string();
-            lopt.mask_paths[k] = masks.find(rel);
+            const std::string rel = rels[order[k].index].generic_string();
+            lopt.mask_paths[k] = masks.find(rel, !file_list.empty());
             if (lopt.mask_paths[k].empty()) {
                 stats.unmasked_images++;
                 if (stats.first_unmasked.empty()) stats.first_unmasked = rel;
@@ -2054,18 +2186,20 @@ static int extractDirectoryImpl(const std::string& imagedir, const fs::path& out
     std::vector<fs::path> outs(n_all);
     std::set<fs::path> live;
     const bool replace_link = reset && isFeatureDirectoryLink(outdir);
+    const auto names = featureFileNames(rels);
     for (size_t k = 0; k < n_all; k++) {
-        outs[k] = outdir / relativeTo(paths[k], imagedir);
-        outs[k].replace_extension(".bin");
-        if (!replace_link && !canWriteFeatureFile(outs[k])) {
+        const auto& name = names[order[k].index];
+        outs[k] = outdir / name;
+        if ((!take.empty() && !plainFeatureParents(outdir, name)) ||
+            (!replace_link && !canWriteFeatureFile(outs[k]))) {
             L::fail(Tag::Extract, M::extract_not_feature_file, {outs[k].string()});
             return 1;
         }
-        if (!reset) live.insert(outs[k]);
+        if (!reset && take.empty()) live.insert(outs[k]);
     }
     try {
         if (replace_link) fs::remove(outdir);
-        else sweepStaleFeatures(outdir, live);
+        else if (take.empty()) sweepStaleFeatures(outdir, live);
     } catch (const fs::filesystem_error& e) {
         L::fail(Tag::Extract, M::extract_failed_file, {e.path1().string(), e.code().message()});
         return 1;
@@ -2237,8 +2371,8 @@ static int extractDirectoryImpl(const std::string& imagedir, const fs::path& out
 
 int extractDirectory(const std::string& imagedir, const fs::path& outdir,
                      const SfmConfig& cfg, ExtractStats& stats, bool reuse,
-                     std::vector<fs::path>* trusted) {
-    return extractDirectoryImpl(imagedir, outdir, cfg, stats, reuse, trusted, false, {});
+                     std::vector<fs::path>* trusted, const fs::path& file_list) {
+    return extractDirectoryImpl(imagedir, outdir, cfg, stats, reuse, trusted, false, {}, file_list);
 }
 
 int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_descriptors,
@@ -2305,10 +2439,92 @@ int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_d
     return 0;
 }
 
+// A plan travels between workspaces. Bind it to actual feature bytes, not
+// local timestamps, absolute directories, GPU ordinals or worker counts.
+static std::string matchPlanIdentity(const fs::path& dir, const SfmConfig& cfg, PairMode mode,
+                                     bool verify, const VerifyCalibration* calib,
+                                     const std::vector<FeatureSet>& feats, const MatchesDatabase& db) {
+    spirula::Sha256 hash;
+    auto add = [&](const std::string& text) {
+        const uint64_t length = text.size();
+        hash.update(reinterpret_cast<const uint8_t*>(&length), sizeof length);
+        hash.update(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    };
+    if (calib && !calib->manifest_path.empty()) {
+        const auto manifest = fs::u8path(calib->manifest_path);
+        const auto base = manifest.has_parent_path() ? manifest.parent_path() : fs::path(".");
+        add(stageSignature(cfg, CMD_MATCH, base.u8string()));
+        auto addFile = [&](const fs::path& path) {
+            const auto content = spirula::sha256_file(path);
+            if (content.empty()) throw match_parts::Invalid{path};
+            add(content);
+        };
+        addFile(manifest);
+        for (const auto& input : cfg.telemetry_inputs)
+            if (!input.track.empty()) addFile(fs::u8path(input.track));
+    } else {
+        add(stageSignature(cfg, CMD_MATCH));
+    }
+    add(std::to_string((int)mode));
+    add(verify ? "verify" : "raw");
+    add(calib ? std::to_string(calib->sample_pairs) : "no-calibration");
+    Fingerprint verification;
+    const auto& tv = cfg.twoview;
+    verification.add(tv.ransac.seed);
+    verification.add(tv.ransac.max_error);
+    verification.add(tv.ransac.confidence);
+    verification.add(tv.ransac.min_num_trials);
+    verification.add(tv.ransac.max_num_trials);
+    verification.add(tv.ransac.min_inlier_ratio);
+    verification.add(tv.ransac.lo_iters);
+    verification.add(tv.max_H_inlier_ratio);
+    verification.add(tv.estimate_homography);
+    if (calib) {
+        for (const auto& id : calib->cameras.ids) verification.add(id);
+        for (const auto& entry : calib->cameras.cameras) {
+            const Camera& camera = entry.second;
+            verification.add(entry.first);
+            verification.add(camera.model);
+            verification.add(calib->cameras.focal_given.count(entry.first) != 0);
+            double params[16]{};
+            packColmap(camera, params);
+            for (int i = 0; i < camColmapParams(camera.model); ++i) verification.add(params[i]);
+        }
+        if (calib->priors) verification.add(calib->priors->calibrationFingerprint());
+    }
+    add(std::to_string(verification.value));
+    add(std::to_string(experimentInt("SFM_ESSENTIAL", 0, 3)));
+    add(std::to_string(experimentInt("SFM_PAIR_EXPAND", 0, 32)));
+    for (size_t i = 0; i < feats.size(); ++i) {
+        cancel::check();
+        const auto& name = db.images[i].name;
+        add(name);
+        if (const auto& file = feats[i].desc_map) {
+            spirula::Sha256 content;
+            content.update(file->data(), file->size());
+            add(content.hex());
+        } else {
+            const auto path = dir / (name + ".bin");
+            const auto content = spirula::sha256_file(path);
+            if (content.empty()) throw match_parts::Invalid{path};
+            add(content);
+        }
+    }
+    return hash.hex();
+}
+
 int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode mode,
                     bool verify, std::vector<FeatureSet>& feats, MatchesDatabase& db,
                     MatchStats& stats, VerifyCalibration* calib,
-                    const MatchResume* res) {
+                    const MatchResume* res, const MatchPartition* partition) try {
+    if (partition) {
+        if (res || !partition->valid()) throw match_parts::Invalid{partition->plan};
+        db = {};
+        stats = {};
+    }
+    const bool planning = partition && partition->count > 0;
+    const bool sharding = partition && partition->index >= 0;
+    const bool joining = partition && !partition->join_dir.empty();
     const MatchOptions& opt = cfg.match;
     PairSelectionOptions popt = cfg.prefilter;
     popt.num_threads = cfg.threads;
@@ -2322,6 +2538,8 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
     // The grouping first: the sensors are keyed by camera group, and the GPS
     // pairs below go into the list before it is written.
     if (calib) {
+        if (!calib->manifest_path.empty() && calib->tracks)
+            applyFeatureLenses(calib->setup, cfg.telemetry_inputs, *calib->tracks, db, feats);
         calib->cameras = buildCameras(db.images, feats, calib->setup);
         if (!calib->image_dir.empty()) {
             const std::map<std::string, std::string> stem2name = imageStemMap(calib->image_dir);
@@ -2361,8 +2579,22 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
     // A pair list an interrupted run already chose. Selecting it again is a
     // fraction of matching, but not a small one, and it has to produce the same
     // list for the journal below to line up with it.
-    const bool reused_pairs =
-        res && resume::readPairs(res->dir / "pairs.bin", res->signature, pairs);
+    std::unique_ptr<match_parts::Input> plan_in;
+    std::unique_ptr<match_parts::Output> plan_out;
+    uint32_t parts = 0;
+    if (partition) {
+        const auto identity = matchPlanIdentity(featdir, cfg, mode, verify, calib, feats, db);
+        if (planning) {
+            plan_out = std::make_unique<match_parts::Output>(partition->plan, "SMP1", identity);
+        } else {
+            plan_in = std::make_unique<match_parts::Input>(partition->plan, "SMP1", identity);
+            parts = plan_in->plan(pairs, n_images);
+            if (sharding && (uint32_t)partition->index >= parts)
+                throw match_parts::Invalid{partition->plan};
+        }
+    }
+    const bool reused_pairs = plan_in ||
+        (res && resume::readPairs(res->dir / "pairs.bin", res->signature, pairs));
     if (reused_pairs) {
         L::out(Tag::Match, M::match_reusing_pairs, {(long long)pairs.size()});
     } else if (mode == PairMode::Prefilter) {
@@ -2460,6 +2692,17 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
     }
     if (res && !reused_pairs) resume::writePairs(res->dir / "pairs.bin", res->signature, pairs);
     stats.pairs = pairs.size();
+    if (plan_out) {
+        plan_out->number(partition->count);
+        plan_out->number(pairs.size());
+        for (const auto& p : pairs) plan_out->pair(p);
+        if (!verify) {
+            plan_out->finish();
+            return 0;
+        }
+    } else if (plan_in && !verify) {
+        plan_in->finish();
+    }
     if (verbose)
         L::err(Tag::Match, M::match_plan,
                {(long long)n_images, (long long)pairs.size(),
@@ -2487,12 +2730,20 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
                 {journal_path.u8string(), journal_read_error.message()});
     std::set<uint64_t> done_set(done_keys.begin(), done_keys.end());
     std::vector<std::pair<uint32_t, uint32_t>> todo;
-    if (journal_end && !done_set.empty()) {
+    if (sharding) {
+        const auto first = match_parts::boundary(pairs.size(), parts, partition->index);
+        const auto last = match_parts::boundary(pairs.size(), parts, partition->index + 1);
+        todo.assign(pairs.begin() + first, pairs.begin() + last);
+        stats.pairs = todo.size();
+    } else if (joining) {
+        db.pairs = match_parts::join(partition->join_dir, plan_in->digest(), parts, pairs,
+                                     db.images, verify, stats.putative);
+    } else if (journal_end && !done_set.empty()) {
         for (const auto& p : pairs)
             if (!done_set.count(resume::pairKey(p.first, p.second))) todo.push_back(p);
         L::out(Tag::Match, M::match_resuming,
                {(long long)(pairs.size() - todo.size()), (long long)pairs.size()});
-    } else {
+    } else if (!planning) {
         todo = pairs;
     }
 
@@ -2519,16 +2770,44 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
             fgopt.image_paths[i] = (fs::path(fgopt.image_dir) / it->second).string();
         }
     }
-    std::unique_ptr<IFeatureMatcher> matcher =
-        createFeatureMatcher(cfg.matcher, opt, cfg.lightglue, cfg.loma_match, fgopt);
-    if (verbose && cfg.matcher != "bruteforce")
-        L::err(Tag::Match, M::match_matcher_name, {matcher->name()});
+    std::unique_ptr<IFeatureMatcher> instance;
+    auto matcher = [&]() -> IFeatureMatcher& {
+        if (!instance) {
+            instance = createFeatureMatcher(cfg.matcher, opt, cfg.lightglue, cfg.loma_match, fgopt);
+            if (verbose && cfg.matcher != "bruteforce")
+                L::err(Tag::Match, M::match_matcher_name, {instance->name()});
+        }
+        return *instance;
+    };
+    if (!partition) matcher();
+    // Both calibration passes consume samples from the full list. Compute the
+    // putatives once in the plan, replay in that same order on workers and at
+    // join, and let the usual premat cache feed them to verification.
+    auto matchSample = [&](const std::vector<match_parts::Pair>& sample, size_t b, size_t e,
+                           std::vector<std::vector<FeatureMatch>>& chunk) {
+        if (plan_in) {
+            chunk.resize(e - b);
+            for (size_t k = b; k < e; ++k) {
+                plan_in->pair(sample[k]);
+                const bool assigned = !todo.empty() && sample[k] >= todo.front() && sample[k] <= todo.back();
+                plan_in->matches(sample[k], db.images, chunk[k - b], assigned);
+            }
+        } else {
+            matcher().matchBatch(feats, sample, b, e, chunk);
+            if (plan_out) {
+                for (size_t k = b; k < e; ++k) {
+                    plan_out->pair(sample[k]);
+                    plan_out->matches(chunk[k - b].data(), chunk[k - b].size());
+                }
+            }
+        }
+    };
     // Pairs the focal or gyro sample already matched, by pairKey: with a camera
     // per image the focal sample is every pair, which matching again would double.
     std::unordered_map<uint64_t, std::vector<FeatureMatch>> premat;
     auto matchFn = [&](size_t b, size_t e, std::vector<std::vector<FeatureMatch>>& mout) {
         if (premat.empty()) {
-            matcher->matchBatch(feats, todo, b, e, mout);
+            matcher().matchBatch(feats, todo, b, e, mout);
             return;
         }
         mout.assign(e - b, {});
@@ -2546,7 +2825,7 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
         }
         if (rest.empty()) return;
         std::vector<std::vector<FeatureMatch>> got;
-        matcher->matchBatch(feats, rest, 0, rest.size(), got);
+        matcher().matchBatch(feats, rest, 0, rest.size(), got);
         for (size_t k = 0; k < rest.size(); k++) mout[rest_at[k]] = std::move(got[k]);
     };
     // Rate-limiting the printed line lives in the CLI's event sink, which is
@@ -2589,13 +2868,13 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
                 events::stage_begin(Stage::Focal, (int64_t)sample.size());
                 for (size_t b = 0; b < sample.size(); b += 16) {
                     size_t e = std::min(b + 16, sample.size());
-                    matcher->matchBatch(feats, sample, b, e, chunk);
+                    matchSample(sample, b, e, chunk);
                     for (size_t k = b; k < e; k++) sm.push_back(std::move(chunk[k - b]));
                     events::progress(Stage::Focal, (int64_t)e, (int64_t)sample.size());
                 }
                 events::stage_end(Stage::Focal);
             }
-            if (want_rect) {
+            if (!plan_in && want_rect) {
                 double t_f = now();
                 bootstrapRectilinearFocals(feats, cs.ids, sample, sm, cs.cameras, cs.focal_given,
                                            cs.focal_measured, tvopt, calib->sample_pairs,
@@ -2604,10 +2883,30 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
                     L::err(Tag::Match, M::focal_epipolar_search,
                            {format_duration(now() - t_f)});
             }
-            if (cs.anyWide()) {
+            if (!plan_in && cs.anyWide()) {
                 bootstrapGroupFocals(feats, cs.ids, sample, sm, cs.cameras, cs.focal_given,
                                      cs.focal_measured, tvopt, calib->sample_pairs, cfg.threads,
                                      verbose);
+            }
+            // Freeze the focal search itself too. A worker must use the same
+            // rays even if its CPU would round a close vote differently.
+            if (plan_out) {
+                plan_out->number(cs.focal_measured.size());
+                for (uint32_t id : cs.focal_measured) {
+                    plan_out->number(id);
+                    plan_out->real(cs.cameras.at(id).focal());
+                }
+            } else if (plan_in) {
+                const auto count = plan_in->number();
+                if (count > cs.cameras.size()) throw match_parts::Invalid{partition->plan};
+                for (uint64_t i = 0; i < count; ++i) {
+                    const auto id = plan_in->number();
+                    const auto focal = plan_in->real();
+                    if (id > UINT32_MAX || focal <= 0 || !cs.cameras.count((uint32_t)id) ||
+                        cs.focal_given.count((uint32_t)id) || !cs.focal_measured.insert((uint32_t)id).second)
+                        throw match_parts::Invalid{partition->plan};
+                    cs.cameras.at((uint32_t)id).setFocal(focal);
+                }
             }
             if (cs.anyWide() || essential_mode) {
                 std::vector<Camera> percam(feats.size());
@@ -2667,7 +2966,7 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
             for (size_t k = 0; k < sample.size(); k++) {
                 const auto it = premat.find(resume::pairKey(sample[k].first, sample[k].second));
                 if (it != premat.end()) {
-                    sm[k] = it->second;
+                    if (!plan_in) sm[k] = it->second;
                 } else {
                     rest.push_back(sample[k]);
                     rest_at.push_back(k);
@@ -2675,14 +2974,39 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
             }
             for (size_t b = 0; b < rest.size(); b += 16) {
                 const size_t e = std::min(b + 16, rest.size());
-                matcher->matchBatch(feats, rest, b, e, chunk);
+                matchSample(rest, b, e, chunk);
                 for (size_t k = b; k < e; k++) sm[rest_at[k]] = std::move(chunk[k - b]);
             }
             const double t_c = now();
             db.sensor_calibration_fingerprint =
                 sensorCalibrationFingerprint(*priors, feats, percam, tvopt);
-            calibrateSensorPriors(*priors, feats, sample, sm, percam, tvopt, cfg.threads, verbose,
-                                   db.sensor_calibration.emplace());
+            auto& observations = db.sensor_calibration.emplace();
+            if (plan_in) {
+                plan_in->expect(db.sensor_calibration_fingerprint);
+                const auto count = plan_in->number();
+                if (count > sample.size()) throw match_parts::Invalid{partition->plan};
+                observations.resize((size_t)count);
+                for (auto& obs : observations) {
+                    const auto key = plan_in->number();
+                    obs.i = (uint32_t)(key >> 32);
+                    obs.j = (uint32_t)key;
+                    if (!std::binary_search(sample.begin(), sample.end(), std::make_pair(obs.i, obs.j)))
+                        throw match_parts::Invalid{partition->plan};
+                    for (double& value : obs.R_ji) value = plan_in->real();
+                }
+                priors->calibrateFromPairs(observations);
+            } else {
+                calibrateSensorPriors(*priors, feats, sample, sm, percam, tvopt, cfg.threads, verbose,
+                                      observations);
+                if (plan_out) {
+                    plan_out->number(db.sensor_calibration_fingerprint);
+                    plan_out->number(observations.size());
+                    for (const auto& obs : observations) {
+                        plan_out->pair({obs.i, obs.j});
+                        for (double value : obs.R_ji) plan_out->real(value);
+                    }
+                }
+            }
             if (verbose)
                 L::diag(Tag::Match, "[prior] calibrated on %zu pair(s) in %s", sample.size(),
                         format_duration(now() - t_c).c_str());
@@ -2716,9 +3040,14 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
         // the grouping and the focals this stage measured instead of
         // re-deriving them from the inliers it is about to produce.
         if (calib) storeCameraSetup(db, calib->cameras);
+        if (plan_out) {
+            plan_out->finish();
+            return 0;
+        }
+        if (plan_in) plan_in->finish();
         if (verbose)
             L::err(Tag::Match, M::match_verifying, {(long long)verificationThreadCount(vopt)});
-        sfm::progress::begin_matching((uint32_t)feats.size(), pairs);
+        sfm::progress::begin_matching((uint32_t)feats.size(), sharding ? todo : pairs);
         {
             std::vector<std::string> names;
             std::vector<uint32_t> nfeat;
@@ -2752,7 +3081,7 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
         // Its bound is counted in now, so the bar jumps forward when the
         // real count is known rather than falling back.
         size_t mates_bound = 0;
-        if (cfg.rig_pairs && !cfg.rigs.empty()) {
+        if (!sharding && cfg.rig_pairs && !cfg.rigs.empty()) {
             try {
                 for (const auto& q : rigMatePairs(buildRigTable(image_names, cfg.rigs), pairs,
                                                   cfg.rig_pair_angle, /*weak_only=*/false))
@@ -2761,13 +3090,13 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
                         mates_bound++;
             } catch (const std::exception&) {}
         }
-        vopt.progress_done_base = pairs.size() - todo.size();
-        vopt.progress_total = pairs.size() + mates_bound;
+        vopt.progress_done_base = stats.pairs - todo.size();
+        vopt.progress_total = stats.pairs + mates_bound;
         events::stage_begin(Stage::Match, (int64_t)vopt.progress_total);
         // Added, not assigned: the journal already counted what an earlier run
         // offered the verifier, and verifyPairs writes its own total.
         uint64_t putative = 0;
-        std::vector<TwoViewMatches> fresh =
+        std::vector<TwoViewMatches> fresh = joining ? std::move(db.pairs) :
             verifyPairs(feats, todo, matchFn, vopt, &putative, progress, &pstats);
         stats.putative += putative;
         if (vopt.priors && verbose && pstats.pairs)
@@ -2805,7 +3134,7 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
         // Rig-mates, as a second pass over what verified: only a link the
         // images confirmed is extended to the other lenses (on a PortalCam
         // walk, three in four mates of unverified shortlist pairs failed).
-        if (cfg.rig_pairs && !cfg.rigs.empty()) {
+        if (!sharding && cfg.rig_pairs && !cfg.rigs.empty()) {
             std::vector<std::pair<uint32_t, uint32_t>> seeds, mates;
             try {
                 const RigTable rt = buildRigTable(image_names, cfg.rigs);
@@ -2829,7 +3158,7 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
             if (!mates_todo.empty()) {
                 auto mateFn = [&](size_t b, size_t e,
                                   std::vector<std::vector<FeatureMatch>>& mout) {
-                    matcher->matchBatch(feats, mates_todo, b, e, mout);
+                    matcher().matchBatch(feats, mates_todo, b, e, mout);
                 };
                 vopt.progress_done_base = pairs.size();
                 vopt.progress_total = pairs.size() + mates_todo.size();
@@ -2858,14 +3187,14 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
         }
         journal.close();
         const int expansion = experimentInt("SFM_PAIR_EXPAND", 0, 32);
-        if (expansion && mode != PairMode::Exhaustive) {
+        if (!sharding && expansion && mode != PairMode::Exhaustive) {
             PairSelectionOptions broad = popt;
             broad.num_neighbors = std::min<uint32_t>(128, std::max<uint32_t>(64, 2 * popt.num_neighbors));
             std::vector<uint32_t> retrieval_scores;
             const auto retrieval = prefilterPairs(feats, broad, nullptr, &retrieval_scores);
             const auto extra = expandVerifiedPairs(db, pairs, retrieval, expansion, retrieval_scores);
             auto extraFn = [&](size_t b, size_t e, std::vector<std::vector<FeatureMatch>>& matches) {
-                matcher->matchBatch(feats, extra, b, e, matches);
+                matcher().matchBatch(feats, extra, b, e, matches);
             };
             vopt.journal = nullptr;
             vopt.progress_done_base = stats.pairs;
@@ -2883,10 +3212,9 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
         }
         sfm::progress::flush();
         events::stage_end(Stage::Match);
-        for (const TwoViewMatches& tvm : db.pairs) stats.inliers += tvm.matches.size();
         // Calibrated on the verified pairs when the sample could not do it
         // (or was never asked for): the mapper wants the rotations too.
-        if (priors && calib && !priors->anyRotation()) {
+        if (!sharding && priors && calib && !priors->anyRotation()) {
             db.sensor_calibration.reset();
             if (percam.empty()) percam = perImageCameras(calib->cameras, feats.size());
             calibrateSensorPriorsFromDatabase(*priors, db, feats, percam, tvopt, cfg.threads,
@@ -2903,15 +3231,24 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
                 std::vector<FeatureMatch>& m = mout[p - b];
                 stats.putative += m.size();
                 if (!m.empty()) {
-                    stats.inliers += m.size();
                     db.pairs.push_back({i, j, 0, std::move(m)});
                 }
                 if (progress) progress(p + 1, todo.size());
             }
         }
     }
+    if (sharding)
+        match_parts::writeShard(partition->shard, plan_in->digest(), partition->index,
+                                todo, db.pairs, stats.putative);
+    for (const auto& tvm : db.pairs) stats.inliers += tvm.matches.size();
     stats.kept = db.pairs.size();
     return 0;
+} catch (const match_parts::Invalid& error) {
+    db = {};
+    stats = {};
+    L::fail(Tag::Match, spirula::i18n::msg::sfmhelp::match_partition_invalid,
+            {error.file.u8string()});
+    return 1;
 }
 // ---------------------------------------------------------------------------
 // `auto`
@@ -3439,6 +3776,31 @@ bool cameraOverrideName(const std::string& a, OverrideKind& kind) {
 
 }  // namespace
 
+std::string finalizeStageConfig(SfmConfig& cfg, uint32_t cmd, const std::set<std::string>& seen,
+                                const std::string& manifest_path, AutoInputs* in) {
+    if (!in && manifest_path.empty()) return cfg.finalize(cmd);
+
+    // Presets first, the file next, the command line over both. Sequence
+    // defaults need the complete list, including declarations in the file.
+    std::vector<PresetChange> moved;
+    if (std::string err = applyPresets(cfg, seen, moved); !err.empty()) return err;
+    if (!manifest_path.empty()) {
+        Manifest man;
+        try {
+            man = manifest_read(manifest_path);
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+        std::string& images = in ? in->image_dir : cfg.image_dir;
+        if (std::string err = manifest_apply(man, cfg, seen, images); !err.empty())
+            return manifest_path + ": " + err;
+        if (in && !man.mask_dir.empty()) in->mask_dir_explicit = true;
+    }
+    applySequenceDefaults(cfg, seen, moved);
+    if (in) in->preset_changes = std::move(moved);
+    return cfg.finalize(cmd);
+}
+
 std::string parse_auto_args(const std::vector<std::string>& args, AutoRequest& out,
                             std::string* finish_command) {
     // setConfigField consumes argv the way main() gets it; this is that view.
@@ -3525,30 +3887,15 @@ std::string parse_auto_args(const std::vector<std::string>& args, AutoRequest& o
     if (workspace.empty()) return "--output WORKSPACE is required";
     maskdir_explicit = maskdir_explicit || seen.count("masks") || seen.count("mask-dir");
 
-    // Presets first, the file next, the command line over both: applyPresets
-    // skips anything already claimed, and manifest_apply is told the same set.
-    std::vector<PresetChange> moved;
-    if (std::string err = applyPresets(cfg, seen, moved); !err.empty()) return err;
-    if (!manifest_path.empty()) {
-        Manifest man;
-        try {
-            man = manifest_read(manifest_path);
-        } catch (const std::exception& e) {
-            return e.what();
-        }
-        if (std::string err = manifest_apply(man, cfg, seen, imagedir); !err.empty())
-            return manifest_path + ": " + err;
-        if (!man.mask_dir.empty()) maskdir_explicit = true;
-    }
-    applySequenceDefaults(cfg, seen, moved);
-    if (std::string err = cfg.finalize(CMD_AUTO); !err.empty()) return err;
+    out.in.image_dir = std::move(imagedir);
+    out.in.mask_dir_explicit = maskdir_explicit;
+    if (std::string err = finalizeStageConfig(cfg, CMD_AUTO, seen, manifest_path, &out.in);
+        !err.empty())
+        return err;
     if (std::string err = cfg.resolveDevice(); !err.empty()) return err;
 
-    out.in.image_dir = imagedir;
     out.workspace = std::move(workspace);
-    out.in.mask_dir_explicit = maskdir_explicit;
     out.in.explicit_flags = std::move(seen);
-    out.in.preset_changes = std::move(moved);
     return {};
 }
 
