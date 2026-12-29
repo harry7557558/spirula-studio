@@ -6,8 +6,8 @@
 //
 // Poses are in the PRIMARY model's saved coordinates with OpenGL camera axes
 // (x right, y up, looking down -z), so a project re-renders against a model
-// retrained from the same dataset. Unknown JSON keys are ignored and absent
-// ones keep their defaults, which is what lets the format grow.
+// retrained from the same dataset. Missing fields take their defaults.
+// Unrecognized fields require a copy when saving edits.
 
 #include "core/Similarity.h"
 
@@ -65,6 +65,9 @@ constexpr int kNumPointStyles = 4;
 struct SourceStyle {
     PointStyle point_style = PointStyle::Circle;
     float point_px = 3.0f;              // screen styles, pixels at 1080 lines
+    bool subpixel = false;            // legacy projects keep the one-pixel floor
+    float splat_scale = 1.0f;
+    float splat_opacity = 1.0f;
     float sphere_radius = 0.004f;       // Sphere, fraction of the scene's size
     bool cameras = false;               // a reconstruction's own cameras
     bool shade = true, flat = false, colour = true;   // meshes
@@ -168,6 +171,8 @@ ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end);
 struct Source {
     std::string path;                   // what was opened, as the viewer took it
     SourceStyle style;
+    int id = 0;
+    spirula::Sim3 placement{};          // file into project, from the workspace view
 };
 
 enum class OutputKind { Photo = 0, Video, Frames };
@@ -251,6 +256,12 @@ struct RenderProject {
     // Which way is up, for an aimed key: +Z of the frame the model was
     // opened in, as the viewport shows it.
     double up[3] = {0, 0, 1};
+    bool library = false;
+    // With no shot track the first source is implicit. A blank shot uses none.
+    std::vector<bool> used_sources() const;
+    bool enhanced() const;
+    bool requires_copy(const RenderProject& previous) const;
+    void assign_source_ids();
     std::vector<Source> sources;        // [0] is the primary model
     std::vector<Shot> shots;            // empty: the primary model throughout
     // A loop's end, back at the first key; 0 = one average key spacing on.
@@ -271,7 +282,7 @@ struct RenderProject {
     double range_start(bool review) const;
     double range_end(bool review) const;
     double sample_time(int frame) const;
-    enum class Resize { Extend, Trim, Retime };
+    enum class Resize { Extend, Trim, Retime, Follow };
     bool resize_timeline(double seconds, Resize mode);
     bool looped() const { return motion.loop && keys.size() >= 2; }
     // The lens at key `i`: its own, or glided in time between the keys
@@ -315,7 +326,8 @@ std::string project_to_json(const RenderProject& p);
 // Throws std::runtime_error on a file that is not a project.
 RenderProject project_from_json(const std::string& text);
 RenderProject load_project(const std::string& path, bool* needs_copy = nullptr);
-void save_project(const RenderProject& p, const std::string& path);
+enum class ProjectSave { InPlace, Autosave, Replace };
+void save_project(const RenderProject& p, const std::string& path, ProjectSave mode = ProjectSave::InPlace);
 
 // The folder a project for a model is suggested into: `renders/` beside the
 // model when there is one, else in the dataset it was trained from, else a new

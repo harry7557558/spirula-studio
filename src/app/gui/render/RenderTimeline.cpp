@@ -66,7 +66,7 @@ void RenderSession::draw_timeline() {
     if (ui::IconButtonRaw("##start", Icon::SkipBack, ui::Tone::Normal)) jump(first);
     ui::help_on_hover(msg::tl_start);
     ImGui::SameLine();
-    const std::vector<double> visits = trajectory().key_times();
+    std::vector<double> visits = trajectory().key_times();
     if (ui::IconButtonRaw("##prevkey", Icon::ChevronLeft, ui::Tone::Normal)) {
         double best = first;
         for (double t : visits) if (t < _time - 1e-6) best = t;
@@ -90,8 +90,8 @@ void RenderSession::draw_timeline() {
     if (ui::IconButtonRaw("##end", Icon::SkipForward, ui::Tone::Normal)) jump(T);
     ui::help_on_hover(msg::tl_end);
     ImGui::SameLine();
-    char now[64];
     const double fps = std::max(_project.edit_fps(), 1.0);
+    char now[64];
     std::snprintf(now, sizeof now, "%6.2f / %.2f s   #%d", _time, _project.duration(),
                   std::max(1, (int)std::lround((_time - first) * fps) + 1));
     auto resize = [&](RenderProject::Resize mode) {
@@ -100,9 +100,11 @@ void RenderSession::draw_timeline() {
         _time = std::min(_time, _project.duration());
         _playing = false;
         project_changed();
+        visits = trajectory().key_times();
         return true;
     };
-    if (ui::ButtonRaw(now) || ImGui::IsItemClicked(1)) {
+    // The label changes during playback. Keep its ID stable.
+    if (ui::ButtonRaw((std::string(now) + "###time").c_str()) || ImGui::IsItemClicked(1)) {
         _requested_end = T;
         _resize_warning = false;
         _duration_text = json_number_exact(T);
@@ -110,6 +112,7 @@ void RenderSession::draw_timeline() {
         ImGui::OpenPopup("##duration");
     }
     const ImVec2 anchor = ImGui::GetItemRectMin();
+    ui::help_on_hover(msg::tl_length_help);
     if (anchor.y > px(330))
         ImGui::SetNextWindowPos(ImVec2(anchor.x, anchor.y - st.ItemSpacing.y), ImGuiCond_Appearing, ImVec2(0, 1));
     if (ImGui::BeginPopup("##duration")) {
@@ -128,30 +131,40 @@ void RenderSession::draw_timeline() {
             if (resize(RenderProject::Resize::Extend)) ImGui::CloseCurrentPopup();
             else _resize_warning = true;
         }
+        ui::help_on_hover_disabled(msg::tl_apply_length_help);
         ImGui::SameLine();
         if (ui::Button(msg::tl_retime)) {
             if (resize(RenderProject::Resize::Retime)) ImGui::CloseCurrentPopup();
             else _resize_warning = _requested_end < T;
         }
+        ui::help_on_hover_disabled(msg::tl_retime_help);
         ImGui::EndDisabled();
         if (valid && _resize_warning) {
             ImGui::BeginDisabled(!_project.keys.empty() && _requested_end < first);
             if (ui::Button(msg::tl_trim) && resize(RenderProject::Resize::Trim)) ImGui::CloseCurrentPopup();
+            ui::help_on_hover_disabled(msg::tl_trim_help);
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ui::Button(msg::render_cancel)) ImGui::CloseCurrentPopup();
         }
         auto& tl = _project.timeline;
+        ImGui::BeginDisabled(tl.length == 0 || _project.motion_end() <= 0);
+        if (ui::Button(msg::tl_follow) && resize(RenderProject::Resize::Follow)) ImGui::CloseCurrentPopup();
+        ui::help_on_hover_disabled(msg::tl_follow_help);
+        ImGui::EndDisabled();
         double rate = fps;
         ImGui::SetNextItemWidth(px(100));
         if (ui::InputDouble(msg::tl_edit_fps, &rate, "%.6g") && rate >= 1 && rate <= 240) {
             tl.fps = rate;
             project_changed();
         }
-        auto range = [&](const Msg& name, double* values) {
+        ui::help_on_hover(msg::tl_edit_fps_help);
+        auto range = [&](const Msg& name, const Msg& help, bool review) {
+            auto* values = review ? tl.review : tl.output;
             ImGui::PushID(name.id);
             ui::Text(name);
-            double current[2] = {values[0], values[1] > 0 ? values[1] : T};
+            ui::help_on_hover(help);
+            double current[2] = {_project.range_start(review), _project.range_end(review)};
             for (int i = 0; i < 2; ++i) {
                 if (i) ImGui::SameLine();
                 ImGui::SetNextItemWidth(px(96));
@@ -161,16 +174,18 @@ void RenderSession::draw_timeline() {
                     values[1] = current[1];
                     project_changed();
                 }
+                ui::help_on_hover(help);
             }
             ImGui::SameLine();
             if (ui::Button(msg::tl_full)) {
                 values[0] = values[1] = 0;
                 project_changed();
             }
+            ui::help_on_hover(msg::tl_full_help);
             ImGui::PopID();
         };
-        range(msg::tl_review, tl.review);
-        range(msg::tl_export, tl.output);
+        range(msg::tl_review, msg::tl_review_help, true);
+        range(msg::tl_export, msg::tl_export_help, false);
         ui::TextDisabled(msg::tl_copy);
         ImGui::EndPopup();
     }

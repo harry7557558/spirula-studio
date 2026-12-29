@@ -110,15 +110,16 @@ void RenderSession::close(bool switching) {
     cancel_export();
     // A camera move is work: one left unsaved goes to autosave.json, never
     // over a project the user named.
-    if (_panel && _have_project && _project.keys.size() >= 2 && dirty() && !_sources.empty()) {
+    if (_panel && dirty() && !_sources.empty()) {
         const std::string dir = default_project_dir(_sources[0].path);
         if (!dir.empty()) {
             try {
                 const std::string path = (fs::u8path(dir) / "autosave.json").string();
                 _project.placement = primary_placement();
-                save_project(_project, path);
+                save_project(_project, path, ProjectSave::Autosave);
                 if (!switching) _log.push_back(format(msg::project_autosaved, {path}));
-            } catch (const std::exception&) {
+            } catch (const std::exception& e) {
+                _log.push_back(format(msg::project_save_failed, {e.what()}));
             }
         }
     }
@@ -242,6 +243,19 @@ void RenderSession::reconcile_sources() {
         if (_add_model && !path.empty()) _add_model(path);
     }
     for (int i = 0; i < n; i++) settled = settled && _rt[(size_t)i] >= 0;
+    if (_project.library) {
+        _project.assign_source_ids();
+        // Comparison panes supply unplaced views. Apply saved framing only
+        // after matching the panes to this project's sources.
+        std::vector<SourceView> views;
+        for (const auto& source : _sources) views.push_back(source.view);
+        for (size_t i = 0; i < _rt.size(); ++i) {
+            if (_rt[i] < 0 || _project.sources[i].placement.is_identity()) continue;
+            auto& view = views[(size_t)_rt[i]];
+            view.norm_to_world = _project.sources[i].placement * view.norm_to_world;
+        }
+        _frames.set_sources(views);
+    }
     if (settled) {
         _sync_models = 0;
         _asked_open.clear();
@@ -506,20 +520,19 @@ void RenderSession::ask_save_as() {
                                 : fs::u8path(_project_path).filename().string());
 }
 
-void RenderSession::save_to(const std::string& path) {
+void RenderSession::save_to(const std::string& path, ProjectSave mode) {
     _project.placement = primary_placement();
     try {
-        if (_project.timeline.enabled() && path == _project_path && !path.empty() &&
-            fs::exists(fs::u8path(path)) && !load_project(path).timeline.enabled()) {
+        if (mode == ProjectSave::InPlace && !path.empty() && fs::exists(fs::u8path(path)) &&
+            _project.requires_copy(load_project(path))) {
             if (_pick) {
                 const auto old = fs::u8path(path);
                 _pick(Pick::SaveProject, old.parent_path().string(), old.stem().string() + "-v2.json");
             }
-            _status_err = true;
-            _status = msg::project_save_as.get();
+            note(msg::project_upgrade_required.get());
             return;
         }
-        save_project(_project, path);
+        save_project(_project, path, mode);
         _project_path = path;
         _saved_json = project_to_json(_project);
         note(format(msg::project_saved, {path}));
@@ -578,7 +591,8 @@ void RenderSession::picked(Pick kind, const std::string& path) {
             // A name typed without its extension still gets it.
             fs::path p = fs::u8path(path);
             if (p.extension().empty()) p += ".json";
-            save_to(p.string());
+            // Only the exact path returned by the picker was confirmed.
+            save_to(p.string(), p == fs::u8path(path) ? ProjectSave::Replace : ProjectSave::InPlace);
             break;
         }
         case Pick::OpenProject: open_from(path); break;

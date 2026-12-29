@@ -4507,6 +4507,21 @@ SS_MSG(project_saved,
     RU("Проект камеры сохранён в {0}"),
     TR("Kamera projesi kaydedildi: {0}"));
 
+SS_MSG(project_upgrade_required,
+    EN("Save as v2 to keep the v1 file."),
+    JA("元の v1 を残すには v2 で別名保存。"),
+    ZH_HANS("另存为 v2 以保留 v1 文件。"),
+    ZH_HANT("另存為 v2 以保留 v1 檔案。"),
+    KO("v1 파일을 유지하려면 v2로 따로 저장하세요."),
+    DE("Als v2 speichern, um v1 zu behalten."),
+    FR("Enregistrer en v2 pour garder la v1."),
+    ES("Guarda como v2 para conservar la v1."),
+    PT("Salve como v2 para manter a v1."),
+    IT("Salva come v2 per conservare la v1."),
+    NL("Bewaar als v2 om v1 te behouden."),
+    RU("Сохраните как v2, чтобы оставить v1."),
+    TR("v1 dosyasını korumak için v2 olarak kaydedin."));
+
 SS_MSG(project_copy_required,
     EN("Unknown fields will be omitted. Use Save As to keep the original."),
     JA("不明な項目は除外されます。別名で保存してください。"),
