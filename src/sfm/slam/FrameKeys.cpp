@@ -15,7 +15,6 @@ namespace {
 
 constexpr int kAlike2 = 250 * 250;      // the most a match's descriptors are apart
 constexpr double kRatio2 = 0.8 * 0.8;   // ... and against the next best place's
-constexpr double kDegree = M_PI / 180.0;
 
 double angleOf(const Vec3& a, const Vec3& b) { return std::atan2(a.cross(b).norm(), a.dot(b)); }
 
