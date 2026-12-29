@@ -826,6 +826,7 @@ void RenderSession::look_through(double time) {
 void RenderSession::delete_selected(bool fit, bool cut) {
     const RenderProject before = _project;
     std::vector<Keyframe> kept;
+    std::vector<Lens> shown;
     // A deleted key's own lens passes to the next key that has none, so the
     // zoom still reaches it.
     bool carry = false;
@@ -839,6 +840,7 @@ void RenderSession::delete_selected(bool fit, bool cut) {
         }
         if (first < 0) first = i;
         kept.push_back(k);
+        shown.push_back(before.lens_at(i));
         if (!cut && carry && !k.own_lens) {
             kept.back().own_lens = true;
             kept.back().lens = carried;
@@ -853,10 +855,14 @@ void RenderSession::delete_selected(bool fit, bool cut) {
     }
     _project.keys = std::move(kept);
     if (fit) refit_keys(_project, before, 1.0 / std::max(_w2s.s, 1e-12));
+    if (cut) {
+        _clipboard.promoted = keep_lenses(_project, shown);
+        if (promoted) _clipboard.promoted[0] = 1;
+        _clipboard.promoted_lens_state = project_to_json(_project);
+    }
     _sel.assign(_project.keys.size(), 0);
     _sel_anchor = -1;
     project_changed();
-    if (cut && promoted) _clipboard.promoted_lens_state = project_to_json(_project);
 }
 
 void RenderSession::space_evenly(double total) {

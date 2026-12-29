@@ -596,6 +596,28 @@ void test_key_clipboard() {
     clip.copy(copy, {1,1,0,0});
     check(clip.paste(copy, 7, mask, Action::Ask) == Result::Applied && copy.keys[3].time == 6 &&
           copy.keys[4].time == 7 && copy.keys[5].time == 9, "appending preserves the final key");
+    RenderProject zoomed = p;
+    zoomed.keys[0].lens.focal = 1;
+    zoomed.keys[1].own_lens = true;
+    zoomed.keys[1].lens.focal = 3;
+    auto focals = [](const RenderProject& r) {
+        std::vector<double> f;
+        for (size_t i = 0; i < r.keys.size(); ++i) f.push_back(std::round(r.lens_at((int)i).focal * 1e6) / 1e6);
+        return f;
+    };
+    clip.copy(zoomed, {1,0,0,0});
+    copy = zoomed;
+    check(clip.paste(copy, 5, mask, Action::Ask) == Result::Applied &&
+          focals(copy) == std::vector<double>({1,3,3,1,3}), "a pasted zoom leaves the other keys' zoom alone");
+    clip.copy(zoomed, {0,0,1,0});
+    copy = zoomed;
+    check(clip.paste(copy, 1, mask, Action::Ask) == Result::Applied &&
+          focals(copy) == std::vector<double>({1,3,3,3,3}), "a pasted key keeps the zoom it was copied with");
+    copy = zoomed;
+    copy.keys.erase(copy.keys.begin() + 1);
+    check(keep_lenses(copy, {copy.keys[0].lens, zoomed.lens_at(2), zoomed.lens_at(3)}) ==
+              std::vector<uint8_t>({0,1,0}) && focals(copy) == std::vector<double>({1,3,3}),
+          "keys left by a cut keep their zoom, and only one needs a lens for it");
     p.motion.constant_speed = true;
     p.motion.ease = false;
     p.motion.curve = Curve::Linear;
