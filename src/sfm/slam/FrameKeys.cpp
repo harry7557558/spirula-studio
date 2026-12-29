@@ -193,10 +193,15 @@ bool shiftAt(const std::vector<KeyShift>& shifts, Pt p, Pt& by, bool& exact) {
         few[k] = {d, (int)i};
     }
     if (n < 3) return false;
+    // Insertion, not std::sort: GCC 14 flags its large-range branch on a 5-array.
     float x[kFew], y[kFew];
-    for (int k = 0; k < n; k++) x[k] = shifts[(size_t)few[k].second].by.x, y[k] = shifts[(size_t)few[k].second].by.y;
-    std::sort(x, x + n);
-    std::sort(y, y + n);
+    for (int k = 0; k < n; k++) {
+        const Pt s = shifts[(size_t)few[k].second].by;
+        int i = k, j = k;
+        for (; i > 0 && x[i - 1] > s.x; i--) x[i] = x[i - 1];
+        for (; j > 0 && y[j - 1] > s.y; j--) y[j] = y[j - 1];
+        x[i] = s.x, y[j] = s.y;
+    }
     by = {x[n / 2], y[n / 2]};
     const Pt own = shifts[(size_t)few[0].second].by;
     exact = few[0].first <= 1.5f * 1.5f && std::hypot(own.x - by.x, own.y - by.y) < 12;
