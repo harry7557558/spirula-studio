@@ -19,6 +19,7 @@
 #include "app/gui/render/KeyClipboard.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/ModelSource.h"
 #include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
@@ -64,6 +65,7 @@ struct SourceInfo {
 class RenderSession : public ViewportInteractor {
 public:
     RenderSession();
+    void set_render_engine(std::mutex* engine) { _pool.engine = engine; }
     ~RenderSession() override;
 
     // Take over `panel`, the primary model's pane. With no project yet, one
@@ -168,7 +170,7 @@ private:
                                            const std::string& after) const;
     void project_changed();
     const Trajectory& trajectory();
-    void save_to(const std::string& path);
+    void save_to(const std::string& path, ProjectSave mode = ProjectSave::InPlace);
     std::string base_name() const;
     spirula::Sim3 primary_placement() const;
     // Up in the keys' frame; false when no dataset or editor turn says, and
@@ -375,6 +377,8 @@ private:
     bool _loop = true;
 
     // Preview.
+    ModelPool _pool;
+    bool uses_model_pool() const { return _project.library || _project.sources.size() > 4; }
     FrameRenderer _frames;
     PreviewMode _preview_mode = PreviewMode::Corner;
     float _preview_scale = 0.5f;         // of the output size, capped
@@ -447,6 +451,9 @@ private:
 
     int _drag_key = -1;
     double _drag_key_from = 0.0;
+    double _requested_end = 0, _edge_from = 0, _drag_span = 0;
+    bool _resize_warning = false;
+    std::string _duration_text;
     unsigned _precision_id = 0;
     std::string _precision_text;
     bool _precision_focus = false;

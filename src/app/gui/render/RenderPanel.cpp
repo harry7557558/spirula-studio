@@ -241,7 +241,7 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
         set_playing(!_playing);
         return;
     }
-    const double frame = 1.0 / std::max(_project.output.fps, 1.0);
+    const double frame = 1.0 / std::max(_project.edit_fps(), 1.0);
     if (home_k && !_project.keys.empty()) _time = _project.keys.front().time;
     if (end_k) _time = _project.duration();
     if (fwd_k) _time = std::min(_time + frame, _project.duration());
@@ -968,7 +968,7 @@ void RenderSession::draw_motion_section(float full) {
     if (ui::Checkbox(msg::motion_loop, &m.loop)) project_changed();
     ui::help_on_hover(msg::motion_loop_help);
     if (m.loop && _project.keys.size() >= 2) {
-        float end = (float)_project.duration();
+        float end = (float)_project.motion_end();
         ImGui::SetNextItemWidth(w);
         ::gui::form_label(msg::motion_loop_end.get());
         if (ui::InputFloatRaw("##loopend", &end, 0.1f, 1.0f, "%.2f s")) {
@@ -1572,7 +1572,7 @@ void RenderSession::draw_effects_section(float full) {
             ImGui::SetNextItemWidth(px(kCompactFieldW));
             ::gui::form_label(msg::shot_transition_time.get());
             if (transition_slider("##dur", s.duration, 0.0, 6.0, "%.3g s", 1, 0,
-                                  3600.0, _project.output.fps)) {
+                                  3600.0, _project.edit_fps())) {
                 project_changed();
             }
             ui::help_on_hover(msg::shot_time_help);
@@ -1608,7 +1608,7 @@ void RenderSession::draw_effects_section(float full) {
                     ImGui::SetNextItemWidth(px(110.0f));
                     ::gui::form_label(msg::shot_transition_time.get());
                     if (transition_slider("##xdur", e.duration, 0.0, 6.0, "%.3g s", 1, 0,
-                                          3600.0, _project.output.fps)) {
+                                          3600.0, _project.edit_fps())) {
                         project_changed();
                     }
                     ui::help_on_hover(msg::shot_time_help);
@@ -1620,7 +1620,7 @@ void RenderSession::draw_effects_section(float full) {
                 if (transition_slider("##xoff", e.offset, -6.0f, last ? 0.0f : 6.0f, "%+.3g s", 0,
                                       std::max(-3600.0, s.start - anchor), last ? 0.0 :
                                       std::clamp(_project.duration() - anchor - length, 0.0, 3600.0),
-                                      _project.output.fps)) {
+                                      _project.edit_fps())) {
                     project_changed();
                 }
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);
@@ -1924,7 +1924,7 @@ void RenderSession::draw_output_section(float full) {
         ImGui::BeginDisabled(_project.keys.empty());
         if (ui::Button(go, ImVec2(full, ImGui::GetFrameHeight() * 1.6f))) start_export();
         ImGui::EndDisabled();
-        const double T = _project.duration() - (_project.keys.empty() ? 0.0 : _project.keys.front().time);
+        const double T = _project.range_end(false) - _project.range_start(false);
         if (o.kind != OutputKind::Photo)
             ui::TextDisabled(msg::out_summary, {seconds(T), (long long)frame_count()});
     } else {

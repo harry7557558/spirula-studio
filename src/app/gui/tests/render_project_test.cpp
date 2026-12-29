@@ -25,6 +25,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include "core/AtomicFile.h"
 #include <string>
 #include <random>
 #include <vector>
@@ -295,11 +297,174 @@ void test_json_and_moves() {
     }
     check(rigid, "transform_project moves the whole path rigidly");
 
+    {
+        RenderProject library;
+        library.library = true;
+        library.sources.resize(100);
+        library.assign_source_ids();
+        library.shots.resize(1);
+        library.shots.front().source = 99;
+        library.keys.resize(1);
+        library.keys.front().looks.push_back({99, SourceStyle{}});
+        const int id = library.sources.back().id;
+        library.sources.back().path = "replacement.ply";
+        auto json = project_to_json(library);
+        const auto restored = project_from_json(json);
+        check(restored.sources.size() == 100 && restored.sources.back().id == id &&
+              restored.shots.front().source == 99 && restored.keys.front().looks.front().source == 99,
+              "stable library identities survive relinking and round trip");
+        auto pos = json.find("\"source\": 99");
+        if (pos != std::string::npos) json.replace(pos, 12, "\"source\": 11");
+        check(pos != std::string::npos && project_from_json(json).shots.front().source == 99,
+              "stable ID takes priority over legacy position");
+        library.timeline.length = 12;
+        library.timeline.fps = 24;
+        library.timeline.output[0] = 2;
+        library.timeline.output[1] = 8;
+        library.sources.back().placement.s = 0.25;
+        library.sources.back().style.splat_scale = 1.25f;
+        const auto combined = project_to_json(library);
+        const auto both = project_from_json(combined);
+        check(combined.find("\"version\": 2") != std::string::npos && both.library &&
+              both.timeline.length == 12 && both.edit_fps() == 24 && both.sample_time(0) == 2 &&
+              both.range_end(false) == 8 && both.sources.back().placement.s == 0.25 &&
+              both.sources.back().style.splat_scale == 1.25f && both.shots.front().source == 99 &&
+              both.keys.front().looks.front().source == 99 && project_to_json(both) == combined,
+              "combined v2 keeps ranges, stable references, framing and appearance exactly");
+        RenderProject timed;
+        timed.timeline.length = 10;
+        timed.sources.resize(2);
+        check(timed.used_sources() == std::vector<bool>{true, false}, "implicit shot uses only the first model");
+        timed.shots.resize(1);
+        timed.shots.front().source = -1;
+        check(timed.used_sources() == std::vector<bool>{false, false}, "background needs no model");
+        timed.shots.front().source = 1;
+        check(timed.used_sources() == std::vector<bool>{false, true}, "an unused primary is optional");
+        timed.shots.clear();
+        const auto plain = project_from_json(project_to_json(timed));
+        check(!plain.library && plain.timeline.length == 10 && !both.requires_copy(plain) &&
+              !both.requires_copy(restored) && both.requires_copy(RenderProject{}),
+              "timeline-only and library-only v2 can both gain the other feature");
+        bool rejected = false;
+        try { project_from_json(R"({"format":"spirula-render","version":1,"timeline":{}})"); }
+        catch (const std::exception&) { rejected = true; }
+        check(rejected, "v1 cannot silently discard timeline settings");
+        library.sources.back().id = library.sources.front().id;
+        bool duplicate = false;
+        try { project_from_json(project_to_json(library)); } catch (const std::exception&) { duplicate = true; }
+        check(duplicate, "duplicate model identity rejected");
+    }
+    {
+        RenderProject path;
+        path.keys.resize(3);
+        path.motion.curve = Curve::Linear;
+        path.motion.ease = path.motion.constant_speed = false;
+        path.keys[1].time = path.keys[1].pos[0] = 2;
+        path.keys[2].time = path.keys[2].pos[0] = 6;
+        using Mode = RenderProject::Resize;
+        const auto cut = Trajectory(path).at(4);
+        const auto mid = Trajectory(path).at(3);
+        RenderProject trimmed = path;
+        check(trimmed.resize_timeline(4, Mode::Trim) && trimmed.keys.size() == 3 &&
+              trimmed.keys.back().time == 4 && dist3(trimmed.keys.back().pos, cut.pos) < 1e-9 &&
+              dist3(Trajectory(trimmed).at(3).pos, mid.pos) < 1e-9 && mid.pos[0] > 2,
+              "trim samples the cut instead of freezing at the preceding key");
+        check(trimmed.resize_timeline(2, Mode::Trim) && trimmed.keys.size() == 2,
+              "trimming at a key does not duplicate it");
+        path.motion.loop = true;
+        const auto loop_cut = Trajectory(path).at(7);
+        trimmed = path;
+        check(trimmed.resize_timeline(7, Mode::Trim) && !trimmed.looped() &&
+              dist3(trimmed.keys.back().pos, loop_cut.pos) < 1e-9, "a cut in the return leg opens the loop");
+        // At constant speed the middle key is passed at 4.5 s, not at its own 1 s.
+        RenderProject steady = path;
+        steady.motion.loop = false;
+        steady.motion.constant_speed = true;
+        steady.keys[1].time = 1;
+        steady.keys[1].pos[0] = 6;
+        steady.keys[2].pos[1] = 2;
+        for (double at : {3.0, 5.0}) {
+            trimmed = steady;
+            bool same = trimmed.resize_timeline(at, Mode::Trim);
+            const Trajectory was(steady), now(trimmed);
+            for (double t = 0; t <= at; t += 0.1) same = same && dist3(was.at(t).pos, now.at(t).pos) < 0.05;
+            check(same && trimmed.keys.size() == (at < 4 ? 2 : 3),
+                  "a cut at constant speed keeps the path before it");
+        }
+        RenderProject styled = path;
+        styled.motion.loop = false;
+        styled.sources.resize(1);
+        for (Keyframe& k : styled.keys) k.aim = true;
+        KeyLook big{0, {}};
+        big.style.point_px = 9;
+        styled.keys[2].looks = {big};
+        for (double at : {2.0, 4.0}) {
+            trimmed = styled;
+            SourceStyle was, now, next;
+            float mix = 0;
+            styled.look_at(0, at / 2, Trajectory(styled).key_times(), was, next, mix);
+            check(trimmed.resize_timeline(at, Mode::Trim), "trim under a gliding look");
+            trimmed.look_at(0, at / 2, Trajectory(trimmed).key_times(), now, next, mix);
+            check(was.point_px > 3 && std::fabs(was.point_px - now.point_px) < 1e-5 && trimmed.keys.back().aim,
+                  "a cut keeps a gliding look and what the camera aims at");
+        }
+        path.motion.loop = false;
+        check(path.resize_timeline(8, Mode::Retime), "retime sets an explicit duration");
+        path.keys.back().time = 5;
+        path.keys.front().time = 1;
+        check(path.duration() == 8 && path.resize_timeline(8, Mode::Follow) && path.duration() == 5 &&
+              !path.timeline.enabled(), "automatic duration follows the last key again");
+        path.keys.back().time = 4;
+        check(path.range_start(true) == 1 && path.range_start(false) == 1 &&
+              path.range_end(true) == 4 && path.sample_time(0) == 1,
+              "both default ranges follow nonzero first and moving last keys");
+    }
+    {
+        RenderProject timeline = p;
+        timeline.motion.loop = false;
+        const double before = timeline.duration();
+        const auto original = timeline.keys;
+        const auto stop = Trajectory(timeline).at(before);
+        using Mode = RenderProject::Resize;
+        check(timeline.resize_timeline(before * 2, Mode::Extend) &&
+              timeline.keys.size() == original.size() && timeline.motion_end() == before &&
+              timeline.duration() == before * 2, "extension leaves camera timing intact");
+        const auto extended = project_to_json(timeline);
+        check(!timeline.resize_timeline(0, Mode::Trim) && !timeline.resize_timeline(86401, Mode::Retime) &&
+              project_to_json(timeline) == extended, "invalid duration leaves the project unchanged");
+        const auto held = Trajectory(timeline).at(before * 1.5);
+        check(dist3(stop.pos, held.pos) < 1e-9 && qsame(stop.rot, held.rot) > 0.999999,
+              "extension holds final pose");
+        timeline.timeline.fps = 24;
+        timeline.timeline.review[1] = before;
+        timeline.timeline.output[0] = 1;
+        timeline.timeline.output[1] = before * 2;
+        timeline.output.fps = 60;
+        auto saved = project_from_json(project_to_json(timeline));
+        check(saved.edit_fps() == 24 && saved.range_end(true) == before &&
+              saved.sample_time(30) == 1.5 && saved.range_end(false) == before * 2,
+              "review and export ranges and rates survive independently");
+        check(!saved.resize_timeline(before / 2, Mode::Extend) && saved.motion_end() == before,
+              "shortening never silently trims keys");
+        check(saved.resize_timeline(before, Mode::Retime) && saved.motion_end() == before / 2 &&
+              saved.range_start(false) == 0.5, "explicit retime scales content and ranges");
+        check(saved.resize_timeline(before / 4, Mode::Trim) && saved.motion_end() <= before / 4,
+              "explicit trim removes later keys");
+        timeline.motion.loop = true;
+        timeline.end = before + 1;
+        const auto seam = Trajectory(timeline).at(before + 1);
+        check(dist3(seam.pos, timeline.keys.front().pos) < 1e-8 && timeline.duration() == before * 2,
+              "extending a loop keeps the closing segment in place");
+    }
+
     // A model saved moved gets moved copies beside it; the originals stay.
     const fs::path dir = fs::temp_directory_path() / "spirula_render_project_test";
     fs::remove_all(dir);
     fs::create_directories(dir / "old" / "renders");
     fs::create_directories(dir / "new");
+    const char* defaults = R"({"format":"spirula-render","version":1,"end":0,"background_heading":0,)"
+                           R"("placement":[1,0,0,0,0,1,0,0,0,0,1,0],"keyframes":[{"hold":false,"roll":0}],)"
+                           R"("motion":{"smooth":false},"output":{"transparent":true}})";
     {
         double value = 0;
         auto parse = [&](const char* text) { return parse_transition_value(text, 30, -3600, 3600, value); };
@@ -350,6 +515,108 @@ void test_json_and_moves() {
         const Shot back = load_project(file.string()).shots.front();
         check(back.duration == 15 && back.param[0] == 12 && back.param[1] == 7 &&
               back.exit.duration == 3600 && back.exit.offset == -3600, "custom transition round trip");
+        auto read = [&] {
+            std::ifstream input(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(input), {});
+        };
+        save_project(p, file.string());
+        save_project(p, file.string());
+        const auto good = read();
+        RenderProject enhanced = p;
+        enhanced.timeline.length = 20;
+        enhanced.library = true;
+        bool blocked = false;
+        try { save_project(enhanced, file.string()); } catch (const std::exception&) { blocked = true; }
+        save_project(enhanced, (dir / "enhanced.json").string());
+        check(blocked && read() == good && load_project((dir / "enhanced.json").string()).library,
+              "v2 requires a new destination and keeps the v1 recovery copy");
+#ifdef _WIN32
+        HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        bool locked = false;
+        try { save_project(enhanced, file.string(), ProjectSave::Autosave); } catch (const std::exception&) { locked = true; }
+        if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+        check(lock != INVALID_HANDLE_VALUE && locked && read() == good, "failed autosave preserves locked recovery data");
+#endif
+        bool failed = false;
+        try {
+            spirula::AtomicOutputFile out(file, 0);
+            out.stream() << "incomplete";
+            out.stream().setstate(std::ios::badbit);
+            out.close_checked();
+            out.commit();
+        } catch (const std::exception&) { failed = true; }
+        check(failed && read() == good, "failed stream leaves previous project intact");
+        {
+            spirula::AtomicOutputFile out(file, 0);
+            out.stream() << "interrupted";
+        }
+        check(read() == good, "abandoned write leaves previous project intact");
+        const std::string future = R"({"format":"spirula-render","version":99})";
+        std::ofstream(file) << future;
+        failed = false;
+        try { load_project(file.string()); } catch (const std::exception&) { failed = true; }
+        check(failed, "future version is rejected");
+        failed = false;
+        try {
+            project_from_json(R"({"format":"spirula-render","version":2,"timeline":)"
+                              R"({"length":4,"fps":24,"review":["bad",1],"export":[0,0]}})");
+        } catch (const std::exception&) { failed = true; }
+        check(failed, "malformed timeline data is rejected");
+        const auto recovery = (dir / "autosave.json").string();
+        save_project(p, recovery);
+        save_project(enhanced, recovery, ProjectSave::Autosave);
+        check(load_project(recovery).library && load_project(recovery).timeline.length == 20,
+              "autosave upgrades a v1 recovery file");
+        auto styled = p;
+        styled.sources[0].style.splat_scale = 1.5f;
+        std::ofstream(recovery) << good;
+        save_project(styled, recovery, ProjectSave::Autosave);
+        check(load_project(recovery).sources[0].style.splat_scale == 1.5f, "style-only autosave upgrades v1");
+        std::ofstream(file) << good;
+        save_project(enhanced, file.string(), ProjectSave::Replace);
+        check(load_project(file.string()).library, "confirmed Save As can replace v1");
+        std::ofstream(file) << "{broken";
+        save_project(p, file.string(), ProjectSave::Replace);
+        check(read() == good, "confirmed Save As can replace a damaged file");
+        std::ofstream(file) << defaults;
+        bool copy = true;
+        auto legacy = load_project(file.string(), &copy);
+        check(!copy && legacy.motion.curve == Curve::Linear, "explicit defaults and legacy aliases allow Save");
+        save_project(legacy, file.string());
+        check(!load_project(file.string()).keys[0].hold, "default key fields survive in-place save");
+        std::ofstream(file) << R"({"format":"spirula-render","version":2,"sources":[{"id":1,)"
+                               R"("workspace_transform":[1,0,0,3,0,1,0,2,0,0,1,1]}]})";
+        auto framed = load_project(file.string(), &copy);
+        check(!copy && framed.sources[0].placement.t[0] == 3, "legacy workspace matrix remains editable");
+        save_project(framed, file.string());
+        check(load_project(file.string()).sources[0].placement.t[1] == 2, "legacy framing survives migration");
+        const std::string camera = R"({"format":"spirula-render","version":1,"sources":[)"
+                                   R"({"path":"points.ply","style":{"camera_scale":1)";
+        std::ofstream(file) << camera << "}}]}";
+        auto points = load_project(file.string(), &copy);
+        check(!copy, "explicit default camera size allows Save");
+        points.sources.at(0).style.point_px = 5;
+        save_project(points, file.string());
+        check(load_project(file.string()).sources.at(0).style.point_px == 5,
+              "a project with explicit camera size one saves in place");
+        std::ofstream(file) << camera
+                            << R"(,"splat_scale":1,"splat_opacity":1,"subpixel":false,"primitive":""}}]})";
+        load_project(file.string(), &copy);
+        check(!copy, "explicit default splat and point fields allow Save");
+        std::ofstream(file) << camera << R"(,"future":42}}]})";
+        load_project(file.string(), &copy);
+        check(copy, "default camera size does not hide unknown style fields");
+        const std::string extra = R"({"format":"spirula-render","version":1,"output":{"future":42}})";
+        std::ofstream(file) << extra;
+        failed = false;
+        try { save_project(p, file.string()); } catch (const std::exception&) { failed = true; }
+        check(failed && read() == extra, "unknown nested fields require Save As");
+        failed = false;
+        try { save_project(p, file.string(), ProjectSave::Autosave); } catch (const std::exception&) { failed = true; }
+        check(failed && read() == extra, "autosave protects unknown nested fields");
+        save_project(load_project(file.string()), (dir / "copy.json").string());
+        check(read() == extra, "Save As keeps the original");
     }
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
@@ -358,7 +625,8 @@ void test_json_and_moves() {
     save_project(p, (dir / "old" / "renders" / "shot.json").string());
     check(fs::exists(mine) && fs::file_size(mine) == 4, "saving a project leaves a .tmp of the same name alone");
     // Named after a model from a dataset folder named `.scan`, beside a sidecar.
-    save_project(p, (dir / "old" / "renders" / ".scan_1.json").string());
+    std::ofstream(dir / "old" / "renders" / ".scan_1.json")
+        << defaults;
     { std::FILE* f = std::fopen((dir / "old" / "renders" / "._shot.json").string().c_str(), "wb"); std::fputs("AppleDouble", f); std::fclose(f); }
     std::string where;
     const int n = copy_moved_projects((dir / "old" / "model.ply").string(),
@@ -372,6 +640,10 @@ void test_json_and_moves() {
     check(fs::exists(dir / "new" / "renders" / ".scan_1.json") &&
               !fs::exists(dir / "new" / "renders" / "._shot.json"),
           "a dot-named project is copied, an AppleDouble sidecar is not");
+    const auto legacy_moved = load_project((dir / "new" / "renders" / ".scan_1.json").string());
+    check(legacy_moved.motion.curve == Curve::Linear && legacy_moved.output.format == ImageFormat::PngAlpha &&
+          legacy_moved.keys.size() == 1 && !legacy_moved.keys[0].hold,
+          "moved projects keep supported defaults and legacy aliases");
     check(default_project_dir((dir / "new" / "model.ply").string()) == (dir / "new" / "renders").string(),
           "the moved copies are what the moved model finds first");
     fs::remove_all(dir);
@@ -778,6 +1050,59 @@ void test_looks() {
     const RenderProject q = project_from_json(project_to_json(p));
     check(q.keys.size() == 3 && q.keys[2].looks.size() == 1 && q.keys[2].looks[0].style == l.style,
           "a keyframe's looks survive the JSON round trip");
+    check(!q.enhanced() && !q.sources[0].style.subpixel && a.splat_scale == 1.0f &&
+          a.splat_opacity == 1.0f, "legacy looks retain their original footprint and opacity");
+    auto edited = p;
+    auto& look = edited.keys[2].looks[0].style;
+    look.splat_scale = 2.0f;
+    look.splat_opacity = 0.0f;
+    check(edited.enhanced(), "keyed splat edits alone require an enhanced copy");
+    edited.look_at(0, 1.0, times, a, b, mix);
+    check(a.splat_scale == 1.25f && b.splat_scale == a.splat_scale &&
+          a.splat_opacity == 0.75f && b.splat_opacity == a.splat_opacity,
+          "splat size and opacity interpolate across keys");
+    edited.sources[0].style.subpixel = true;
+    const auto saved = project_from_json(project_to_json(edited));
+    check(saved.library && saved.sources[0].style.subpixel &&
+          saved.keys[2].looks[0].style == look, "subpixel points and splat edits round trip");
+    auto placed = p;
+    placed.sources[0].placement.s = 0.25;
+    placed.sources[0].placement.t[2] = 17.5;
+    const auto moved = project_from_json(project_to_json(placed));
+    check(moved.library && moved.sources[0].placement.s == 0.25 &&
+          moved.sources[0].placement.t[2] == 17.5 && moved.keys[1].pos[0] == p.keys[1].pos[0],
+          "workspace framing survives save without moving camera keys");
+    bool stable = true;
+    for (int i = 1; i <= 2000; ++i) {
+        auto sample = placed;
+        auto& frame = sample.sources[0].placement;
+        frame.s = 0.1 + i * 0.003;
+        frame.R[0] = frame.R[4] = std::cos(i * 0.01);
+        frame.R[1] = -(frame.R[3] = std::sin(i * 0.01));
+        const auto snapshot = project_to_json(sample);
+        if (project_to_json(project_from_json(snapshot)) != snapshot) stable = false;
+    }
+    check(stable, "framed history snapshots round trip without creating a new edit");
+    auto carried = placed;
+    spirula::Sim3 shift;
+    shift.s = 2;
+    shift.t[2] = -3;
+    transform_project(carried, shift);
+    check(carried.sources[0].placement.s == 0.5 && carried.sources[0].placement.t[2] == 32,
+          "framed sources follow the same move as the camera");
+    auto& style = placed.sources[0].style;
+    style.splat_scale = 0;
+    style.splat_opacity = 1.5f;
+    style.point_px = 85.125f;
+    style.sphere_radius = 0;
+    check(project_from_json(project_to_json(placed)).sources[0].style == style,
+          "typed zero and above-slider model properties survive save");
+    style.splat_scale = 12.125f;
+    style.point_px = 0;
+    style.sphere_radius = 2;
+    style.splat_opacity = 0;
+    check(project_from_json(project_to_json(placed)).sources[0].style == style,
+          "zero point size and above-slider splat size survive save");
     p.keys[1].looks.push_back({3, l.style});
     check(project_from_json(project_to_json(p)).keys[1].looks.empty(),
           "a look for a model the project does not have is dropped on reading");
