@@ -19,6 +19,7 @@ OUTPUTS = [
         ("kAprilTagBsd", "src/external/apriltag/LICENSE.md"),
         ("kAprilTagOpenCvApache", "src/external/apriltag/LICENSE-OpenCV.txt"),
         ("kZstdBsd", "LICENSES/BSD-3-Clause-zstd.txt"),
+        ("kMbedTlsApache", "LICENSES/Apache-2.0-MbedTLS.txt"),
         ("kGoProLabsApache", "LICENSES/Apache-2.0-GoPro-Labs.txt"),
         ("kRomaV2Mit", "LICENSES/MIT-RoMaV2.txt"),
         ("kFlexGlueMit", "LICENSES/MIT-FlexGlue.txt"),

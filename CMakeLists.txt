@@ -75,6 +75,7 @@ if(COMMAND ss_shader_limits_test)
 endif()
 
 include(SsApps)
+include(SsCluster)
 
 # After SsApps: the packaging targets depend on the `spirula` target.
 include(SsPackage)

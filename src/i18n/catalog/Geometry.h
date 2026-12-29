@@ -78,6 +78,21 @@ SS_MSG(opt_worker_memory,
     RU("Общий бюджет памяти задач и деформаций в МиБ. По умолчанию: половина RAM, минимум 4096 МиБ"),
     TR("İşçi görevleri ve eğriltmeler için paylaşılan bellek bütçesi (MiB). Varsayılan: RAM'in yarısı, en az 4096 MiB"));
 
+SS_MSG(opt_file_list,
+    EN("Process only the images listed in a UTF-8 JSON array. Use unique paths relative to --image-dir, with / between folders."),
+    JA("UTF-8 の JSON 配列に指定した画像だけを処理します。--image-dir からの相対パスを重複なく指定し、フォルダは / で区切ります。"),
+    ZH_HANS("仅处理 UTF-8 JSON 数组中列出的图像。使用相对于 --image-dir 的路径，以 / 分隔目录，路径不能重复。"),
+    ZH_HANT("只處理 UTF-8 JSON 陣列中列出的影像。請使用相對於 --image-dir 的路徑，以 / 分隔資料夾，路徑不得重複。"),
+    KO("UTF-8 JSON 배열에 나열한 이미지만 처리합니다. --image-dir 기준의 상대 경로를 중복 없이 입력하고 폴더는 /로 구분하세요."),
+    DE("Nur die Bilder im UTF-8-JSON-Array verarbeiten. Jeden Pfad relativ zu --image-dir nur einmal angeben und Ordner mit / trennen."),
+    FR("Traiter uniquement les images du tableau JSON en UTF-8. Indiquez chaque chemin une seule fois, par rapport à --image-dir, en séparant les dossiers par /."),
+    ES("Procesar solo las imágenes de la matriz JSON en UTF-8. Indica cada ruta una sola vez, relativa a --image-dir, y separa las carpetas con /."),
+    PT("Processar apenas as imagens da lista JSON em UTF-8. Indique cada caminho uma só vez, em relação a --image-dir, e separe as pastas com /."),
+    IT("Elabora solo le immagini nell'array JSON in UTF-8. Indica ogni percorso una sola volta, rispetto a --image-dir, separando le cartelle con /."),
+    NL("Verwerk alleen de afbeeldingen in de JSON-array in UTF-8. Geef elk pad één keer op, relatief aan --image-dir, met / tussen de mappen."),
+    RU("Обработать только снимки из массива JSON в UTF-8. Укажите каждый путь один раз относительно --image-dir, разделяя папки знаком /."),
+    TR("Yalnızca UTF-8 JSON dizisinde listelenen görüntüleri işle. Her yolu --image-dir klasörüne göre bir kez belirtin ve klasörleri / ile ayırın."));
+
 SS_MSG(opt_image_dir,
     EN("The folder holding the images, relative to the dataset or absolute. "
        "Default: images"),

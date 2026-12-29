@@ -8,6 +8,7 @@
 #include "data/RoiDocument.h"
 #include "data/SparseEdit.h"
 #include "dense/Artifact.h"
+#include "i18n/catalog/ClusterMachines.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
@@ -406,6 +407,7 @@ const i18n::Msg& GuiApp::screen_name(Screen s) {
         case Screen::Train:      return msg::screen_training;
         case Screen::Viewer:     return msg::screen_viewer;
         case Screen::Batch:      return msg::screen_batch;
+        case Screen::Machines:   return msg::screen_machines;
         case Screen::Mesh:       return msg::screen_meshing;
         case Screen::Home:       break;
     }
@@ -440,6 +442,7 @@ std::string GuiApp::document_name() {
         case Screen::NewDataset: return leaf(_workspace);
         case Screen::Mesh:       return model(_mesh_job.checkpoint);
         case Screen::Batch:
+        case Screen::Machines:
         case Screen::Home:       break;
     }
     return {};

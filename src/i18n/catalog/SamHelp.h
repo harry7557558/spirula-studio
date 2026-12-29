@@ -17,6 +17,36 @@ namespace i18n {
 namespace msg {
 namespace samhelp {
 
+SS_MSG(sam_out_is_input,
+    EN("--out {0} is the image folder. Choose another folder."),
+    JA("--out {0} は画像フォルダーです。別のフォルダーを指定してください。"),
+    ZH_HANS("--out {0} 就是图像文件夹。请选择其他文件夹。"),
+    ZH_HANT("--out {0} 就是影像資料夾。請選擇其他資料夾。"),
+    KO("--out {0}은(는) 이미지 폴더입니다. 다른 폴더를 지정하세요."),
+    DE("--out {0} ist der Bilderordner. Wählen Sie einen anderen Ordner."),
+    FR("--out {0} est le dossier des images. Choisissez un autre dossier."),
+    ES("--out {0} es la carpeta de imágenes. Elija otra carpeta."),
+    PT("--out {0} é a pasta das imagens. Escolha outra pasta."),
+    IT("--out {0} è la cartella delle immagini. Scegliere un'altra cartella."),
+    NL("--out {0} is de afbeeldingenmap. Kies een andere map."),
+    RU("--out {0} — это папка с изображениями. Выберите другую папку."),
+    TR("--out {0} görüntü klasörünün kendisi. Başka bir klasör seçin."));
+
+SS_MSG(sam_out_exists,
+    EN("{0} already exists. Choose an empty --out folder."),
+    JA("{0} は既に存在します。空の --out フォルダーを指定してください。"),
+    ZH_HANS("{0} 已存在。请为 --out 选择一个空文件夹。"),
+    ZH_HANT("{0} 已存在。請為 --out 選擇一個空資料夾。"),
+    KO("{0}이(가) 이미 있습니다. 비어 있는 --out 폴더를 지정하세요."),
+    DE("{0} existiert bereits. Wählen Sie einen leeren --out-Ordner."),
+    FR("{0} existe déjà. Choisissez un dossier --out vide."),
+    ES("{0} ya existe. Elija una carpeta --out vacía."),
+    PT("{0} já existe. Escolha uma pasta --out vazia."),
+    IT("{0} esiste già. Scegliere una cartella --out vuota."),
+    NL("{0} bestaat al. Kies een lege --out-map."),
+    RU("{0} уже существует. Выберите пустую папку --out."),
+    TR("{0} zaten var. Boş bir --out klasörü seçin."));
+
 SS_MSG(tagline,
     EN("SAM 2 / SAM 3 segmentation and tracking on Vulkan"),
     JA("Vulkan 上で動く SAM 2 / SAM 3 のセグメンテーションと追跡"),
@@ -366,6 +396,36 @@ SS_MSG(trk_at_frame_example,
        "и второй объект."),
     TR("... bir kez tıklanıp 90. karede düzeltilmiş bir nesne ile ikinci bir "
        "nesne demektir."));
+
+SS_MSG(trk_file_list,
+    EN("Mask photos independently. Give a UTF-8 JSON array of paths relative to --frames. With --out, cam/a.jpg becomes cam/a.png."),
+    JA("写真ごとにマスクを作成します。--frames からの相対パスを UTF-8 の JSON 配列で指定します。--out では cam/a.jpg を cam/a.png として保存します。"),
+    ZH_HANS("逐张生成照片掩码。用 UTF-8 JSON 数组列出相对于 --frames 的路径。指定 --out 时，cam/a.jpg 的掩码保存为 cam/a.png。"),
+    ZH_HANT("逐張產生相片遮罩。用 UTF-8 JSON 陣列列出相對於 --frames 的路徑。指定 --out 時，cam/a.jpg 的遮罩會儲存為 cam/a.png。"),
+    KO("사진별로 마스크를 만듭니다. --frames 기준 상대 경로를 UTF-8 JSON 배열로 지정하세요. --out 사용 시 cam/a.jpg의 마스크는 cam/a.png로 저장됩니다."),
+    DE("Fotos einzeln maskieren. Die Pfade relativ zu --frames als JSON-Array in UTF-8 angeben. Mit --out wird aus cam/a.jpg die Maske cam/a.png."),
+    FR("Masquer les photos séparément. Fournir un tableau JSON en UTF-8 de chemins relatifs à --frames. Avec --out, le masque de cam/a.jpg est cam/a.png."),
+    ES("Enmascarar cada foto por separado. Indique las rutas relativas a --frames en una matriz JSON en UTF-8. Con --out, la máscara de cam/a.jpg se guarda como cam/a.png."),
+    PT("Mascarar cada foto separadamente. Liste os caminhos relativos a --frames em um array JSON em UTF-8. Com --out, a máscara de cam/a.jpg é salva como cam/a.png."),
+    IT("Mascherare ogni foto separatamente. Indicare i percorsi relativi a --frames in un array JSON in UTF-8. Con --out, la maschera di cam/a.jpg viene salvata come cam/a.png."),
+    NL("Maskeer elke foto apart. Geef paden ten opzichte van --frames op in een JSON-array in UTF-8. Met --out wordt het masker van cam/a.jpg opgeslagen als cam/a.png."),
+    RU("Создать маску для каждого фото отдельно. Укажите пути относительно --frames в массиве JSON в UTF-8. С --out маска для cam/a.jpg сохраняется как cam/a.png."),
+    TR("Her fotoğrafı ayrı maskele. --frames dizinine göre yolları UTF-8 kodlu bir JSON dizisi olarak verin. --out ile cam/a.jpg maskesi cam/a.png olarak kaydedilir."));
+
+SS_MSG(trk_image_colors,
+    EN("With --file-list, set gamut and linear by folder in a JSON object. The most specific folder wins."),
+    JA("--file-list 使用時に、フォルダーごとの gamut と linear を JSON オブジェクトで指定します。最も深いフォルダーの設定が優先されます。"),
+    ZH_HANS("使用 --file-list 时，可用 JSON 对象按文件夹设置 gamut 和 linear。优先使用最深层文件夹的设置。"),
+    ZH_HANT("使用 --file-list 時，可用 JSON 物件為各資料夾設定 gamut 和 linear。優先使用最深層資料夾的設定。"),
+    KO("--file-list 사용 시 JSON 객체로 폴더별 gamut 및 linear를 설정합니다. 가장 하위 폴더의 설정이 우선합니다."),
+    DE("Mit --file-list lassen sich gamut und linear pro Ordner in einem JSON-Objekt festlegen. Der tiefste passende Ordner hat Vorrang."),
+    FR("Avec --file-list, définir gamut et linear par dossier dans un objet JSON. Le dossier le plus précis est prioritaire."),
+    ES("Con --file-list, defina gamut y linear por carpeta en un objeto JSON. Tiene prioridad la carpeta más específica."),
+    PT("Com --file-list, defina gamut e linear por pasta em um objeto JSON. A pasta mais específica tem prioridade."),
+    IT("Con --file-list, impostare gamut e linear per cartella in un oggetto JSON. Ha la precedenza la cartella più specifica."),
+    NL("Stel met --file-list per map gamut en linear in via een JSON-object. De meest specifieke map heeft voorrang."),
+    RU("При использовании --file-list задайте gamut и linear по папкам в объекте JSON. Приоритет у самой глубокой подходящей папки."),
+    TR("--file-list ile gamut ve linear değerlerini bir JSON nesnesinde klasöre göre ayarlayın. En alt düzeydeki eşleşen klasör önceliklidir."));
 
 SS_MSG(trk_mask_mode,
     EN("image masks each frame. video tracks across frames. By default, only clicks are tracked."),

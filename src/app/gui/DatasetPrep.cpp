@@ -2,6 +2,7 @@
 
 #include "data/ImageDiscovery.h"
 #include "app/gui/DatasetPrep.h"
+#include "app/gui/MachineCapture.h"
 
 #include "app/TrackLive.h"
 
@@ -2946,6 +2947,23 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
 }
 #endif
 
+bool machine_clip_selection(const PrepJob& job, const PrepInput& input,
+                            int& skip, int& keep, std::string& error) {
+#ifdef SS_BUILD_SAM
+    app::FrameExtractJob fx;
+    FrameSourceInfo source;
+    const std::atomic<bool> cancel{false};
+    if (!streaming_job(job, input, fx, source, cancel, error)) return false;
+    skip = fx.skip;
+    keep = fx.keep;
+    return true;
+#else
+    (void)job; (void)input; (void)skip; (void)keep;
+    error.clear();
+    return false;
+#endif
+}
+
 // Every video extracted at one rate, planned together: a brisk clip takes
 // frames off one shot from a bench, as far as the two were measured the same
 // way. Scanned here so the group is measured before any of it is written.
@@ -4443,9 +4461,11 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
                     return true;
                 }
             } else {
-                fs::create_hard_link(m.from, dst, op_ec);
-                if (!op_ec) { tally.linked++; return true; }
-                op_ec.clear();
+                if (job.allow_hard_links) {
+                    fs::create_hard_link(m.from, dst, op_ec);
+                    if (!op_ec) { tally.linked++; return true; }
+                    op_ec.clear();
+                }
                 fs::copy_file(m.from, dst, op_ec);
                 if (!op_ec) { tally.copied++; return true; }
             }

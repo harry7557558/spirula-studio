@@ -21,10 +21,13 @@ namespace gui {
 // Exit codes returned by run_process in addition to the child's own.
 constexpr int kSpawnFailed = -1;   // executable not found / spawn error
 constexpr int kCancelled   = -2;   // cancel flag was set; process killed
+constexpr int kSignalled   = -3;   // POSIX child died from an external signal
 
+// Only for native children. A failed exec must not hand the inherited handle to a shell.
 struct ChildFile {
     const char* env_key;  // Child-only environment entry for the inherited handle number.
     std::uintptr_t handle;
+    std::uintptr_t lease = UINTPTR_MAX;  // Optional workspace lock retained by managed descendants.
 };
 
 // Blocking; call from a worker. Empty cwd inherits; stderr is merged into stdout.

@@ -9,6 +9,7 @@
 #include "app/gui/Ui.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Brand.h"
+#include "i18n/catalog/ClusterMachines.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 
@@ -35,7 +36,8 @@ bool GuiApp::workspace_working(Screen s) const {
         case Screen::Train:      return training_busy();
         case Screen::Viewer:     return _compare.render().exporting();
         case Screen::Mesh:       return _mesh.busy();
-        case Screen::Batch:      return _batch_active;
+        case Screen::Batch:      return _batch_active || _machines.active();
+        case Screen::Machines:   return _machines.sharing();
         case Screen::Home:       break;
     }
     return false;
@@ -72,6 +74,7 @@ const std::vector<GuiApp::WorkspaceDef>& GuiApp::workspaces() {
         {Screen::Viewer, &msg::screen_viewer, Icon::Viewer},
         {Screen::Mesh, &msg::screen_meshing, Icon::Mesh},
         {Screen::Batch, &msg::screen_batch, Icon::Batch},
+        {Screen::Machines, &msg::screen_machines, Icon::Machines},
     };
     return w;
 }
@@ -99,7 +102,7 @@ void GuiApp::draw_rail(float height) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, px(3.0f)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kFrameBg);
     ImGui::BeginChild("##rail", ImVec2(width, height), ImGuiChildFlags_AlwaysUseWindowPadding,
-                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                      ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleColor();
     {
         const ImVec2 wp = ImGui::GetWindowPos();

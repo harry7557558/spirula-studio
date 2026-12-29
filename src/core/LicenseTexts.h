@@ -11,6 +11,7 @@ extern const char* const kLingbotVisionApache;  // Robbyant, Apache-2.0 (Spirula
 extern const char* const kAprilTagBsd;
 extern const char* const kAprilTagOpenCvApache;
 extern const char* const kZstdBsd;           // Meta, BSD-3-Clause (Zstandard)
+extern const char* const kMbedTlsApache;     // Mbed TLS and TF-PSA-Crypto
 extern const char* const kGoProLabsApache;   // GoPro, Apache-2.0 (GP-Log2 LUT, app/LogLuts.cpp)
 extern const char* const kRomaV2Mit;         // Johan Edstedt, MIT (RoMa v2, ported in roma/)
 extern const char* const kFlexGlueMit;       // CVG, MIT (FlexGlue, ported in flexglue/)

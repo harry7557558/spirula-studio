@@ -5,6 +5,7 @@
 
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
+#include "i18n/catalog/ClusterMachines.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
@@ -124,6 +125,7 @@ std::vector<PaletteEntry> GuiApp::palette_entries() {
         [this] { _runner.set_paused(!_runner.paused()); },
         _runner.phase() == TrainRunner::Phase::Training);
     add(msg::menu_batch, Icon::Batch, 0, [this] { request_screen(Screen::Batch); });
+    add(msg::screen_machines, Icon::Machines, 0, [this] { request_screen(Screen::Machines); });
     add(dmsg::section_settings, Icon::Settings, kSettings, [this] { _open_settings = true; });
     add(msg::menu_show_log, Icon::Terminal, kLog, [this] {
         _show_log = !_show_log;

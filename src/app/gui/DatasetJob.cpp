@@ -4,13 +4,10 @@
 
 #include "app/CrashLog.h"
 #include "app/RunLog.h"
+#include "app/gui/DatasetJobInputs.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Subprocess.h"
-#include "data/rosbag/BagScan.h"
-#ifdef SS_TOOL_SFM
-#include "app/BagLidar.h"
-#endif
 #include "dense/Artifact.h"
 #include "i18n/catalog/Dataset.h"
 
@@ -164,25 +161,10 @@ const WorkspaceState& GuiApp::workspace_state() {
 // their remaining options do not overlap. This is the one place they are
 // copied across, so a field cannot be set on the screen and silently not run.
 void GuiApp::fill_masking(PrepJob& prep) const {
-    // A click-only pick hides the prompt boxes, so what is left in them is not run.
-    const MaskModelFiles mask_model = selected_mask_model();
-    const MaskSettings m =
-        mask_model.kind == MaskModelKind::Classes ? _mask.as_classes() : _mask;
-    prep.mask_prompt = mask_model.text ? m.prompt : "";
-    prep.mask_negative_prompt = mask_model.text ? m.negative_prompt : "";
-    prep.mask_feature_prompt = mask_model.text ? m.feature_prompt : "";
-    prep.mask_keep_subject = m.keep_subject;
-    prep.mask_max_image_size = m.max_image_size;
-    prep.mask_dilate_ratio = m.boundary_ratio();
-    prep.mask_threshold = m.threshold;
-    prep.mask_nms = m.nms;
-    prep.mask_memory = _mask_memory && mask_model.kind != MaskModelKind::Classes;
+    prep.mask_memory = _mask_memory;
     prep.mask_detect_every = _mask_detect_every;
     prep.mask_memory_frames = _mask_memory_frames;
-    prep.mask_clicks = m.clicks;
-    prep.mask_model_path = mask_model.model;
-    prep.mask_detector_path = mask_model.detector;
-    prep.mask_detector_threshold = _mask.box_threshold;
+    apply_mask_settings(prep, _mask, selected_mask_model());
     // The one frozen choice, re-applied here because a job is rebuilt from
     // panel state and would otherwise drop it. Empty before the freeze, which
     // is exactly what an unstarted job wants.
@@ -199,22 +181,9 @@ void GuiApp::sync_dataset_jobs() {
     PrepJob prep;
     prep.inputs = _sources;
     prep.lens_model = _sfm_job.camera_model;
-    // Each input's camera track starts from its first row of the lens table,
-    // where that is typed or copied; a factory focal the track reads itself.
-    {
-        const std::vector<LensRow> rows =
-            lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model);
-        const std::vector<LensResolved> res = resolve_lens_table(rows);
-        std::vector<bool> seen(prep.inputs.size(), false);
-        for (size_t k = 0; k < rows.size(); k++) {
-            if (seen[rows[k].input]) continue;
-            seen[rows[k].input] = true;
-            prep.inputs[rows[k].input].track_factory = !res[k].factory_off;
-            if (!res[k].focal.error.empty() || res[k].focal_ref_w > 0) continue;
-            prep.inputs[rows[k].input].track_focal_px = (float)res[k].focal_px;
-            prep.inputs[rows[k].input].track_focal_exact = res[k].exact;
-        }
-    }
+    const std::vector<LensRow> rows =
+        lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model);
+    apply_track_lenses(prep, rows, resolve_lens_table(rows));
     // The checkbox decides whether the run is given the stencils; the drawings
     // stay on _sources either way, so switching it off does not lose them.
     if (!_border_enable)
@@ -249,16 +218,7 @@ void GuiApp::sync_dataset_jobs() {
     _sfm_job.prep = prep;
     _sfm_job.lidar = lidar_job();
 #ifdef SS_TOOL_SFM
-    // A bag's LiDAR becomes a scan of the run, in its frames step.
-    for (const PrepInput& in : prep.inputs) {
-        if (!in.is_bag || in.bag.lidar == "none" || !in.bag_scan) continue;
-        if (in.bag.lidar == "auto" && spirula::rosbag::default_lidar(*in.bag_scan) < 0) continue;
-        const std::string cloud =
-            app::bag_cloud_path(in.path, (std::filesystem::path(prep.workspace) / "lidar").string(),
-                                /*with_frames=*/true);
-        _sfm_job.lidar.clouds.push_back(cloud);
-        _sfm_job.lidar.followed.push_back(cloud);
-    }
+    add_bag_clouds(prep, _sfm_job.lidar);
 #endif
     // Only for scans whose photographs become inputs; read nowhere else.
     if (_border_enable && _sfm_job.lidar.scan_photos && !_sfm_job.lidar.in_frame)

@@ -16,6 +16,9 @@
 #include "core/LicenseTexts.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Cli.h"
+#ifdef SS_TOOL_CLUSTER
+#include "i18n/catalog/ClusterCli.h"
+#endif
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
@@ -92,6 +95,9 @@ const std::vector<Tool>& tools() {
 #endif
 #ifdef SS_TOOL_TRAIN
         {app::kToolTrain, &cmsg::tool_train, spirula_train_main},
+#endif
+#ifdef SS_TOOL_CLUSTER
+        {app::kToolCluster, &spirula::i18n::msg::cluster_cli::summary, spirula_cluster_main},
 #endif
 #ifdef SS_TOOL_SAM
         {app::kToolSam, &cmsg::tool_sam, spirula_sam_main},
@@ -179,7 +185,9 @@ void print_usage() {
 }
 
 // A tool says so on stderr; the window puts it in its log (GuiApp).
-void print_layers_turned_off() {
+void print_layers_turned_off(const Tool& tool) {
+    // Control clients and long-lived cluster sessions have a pipe protocol.
+    if (std::strcmp(tool.name, app::kToolCluster) == 0) return;
     for (const std::string& product : app::vulkan_layers_turned_off())
         std::fprintf(stderr, "%s\n",
                      spirula::i18n::format(lmsg::vk_layer_turned_off, {product}).c_str());
@@ -230,6 +238,7 @@ void print_licenses() {
     std::printf("\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",
                 spirula::i18n::ascii_copy(lic::kAprilTagOpenCvApache));
     print_licence("Zstandard", lic::kZstdBsd);
+    print_licence("Mbed TLS and TF-PSA-Crypto", lic::kMbedTlsApache);
     print_licence("GP-Log2 LUT generator (GoPro Labs)", lic::kGoProLabsApache);
 #ifdef SS_HAVE_ROMA
     print_licence("RoMa v2", lic::kRomaV2Mit);
@@ -333,7 +342,7 @@ int main(int argc, char** argv) {
     // Explicit subcommands take precedence over the argv[0] alias.
     if (argc > 1) {
         if (const Tool* t = find_tool(argv[1])) {
-            print_layers_turned_off();
+            print_layers_turned_off(*t);
             // The tool sees "spirula sfm" as its program name, so its own usage
             // text prints a command line that can be pasted back.
             std::string prog = std::string(argv[0] ? argv[0] : "spirula") + " " + t->name;
@@ -349,7 +358,7 @@ int main(int argc, char** argv) {
     // Named as a tool: hand it everything, --help and --version included, so a
     // spirula-sfm symlink behaves exactly as the separate executable did.
     if (const Tool* t = tool_from_argv0(argc > 0 ? argv[0] : nullptr)) {
-        print_layers_turned_off();
+        print_layers_turned_off(*t);
         app::set_crash_note(t->name);
         return finish_tool(t->run(argc, argv));
     }

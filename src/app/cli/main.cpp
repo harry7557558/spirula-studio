@@ -21,6 +21,8 @@
 #include "app/cli/TrainConfigArgs.h"
 #include "app/webviewer/Viewer.h"
 #include "checkpoint/Resume.h"
+#include "cluster/TrainControl.h"
+#include "app/cluster/Execution.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Train.h"
 #include "i18n/catalog/TrainFields.h"
@@ -29,6 +31,8 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <memory>
+#include <optional>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -41,12 +45,16 @@
 #include <thread>
 #include <vector>
 #include "core/Env.h"
+#include "core/HardwareThreads.h"
 #ifdef _WIN32
 #include <io.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>   // NOMINMAX comes from cmake/SsOptions.cmake
 #else
 #include <unistd.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -348,6 +356,32 @@ void write_run_settings(std::ofstream& f, const TrainConfig& cfg, const std::str
 // main
 // ===========================================================================
 
+// Independent driver and decoder pools must share the worker's allocation.
+static void bind_cluster_cpus() {
+    const auto count = cpu_thread_limit();
+    if (!count) throw std::invalid_argument("missing cluster CPU allocation");
+#ifdef _WIN32
+    DWORD_PTR allowed = 0, system = 0, selected = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system) || !allowed)
+        throw std::runtime_error("cannot read worker CPU affinity");
+    for (unsigned i = 0; i < count && allowed; ++i) {
+        selected |= allowed & (~allowed + 1);
+        allowed &= allowed - 1;
+    }
+    if (!SetProcessAffinityMask(GetCurrentProcess(), selected))
+        throw std::runtime_error("cannot limit training to its assigned CPUs");
+#elif defined(__linux__)
+    cpu_set_t mask;
+    if (sched_getaffinity(0, sizeof mask, &mask) != 0)
+        throw std::runtime_error("cannot read worker CPU affinity");
+    unsigned kept = 0;
+    for (int i = 0; i < CPU_SETSIZE; ++i)
+        if (CPU_ISSET(i, &mask) && ++kept > count) CPU_CLR(i, &mask);
+    if (sched_setaffinity(0, sizeof mask, &mask) != 0)
+        throw std::runtime_error("cannot limit training to its assigned CPUs");
+#endif
+}
+
 int spirula_train_main(int argc, char** argv) {
     std::string finish_command;   // set once the config is final
     std::ofstream run_log;        // <dataset>/logs/train_<stamp>.log, as the GUI writes
@@ -368,8 +402,14 @@ int spirula_train_main(int argc, char** argv) {
 
         std::string device_flag;
         bool device_set = false;
+        bool cluster_input = false, cluster_evaluate = false;
         for (int i = argi; i < argc; i++) {
             std::string arg = argv[i];
+            if (arg == "--cluster-input" || arg == "--cluster-evaluate") {
+                cluster_input = true;
+                cluster_evaluate = arg == "--cluster-evaluate";
+                continue;
+            }
             if (arg == "--help" || arg == "-h") {
                 print_help(argv[0], cfg, 0);
                 return 0;
@@ -431,21 +471,36 @@ int spirula_train_main(int argc, char** argv) {
             throw std::runtime_error("--" #member " is required");
         SS_CONFIG_REQUIRED_FIELDS(SS_CHECK_REQUIRED)
 #undef SS_CHECK_REQUIRED
+        cluster::TrainControl control;
+        if (control && (!cfg.disable_viewer || cfg.steps_per_save == 0))
+            throw std::runtime_error("SS_TRAIN_CONTROL requires --disable-viewer 1 and saving enabled");
+
+        std::unique_ptr<stream_input::Input> input;
+        std::optional<stream_input::Scope> mount;
+        if (cluster_input) {
+            if (!control || !cfg.finish_command.empty() || cfg.cache_images != "disk")
+                throw std::runtime_error("invalid cluster training environment");
+            input = cluster::child_input(cfg.data);
+            bind_cluster_cpus();
+            mount.emplace(*input);
+        }
         finish_command = cfg.finish_command;
 
         select_and_print_devices(device_flag, device_set);
 
-        const fs::path log_file = runlog::open(run_log, runlog::dataset_dir(cfg.data), "train",
-                                               runlog::file_stamp());
+        const auto log_dir = cluster_input ? fs::current_path().string() : runlog::dataset_dir(cfg.data);
+        const fs::path log_file = runlog::open(run_log, log_dir, "train", runlog::file_stamp());
         write_run_settings(run_log, cfg, preset, argc, argv);
 
         // ---- Session -------------------------------------------------------
         TrainerSession session;
         session.cfg = cfg;
+        session.verified_checkpoints = cluster_input;
+        session.evaluating_merged_ply = cluster_evaluate;
         session.preset = preset;
         session.run_log = log_file.string();
         session.app_version = SS_VERSION;
-        session.roi_mask_cache = (std::filesystem::path(app::cache_dir()) / "roi-masks").string();
+        if (!cluster_input) session.roi_mask_cache = (fs::path(app::cache_dir()) / "roi-masks").string();
         session.log_fn = [&run_log](const std::string& s) {
             std::printf("%s\n", s.c_str());
             std::fflush(stdout);
@@ -465,6 +520,10 @@ int spirula_train_main(int argc, char** argv) {
         }
 
         session.setup_engine();
+        if (cluster_evaluate) {
+            session.eval();
+            return 0;
+        }
 
         // ---- Web viewer ------------------------------------------------------
         ViewerServer viewer;
@@ -479,8 +538,17 @@ int spirula_train_main(int argc, char** argv) {
         }
 
         // ---- Train loop ------------------------------------------------------
+        bool stopped_by_control = false;
+        const auto poll_control = [&] {
+            if (control && control.take_stop()) {
+                stopped_by_control = true;
+                session.stop_requested.store(true);
+                std::fputs(g_train_stopping.c_str(), stderr);
+            }
+        };
         TrainerCallbacks cb;
         cb.on_step = [&](const TrainerProgress& p) {
+            if (p.step + 1 < p.total_steps && !p.early_stopped) poll_control();
             if (p.step % 100 == 0 || p.step == p.total_steps - 1 || p.early_stopped) {
                 // step + 1 is steps completed, as in the GUI. Both numbers
                 // are padded here, not by the message, so they keep their
@@ -519,12 +587,13 @@ int spirula_train_main(int argc, char** argv) {
             g_train_stop.store(&session.stop_requested);
             std::signal(SIGINT, trainOnInterrupt);
         }
+        if (session.start_step < cfg.num_iterations) poll_control();
         session.train(cb);
         if (stop_on_interrupt) {
             std::signal(SIGINT, SIG_DFL);
             g_train_stop.store(nullptr);
         }
-        if (g_train_interrupted.load()) {
+        if (stopped_by_control || g_train_interrupted.load()) {
             const std::string stopped =
                 format(cmsg::train_stopped_resume,
                        {(long long)session.cur_step.load(), cfg.num_iterations,

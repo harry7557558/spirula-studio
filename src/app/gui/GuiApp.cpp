@@ -184,6 +184,7 @@ void GuiApp::open_render_output_pick(const std::string& start, const std::string
 GuiApp::~GuiApp() = default;
 
 void GuiApp::shutdown() {
+    _machines.shutdown();
     if (_source_id_cancel) *_source_id_cancel = true;
     if (_source_id_job.valid()) _source_id_job.wait();
     if (_ws_probe_job.valid()) _ws_probe_job.wait();
@@ -728,6 +729,7 @@ void GuiApp::frame() {
     // The status bar and Activity show both runs' progress from any screen.
     tick_train_clock(_runner.phase(), _runner.latest_progress());
     _mesh.poll();
+    _machines.tick(_screen == Screen::Machines, _screen == Screen::Batch && _machines.target != 0);
     // The rail, then the screen beside it; the status bar under both.
     const float body_h = ImGui::GetContentRegionAvail().y - status_bar_height();
     draw_rail(body_h);
@@ -747,6 +749,7 @@ void GuiApp::frame() {
         case Screen::Train:  draw_train();  break;
         case Screen::Viewer: draw_viewer(); break;
         case Screen::Batch:  draw_batch();  break;
+        case Screen::Machines: draw_machines(); break;
         case Screen::Mesh:   draw_mesh();   break;
     }
     ImGui::PopStyleVar();

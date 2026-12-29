@@ -7,6 +7,7 @@
 #include "app/gui/Ui.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Brand.h"
+#include "i18n/catalog/ClusterMachines.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/ModelExport.h"
 
@@ -70,6 +71,7 @@ void GuiApp::draw_menu_bar() {
         else ui::help_on_hover_disabled(xmsg::menu_export_none);
         ImGui::Separator();
         if (ui::MenuItem(msg::menu_batch)) request_screen(Screen::Batch);
+        if (ui::MenuItem(msg::screen_machines)) request_screen(Screen::Machines);
         ImGui::Separator();
         if (ui::MenuItem(msg::menu_quit)) request_close();
         ImGui::EndMenu();

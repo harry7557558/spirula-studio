@@ -1,8 +1,10 @@
 // Subprocess.cpp -- see Subprocess.h.
 
 #include "app/gui/Subprocess.h"
+#include "core/Env.h"
 
 #include <cctype>
+#include <charconv>
 
 #include <algorithm>
 #include <cstdlib>
@@ -40,6 +42,48 @@ namespace fs = std::filesystem;
 namespace gui {
 
 namespace {
+
+constexpr char lease_key[] = "SS_SUBPROCESS_LEASE";
+
+// Only a managed child sees this entry. A nested launch can have its own
+// ChildFile (or none) but must not lose or replace its workspace lease.
+// UINTPTR_MAX means absent; zero rejects the launch.
+std::uintptr_t child_lease(const ChildFile* file) {
+    if (file && (!file->env_key || !*file->env_key || std::strchr(file->env_key, '=') ||
+                 !file->handle || file->handle == UINTPTR_MAX)) return 0;
+#ifdef _WIN32
+    if (file && _stricmp(file->env_key, lease_key) == 0) return 0;
+#else
+    if (file && std::strcmp(file->env_key, lease_key) == 0) return 0;
+#endif
+    std::uintptr_t value = file ? file->lease : UINTPTR_MAX;
+    const char* text = spirula::env(lease_key + 3);
+    if (text) {
+        const char* end = text + std::strlen(text);
+        std::uintptr_t inherited = 0;
+        const auto parsed = std::from_chars(text, end, inherited);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || inherited == UINTPTR_MAX ||
+            (value != UINTPTR_MAX && value != inherited)) return 0;
+        value = inherited;
+    }
+    if (value == UINTPTR_MAX) return value;
+#ifdef _WIN32
+    const HANDLE handle = reinterpret_cast<HANDLE>(value);
+    DWORD flags = 0;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetHandleInformation(handle, &flags) || (text && !(flags & HANDLE_FLAG_INHERIT)) ||
+        GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
+        return 0;
+#else
+    if (value < 3 || value > INT_MAX) return 0;
+    const int fd = static_cast<int>(value);
+    struct stat info{};
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+        (text && (fcntl(fd, F_GETFD) & FD_CLOEXEC))) return 0;
+#endif
+    return value;
+}
 
 // Feed a chunk into the line splitter. Both '\n' and a bare '\r' end a line
 // -- ffmpeg/curl emit progress as '\r'-terminated updates that would
@@ -96,6 +140,8 @@ std::string quote_arg(const std::string& a) {
 bool create_owned_process(char* command, const char* cwd, STARTUPINFOA& startup,
                           DWORD flags, PROCESS_INFORMATION& process, HANDLE& job,
                           const ChildFile* file = nullptr) {
+    const auto lease = child_lease(file);
+    if (!lease) return false;
     job = CreateJobObjectA(nullptr, nullptr);
     if (!job) return false;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -106,33 +152,53 @@ bool create_owned_process(char* command, const char* cwd, STARTUPINFOA& startup,
         job = nullptr;
         return false;
     }
-    HANDLE inherited[4];
+    HANDLE inherited[5];
     size_t count = 0;
     for (HANDLE h : {startup.hStdInput, startup.hStdOutput, startup.hStdError}) {
         if (!h || h == INVALID_HANDLE_VALUE) continue;
         if (std::find(inherited, inherited + count, h) == inherited + count)
             inherited[count++] = h;
     }
-    HANDLE duplicate = nullptr;
+    const size_t standard_count = count;
+    auto close_duplicates = [&] {
+        for (size_t i = standard_count; i < count; ++i) CloseHandle(inherited[i]);
+    };
     std::wstring environment;
-    if (file) {
+    if (file || lease != UINTPTR_MAX) {
+        std::wstring key;
+        if (file) {
+            key.assign(file->env_key, file->env_key + std::strlen(file->env_key));
+            key += L'=';
+        }
         const auto source = GetEnvironmentStringsW();
-        if (!source || !DuplicateHandle(GetCurrentProcess(), reinterpret_cast<HANDLE>(file->handle),
-                GetCurrentProcess(), &duplicate, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
-            if (source) FreeEnvironmentStringsW(source);
+        if (!source) {
             CloseHandle(job);
             job = nullptr;
             return false;
         }
-        inherited[count++] = duplicate;
-        std::wstring key(file->env_key, file->env_key + std::strlen(file->env_key));
-        key += L'=';
+        constexpr wchar_t lease_entry[] = L"SS_SUBPROCESS_LEASE=";
         for (const wchar_t* e = source; *e; e += std::wcslen(e) + 1)
-            if (_wcsnicmp(e, key.c_str(), key.size()) != 0)
+            if ((!file || _wcsnicmp(e, key.c_str(), key.size()) != 0) &&
+                _wcsnicmp(e, lease_entry, sizeof lease_key) != 0)
                 environment.append(e, std::wcslen(e) + 1);
         FreeEnvironmentStringsW(source);
-        environment += key + std::to_wstring(reinterpret_cast<std::uintptr_t>(duplicate));
-        environment.push_back(L'\0');
+        auto inherit = [&](std::uintptr_t value, const wchar_t* entry) {
+            HANDLE duplicate;
+            if (!DuplicateHandle(GetCurrentProcess(), reinterpret_cast<HANDLE>(value),
+                    GetCurrentProcess(), &duplicate, 0, TRUE, DUPLICATE_SAME_ACCESS)) return false;
+            inherited[count++] = duplicate;
+            environment += entry;
+            environment += std::to_wstring(reinterpret_cast<std::uintptr_t>(duplicate));
+            environment.push_back(L'\0');
+            return true;
+        };
+        if ((file && !inherit(file->handle, key.c_str())) ||
+            (lease != UINTPTR_MAX && !inherit(lease, lease_entry))) {
+            close_duplicates();
+            CloseHandle(job);
+            job = nullptr;
+            return false;
+        }
         flags |= CREATE_UNICODE_ENVIRONMENT;
     }
     SIZE_T bytes = 0;
@@ -150,9 +216,9 @@ bool create_owned_process(char* command, const char* cwd, STARTUPINFOA& startup,
         UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                                   &job, sizeof job, nullptr, nullptr) &&
         CreateProcessA(nullptr, command, nullptr, nullptr, TRUE,
-                       flags | EXTENDED_STARTUPINFO_PRESENT, file ? environment.data() : nullptr, cwd,
-                       &extended.StartupInfo, &process);
-    if (duplicate) CloseHandle(duplicate);
+                       flags | EXTENDED_STARTUPINFO_PRESENT, environment.empty() ? nullptr : environment.data(),
+                       cwd, &extended.StartupInfo, &process);
+    close_duplicates();
     if (initialized) DeleteProcThreadAttributeList(attributes);
     if (!ok) {
         CloseHandle(job);
@@ -746,7 +812,7 @@ struct ExecArgs {
     std::vector<char*> args, environment, shell;
     std::vector<std::string> paths;
     std::vector<int> ancestors = inherited_completions();
-    std::string metadata, file_metadata;
+    std::string metadata, file_metadata, lease_metadata;
 
     explicit ExecArgs(const std::vector<std::string>& argv) {
         args.reserve(argv.size() + 1);
@@ -782,18 +848,21 @@ struct ExecArgs {
         }
     }
 
-    void prepare(int completion, const ChildFile* file) {
+    void prepare(int completion, const ChildFile* file, std::uintptr_t lease) {
         metadata = completion_key;
         for (int fd : ancestors) metadata += std::to_string(fd) + ",";
         metadata += std::to_string(completion);
         const std::string key = file ? std::string(file->env_key) + '=' : "";
         if (file) file_metadata = key + std::to_string(file->handle);
+        if (lease != UINTPTR_MAX) lease_metadata = std::string(lease_key) + '=' + std::to_string(lease);
         for (char** entry = environ; entry && *entry; ++entry)
             if (std::strncmp(*entry, completion_key, sizeof completion_key - 1) != 0 &&
+                (lease_metadata.empty() || std::strncmp(*entry, lease_metadata.c_str(), sizeof lease_key) != 0) &&
                 (!file || std::strncmp(*entry, key.c_str(), key.size()) != 0))
                 environment.push_back(*entry);
         environment.push_back(metadata.data());
         if (file) environment.push_back(file_metadata.data());
+        if (!lease_metadata.empty()) environment.push_back(lease_metadata.data());
         environment.push_back(nullptr);
     }
 
@@ -816,7 +885,7 @@ struct ExecArgs {
     [[noreturn]] void execute() {
         for (const auto& path : paths) {
             execve(path.c_str(), args.data(), environment.data());
-            if (errno == ENOEXEC) {
+            if (errno == ENOEXEC && file_metadata.empty() && lease_metadata.empty()) {
                 shell[1] = const_cast<char*>(path.c_str());
                 execve("/bin/sh", shell.data(), environment.data());
                 report_failure();
@@ -924,6 +993,8 @@ bool group_settled(pid_t worker) {
 // A guardian outside the work group owns its lifetime. EOF is also delivered
 // on SIGKILL of the caller, unlike a signal handler or atexit cleanup.
 pid_t fork_owned(OwnedChild& child, ExecArgs& exec, const ChildFile* file = nullptr) {
+    const auto lease = child_lease(file);
+    if (!lease) return -1;
     std::unique_lock<std::mutex> lock(spawn_mutex);
     int owner[2], status[2], completion[2];
     if (pipe(owner) != 0) return -1;
@@ -948,8 +1019,9 @@ pid_t fork_owned(OwnedChild& child, ExecArgs& exec, const ChildFile* file = null
             return -1;
         }
     }
-    exec.prepare(completion[1], file);
+    exec.prepare(completion[1], file, lease);
     std::vector<int> keep = exec.ancestors;
+    if (lease != UINTPTR_MAX) keep.push_back(static_cast<int>(lease));
     keep.insert(keep.end(), {owner[0], status[1], completion[0]});
     std::sort(keep.begin(), keep.end());
     keep.erase(std::unique(keep.begin(), keep.end()), keep.end());
@@ -982,6 +1054,7 @@ pid_t fork_owned(OwnedChild& child, ExecArgs& exec, const ChildFile* file = null
             close(status[1]);
             close(completion[0]);
             if (setpgid(0, 0) != 0) _exit(127);
+            if (lease != UINTPTR_MAX && fcntl(static_cast<int>(lease), F_SETFD, 0) != 0) _exit(127);
             lock.release();
             return 0;
         }
@@ -1066,7 +1139,8 @@ int run_process(const std::vector<std::string>& argv,
                 const std::function<void()>& on_poll,
                 const ChildFile* file) {
     if (argv.empty()) return kSpawnFailed;
-    if (file && (file->handle < 3 || file->handle > INT_MAX)) return kSpawnFailed;
+    if (file && (file->handle < 3 || file->handle > INT_MAX ||
+                 fcntl(static_cast<int>(file->handle), F_GETFD) < 0)) return kSpawnFailed;
     ExecArgs exec(argv);
     int fds[2];
     if (!owned_pipe(fds)) return kSpawnFailed;
@@ -1114,11 +1188,12 @@ int run_process(const std::vector<std::string>& argv,
     close(fds[0]);
     const int status = child.wait();
     if (killed) return kCancelled;
+    if (WIFSIGNALED(status)) return kSignalled;
     if (WIFEXITED(status)) {
         int code = WEXITSTATUS(status);
         return code == 127 ? kSpawnFailed : code;
     }
-    return 1;
+    return kSpawnFailed;
 }
 
 struct ProcessPipe::Impl {
@@ -1461,11 +1536,14 @@ bool open_url(const std::string& url) {
         if (!command_exists(opener)) continue;
         std::unique_lock<std::mutex> lock(spawn_mutex);
         const auto completion_fds = inherited_completions();
+        const auto lease = child_lease(nullptr);
+        if (!lease) return false;
         const pid_t pid = fork();
         if (pid < 0) return false;
         if (pid == 0) {
             lock.release();
             for (int fd : completion_fds) close(fd);
+            if (lease != UINTPTR_MAX) close(static_cast<int>(lease));
             for (int fd : ownership_writers) close(fd);
             // Double fork so the browser is reparented to init and this
             // process never has to reap it -- the GUI has no SIGCHLD handler
