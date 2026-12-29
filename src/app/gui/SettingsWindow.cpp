@@ -4,6 +4,7 @@
 #include "app/gui/GuiApp.h"
 
 #include "app/CpuThreads.h"
+#include "app/Version.h"
 #include "app/gui/Artwork.h"
 #include "app/gui/DesktopEntry.h"
 #include "app/gui/GuiAppShared.h"
@@ -421,7 +422,7 @@ void GuiApp::draw_settings_window() {
             ImGui::PushFont(ui::BoldFont(), ImGui::GetStyle().FontSizeBase * 1.4f);
             ui::Text(i18n::msg::brand::product);
             ImGui::PopFont();
-            ui::TextDisabled(msg::about_version, {SS_VERSION});
+            ui::TextDisabled(msg::about_version, {spirula::kVersion});
             ImGui::EndGroup();
             ImGui::Spacing();
             ImGui::PushTextWrapPos(0.0f);

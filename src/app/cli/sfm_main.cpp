@@ -10,6 +10,7 @@
 // beat the table's `--audit` / `--no-audit` switch.
 #include "app/RunReport.h"
 #include "app/Tools.h"
+#include "app/Version.h"
 #include "app/cli/FinishCommand.h"
 #include "sfm/Pipeline.h"
 
@@ -73,11 +74,6 @@
 // `spirula-sfm ba`, in sfm_ba.cpp. It prints its own help.
 int cmdBa(int argc, char** argv);
 void printBaHelp(FILE* out);
-
-// Set by the build (cmake/SsOptions.cmake reads it from pyproject.toml).
-#ifndef SS_VERSION
-#define SS_VERSION "dev"
-#endif
 
 namespace fs = std::filesystem;
 
@@ -276,7 +272,7 @@ static void printCommandHelp(const CommandInfo& c) {
 }
 
 static void printTopHelp(FILE* out) {
-    std::fprintf(out, "%s %s -- %s\n\n", kProgram, SS_VERSION, H::tagline.get());
+    std::fprintf(out, "%s %s -- %s\n\n", kProgram, spirula::kVersion, H::tagline.get());
     std::fprintf(out, "%s\n  %s <command> [options]\n  %s <command> --help\n\n",
                  H::label_usage.get(), kProgram, kProgram);
     std::fprintf(out, "%s\n", H::label_commands.get());
@@ -1353,7 +1349,7 @@ int spirula_sfm_main(int argc, char** argv) {
         return 0;
     }
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
-        std::printf("%s %s\n", kProgram, SS_VERSION);
+        std::printf("%s %s\n", kProgram, spirula::kVersion);
         return 0;
     }
     // One catch for every subcommand. Setup failures throw rather than return
