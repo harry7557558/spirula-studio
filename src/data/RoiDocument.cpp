@@ -4,6 +4,7 @@
 
 #include "data/ImageDiscovery.h"
 #include "data/JsonWrite.h"
+#include "data/parsers/DatasetPaths.h"
 #include "i18n/catalog/Log.h"
 
 #include <algorithm>
@@ -376,12 +377,19 @@ std::string roi_folder(const std::string& dataset_dir) {
 
 std::vector<std::string> list_roi_files(const std::string& dataset_dir) {
     std::vector<std::string> out;
-    std::error_code ec;
-    for (const fs::directory_entry& e : fs::directory_iterator(roi_folder(dataset_dir), ec)) {
-        if (!e.is_regular_file(ec) || image_discovery::is_hidden(e.path())) continue;
-        std::string ext = e.path().extension().string();
+    const auto folder = roi_folder(dataset_dir);
+    auto add = [&](const fs::path& path) {
+        std::string ext = path.extension().string();
         for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-        if (ext == ".json") out.push_back(e.path().lexically_normal().string());
+        if (ext == ".json") out.push_back(path.lexically_normal().string());
+    };
+    if (const auto* input = stream_input::active()) {
+        if (input->type(folder) != fs::file_type::directory) return out;
+        for (const auto& path : input->list(folder, false)) add(path);
+    } else {
+        std::error_code ec;
+        for (const auto& e : fs::directory_iterator(folder, ec))
+            if (e.is_regular_file(ec) && !image_discovery::is_hidden(e.path())) add(e.path());
     }
     std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) {
         return less_ignoring_case(fs::path(a).filename().string(), fs::path(b).filename().string());
@@ -403,6 +411,17 @@ RoiChoice resolve_roi_setting(const std::string& setting, const std::string& dat
         if (!files.empty()) {
             c.path = files.front();
             c.automatic = true;
+        }
+        return c;
+    }
+    if (const auto* input = stream_input::active()) {
+        const auto path = dsparse::paths::candidate(dataset_dir, setting);
+        if (input->type(path) == fs::file_type::regular || setting.find_first_of("/\\") != setting.npos)
+            c.path = input->reference(dataset_dir, setting).string();
+        else {
+            auto name = fs::u8path(setting);
+            if (!name.has_extension()) name += ".json";
+            c.path = input->reference(roi_folder(dataset_dir), name.generic_u8string()).string();
         }
         return c;
     }
@@ -430,7 +449,10 @@ RoiChoice resolve_roi_setting(const std::string& setting, const std::string& dat
 std::shared_ptr<const Region> read_roi_choice(const RoiChoice& choice) {
     if (choice.path.empty()) return nullptr;
     std::error_code ec;
-    if (!fs::is_regular_file(choice.path, ec))
+    if (const auto* input = stream_input::active()) {
+        const fs::path path(choice.path);
+        input->reference(path.parent_path(), path.filename().generic_u8string());
+    } else if (!fs::is_regular_file(choice.path, ec))
         throw std::runtime_error(i18n::format(i18n::msg::log::roi_file_missing, {choice.path}));
     std::string err;
     std::shared_ptr<const Region> r = region_from_json(

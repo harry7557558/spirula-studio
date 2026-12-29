@@ -1,4 +1,5 @@
 #include "data/ImageProbe.h"
+#include "data/StreamInput.h"
 
 #include "core/ImageFile.h"
 #include "external/stb_image.h"
@@ -6,17 +7,25 @@
 #include <cctype>
 #include <filesystem>
 
-bool probe_image_size(const char* path, int* w, int* h) {
+bool probe_image_header(const char* path, imagefile::Info& info) {
     if (!path || !*path) return false;
-    if (imagefile::handles(path)) {
-        imagefile::Info info;
-        if (!imagefile::probe(path, info).empty()) return false;
-        *w = info.width;
-        *h = info.height;
-        return true;
-    }
-    int ch;
-    return stbi_info(path, w, h, &ch) != 0;
+    if (const auto* input = spirula::stream_input::active())
+        if (const auto* facts = input->image(path)) {
+            info.width = facts->width;
+            info.height = facts->height;
+            info.channels = facts->channels;
+            return true;
+        }
+    if (imagefile::handles(path)) return imagefile::probe(path, info).empty();
+    return stbi_info(path, &info.width, &info.height, &info.channels) != 0;
+}
+
+bool probe_image_size(const char* path, int* w, int* h) {
+    imagefile::Info info;
+    if (!probe_image_header(path, info)) return false;
+    *w = info.width;
+    *h = info.height;
+    return true;
 }
 
 namespace {
@@ -25,15 +34,19 @@ bool header_has_alpha(const std::string& path) {
     std::string ext = std::filesystem::path(path).extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
     if (ext == ".jpg" || ext == ".jpeg") return false;
-    if (imagefile::handles(path)) {
-        imagefile::Info info;
-        return imagefile::probe(path, info).empty() && (info.channels == 2 || info.channels == 4);
-    }
-    int w = 0, h = 0, ch = 0;
-    return stbi_info(path.c_str(), &w, &h, &ch) && (ch == 2 || ch == 4);
+    imagefile::Info info;
+    return probe_image_header(path.c_str(), info) && (info.channels == 2 || info.channels == 4);
 }
 
-bool any_transparent(const std::string& path) {
+}  // namespace
+
+bool image_has_transparency(const std::string& path) {
+    std::shared_ptr<const void> source;
+    if (const auto* input = spirula::stream_input::active()) {
+        // Declared streamed views answer without opening the file.
+        if (const auto* facts = input->image(path)) return facts->has_transparency;
+        source = input->ensure_local(path);
+    }
     if (imagefile::handles(path)) {
         imagefile::Info info;
         imagefile::Options opt;
@@ -55,8 +68,6 @@ bool any_transparent(const std::string& path) {
     return found;
 }
 
-}  // namespace
-
 std::vector<uint8_t> probe_alpha_masks(const std::vector<std::string>& paths) {
     std::vector<uint8_t> flags(paths.size(), 0);
     std::vector<size_t> with_alpha;
@@ -70,6 +81,6 @@ std::vector<uint8_t> probe_alpha_masks(const std::vector<std::string>& paths) {
     // throughout, and a full decode of each costs as much as loading it.
     const size_t n = with_alpha.size();
     for (size_t k : {(size_t)0, n / 2, n - 1})
-        if (any_transparent(paths[with_alpha[k]])) return flags;
+        if (image_has_transparency(paths[with_alpha[k]])) return flags;
     return {};
 }

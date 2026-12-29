@@ -12,6 +12,7 @@
 #include "i18n/catalog/Data.h"
 #include "data/Json.h"
 #include "data/Xml.h"
+#include "data/parsers/DatasetPaths.h"
 
 #include "external/miniz.h"
 
@@ -207,23 +208,23 @@ bool is_photo_candidate(const fs::path& path) {
 
 bool find_metashape_cameras_dict(const fs::path& root_dir,
                                  std::map<std::string, std::string>& out) {
-    if (!fs::is_directory(root_dir)) return false;
-    for (fs::recursive_directory_iterator it(root_dir), end; it != end; ++it) {
-        if (image_discovery::skip_hidden(it)) continue;
-        if (!it->is_regular_file()) continue;
-        std::string path = it->path().string();
-
-        if (ends_with_ci(path, ".xml")) {
+    if (!dsparse::paths::directory(root_dir)) return false;
+    const auto* input = spirula::stream_input::active();
+    const auto inspect = [&](const fs::path& file) {
+        const auto path = file.string();
+        const bool xml = ends_with_ci(path, ".xml");
+        if (!xml && !ends_with_ci(path, ".zip")) return false;
+        if (input) input->reference(root_dir, file.lexically_relative(root_dir).generic_u8string());
+        if (xml) {
             try {
                 if (cameras_dict_from_xml(xml_parse_file(path), out)) return true;
             } catch (const std::exception&) {}
-            continue;
+            return false;
         }
 
-        if (!ends_with_ci(path, ".zip")) continue;
         mz_zip_archive za;
         std::memset(&za, 0, sizeof(za));
-        if (!mz_zip_reader_init_file(&za, path.c_str(), 0)) continue;
+        if (!mz_zip_reader_init_file(&za, path.c_str(), 0)) return false;
         int n = (int)mz_zip_reader_get_num_files(&za);
         for (int i = 0; i < n; i++) {
             mz_zip_archive_file_stat st;
@@ -242,6 +243,15 @@ bool find_metashape_cameras_dict(const fs::path& root_dir,
             } catch (const std::exception&) {}
         }
         mz_zip_reader_end(&za);
+        return false;
+    };
+    if (input) {
+        for (const auto& file : input->list(root_dir, true))
+            if (inspect(file)) return true;
+    } else {
+        for (fs::recursive_directory_iterator it(root_dir), end; it != end; ++it)
+            if (!image_discovery::skip_hidden(it) && it->is_regular_file() && inspect(it->path()))
+                return true;
     }
     return false;
 }
@@ -282,7 +292,7 @@ fs::path psx_project_zip(const fs::path& psx_path) {
     const std::string token = "{projectname}";
     if (size_t pos = expanded.find(token); pos != std::string::npos)
         expanded.replace(pos, token.size(), psx_path.stem().string());
-    return psx_path.parent_path() / expanded;
+    return dsparse::paths::reference(psx_path.parent_path(), expanded);
 }
 
 struct PsxProject {
@@ -312,7 +322,7 @@ PsxProject read_psx_project(const fs::path& psx_path) {
                                  " has a chunk without a path");
 
     PsxProject out;
-    const fs::path chunk_zip = project_zip.parent_path() / *chunk_rel;
+    const auto chunk_zip = dsparse::paths::reference(project_zip.parent_path(), *chunk_rel);
     out.chunk = xml_parse(zip_entry(chunk_zip, "doc.xml"));
 
     // Photos and tie points live in the chunk's first frame; more than one is
@@ -321,11 +331,11 @@ PsxProject read_psx_project(const fs::path& psx_path) {
     const XmlNode* frame_ref = frames ? frames->find("frame") : nullptr;
     const std::string* frame_rel = frame_ref ? frame_ref->attr("path") : nullptr;
     if (!frame_rel) return out;
-    const fs::path frame_zip = chunk_zip.parent_path() / *frame_rel;
+    const auto frame_zip = dsparse::paths::reference(chunk_zip.parent_path(), *frame_rel);
     XmlNode frame = xml_parse(zip_entry(frame_zip, "doc.xml"));
     cameras_dict_from_xml(frame, out.photos);
     if (const std::string* cloud_rel = child_path(frame, "point_cloud")) {
-        out.cloud_zip = frame_zip.parent_path() / *cloud_rel;
+        out.cloud_zip = dsparse::paths::reference(frame_zip.parent_path(), *cloud_rel);
         out.cloud = xml_parse(zip_entry(out.cloud_zip, "doc.xml"));
     }
     return out;
@@ -385,10 +395,11 @@ ColmapPoints3D psx_tie_points(const PsxProject& project, const std::string& comp
 
 fs::path resolve_input(const fs::path& root, const std::string& configured,
                        const char* ext, bool required, const char* flag) {
+    const auto* input = spirula::stream_input::active();
     if (!configured.empty()) {
-        fs::path p(configured);
+        fs::path p = input ? input->reference(root, configured) : fs::path(configured);
         if (p.is_relative()) p = root / p;
-        if (!fs::exists(p))
+        if (!input && !fs::exists(p))
             throw std::runtime_error("MetashapeParser: " + p.string() +
                                      " does not exist");
         if (!ends_with_ci(p.string(), ext))
@@ -397,10 +408,16 @@ fs::path resolve_input(const fs::path& root, const std::string& configured,
         return p;
     }
     std::vector<fs::path> found;
-    for (const auto& entry : fs::directory_iterator(root))
-        if (entry.is_regular_file() && !image_discovery::is_hidden(entry.path()) &&
-            ends_with_ci(entry.path().string(), ext))
-            found.push_back(entry.path());
+    if (input) {
+        for (const auto& file : input->list(root, false))
+            if (ends_with_ci(file.string(), ext))
+                found.push_back(input->reference(root, file.filename().generic_u8string()));
+    } else {
+        for (const auto& entry : fs::directory_iterator(root))
+            if (entry.is_regular_file() && !image_discovery::is_hidden(entry.path()) &&
+                ends_with_ci(entry.path().string(), ext))
+                found.push_back(entry.path());
+    }
     if (found.size() > 1)
         throw std::runtime_error(std::string("MetashapeParser: multiple ") + ext +
                                  " files found in dataset dir; specify using --" + flag);
@@ -464,7 +481,8 @@ JsonValue metashape_meta(const std::string& dataset_dir,
                          const DatasetParserConfig& cfg,
                          ColmapPoints3D* psx_points) {
     fs::path root(dataset_dir);
-    if (!fs::is_directory(root))
+    const auto* input = spirula::stream_input::active();
+    if (!dsparse::paths::directory(root))
         throw std::runtime_error("MetashapeParser: dataset dir " + dataset_dir +
                                  " not found");
 
@@ -504,25 +522,46 @@ JsonValue metashape_meta(const std::string& dataset_dir,
                                 {psx_path.string()}).c_str());
     }
 
-    const bool whole_names = !cfg.require_image_files || cfg.require_resolved_metashape_photo;
-    const fs::path absolute_root = whole_names && have_camera_dict
+    // Fuzzy substring/suffix fallback could silently bind an undeclared path
+    // to a different image on a worker. Resolve explicit photo claims exactly.
+    const auto image_dir = dsparse::paths::candidate(root, cfg.image_dir);
+    const bool whole_names = input || !cfg.require_image_files || cfg.require_resolved_metashape_photo;
+    const fs::path absolute_root = !input && whole_names && have_camera_dict
         ? fs::absolute(root).lexically_normal() : fs::path{};
     PhotoIndex claims_by_basename;
     if (whole_names) {
         for (auto& [_, path] : camera_dict) {
-            path = fs::path(norm_slashes(std::move(path))).lexically_normal().generic_string();
-            claims_by_basename[photo_basename(path)].push_back(path);
+            if (input) {
+                const auto candidate = dsparse::paths::candidate(root, path);
+                const auto& base = dsparse::paths::regular(candidate) ? root : image_dir;
+                path = input->reference(base, path).lexically_relative(root).generic_u8string();
+            } else {
+                path = fs::path(norm_slashes(std::move(path))).lexically_normal().generic_string();
+                claims_by_basename[photo_basename(path)].push_back(path);
+            }
         }
     }
 
     // ---- Image file list (relative to the dataset dir) ---------------------
-    fs::path image_dir = root / cfg.image_dir;
-    if (!fs::is_directory(image_dir) && cfg.require_image_files)
+    const bool have_images = dsparse::paths::directory(image_dir);
+    if (!have_images && cfg.require_image_files)
         throw std::runtime_error("MetashapeParser: image directory " +
                                  image_dir.string() +
                                  " does not exist; specify using --image-dir");
     std::vector<std::string> image_filenames;
-    if (fs::is_directory(image_dir)) {
+    if (have_images && !cfg.image_names.empty()) {
+        for (const auto& name : cfg.image_names) {
+            const auto path = dsparse::paths::candidate(image_dir, name).lexically_normal();
+            if (have_camera_dict || is_photo_candidate(path))
+                image_filenames.push_back(path.lexically_relative(root).generic_u8string());
+        }
+    } else if (have_images && input) {
+        if (!have_camera_dict)
+            for (const auto& file : input->list(image_dir, true))
+                if (!image_discovery::ignored_relative(file.lexically_relative(image_dir)) &&
+                    is_photo_candidate(file))
+                    image_filenames.push_back(file.lexically_relative(root).generic_u8string());
+    } else if (have_images) {
         for (fs::recursive_directory_iterator it(image_dir), end; it != end; ++it) {
             if (image_discovery::skip_ignored(it)) continue;
             if (it->is_regular_file() &&
@@ -710,7 +749,9 @@ JsonValue metashape_meta(const std::string& dataset_dir,
         std::string_view resolved;
         std::vector<std::string> matches;
         if (photo != camera_dict.end()) {
-            if (whole_names) {
+            if (input) {
+                resolved = photo->second;
+            } else if (whole_names) {
                 const auto& path = photo->second;
                 if (!path.empty())
                     resolved = match_declared_photo(
@@ -720,8 +761,11 @@ JsonValue metashape_meta(const std::string& dataset_dir,
                 matches = match_suffix(image_filenames, photo->second);
             }
         } else if (!have_camera_dict) {
+            if (input) label_s = dsparse::paths::candidate({}, label_s).generic_u8string();
             matches = whole_names ? match_full_label(image_index, label_s)
                                   : match_partial_label(image_filenames, label_s);
+            if (input && matches.empty())
+                throw std::invalid_argument("Metashape photo is not in the task manifest: " + label_s);
         } else if (cfg.require_image_files) {
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          format(dmsg::ms_camera_not_in_table, {label_s}).c_str());
@@ -772,6 +816,7 @@ JsonValue metashape_meta(const std::string& dataset_dir,
             else if (photo != camera_dict.end() && !photo->second.empty()) resolved = photo->second;
             else resolved = label_s;
         }
+        if (input && photo == camera_dict.end()) input->reference(root, std::string(resolved));
         jset(vc.frame, "file_path", jstr(std::string(resolved)));
         for (const auto& [k, v] : sit->second.obj)
             vc.frame.obj.emplace_back(k, v);
@@ -864,7 +909,8 @@ JsonValue metashape_meta(const std::string& dataset_dir,
     jset(meta, "frames", std::move(frames));
     if (!ply_path.empty()) {
         jset(meta, "ply_file_path",
-             jstr(fs::relative(ply_path, root).generic_string()));
+             jstr(input ? ply_path.lexically_relative(root).generic_u8string()
+                        : fs::relative(ply_path, root).generic_string()));
     } else if (project_only && psx_points) {
         std::array<double, 16> xf = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
         if (auto it = component_transforms.find(group_component);

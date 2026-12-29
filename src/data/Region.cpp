@@ -8,6 +8,7 @@
 
 #include "core/HardwareThreads.h"
 #include "data/LabelField.h"
+#include "data/StreamInput.h"
 
 namespace spirula {
 
@@ -172,11 +173,13 @@ std::unique_ptr<Region> region_from_json(const JsonValue& v, const std::string& 
         std::string file;
         if (const JsonValue* f = v.find("file")) {
             file = f->as_string();
-            std::string path = file;
-            if (!base_dir.empty() && !path.empty() && path[0] != '/' &&
-                !(path.size() > 1 && path[1] == ':'))
-                path = base_dir + "/" + path;
             try {
+                std::string path = file;
+                if (const auto* input = stream_input::active())
+                    path = input->reference(base_dir, file).string();
+                else if (!base_dir.empty() && !path.empty() && path[0] != '/' &&
+                         !(path.size() > 1 && path[1] == ':'))
+                    path = base_dir + "/" + path;
                 field = std::make_shared<LabelField>(LabelField::read_file(path));
             } catch (const std::exception& e) {
                 error = e.what();

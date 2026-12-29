@@ -10,6 +10,12 @@
 
 bool probe_image_size(const char* path, int* w, int* h);
 
+namespace imagefile { struct Info; }
+enum class PixelDType : uint8_t { UINT8 = 1, UINT16 = 2, FLOAT32 = 4 };
+bool probe_image_header(const char* path, imagefile::Info& info);
+PixelDType probe_training_pixel_dtype(const std::string& path);
+bool image_has_transparency(const std::string& path);
+
 // [N] flags for the images whose alpha channel is a cut-out, or empty when none
 // is. The headers say which files have alpha; a few of them are decoded, since
 // an RGBA export that is opaque everywhere carries no mask.

@@ -7,6 +7,7 @@
 #include "data/DatasetParser.h"
 #include "data/ImageDiscovery.h"
 #include "data/SourceCamera.h"
+#include "data/parsers/DatasetPaths.h"
 #include "i18n/catalog/Data.h"
 #include "sfm/core/Exif.h"
 
@@ -32,14 +33,20 @@ namespace dsparse {
 
 ColmapPoints3D read_seed_pointcloud(const std::string& dataset_dir,
                                    const std::string& path) {
-    const std::string resolved = (fs::path(dataset_dir) / fs::path(path)).string();
+    const auto* input = spirula::stream_input::active();
+    const auto seed = paths::candidate(dataset_dir, path);
+    const std::string resolved = seed.string();
     // A model folder seeds with its own points: an edited copy of the
     // reconstruction saved beside the original in sparse/.
     std::error_code ec;
-    ColmapPoints3D points =
-        !fs::is_directory(resolved, ec)                              ? read_ply_points(resolved)
-        : fs::is_regular_file(fs::path(resolved) / "points3D.bin", ec) ? read_points3D_binary(resolved)
-                                                                       : read_points3D_text(resolved);
+    ColmapPoints3D points;
+    if (!spirula::stream_input::is_directory(seed, ec)) {
+        points = read_ply_points(input ? input->reference(dataset_dir, path).string() : resolved);
+    } else {
+        const bool binary = spirula::stream_input::is_regular_file(seed / "points3D.bin", ec);
+        if (input) input->reference(seed, binary ? "points3D.bin" : "points3D.txt");
+        points = binary ? read_points3D_binary(resolved) : read_points3D_text(resolved);
+    }
     if (points.num() == 0)
         throw std::runtime_error(spirula::i18n::format(
             spirula::i18n::msg::data::seed_cloud_empty, {resolved}));
@@ -63,7 +70,11 @@ std::vector<uint8_t> read_exif_orientations(const std::string& mode,
     for (int64_t i = 0; i < n; i++) {
         std::string ext = fs::path(paths[i]).extension().string();
         for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-        if (ext == ".jpg" || ext == ".jpeg") out[i] = (uint8_t)sfm::exifOrientation(paths[i]);
+        if (ext != ".jpg" && ext != ".jpeg") continue;
+        if (const auto* facts = spirula::stream_input::image(paths[i]))
+            out[i] = (uint8_t)facts->orientation;
+        else
+            out[i] = (uint8_t)sfm::exifOrientation(paths[i]);
     }
     if (std::all_of(out.begin(), out.end(), [](uint8_t o) { return o == 1; })) out.clear();
     return out;
@@ -655,6 +666,7 @@ namespace {
 // Read once per folder, not once per image without a direct match, which made
 // discovery quadratic in the image count. A changed folder changes its mtime.
 std::shared_ptr<const std::vector<std::string>> listed_files(const fs::path& dir) {
+    if (const auto* input = spirula::stream_input::active()) return input->files(dir);
     static std::mutex mu;
     static std::map<std::string, std::pair<fs::file_time_type,
                                            std::shared_ptr<const std::vector<std::string>>>> cache;
@@ -680,6 +692,13 @@ std::vector<std::string> find_aux_files(const std::string& aux_dir,
                                         const char* suffix_tag) {
     std::vector<std::string> out(rel_names.size());
     std::error_code ec;
+    if (const auto* input = spirula::stream_input::active()) {
+        if (input->type(aux_dir) != fs::file_type::directory) return out;
+        // A failed reference must reach the caller, not escape an OpenMP region.
+        for (size_t i = 0; i < rel_names.size(); ++i)
+            if (!rel_names[i].empty()) out[i] = find_aux_file(aux_dir, rel_names[i], suffix_tag);
+        return out;
+    }
     if (!fs::is_directory(aux_dir, ec)) return out;
     const int64_t n = (int64_t)rel_names.size();
 #pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
@@ -691,10 +710,13 @@ std::vector<std::string> find_aux_files(const std::string& aux_dir,
 std::string find_aux_file(const std::string& aux_dir_s, const std::string& rel_name,
                           const char* suffix_tag) {
     fs::path aux_dir(aux_dir_s);
-    const fs::path rel = fs::path(rel_name).lexically_normal();
+    const auto* input = spirula::stream_input::active();
+    const fs::path rel = input ? paths::candidate({}, fs::path(rel_name).generic_u8string())
+                               : fs::path(rel_name).lexically_normal();
     if (rel.empty() || rel.is_absolute() || *rel.begin() == "..") return "";
     std::error_code ec;
-    if (!fs::is_directory(aux_dir, ec)) return "";
+    if (input ? input->type(aux_dir) != fs::file_type::directory : !fs::is_directory(aux_dir, ec))
+        return "";
     const std::string stem_rel = (rel.parent_path() / rel.stem()).string();
     const std::string exts[] = {".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".JPEG"};
     std::vector<std::string> candidates;
@@ -732,7 +754,10 @@ std::string find_aux_file(const std::string& aux_dir_s, const std::string& rel_n
     }
     for (const auto& cand : candidates) {
         fs::path p = aux_dir / cand;
-        if (fs::exists(p, ec)) return p.string();
+        if (input) {
+            if (input->type(p) == fs::file_type::regular)
+                return input->reference(aux_dir, fs::path(cand).generic_u8string()).string();
+        } else if (fs::exists(p, ec)) return p.string();
     }
     if (suffix_tag && *suffix_tag) {
         const std::string fname = rel.filename().string();
@@ -752,8 +777,12 @@ std::string find_aux_file(const std::string& aux_dir_s, const std::string& rel_n
             return false;
         };
         for (const fs::path& sdir : {aux_dir / rel.parent_path(), aux_dir}) {
-            for (const std::string& name : *listed_files(sdir))
-                if (indexed(name)) return (sdir / name).string();
+            const auto files = listed_files(sdir);
+            if (files)
+                for (const auto& name : *files)
+                    if (indexed(name))
+                        return input ? input->reference(sdir, fs::path(name).generic_u8string()).string()
+                                     : (sdir / name).string();
             if (!rel.has_parent_path()) break;
         }
     }
@@ -1187,6 +1216,10 @@ void fit_camera_resolution(const DatasetParserConfig& cfg,
 }
 
 void read_gauge(const std::string& dir, ParsedDataset& ds) {
+    if (const auto* input = spirula::stream_input::active()) {
+        if (input->type(fs::path(dir) / "gauge.txt") != fs::file_type::regular) return;
+        input->reference(dir, "gauge.txt");
+    }
     std::ifstream f(dir + "/gauge.txt");
     if (!f) return;
     auto number = [](const std::string& v, double& out) {

@@ -13,6 +13,7 @@
 #include "data/MaskClasses.h"
 #include "data/ResolutionSchedule.h"
 #include "data/SourceCamera.h"
+#include "data/StreamInput.h"
 #include "i18n/catalog/Data.h"
 
 #include "external/stb_image.h"
@@ -51,6 +52,40 @@ namespace {
 // Pixels one warp pass may render. A 5.7K panorama's six faces stay one pass;
 // a 120 MP one's faces go one at a time.
 constexpr int64_t kWarpPassPixelBudget = (int64_t)1 << 24;
+
+// One streamed task per child. Staging and all decoders (including the
+// validation manager) share these slots. Do not hold one over a source
+// lease acquisition, queue wait, or another stage that takes a slot.
+class StreamCpuSlot {
+public:
+    StreamCpuSlot() : _held(spirula::stream_input::active() != nullptr) {
+        if (!_held) return;
+        const unsigned limit = std::max(1u, spirula::hardware_threads());
+        std::unique_lock<std::mutex> lock(_mu);
+        _free.wait(lock, [limit] { return _busy < limit; });
+        ++_busy;
+    }
+
+    StreamCpuSlot(const StreamCpuSlot&) = delete;
+    StreamCpuSlot& operator=(const StreamCpuSlot&) = delete;
+
+    ~StreamCpuSlot() {
+        if (!_held) return;
+        {
+            std::lock_guard<std::mutex> lock(_mu);
+            --_busy;
+        }
+        _free.notify_one();
+    }
+
+    explicit operator bool() const { return _held; }
+
+private:
+    bool _held;
+    inline static std::mutex _mu;
+    inline static std::condition_variable _free;
+    inline static unsigned _busy = 0;
+};
 
 // Why a decode failed, for a message a user reads. stbi_failure_reason() is
 // a global every decode thread writes, so a missing file -- the common case,
@@ -738,6 +773,8 @@ void decode_depth_into(const std::string& path,
     int w, h, ch;
     if (dtype != PixelDType::UINT16)
         throw std::runtime_error("DataManager: only 16-bit depth PNGs are supported in stb_image path");
+    const auto source = spirula::stream_input::ensure_local(path);
+    const StreamCpuSlot cpu;
     stbi_us* img = stbi_load_16(path.c_str(), &w, &h, &ch, 1);
     if (!img) throw std::runtime_error(decode_failure(path));
     const stbi_us* src = img;
@@ -757,6 +794,8 @@ void decode_normal_into(const std::string& path,
                         int turns_cw = 0)
 {
     int w, h, ch;
+    const auto source = spirula::stream_input::ensure_local(path);
+    const StreamCpuSlot cpu;
     stbi_uc* img = stbi_load(path.c_str(), &w, &h, &ch, 3);
     if (!img) throw std::runtime_error(decode_failure(path));
     const stbi_uc* src = img;
@@ -775,25 +814,24 @@ bool probe_image_shape(const std::string& path, int& w, int& h) {
     return !path.empty() && probe_image_size(path.c_str(), &w, &h);
 }
 
+} // anonymous namespace
+
 // On-disk RGB dtype. EXR is float32 whatever it stores: half carries values
 // above 1, and 16-bit normalized would clip every one of them. A TIFF is what
 // it stores, any float width as float32 for the same reason.
-PixelDType probe_pixel_dtype(const std::string& path,
-                             PixelDType fallback = PixelDType::UINT8)
-{
-    if (path.empty()) return fallback;
+PixelDType probe_training_pixel_dtype(const std::string& path) {
+    if (path.empty()) return PixelDType::UINT8;
+    if (const auto* facts = spirula::stream_input::image(path)) return facts->dtype;
     if (exr::is_exr(path)) return PixelDType::FLOAT32;
     if (tiff::is_tiff(path)) {
         tiff::Info info;
-        if (!tiff::probe(path, info).empty()) return fallback;
+        if (!tiff::probe(path, info).empty()) return PixelDType::UINT8;
         return info.sample == tiff::Sample::F32 ? PixelDType::FLOAT32
              : info.sample == tiff::Sample::U16 ? PixelDType::UINT16 : PixelDType::UINT8;
     }
     if (stbi_is_16_bit(path.c_str())) return PixelDType::UINT16;
     return PixelDType::UINT8;
 }
-
-} // anonymous namespace
 
 
 // ===========================================================================
@@ -1129,7 +1167,8 @@ private:
     // shape mismatch. Inter-group differences are fine.
     std::vector<IndexGroup> build_index_groups_member(
         const std::vector<int32_t>& flat_indices) const;
-    void preload_cpu_cache();
+    std::vector<int32_t> select_probe_steps();
+    void preload_cpu_cache(const std::vector<int32_t>& probe_indices);
     // Without `zero_pixels` the pixel buffers keep their old bytes, for a
     // caller that overwrites every row (fill_batch_from_cache).
     void allocate_batch(DecodedBatch& b,
@@ -1172,9 +1211,9 @@ private:
     bool decode_or_park(const std::function<void()>& decode);
     // decode_or_park, with bad_alloc restated as something a reader can act on.
     bool stage_or_park(const std::function<void()>& stage);
-    // Disk-mode: allocate + enqueue decode jobs for a whole training step
+    // Disk-mode: allocate + enqueue decode jobs for the next training step
     // (one or more sub-batches), publishing the TrainStep when all decode.
-    void enqueue_step(const StepSpec& spec);
+    void enqueue_step();
 };
 
 
@@ -1227,6 +1266,10 @@ DataManagerImpl::DataManagerImpl(
       _input_dist_coeffs(std::move(input_dist_coeffs)),
       _train_indices(std::move(train_indices))
 {
+    if (_cfg.probe_views > 0) {
+        _cfg.cache_mode = CacheMode::CPU;
+        _cfg.deficit_sampling = false;
+    }
     int64_t N = (int64_t)_image_filenames.size();
     _empty_mask.assign((size_t)N, kEmptyUntracked);
     for (int32_t i : _train_indices)
@@ -1347,9 +1390,11 @@ DataManagerImpl::DataManagerImpl(
     }
 
     if (_cfg.fetch_only) return;
+    const bool streaming = spirula::stream_input::active() != nullptr;
     if (_cfg.cache_mode == CacheMode::CPU) {
-        preload_cpu_cache();
-    } else {
+        if (streaming) throw std::logic_error("DataManager: streamed training requires disk mode");
+        preload_cpu_cache(_cfg.probe_views > 0 ? select_probe_steps() : std::vector<int32_t>{});
+    } else if (!streaming) {
         start_disk_pipeline();
     }
 }
@@ -1379,16 +1424,21 @@ void DataManagerImpl::probe_dtypes() {
     int64_t N = (int64_t)_image_filenames.size();
     _rgb_dtype.assign((size_t)N, PixelDType::UINT8);
     for (int64_t i = 0; i < N; ++i) {
-        _rgb_dtype[i] = probe_pixel_dtype(_image_filenames[i], PixelDType::UINT8);
+        _rgb_dtype[i] = probe_training_pixel_dtype(_image_filenames[i]);
     }
     _source_w.assign((size_t)N, 0);
     _source_h.assign((size_t)N, 0);
     for (int64_t i = 0; _cfg.cache_downscaled_images && i < N; ++i) {
         const std::string& src = _image_filenames[i];
         int w = 0, h = 0;
-        if (_rgb_dtype[i] == PixelDType::FLOAT32 ||
-            dscache::format_of(src) == dscache::Format::None || !probe_image_shape(src, w, h))
+        if (_rgb_dtype[i] == PixelDType::FLOAT32) continue;
+        if (const auto* facts = spirula::stream_input::image(src)) {
+            if (facts->cache_format == dscache::Format::None) continue;
+            w = facts->width;
+            h = facts->height;
+        } else if (dscache::format_of(src) == dscache::Format::None || !probe_image_shape(src, w, h)) {
             continue;
+        }
         _source_w[i] = w;
         _source_h[i] = h;
     }
@@ -1482,6 +1532,9 @@ void DataManagerImpl::warn_mask_aspect() const {
 
 void DataManagerImpl::decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType dt,
                                     uint8_t* dst, int decode_threads) const {
+    const auto source = spirula::stream_input::ensure_local(_image_filenames[(size_t)i]);
+    const StreamCpuSlot cpu;
+    if (cpu) decode_threads = 1;
     if (decode_rgb_via_copy(i, dst_h, dst_w, dt, dst, decode_threads)) return;
     decode_rgb_into(_image_filenames[(size_t)i], dst_h, dst_w, dt, dst, turns_of(i),
                     decode_threads, composite_of(i));
@@ -1545,6 +1598,7 @@ bool DataManagerImpl::decode_rgb_via_copy(int64_t i, int dst_h, int dst_w, Pixel
 void DataManagerImpl::decode_mask_of(int64_t i, int dst_h, int dst_w,
                                      uint8_t* dst) const {
     decode_mask_classes(i, dst_h, dst_w, dst);
+    const StreamCpuSlot cpu;
     const size_t n = (size_t)dst_h * dst_w;
     if (_cfg.segment_masks && !_cfg.segment_and_ignore_masks)
         for (size_t k = 0; k < n; ++k) dst[k] = dst[k] ? 1 : 2;
@@ -1573,13 +1627,25 @@ void DataManagerImpl::decode_mask_classes(int64_t i, int dst_h, int dst_w,
     const std::string& file = _mask_filenames[(size_t)i];
     const int turns = turns_of(i);
     const bool seg_ign = _cfg.segment_and_ignore_masks;
-    if (!alpha_mask(i)) {
+    const bool alpha = alpha_mask(i);
+    if (!alpha) {
+        const auto source = file.empty() ? std::shared_ptr<const void>{} :
+                                          spirula::stream_input::ensure_local(file);
+        const StreamCpuSlot cpu;
         if (file.empty()) std::memset(dst, 1, (size_t)dst_h * dst_w);
         else decode_mask_into(file, dst_h, dst_w, _cfg.flip_mask,
                               _cfg.mask_boundary_offset, dst, turns, seg_ign);
         return;
     }
-    decode_alpha_mask_into(_image_filenames[(size_t)i], dst_h, dst_w, dst, turns);
+    {
+        const auto& photo = _image_filenames[(size_t)i];
+        const auto source = spirula::stream_input::ensure_local(photo);
+        const StreamCpuSlot cpu;
+        decode_alpha_mask_into(photo, dst_h, dst_w, dst, turns);
+    }
+    const auto source = file.empty() ? std::shared_ptr<const void>{} :
+                                      spirula::stream_input::ensure_local(file);
+    const StreamCpuSlot cpu;
     if (!file.empty()) {
         std::vector<uint8_t> other((size_t)dst_h * dst_w);
         decode_mask_into(file, dst_h, dst_w, _cfg.flip_mask, 0.0f, other.data(), turns, seg_ign);
@@ -1745,10 +1811,43 @@ std::vector<IndexGroup> DataManagerImpl::build_index_groups_member(
 
 
 // ===========================================================================
-// CPU mode — preload everything in parallel
+// CPU mode — preload in parallel
 // ===========================================================================
-void DataManagerImpl::preload_cpu_cache() {
-    int64_t N = (int64_t)_image_filenames.size();
+std::vector<int32_t> DataManagerImpl::select_probe_steps() {
+    if (_train_schedule.empty()) return {};
+    const auto input_views = [](const StepSpec& step) {
+        return std::accumulate(step.begin(), step.end(), size_t{0},
+            [](size_t n, const SubBatchSpec& sub) { return n + sub.picks.size(); });
+    };
+    const auto largest = std::max_element(_train_schedule.begin(), _train_schedule.end(),
+        [&](const StepSpec& a, const StepSpec& b) { return input_views(a) < input_views(b); });
+    const size_t largest_size = input_views(*largest);
+    const size_t budget = std::max((size_t)_cfg.probe_views, largest_size);
+    size_t remaining = budget - largest_size;
+    std::vector<int32_t> selected;
+    selected.reserve(std::min(budget, _train_indices.size()));
+
+    // Retain complete steps so packing and warp passes match training.
+    auto kept = _train_schedule.begin();
+    for (auto step = kept; step != _train_schedule.end(); ++step) {
+        if (step != largest) {
+            const size_t n = input_views(*step);
+            if (n > remaining) continue;
+            remaining -= n;
+        }
+        for (const auto& sub : *step)
+            selected.insert(selected.end(), sub.picks.begin(), sub.picks.end());
+        if (kept != step) *kept = std::move(*step);
+        ++kept;
+    }
+    _train_schedule.erase(kept, _train_schedule.end());
+    return selected;
+}
+
+void DataManagerImpl::preload_cpu_cache(const std::vector<int32_t>& probe_indices) {
+    const int64_t N = (int64_t)_image_filenames.size();
+    const bool probe = _cfg.probe_views > 0;
+    const int64_t n_load = probe ? (int64_t)probe_indices.size() : N;
     _rgb_cache.resize(N);
     if (has_masks())   _mask_cache.resize(N);
     if (has_depths())  _depth_cache.resize(N);
@@ -1765,7 +1864,7 @@ void DataManagerImpl::preload_cpu_cache() {
     // Pick a sensible worker count for the preload sweep — capped by the
     // number of images, so we don't spawn 32 threads to decode 4 images.
     int n_threads = (int)std::max(1u, spirula::hardware_threads());
-    n_threads = std::min(n_threads, (int)N);
+    n_threads = std::min(n_threads, (int)n_load);
 
     std::atomic<int64_t> next_idx{0};
     std::atomic<int64_t> done_count{0};
@@ -1784,8 +1883,9 @@ void DataManagerImpl::preload_cpu_cache() {
                     std::lock_guard<std::mutex> lk(err_mu);
                     if (first_err) return;
                 }
-                int64_t i = next_idx.fetch_add(1);
-                if (i >= N) return;
+                const int64_t job = next_idx.fetch_add(1);
+                if (job >= n_load) return;
+                const int64_t i = probe ? probe_indices[(size_t)job] : job;
                 int W = _widths[i], H = _heights[i];
 
                 // RGB.
@@ -1829,7 +1929,7 @@ void DataManagerImpl::preload_cpu_cache() {
                     std::lock_guard<std::mutex> lk(print_mu);
                     std::fprintf(stderr, "\r%s",
                                  format(dmsg::loading_images,
-                                        {(long long)d, (long long)N}).c_str());
+                                        {(long long)d, (long long)n_load}).c_str());
                     std::fflush(stderr);
                 }
             }
@@ -2278,8 +2378,10 @@ StepSpec DataManagerImpl::next_train_step_spec() {
     std::lock_guard<std::mutex> lk(_sampling_mu);
     if (_train_groups.empty())
         throw std::runtime_error("DataManager: no training indices configured");
-    if (_train_sched_cursor >= _train_schedule.size())
-        build_train_schedule_locked();   // next epoch
+    if (_train_sched_cursor >= _train_schedule.size()) {
+        if (_cfg.probe_views > 0) _train_sched_cursor = 0;
+        else build_train_schedule_locked();   // next epoch
+    }
     ++_issued;
     return _train_schedule[_train_sched_cursor++];
 }
@@ -2362,8 +2464,14 @@ void DataManagerImpl::start_disk_pipeline() {
     _q_depth  = std::make_unique<BoundedQueue<DecodeJob>>((size_t)job_cap);
     _q_normal = std::make_unique<BoundedQueue<DecodeJob>>((size_t)job_cap);
     _q_ready_train = std::make_unique<BoundedQueue<std::shared_ptr<TrainStep>>>((size_t)prefetch);
+    _disk_started = true;
 
-    int n_rgb_workers = std::max(1, _cfg.workers_rgb);
+    // Keep one reader per present modality even with one core so a blocking
+    // source request does not occupy the reader for another modality.
+    const int worker_cap = spirula::stream_input::active()
+        ? (int)std::max(1u, spirula::hardware_threads())
+        : std::numeric_limits<int>::max();
+    const int n_rgb_workers = std::clamp(_cfg.workers_rgb, 1, worker_cap);
     for (int t = 0; t < n_rgb_workers; ++t)
         _workers.emplace_back(&DataManagerImpl::worker_loop_rgb, this);
 
@@ -2374,18 +2482,17 @@ void DataManagerImpl::start_disk_pipeline() {
     }
 
     if (has_depths()) {
-        int n = std::max(1, _cfg.workers_depth);
+        int n = std::clamp(_cfg.workers_depth, 1, worker_cap);
         for (int t = 0; t < n; ++t)
             _workers.emplace_back(&DataManagerImpl::worker_loop_depth, this);
     }
     if (has_normals()) {
-        int n = std::max(1, _cfg.workers_normal);
+        int n = std::clamp(_cfg.workers_normal, 1, worker_cap);
         for (int t = 0; t < n; ++t)
             _workers.emplace_back(&DataManagerImpl::worker_loop_normal, this);
     }
 
     _scheduler = std::thread(&DataManagerImpl::scheduler_loop, this);
-    _disk_started = true;
 }
 
 void DataManagerImpl::stop_disk_pipeline() {
@@ -2523,11 +2630,7 @@ void DataManagerImpl::scheduler_loop() {
     // reaching anyone -- so park on it, as the decode workers do.
     if (_train_groups.empty()) return;
     while (!_stop.load()) {
-        if (!stage_or_park([&] {
-                StepSpec spec = next_train_step_spec();
-                enqueue_step(spec);
-            }))
-            return;
+        if (!stage_or_park([&] { enqueue_step(); })) return;
     }
 }
 
@@ -2543,63 +2646,62 @@ void DataManagerImpl::publish_if_done(DecodeJob& job) {
 // One `remaining` counter spans every sub-batch's decode jobs; the worker that
 // drives it to zero publishes the TrainStep. RGB is always queued, so it cannot
 // reach zero before every job is queued.
-void DataManagerImpl::enqueue_step(const StepSpec& spec) {
-    auto stepp = std::make_shared<TrainStep>();
-    stepp->subs.resize(spec.size());
-
-    int per_image = 1;
-    if (has_masks())   per_image += 1;
-    if (has_depths())  per_image += 1;
-    if (has_normals()) per_image += 1;
-
-    int total_jobs = 0;
-    for (const auto& s : spec) total_jobs += (int)s.picks.size() * per_image;
-    auto remaining = std::make_shared<std::atomic<int>>(total_jobs);
-
-    // Allocate every sub-batch shell up front so stepp->subs is complete
-    // before any job runs.
-    for (size_t i = 0; i < spec.size(); ++i) {
-        stepp->subs[i] = std::make_shared<DecodedBatch>();
-        allocate_batch(*stepp->subs[i], _train_groups[spec[i].group], spec[i].picks, spec[i].divisor);
-    }
-
-    auto decrement_absent = [&]() {
-        DecodeJob j;
-        j.remaining = remaining;
-        j.step      = stepp;
-        publish_if_done(j);
-    };
-
+void DataManagerImpl::enqueue_step() {
     std::vector<DecodeJob> rgb_jobs, mask_jobs, depth_jobs, normal_jobs;
-    for (size_t i = 0; i < spec.size(); ++i) {
-        auto& sub = stepp->subs[i];
-        const auto& picks = spec[i].picks;
-        for (int j = 0; j < (int)picks.size(); ++j) {
-            int32_t idx = picks[j];
+    {
+        const StreamCpuSlot cpu;
+        const StepSpec spec = next_train_step_spec();
+        auto stepp = std::make_shared<TrainStep>();
+        stepp->subs.resize(spec.size());
 
-            DecodeJob jb;
-            jb.slot      = j;
-            jb.ds_index  = idx;
-            jb.batch     = sub;
-            jb.remaining = remaining;
-            jb.step      = stepp;
-            jb.batch_id  = _next_batch_id.fetch_add(1);
+        int per_image = 1;
+        if (has_masks())   per_image += 1;
+        if (has_depths())  per_image += 1;
+        if (has_normals()) per_image += 1;
 
-            rgb_jobs.push_back(jb);
-            if (has_masks()) {
-                if (mask_present(idx)) mask_jobs.push_back(jb);
-                else                   decrement_absent();
-            }
-            if (has_depths()) {
-                if (!_depth_filenames[idx].empty()) depth_jobs.push_back(jb);
-                else                                 decrement_absent();
-            }
-            if (has_normals()) {
-                if (!_normal_filenames[idx].empty()) normal_jobs.push_back(jb);
-                else                                  decrement_absent();
+        int total_jobs = 0;
+        for (const auto& s : spec) total_jobs += (int)s.picks.size() * per_image;
+        auto remaining = std::make_shared<std::atomic<int>>(total_jobs);
+
+        // Allocate every sub-batch shell up front so stepp->subs is complete
+        // before any job runs.
+        for (size_t i = 0; i < spec.size(); ++i) {
+            stepp->subs[i] = std::make_shared<DecodedBatch>();
+            allocate_batch(*stepp->subs[i], _train_groups[spec[i].group], spec[i].picks, spec[i].divisor);
+        }
+
+        for (size_t i = 0; i < spec.size(); ++i) {
+            auto& sub = stepp->subs[i];
+            const auto& picks = spec[i].picks;
+            for (int j = 0; j < (int)picks.size(); ++j) {
+                int32_t idx = picks[j];
+
+                DecodeJob jb;
+                jb.slot      = j;
+                jb.ds_index  = idx;
+                jb.batch     = sub;
+                jb.remaining = remaining;
+                jb.step      = stepp;
+                jb.batch_id  = _next_batch_id.fetch_add(1);
+
+                rgb_jobs.push_back(jb);
+                // RGB is not queued yet, so skipping an absent modality
+                // cannot complete or publish this step.
+                if (has_masks()) {
+                    if (mask_present(idx)) mask_jobs.push_back(jb);
+                    else                   remaining->fetch_sub(1);
+                }
+                if (has_depths()) {
+                    if (!_depth_filenames[idx].empty()) depth_jobs.push_back(jb);
+                    else                                 remaining->fetch_sub(1);
+                }
+                if (has_normals()) {
+                    if (!_normal_filenames[idx].empty()) normal_jobs.push_back(jb);
+                    else                                  remaining->fetch_sub(1);
+                }
             }
         }
-    }
+    }  // Workers need the CPU slots before they can make room in their queues.
 
     for (auto& jb : rgb_jobs)    if (!_q_rgb->push(std::move(jb))) return;
     for (auto& jb : mask_jobs)   if (!_q_mask->push(std::move(jb))) return;
@@ -2617,6 +2719,8 @@ const TrainStep& DataManagerImpl::next_train_step() {
     if (_cfg.cache_mode == CacheMode::CPU) {
         return next_step_cpu();
     }
+    // Streamed managers start fetching at first consumption, not during setup.
+    if (!_q_ready_train) start_disk_pipeline();
     std::shared_ptr<TrainStep> s;
     for (;;) {
         auto r = _q_ready_train->pop_for(s, std::chrono::milliseconds(100));
@@ -2673,10 +2777,14 @@ void DataManagerImpl::fetch_now(int32_t index, DecodedBatch& out) {
     // A group of one, built by the same code the training groups come from, so
     // the batch gets the shapes and the K a training batch over this image
     // would get.
-    const std::vector<int32_t> one{index};
-    std::vector<IndexGroup> g = build_index_groups_member(one);
-    const bool cached = _cfg.cache_mode == CacheMode::CPU && !_cfg.fetch_only;
-    allocate_batch(out, g.front(), one, 1, /*zero_pixels=*/!cached);
+    const bool cached = _cfg.cache_mode == CacheMode::CPU && !_cfg.fetch_only &&
+                        !_rgb_cache[(size_t)index].empty();
+    {
+        const StreamCpuSlot cpu;
+        const std::vector<int32_t> one{index};
+        const std::vector<IndexGroup> g = build_index_groups_member(one);
+        allocate_batch(out, g.front(), one, 1, /*zero_pixels=*/!cached);
+    }
 
     if (cached) {
         fill_batch_from_cache(out);

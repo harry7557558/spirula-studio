@@ -12,6 +12,7 @@
 #include "data/JsonWrite.h"
 #include "data/Knn.h"
 #include "data/MaskClasses.h"
+#include "data/StreamInput.h"
 #include "data/VoronoiPartition.h"
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <limits>
@@ -1389,6 +1391,22 @@ struct RegionHull {
 
 constexpr int kHullCells = 64;
 
+// An exception cannot leave an OpenMP loop. Let the caller's worker team
+// join and report the first failed transfer before publishing a mask set.
+bool hold_region_mask(const std::string& path, std::shared_ptr<const void>& source,
+                      std::exception_ptr& failure) {
+    try {
+        source = stream_input::ensure_local(path);
+        return true;
+    } catch (...) {
+#pragma omp critical(region_mask_input)
+        {
+            if (!failure) failure = std::current_exception();
+        }
+        return false;
+    }
+}
+
 }  // namespace
 
 std::vector<std::string> write_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
@@ -1449,6 +1467,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             boxes[(size_t)b].h[r] = 0.5 * (hi[r] - lo[r]);
         }
     }
+    std::exception_ptr input_failure;
 #pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total, empty) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n_cam; i++) {
         const FrameView f = frame_view(ds, i);
@@ -1587,8 +1606,11 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
                 for (int x = 0; x < gw; x++) keep[(size_t)y * gw + x] = col_run[(size_t)x] > 0 ? 255 : outside_class;
         }
         if (i < (int64_t)ds.mask_filenames.size() && !ds.mask_filenames[(size_t)i].empty()) {
+            const auto& file = ds.mask_filenames[(size_t)i];
+            std::shared_ptr<const void> source;
+            if (!hold_region_mask(file, source, input_failure)) continue;
             int w = 0, h = 0, ch = 0;
-            if (stbi_uc* img = stbi_load(ds.mask_filenames[(size_t)i].c_str(), &w, &h, &ch, 1)) {
+            if (stbi_uc* img = stbi_load(file.c_str(), &w, &h, &ch, 1)) {
                 for (int y = 0; y < gh; y++)
                     for (int x = 0; x < gw; x++) {
                         uint8_t& pixel = keep[(size_t)y * gw + x];
@@ -1615,6 +1637,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         out[(size_t)i] = (fs::path(dir) / name).string();
         stbi_write_png(out[(size_t)i].c_str(), gw, gh, 1, keep.data(), gw);
     }
+    if (input_failure) std::rethrow_exception(input_failure);
     if (stats) {
         stats->masked_share = total > 0 ? masked / total : 0.0;
         stats->empty_frames = empty;
@@ -1677,10 +1700,16 @@ std::string region_mask_key(const ParsedDataset& ds, const double* xyz, int64_t 
     }
     // A mask the loader cannot read is skipped by write_region_masks too; its empty digest says so.
     std::vector<std::string> masks((size_t)ds.num_cameras);
+    std::exception_ptr input_failure;
 #pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
-    for (int64_t i = 0; i < ds.num_cameras; i++)
-        if (i < (int64_t)ds.mask_filenames.size() && !ds.mask_filenames[(size_t)i].empty())
-            masks[(size_t)i] = "1" + sha256_file(ds.mask_filenames[(size_t)i]);
+    for (int64_t i = 0; i < ds.num_cameras; i++) {
+        if (i >= (int64_t)ds.mask_filenames.size() || ds.mask_filenames[(size_t)i].empty()) continue;
+        const auto& file = ds.mask_filenames[(size_t)i];
+        std::shared_ptr<const void> source;
+        if (hold_region_mask(file, source, input_failure))
+            masks[(size_t)i] = "1" + sha256_file(file);
+    }
+    if (input_failure) std::rethrow_exception(input_failure);
     for (const std::string& digest : masks) { number((int64_t)digest.size()); bytes(digest.data(), digest.size()); }
     return sha.hex();
 }
