@@ -463,6 +463,11 @@ none.
 
 ## Models
 
+The model library keeps up to four models resident in the app. Larger
+libraries load the active shot or transition pair as needed. Search ignores
+letter case. Use Appearance to adjust the look, Replace in shot to change
+the model, and Relink to locate a missing file.
+
 The project lists its models by path and remembers which open pane each one
 is (`_src_uid`); shots and looks name the project's list, the renderers the
 panes that are open (`RenderSession::rt`). So the model shown in the viewport

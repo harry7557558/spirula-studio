@@ -14,10 +14,13 @@
 #include "data/CameraMath.h"
 #include "data/FrustumSize.h"
 #include "i18n/catalog/Render.h"
+#include "i18n/catalog/RenderSources.h"
+#include "i18n/catalog/Gui.h"
 
 #include "imgui.h"
 
 #include <algorithm>
+#include <optional>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -125,6 +128,7 @@ void RenderSession::close(bool switching) {
             }
         }
     }
+    solo_model(-1);
     _playing = false;
     stop_flight(false);
     _xform.cancel();
@@ -284,6 +288,8 @@ std::string RenderSession::source_name(int i) const {
 // ===========================================================================
 
 void RenderSession::new_project() {
+    solo_model(-1);
+    _library_filter.clear();
     _project = RenderProject();
     _have_project = true;
     _src_uid.clear();
@@ -331,6 +337,7 @@ const Trajectory& RenderSession::trajectory() {
 }
 
 void RenderSession::reset_history() {
+    _relink = -1;
     _precision_id = 0;
     _click_key = -1;
     _paste_conflict = _duplicating = _box_keys = false;
@@ -431,6 +438,7 @@ const Msg* RenderSession::change_label(const std::string& before, const std::str
 void RenderSession::goto_step(int i) {
     if (i < 0 || i >= (int)_hist.size() || i == _head) return;
     try {
+        solo_model(-1);
         _project = project_from_json(_hist[(size_t)i].json);
     } catch (const std::exception&) {
         return;
@@ -560,6 +568,8 @@ void RenderSession::open_from(const std::string& path) {
         Sim3 diff = now * p.placement.inverse();
         if (!diff.is_identity(1e-9)) transform_project(p, diff);
         p.placement = now;
+        solo_model(-1);
+        _library_filter.clear();
         _project = std::move(p);
         _have_project = true;
         _up_taken = false;
@@ -592,8 +602,16 @@ void RenderSession::open_from(const std::string& path) {
     }
 }
 
+void RenderSession::drop_model(const std::string& path) {
+    _relink = -1;
+    picked(Pick::AddModel, path);
+}
+
 void RenderSession::picked(Pick kind, const std::string& path) {
-    if (path.empty()) return;
+    if (path.empty()) {
+        if (kind == Pick::AddModel) _relink = -1;
+        return;
+    }
     switch (kind) {
         case Pick::SaveProject: {
             // A name typed without its extension still gets it.
@@ -621,7 +639,19 @@ void RenderSession::picked(Pick kind, const std::string& path) {
             _frames.reload_image();
             project_changed();
             break;
-        case Pick::AddModel: break;
+        case Pick::AddModel:
+            solo_model(-1);
+            if (_relink >= 0 && _relink < (int)_project.sources.size() && rt(_relink) < 0) {
+                _project.sources[(size_t)_relink].path = path;
+            } else {
+                _project.sources.push_back(Source{path, {}});
+            }
+            _relink = -1;
+            _library_filter.clear();
+            _project.library = true;
+            reconcile_sources();
+            project_changed();
+            break;
     }
 }
 
@@ -685,6 +715,7 @@ void RenderSession::click_select(int index, bool ctrl, bool shift) {
 }
 
 void RenderSession::set_playing(bool on) {
+    if (on) solo_model(-1);
     _playing = on && !_project.keys.empty();
     if (!_playing) return;
     if (_time >= _project.range_end(true) - 1e-6 || _time < _project.range_start(true))
@@ -1099,6 +1130,7 @@ void RenderSession::remove_source(int index) {
         }
         k.looks = std::move(kept);
     }
+    solo_model(-1);
     _project.sources.erase(_project.sources.begin() + index);
     if (index < (int)_src_uid.size()) _src_uid.erase(_src_uid.begin() + index);
     // The model shown goes: the next one open is shown instead, and the keys
@@ -1985,6 +2017,15 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
         dl->AddImage((ImTextureID)(intptr_t)_frames.texture(), a, b, ImVec2(0, 1), ImVec2(1, 0));
         dl->AddRect(ImVec2(a.x - 2, a.y - 2), ImVec2(b.x + 2, b.y + 2), kHeadCol, 0.0f, 0,
                     px(1.5f));
+        if (_solo >= 0 || (uses_model_pool() && _pool.waiting)) {
+            const std::string name = uses_model_pool() && _pool.waiting
+                ? spirula::i18n::msg::gui::viewer_loading.get() : source_name(_solo);
+            const float label = ImGui::GetTextLineHeight() + px(6);
+            dl->AddRectFilled(a, ImVec2(b.x, a.y + label), IM_COL32(0, 0, 0, 180));
+            dl->PushClipRect(a, b, true);
+            dl->AddText(ImVec2(a.x + px(6), a.y + px(3)), IM_COL32_WHITE, name.c_str());
+            dl->PopClipRect();
+        }
         // The grip: the corner facing into the pane.
         const bool right = a.x > v.x + v.w * 0.5f;
         const ImVec2 g(right ? a.x - 2 : b.x + 2, a.y - 2);
@@ -2090,12 +2131,63 @@ void RenderSession::preview_size(float box_w, float box_h, int& W, int& H) const
     H = std::max(18, (int)std::lround(h));
 }
 
+void RenderSession::workspace_view(ViewportPanel& panel, const Sim3& file_to_view) {
+    if (_project.keys.empty() || _solo < 0 || _solo_edit) return;
+    float pose[12], target[3], base[12];
+    const CameraState camera = trajectory().at(_time);
+    panel.nav_pose(pose, target);
+    if (!_workspace_ready && camera.lens.projection == Projection::Perspective) {
+        const float fov = (float)lens_fov(camera.lens);
+        // Keep the native fit when the project uses a narrower lens.
+        const double ratio = std::tan(panel.view_fov() * kPi / 360.0) /
+                             std::tan(std::clamp(fov, 1.0f, 179.0f) * kPi / 360.0);
+        for (int i = 0; i < 3; ++i)
+            pose[i * 4 + 3] = target[i] + (float)ratio * (pose[i * 4 + 3] - target[i]);
+        panel.set_nav_pose(pose, target);
+        panel.set_view_lens((int)camera.lens.projection, fov);
+    }
+    panel.base_transform(base);
+    double shot[12];
+    camera.c2w(shot);
+    // Match the inspected pose at the playhead without moving any camera key.
+    _workspace_placement = Sim3::from_3x4(shot) * Sim3::from_3x4(pose).inverse() *
+                           Sim3::from_3x4(base) * file_to_view;
+    _workspace_ready = true;
+}
+
+void RenderSession::solo_model(int index, bool edit) {
+    if (index != _solo || !edit) {
+        _workspace_ready = false;
+        _use_workspace = true;
+    }
+    if (index >= 0) _playing = false;
+    _solo = index;
+    _solo_edit = edit;
+    _solo_time = _time;
+    _preview_key.clear();
+}
+
 void RenderSession::request_preview() {
     if (!_have_project || _project.keys.empty() || exporting()) return;
     if (_frames.busy() && !_frames.shown()) return;
     const RenderProject* preview = &_project;
     int W = _preview_w, H = _preview_h;
     if (W <= 0 || H <= 0) preview_size(px(420.0f), px(240.0f), W, H);
+    if (_solo >= 0 && ((_solo_edit && _time != _solo_time) ||
+                       _solo >= (int)_project.sources.size() || !uses_model_pool()))
+        solo_model(-1);
+    // Preview only. Keep the timeline, history and export on the real project.
+    std::optional<RenderProject> solo;
+    if (_solo >= 0 && _solo_edit) {
+        solo = _project;
+        preview = &*solo;
+        solo->shots.assign(1, Shot{});
+        solo->shots.front().source = _solo;
+        if (_workspace_ready && _use_workspace && rt(_solo) < 0 &&
+            std::none_of(_project.shots.begin(), _project.shots.end(),
+                         [&](const Shot& sh) { return sh.source == _solo; }))
+            solo->sources[(size_t)_solo].placement = _workspace_placement;
+    }
     // The focus as closely as the picture shows it: a track still being
     // measured moves it, and the preview only starts over for a change.
     const CameraState cam = trajectory().at(_time);
@@ -2118,7 +2210,9 @@ void RenderSession::request_preview() {
     if (key == _preview_key) return;
     _preview_key = key;
     const bool photo = _project.output.kind == OutputKind::Photo;
-    FrameSpec f = frame_spec(_time, W, H, photo);
+    FrameSpec f = solo ? render::frame_spec(*preview, trajectory(), _frames, _pool.mapping,
+                                            _track, _time, W, H, photo)
+                       : frame_spec(_time, W, H, photo);
     if (_check_focus && !f.views.empty()) {
         f.views.clear();
         f.focus = focus;
@@ -2314,6 +2408,7 @@ Encoder RenderSession::pick_encoder() {
 int RenderSession::frame_count() const { return render::frame_count(_project); }
 
 void RenderSession::start_export(bool no_builtin, bool confirmed) {
+    solo_model(-1);
     if (_job.state != Job::Idle || _project.keys.empty()) return;
     if (uses_model_pool()) {
         std::string issue = library_error(_project);
