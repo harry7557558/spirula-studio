@@ -423,6 +423,33 @@ SS_MSG(gaussians_loaded,
     RU("гауссианы: {0}"),
     TR("gaussian: {0}"));
 
+// {0} is the preset: its CLI name in a terminal, its label in the GUI.
+SS_MSG(tip_meshing_preset,
+    EN("Tip: training with the “{0}” preset and normal maps gives meshes with "
+       "smoother surfaces and fewer holes."),
+    JA("ヒント: 「{0}」プリセットと法線マップで学習すると、面がなめらかで穴の"
+       "少ないメッシュになります。"),
+    ZH_HANS("提示：用“{0}”预设并配合法线图训练，生成的网格表面更平滑、孔洞更少。"),
+    ZH_HANT("提示：用「{0}」預設並搭配法線圖訓練，產生的網格表面更平滑、孔洞更少。"),
+    KO("팁: '{0}' 프리셋과 노멀 맵으로 학습하면 표면이 더 매끄럽고 구멍이 적은 "
+       "메시가 나옵니다."),
+    DE("Tipp: Training mit der Voreinstellung „{0}“ und Normalenkarten ergibt "
+       "Netze mit glatteren Oberflächen und weniger Löchern."),
+    FR("Astuce : entraîner avec le préréglage « {0} » et des cartes de normales "
+       "donne des maillages aux surfaces plus lisses, avec moins de trous."),
+    ES("Consejo: entrenar con el ajuste «{0}» y mapas de normales da mallas con "
+       "superficies más lisas y menos agujeros."),
+    PT("Dica: treinar com a predefinição “{0}” e mapas de normais gera malhas com "
+       "superfícies mais lisas e menos buracos."),
+    IT("Suggerimento: addestrare con la preimpostazione «{0}» e le mappe di "
+       "normali dà mesh con superfici più lisce e meno buchi."),
+    NL("Tip: trainen met de voorinstelling „{0}” en normal maps geeft meshes met "
+       "gladdere oppervlakken en minder gaten."),
+    RU("Подсказка: обучение с пресетом «{0}» и картами нормалей даёт меши с более "
+       "гладкой поверхностью и меньшим числом дыр."),
+    TR("İpucu: “{0}” hazır ayarı ve normal haritalarıyla eğitmek, daha pürüzsüz "
+       "yüzeyli ve daha az delikli ağlar verir."));
+
 SS_MSG(reading_cameras,
     EN("reading the cameras from {0}"),
     JA("{0} からカメラを読み込みます"),

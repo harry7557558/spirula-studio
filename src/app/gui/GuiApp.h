@@ -746,6 +746,8 @@ private:
     // the mesh is about to be the density-only, much rougher kind. Touches
     // the disk, so the answer is cached until the source or folder changes.
     bool mesh_dataset_found();
+    // A splat whose run shows no sign of the meshing preset; cached per source.
+    bool mesh_preset_tip_due();
     // Load whatever the run wrote, plus the model it came from, into the two
     // preview panels. No-op (mesh side only) while training holds the engine.
     void open_mesh_preview();
@@ -1070,6 +1072,8 @@ private:
     // and what it answered.
     std::string _mesh_data_probe_key;
     bool _mesh_data_probe_found = false;
+    std::string _mesh_tip_probe_key;
+    bool _mesh_tip_due = false;
 
     // ---- laser scans the dataset is aligned with (LidarSources.cpp) ----
     struct LidarInput : RecordedScan {
