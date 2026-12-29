@@ -18,7 +18,7 @@ enum class Icon {
     Camera, Screenshot, Film, Image, Grid, Reset, Eye, EyeOff, Target,
     Pencil, Mask, Region, Partition, Points, Layers, Ruler, Marker, Move, Rotate, Scale,
     Chip, Memory, Terminal, Globe, Undo, Redo, Lock, Unlock, Pin, Sparkle, Bell, SkipBack, SkipForward,
-    Pointer, Ellipse, Lasso, Polygon, Brush,
+    Pointer, Ellipse, Lasso, Polygon, Brush, Machines, Monitor, Server,
     Count
 };
 

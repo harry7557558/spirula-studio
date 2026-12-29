@@ -15,6 +15,7 @@
 #include "data/DistortionFit.h"
 #include "data/ImageDiscovery.h"
 #include "data/SourceCamera.h"
+#include "data/parsers/DatasetPaths.h"
 #include "sfm/core/Exif.h"
 
 #include <algorithm>
@@ -166,7 +167,7 @@ static bool has_edit_originals(const std::string& recon_dir) {
     std::error_code ec;
     for (const char* name : {"images.bin", "images.txt", "points3D.bin",
                              "points3D.txt", "frames.bin"})
-        if (fs::exists(fs::path(recon_dir) / (std::string(name) + ".orig"), ec))
+        if (spirula::stream_input::exists(fs::path(recon_dir) / (std::string(name) + ".orig"), ec))
             return true;
     return false;
 }
@@ -624,7 +625,10 @@ bool colmap_preview_intrins(int model_id, int width, int height,
 static int64_t colmap_model_num_images(const fs::path& dir) {
     std::error_code ec;
     const auto binary = dir / "images.bin";
-    const auto bytes = fs::file_size(binary, ec);
+    const auto* input = spirula::stream_input::active();
+    const bool has_binary = !input || input->type(binary) == fs::file_type::regular;
+    if (input && has_binary) input->reference(dir, "images.bin");
+    const auto bytes = has_binary ? fs::file_size(binary, ec) : 0;
     if (!ec && bytes >= sizeof(uint64_t)) {
         if (FILE* f = std::fopen(binary.string().c_str(), "rb")) {
             uint64_t n = 0;
@@ -635,7 +639,9 @@ static int64_t colmap_model_num_images(const fs::path& dir) {
         }
     }
     const auto text = dir / "images.txt";
-    if (!fs::is_regular_file(text, ec)) return -1;
+    if (input ? input->type(text) != fs::file_type::regular : !fs::is_regular_file(text, ec))
+        return -1;
+    if (input) input->reference(dir, "images.txt");
     std::ifstream t(text);
     if (t) {
         std::string line;
@@ -665,9 +671,13 @@ static std::string join_files(const std::vector<std::string>& v) {
 static ColmapTableFile colmap_table_file(const fs::path& dir, const char* bin, const char* txt) {
     std::error_code ec;
     fs::path path = dir / bin;
-    if (fs::is_regular_file(path, ec)) return {std::move(path), false};
+    const auto* input = spirula::stream_input::active();
+    auto regular = [&](const fs::path& p) {
+        return input ? input->type(p) == fs::file_type::regular : fs::is_regular_file(p, ec);
+    };
+    if (regular(path)) return {std::move(path), false};
     path = dir / txt;
-    if (fs::is_regular_file(path, ec)) return {std::move(path), true};
+    if (regular(path)) return {std::move(path), true};
     return {};
 }
 
@@ -681,7 +691,7 @@ static const std::string& colmap_recon_override(const std::string& dataset_dir,
                                                 const DatasetParserConfig& cfg) {
     std::error_code ec;
     if (!cfg.seed_pointcloud.empty() &&
-        fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
+        spirula::stream_input::is_directory(dsparse::paths::candidate(dataset_dir, cfg.seed_pointcloud), ec))
         return cfg.seed_pointcloud;
     return cfg.recon_dir;
 }
@@ -710,14 +720,26 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
         std::error_code ec;
         for (const char* parent : {"sparse", "colmap/sparse"}) {
             fs::path p = fs::path(dataset_dir) / parent;
-            if (!fs::is_directory(p, ec)) continue;
-            for (fs::directory_iterator it(p, ec), end; !ec && it != end;
-                 it.increment(ec)) {
-                if (!it->is_directory(ec) || image_discovery::is_hidden(it->path())) continue;
-                const auto n = colmap_model_num_images(it->path());
+            if (!spirula::stream_input::is_directory(p, ec)) continue;
+            auto add_model = [&](const fs::path& dir) {
+                const auto n = colmap_model_num_images(dir);
                 if (n >= 0)
-                    models.push_back({n,
-                        (fs::path(parent) / it->path().filename()).generic_string()});
+                    models.push_back({n, (fs::path(parent) / dir.filename()).generic_string()});
+            };
+            if (const auto* input = spirula::stream_input::active()) {
+                // list() returns files, not directories. Count each direct
+                // child model once, even when it has both encodings.
+                for (const auto& file : input->list(p, true)) {
+                    const auto dir = file.parent_path();
+                    if (dir.parent_path() != p) continue;
+                    if (file.filename() == "images.bin" ||
+                        (file.filename() == "images.txt" && !dsparse::paths::regular(dir / "images.bin")))
+                        add_model(dir);
+                }
+            } else {
+                for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec))
+                    if (it->is_directory(ec) && !image_discovery::is_hidden(it->path()))
+                        add_model(it->path());
             }
         }
         std::sort(models.begin(), models.end(), [](const Model& a, const Model& b) {
@@ -747,7 +769,7 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
     // points3D is optional: without it the model is poses alone, which the
     // trainer seeds at random (--random-init) and the viewer draws as frustums.
     for (const auto& rel : probe) {
-        fs::path d = fs::path(dataset_dir) / rel;
+        fs::path d = dsparse::paths::candidate(dataset_dir, rel);
         ColmapModelFiles found = colmap_model_files(d);
         if (has_recon(found)) {
             if (files) *files = std::move(found);
@@ -759,7 +781,7 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
     // files (a model that lost images.bin, say) rather than none.
     if (near_miss) {
         for (const auto& rel : probe) {
-            const auto model = colmap_model_files(fs::path(dataset_dir) / rel);
+            const auto model = colmap_model_files(dsparse::paths::candidate(dataset_dir, rel));
             const std::pair<const char*, const ColmapTableFile&> tables[] = {
                 {"cameras", model.cameras}, {"images", model.images}, {"points3D", model.points}};
             std::vector<std::string> present, missing;
@@ -791,6 +813,11 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
             " .bin or .txt) found under " + dataset_dir +
             (near_miss.empty() ? "" : " -- " + near_miss));
 
+    const auto* input = spirula::stream_input::active();
+    if (input) {
+        for (const auto* table : {&files.cameras, &files.images, &files.points})
+            if (!table->path.empty()) input->reference(recon_dir, table->path.filename().generic_u8string());
+    }
     auto cameras = files.cameras.text ? read_cameras_text(recon_dir)
                                       : read_cameras_binary(recon_dir);
     auto images = files.images.text ? read_images_text(recon_dir)
@@ -831,32 +858,49 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     // the dataset ("images/x.png") where the file is; folded lexically, so an
     // "x/../" through a missing directory still resolves. -------------------
     const std::string image_dir =
-        (fs::path(dataset_dir) / cfg.image_dir).lexically_normal().string();
+        dsparse::paths::candidate(dataset_dir, cfg.image_dir).lexically_normal().string();
     struct Frame { const ColmapImage* im; std::string path, sort_key, aux_name; };
     std::vector<Frame> frames;
-    frames.reserve(images.size());
     std::vector<const ColmapImage*> listed;
-    listed.reserve(images.size());
-    for (const auto& [id, im] : images) listed.push_back(&im);
+    listed.reserve(cfg.image_names.empty() ? images.size() : cfg.image_names.size());
+    for (const auto& [id, im] : images) {
+        if (!cfg.image_names.empty() && !cfg.image_names.count(im.name)) continue;
+        listed.push_back(&im);
+    }
+    if (listed.empty() && !cfg.image_names.empty())
+        throw std::runtime_error("ColmapParser: no selected images in the reconstruction");
+    frames.reserve(listed.size());
     std::vector<fs::path> paths(listed.size());
-    std::vector<char> found(listed.size(), 0);
     const int64_t n_listed = (int64_t)listed.size();
+    std::vector<char> found;
+    if (input) {
+        // Validate the original name (including '..') before normalizing it.
+        // Manifest lookups need no parallel disk probes and can throw.
+        for (size_t k = 0; k < listed.size(); ++k) {
+            const auto& name = listed[k]->name;
+            const auto candidate = dsparse::paths::candidate(image_dir, name);
+            const auto& base = dsparse::paths::regular(candidate) ? image_dir : dataset_dir;
+            paths[k] = input->reference(base, name);
+        }
+    } else {
+        found.resize(listed.size());
 #pragma omp parallel for schedule(dynamic, 64) num_threads(spirula::omp_threads())
-    for (int64_t k = 0; k < n_listed; k++) {
-        std::error_code ec;
-        paths[k] = (fs::path(image_dir) / listed[k]->name).lexically_normal();
-        found[k] = fs::is_regular_file(paths[k], ec);
-        if (found[k]) continue;
-        const fs::path in_dataset = (fs::path(dataset_dir) / listed[k]->name).lexically_normal();
-        if (fs::is_regular_file(in_dataset, ec)) {
-            paths[k] = in_dataset;
-            found[k] = 1;
+        for (int64_t k = 0; k < n_listed; k++) {
+            std::error_code ec;
+            paths[k] = (fs::path(image_dir) / listed[k]->name).lexically_normal();
+            found[k] = fs::is_regular_file(paths[k], ec);
+            if (found[k] || !cfg.image_names.empty()) continue;
+            const fs::path in_dataset = (fs::path(dataset_dir) / listed[k]->name).lexically_normal();
+            if (fs::is_regular_file(in_dataset, ec)) {
+                paths[k] = in_dataset;
+                found[k] = 1;
+            }
         }
     }
     std::vector<std::string> missing;
     for (int64_t k = 0; k < n_listed; k++) {
         const fs::path& path = paths[k];
-        if (cfg.require_image_files && !found[k]) {
+        if (cfg.require_image_files && !input && !found[k]) {
             missing.push_back(path.string());
             continue;
         }
@@ -993,7 +1037,7 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     }
     const std::vector<dsparse::ImageSize> sizes = dsparse::probe_image_sizes(cfg, paths_n);
     auto aux = [&](const std::string& dir, const char* tag) {
-        return dsparse::find_aux_files((fs::path(dataset_dir) / dir).string(), names_n, tag);
+        return dsparse::find_aux_files(dsparse::paths::candidate(dataset_dir, dir).string(), names_n, tag);
     };
     std::vector<std::string> mask_files = aux(cfg.mask_dir, "mask");
     std::vector<std::string> depth_files = aux(cfg.depth_dir, "depth");
@@ -1082,15 +1126,22 @@ static bool looks_like_metashape(const fs::path& p, bool project) {
 static bool metashape_here(const std::string& dataset_dir,
                            const DatasetParserConfig& cfg) {
     if (!cfg.metashape_xml.empty() || !cfg.metashape_psx.empty()) return true;
-    std::error_code ec;
-    for (fs::directory_iterator it(dataset_dir, ec), end; !ec && it != end;
-         it.increment(ec)) {
-        if (!it->is_regular_file(ec) || image_discovery::is_hidden(it->path())) continue;
-        std::string ext = it->path().extension().string();
+    const auto* input = spirula::stream_input::active();
+    auto matches = [&](const fs::path& path) {
+        std::string ext = path.extension().string();
         for (auto& c : ext) c = (char)std::tolower((unsigned char)c);
-        if ((ext == ".xml" || ext == ".psx") &&
-            looks_like_metashape(it->path(), ext == ".psx"))
-            return true;
+        if (ext != ".xml" && ext != ".psx") return false;
+        if (input) input->reference(dataset_dir, path.filename().generic_u8string());
+        return looks_like_metashape(path, ext == ".psx");
+    };
+    if (input) {
+        for (const auto& path : input->list(dataset_dir, false))
+            if (matches(path)) return true;
+    } else {
+        std::error_code ec;
+        for (fs::directory_iterator it(dataset_dir, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()) && matches(it->path()))
+                return true;
     }
     return false;
 }
@@ -1115,9 +1166,11 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
                             const DatasetParserConfig& cfg,
                             const std::string& format) {
     std::error_code ec;
-    if (!fs::exists(fs::path(dataset_dir), ec))
+    const auto* input = spirula::stream_input::active();
+    const auto type = input ? input->type(dataset_dir) : std::nullopt;
+    if (input ? !type || *type == fs::file_type::not_found : !fs::exists(fs::path(dataset_dir), ec))
         throw std::runtime_error("dataset path does not exist: " + dataset_dir);
-    if (!fs::is_directory(fs::path(dataset_dir), ec))
+    if (input ? *type != fs::file_type::directory : !fs::is_directory(fs::path(dataset_dir), ec))
         throw std::runtime_error("dataset path is not a directory: " + dataset_dir +
                                  " (--data must point at the dataset folder)");
 
@@ -1129,7 +1182,8 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
                                  "' (expected colmap, nerfstudio or metashape)");
 
     // ---- Auto-detect: probe for each format's marker files ----------------
-    if (fs::exists(fs::path(dataset_dir) / "transforms.json"))
+    const auto transforms = fs::path(dataset_dir) / "transforms.json";
+    if (input ? dsparse::paths::regular(transforms) : fs::exists(transforms))
         return parse_nerfstudio_dataset(dataset_dir, cfg);
 
     std::string colmap_near_miss;
@@ -1139,7 +1193,9 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
     bool has_metashape = metashape_here(dataset_dir, cfg);
 
     if (has_colmap) {
-        if (!has_metashape) return parse_colmap_dataset(dataset_dir, cfg);
+        // Never turn a refused manifest reference into a different remote job.
+        if (input || !has_metashape || !cfg.image_names.empty())
+            return parse_colmap_dataset(dataset_dir, cfg);
         // Both markers present: COLMAP still wins, but a failure there is
         // worth retrying as Metashape rather than aborting the run.
         try {

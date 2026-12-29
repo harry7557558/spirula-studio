@@ -6,12 +6,13 @@
 //
 //   CPU    every image is decoded up front (peak RAM ~ the decoded dataset plus
 //          two batches); a thread gathers the next step's rows during this one.
-//   DISK   nothing is pre-decoded. One bounded worker pool per modality
-//          (RGB+MASK / DEPTH / NORMAL) keeps `prefetch_batches` in flight;
-//          depth and normal decode cost would starve RGB in a shared pool.
+//   DISK   nothing is pre-decoded. Bounded per-modality pools keep
+//          `prefetch_batches` in flight. In a streamed task, their CPU work
+//          shares one budget; waiting for source files does not take a slot.
 
 #include "core/Common.cuh"
 #include "core/Tensor.h"
+#include "data/ImageProbe.h"
 
 #include <array>
 #include <atomic>
@@ -50,6 +51,9 @@ struct DataManagerConfig {
     // fetch_one only: nothing preloaded or prefetched, each image decoded when
     // asked for. Eval and validation views, which a pass reads once each.
     bool fetch_only = false;
+    // Benchmark only: repeat whole scheduled steps from the CPU cache.
+    // Positive budgets count source views, with room for the largest step.
+    int probe_views = 0;
 
     // Decoded mask bytes are flags: bit 0 = RGB supervised, bit 1 = segment
     // (alpha target 0, background_mode drawn there). 0 ignore, 1 keep.
@@ -143,13 +147,7 @@ struct WarpFacePass {
 };
 
 
-// Element-type tag, matching the engine's set_training_data inputs.
-//   RGB:    UINT8 (sRGB 0..255), UINT16 (0..65535), or FLOAT32 (0..1).
-//   MASK:   UINT8 (treated as bool; nonzero -> valid pixel).
-//   DEPTH:  UINT16 (raw counts, no scaling) or FLOAT32.
-//   NORMAL: UINT8 (x/127.5 - 1) or FLOAT32 (already in [-1, 1]).
-enum class PixelDType : uint8_t { UINT8 = 1, UINT16 = 2, FLOAT32 = 4 };
-
+// UINT16 depth is unscaled. UINT8 normals encode x/127.5 - 1.
 inline uint32_t pixel_dtype_size(PixelDType t) { return (uint32_t)t; }
 
 

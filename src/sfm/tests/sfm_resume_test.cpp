@@ -14,10 +14,12 @@
 #include <vector>
 
 #include "core/RelativePath.h"
+#include "sfm/Pipeline.h"
 #include "sfm/SfmConfig.h"
 #include "sfm/core/Features.h"
 #include "sfm/core/Resume.h"
 #include "sfm/core/WorkspaceLock.h"
+#include "sfm/feature/MatchPartition.h"
 #include "sfm/tests/TestMain.h"
 
 #ifndef _WIN32
@@ -402,6 +404,95 @@ static void testWorkspaceLock(const char* executable, const fs::path& dir, int& 
 #endif
 }
 
+static void testMatchPartitions(const fs::path& dir, int& fails) {
+    const auto features = dir / "features", parts = dir / "parts";
+    FeatureSet f;
+    f.width = 640;
+    f.height = 480;
+    f.keypoints.resize(32);
+    f.descriptors.assign(f.dim * f.count(), 7);
+    for (const char* camera : {"a", "b", "c"}) {
+        fs::create_directories(features / camera);
+        writeFeatures((features / camera / "same.bin").string(), f);
+    }
+    SfmConfig cfg;
+    cfg.pairs = "exhaustive";
+    cfg.threads = 1;
+    cfg.quiet = true;
+    check(cfg.finalize(CMD_MATCH).empty(), "matching settings", fails);
+    auto run = [&](const MatchPartition& part, MatchesDatabase& db) {
+        std::vector<FeatureSet> feats;
+        MatchStats stats;
+        return matchFeatureDir(features.string(), cfg, PairMode::Exhaustive, true, feats, db,
+                               stats, nullptr, nullptr, &part);
+    };
+    MatchPartition plan;
+    plan.plan = dir / "pairs.plan";
+    plan.count = 8;
+    MatchesDatabase prepared;
+    if (run(plan, prepared)) {
+        check(false, "plan all three image pairs without requesting calibration", fails);
+        return;
+    }
+    // Feed known verifier outputs to the join. The middle pair was rejected;
+    // five workers get empty ranges and must still send distinct receipts.
+    const auto bytes = resume::recorded(plan.plan);
+    const auto identity = bytes.substr(bytes.size() - 64);
+    std::vector<FeatureMatch> inliers;
+    for (uint32_t i = 0; i < 20; ++i) inliers.push_back({i, 31 - i});
+    const int config = (int)TwoViewConfig::Uncalibrated;
+    match_parts::writeShard(parts / "0.part", identity, 0, {{0, 1}},
+                            {{0, 1, config, inliers}}, 24);
+    match_parts::writeShard(parts / "1.part", identity, 1, {{0, 2}}, {}, 3);
+    match_parts::writeShard(parts / "2.part", identity, 2, {{1, 2}},
+                            {{1, 2, config, inliers}}, 21);
+    MatchPartition shard;
+    shard.plan = plan.plan;
+    for (int i = 3; i < 8; ++i) {
+        shard.index = i;
+        shard.shard = parts / (std::to_string(i) + ".part");
+        MatchesDatabase empty;
+        check(run(shard, empty) == 0 && empty.pairs.empty(), "emit an empty shard", fails);
+    }
+    MatchPartition join;
+    join.plan = plan.plan;
+    join.join_dir = parts;
+    MatchesDatabase db;
+    check(run(join, db) == 0 && db.images.size() == 3 && db.images[0].name == "a/same" &&
+              db.images[2].name == "c/same" && db.pairs.size() == 2 &&
+              db.pairs[0].image1 == 0 && db.pairs[0].image2 == 1 &&
+              db.pairs[1].image1 == 1 && db.pairs[1].image2 == 2 &&
+              db.pairs[1].config == config && db.pairs[1].matches.size() == 20 &&
+              db.pairs[1].matches[19].idx2 == 12,
+          "join retains global IDs, pair order, verification and feature indices", fails);
+    auto rejects = [&](const char* reason) {
+        MatchesDatabase bad;
+        check(run(join, bad) != 0 && bad.pairs.empty(), reason, fails);
+    };
+    fs::copy_file(parts / "0.part", parts / "extra.part");
+    rejects("extra shard rejected");
+    fs::remove(parts / "extra.part");
+    fs::remove(parts / "7.part");
+    rejects("missing empty shard rejected");
+    fs::copy_file(parts / "6.part", parts / "7.part");
+    rejects("duplicate empty shard rejected");
+    match_parts::writeShard(parts / "7.part", std::string(64, 'a'), 7, {}, {}, 0);
+    rejects("shard from a different plan rejected");
+    match_parts::writeShard(parts / "7.part", identity, 7, {}, {}, 0);
+    match_parts::writeShard(parts / "1.part", identity, 1, {{1, 2}}, {}, 3);
+    rejects("wrong rejected pair ID rejected");
+    match_parts::writeShard(parts / "1.part", identity, 1, {{0, 2}}, {}, 3);
+    fs::resize_file(parts / "1.part", fs::file_size(parts / "1.part") - 1);
+    rejects("torn shard rejected");
+    match_parts::writeShard(parts / "1.part", identity, 1, {{0, 2}}, {}, 3);
+    cfg.twoview.ransac.seed++;
+    rejects("different verification seed rejected");
+    cfg.twoview.ransac.seed--;
+    f.descriptors.front()++;
+    writeFeatures((features / "a/same.bin").string(), f);
+    rejects("changed descriptor with the same name and feature count rejected");
+}
+
 static int cmdResumeTest(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--hold-lock") return holdWorkspace(argv[2]);
     int fails = 0;
@@ -410,6 +501,7 @@ static int cmdResumeTest(int argc, char** argv) {
     testJournal(dir, fails);
     testWorkspaceLock(argv[0], dir, fails);
     testPairsAndFeatures(dir, fails);
+    testMatchPartitions(dir, fails);
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("%s\n", fails == 0 ? "PASS" : "FAIL");

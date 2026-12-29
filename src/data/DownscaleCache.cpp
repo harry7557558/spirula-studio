@@ -3,6 +3,7 @@
 #include "core/PngWrite.h"
 #include "data/DatasetParser.h"
 #include "data/ImageDiscovery.h"
+#include "data/StreamInput.h"
 
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
@@ -50,6 +51,7 @@ bool tail_has(const std::string& path, const uint8_t* marker, size_t n) {
 }  // namespace
 
 Format format_of(const std::string& path) {
+    if (const auto* facts = spirula::stream_input::image(path)) return facts->cache_format;
     uint8_t head[8] = {};
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return Format::None;

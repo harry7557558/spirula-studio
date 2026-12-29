@@ -1,6 +1,7 @@
 #include "app/gui/Subprocess.h"
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -8,7 +9,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -32,6 +35,9 @@
 #endif
 #endif
 
+#include "core/Env.h"
+#include "core/FileLock.h"
+
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
@@ -46,8 +52,8 @@ long process_id() {
 #endif
 }
 
-template<class Predicate> bool wait_for(Predicate predicate) {
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
+template<class Predicate> bool wait_for(Predicate predicate, std::chrono::seconds timeout = 5s) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
     do {
         if (predicate()) return true;
         std::this_thread::sleep_for(10ms);
@@ -246,6 +252,37 @@ bool resources_released(const fs::path& directory) {
     return true;
 }
 
+constexpr char lease_marker[] = "workspace.lease";
+constexpr char writer_data[] = "writer.data";
+constexpr char writer_resource[] = "writer.lock";
+
+int lease_writer(const fs::path& directory) try {
+    const char* text = spirula::env("SUBPROCESS_LEASE");
+    if (!text) return 94;
+    const std::string_view value(text);
+    const auto end = value.data() + value.size();
+    std::uintptr_t inherited = spirula::FileLock::no_handle;
+    const auto parsed = std::from_chars(value.data(), end, inherited);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return 94;
+    // The owner still has its exclusive lock. A fresh open cannot substitute
+    // for a real inherited lease, including in the nested writer.
+    spirula::FileLock lease(directory / lease_marker, inherited,
+                            spirula::FileLock::Mode::ExistingReadOnly);
+    FixtureResource resource;
+    if (!resource.acquire(directory / writer_resource)) return 94;
+    wait_for([&] {
+        if (fs::exists(directory / "stop-writer")) return true;
+        std::ofstream data(directory / writer_data, std::ios::binary | std::ios::app);
+        data.put('x');
+        data.close();
+        return !data;
+    }, 30s);
+    publish(directory / "writer-returned");
+    return 95;
+} catch (const spirula::FileLock::Busy&) {
+    return 94;
+}
+
 int helper(const std::string& mode, const fs::path& directory) {
     FixtureResource resource;
     const std::string resource_name = mode == "leaf" || mode == "leaf-closed" ? "leaf" :
@@ -259,10 +296,11 @@ int helper(const std::string& mode, const fs::path& directory) {
             std::fclose(stderr);
         }
         publish(directory / "leaf");
-    } else if (mode == "chain") {
+    } else if (mode == "chain" || mode == "lease-chain") {
         publish(directory / "chain");
         std::atomic<bool> cancel{false};
-        return gui::run_process({executable, "tree", directory.string()}, "",
+        return gui::run_process({executable, mode == "chain" ? "tree" : "lease-writer",
+                                 directory.string()}, "",
             [](const std::string& line) {
                 std::puts(line.c_str());
                 std::fflush(stdout);
@@ -330,6 +368,9 @@ int normal_cases() {
         stderr_seen |= line == "stderr tail";
     }
     if (status != 7 || !stdout_seen || !stderr_seen) return 1;
+#ifndef _WIN32
+    if (gui::run_process({executable, "signal"}, "", {}, cancel) != gui::kSignalled) return 23;
+#endif
     int polls = 0;
     if (gui::run_process({executable, "quiet"}, "", {}, cancel, [&] { ++polls; }) != 0 ||
         polls < 2) return 22;
@@ -386,6 +427,15 @@ int normal_cases() {
         disposition.sa_handler != SIG_DFL) return 17;
 #endif
     return 0;
+}
+
+int lease_runner(const std::string& mode, const fs::path& directory) {
+    spirula::FileLock lease(directory / lease_marker);
+    spirula::FileLock ordinary(directory / "ordinary");
+    const gui::ChildFile file{"SS_LIFECYCLE_TEST_FILE", ordinary.native_handle(),
+                              lease.native_handle()};
+    const std::atomic<bool> cancel{false};
+    return gui::run_process({executable, mode, directory.string()}, "", {}, cancel, {}, &file);
 }
 
 int runner(const std::string& api, const std::string& action, const fs::path& directory) {
@@ -563,6 +613,61 @@ int suite() {
             cleanup(chain);
         }
     }
+    for (const std::string mode : {"lease-writer", "lease-chain"}) {
+        const auto directory = root / mode;
+        fs::create_directory(directory);
+        NativeProcess owner;
+        const bool started = owner.start({executable, "lease-runner", mode, directory.string()});
+        auto bytes_written = [&] {
+            std::error_code error;
+            const auto size = fs::file_size(directory / writer_data, error);
+            return error ? std::uintmax_t{0} : size;
+        };
+        const bool ready = started && wait_for([&] { return bytes_written() > 0; });
+        std::optional<spirula::FileLock> reclaimed;
+        auto reclaim = [&] {
+            try {
+                reclaimed.emplace(directory / lease_marker, spirula::FileLock::no_handle,
+                                  spirula::FileLock::Mode::ExistingReadOnly);
+                return true;
+            } catch (const spirula::FileLock::Busy&) {
+                return false;
+            }
+        };
+        const auto initial = bytes_written();
+        const bool active = ready && initial > 0 &&
+            wait_for([&] { return bytes_written() > initial; });
+        check(active && !reclaim(), mode + " writes with the inherited workspace lease held");
+        reclaimed.reset();
+
+        const bool owner_running = started && !owner.exited();
+        owner.terminate();
+#ifdef _WIN32
+        constexpr int killed_status = 99;
+#else
+        constexpr int killed_status = 128 + SIGKILL;
+#endif
+        const bool abrupt = owner_running && owner.exited() && owner.code == killed_status;
+        check(abrupt, mode + " owner dies abruptly");
+
+        const bool released = ready && abrupt && wait_for(reclaim);
+        const auto at_reclaim = bytes_written();
+        auto writer_released = [&] {
+            // This lock brackets every append and is never reacquired by the writer.
+            FixtureResource resource;
+            return resource.acquire(directory / writer_resource, false);
+        };
+        const bool settled = ready && wait_for(writer_released);
+        check(released && settled && at_reclaim > initial &&
+              bytes_written() == at_reclaim && !fs::exists(directory / "writer-returned"),
+              mode + " releases the lease after owner death without further workspace writes");
+        check(!unrelated.exited(), mode + " preserves unrelated process");
+        if (!settled) {
+            // Cooperatively retire only this fixture if process cleanup regresses.
+            publish(directory / "stop-writer");
+            if (ready) wait_for(writer_released);
+        }
+    }
     fs::remove_all(root);
     return failures == 0 ? 0 : 1;
 }
@@ -574,6 +679,11 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
     if (mode == "quiet") { std::this_thread::sleep_for(350ms); return 0; }
     if (mode == "check-normal") return normal_cases();
+#ifndef _WIN32
+    if (mode == "signal") { std::raise(SIGKILL); return 1; }
+#endif
     if (mode == "runner" && argc == 5) return runner(argv[2], argv[3], argv[4]);
+    if (mode == "lease-runner" && argc == 4) return lease_runner(argv[2], argv[3]);
+    if (mode == "lease-writer" && argc == 3) return lease_writer(argv[2]);
     return helper(mode, argc > 2 ? fs::path(argv[2]) : fs::path{});
 }

@@ -396,6 +396,8 @@ struct PrepJob {
     // How a photo input reaches images/. Videos ignore it -- their frames are
     // written into the dataset whatever this says.
     PhotoImport photo_import = PhotoImport::ConvertJpeg;
+    // Shared snapshots must not alias a source file, even on the same volume.
+    bool allow_hard_links = true;
 
     // Shared frame selection and masking device, frozen at the top of run().
     std::string device;

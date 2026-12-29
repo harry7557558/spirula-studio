@@ -3,6 +3,14 @@
 // (checkpoint/SplatMerge.h). Host-only; every build has it.
 
 #include "app/Tools.h"
+#ifdef SS_TOOL_CLUSTER
+#include "app/cluster/Execution.h"
+#include "app/cluster/Training.h"
+#include "config/TrainConfig.h"
+#include "dense/Artifact.h"
+#include <memory>
+#include <optional>
+#endif
 
 #include "checkpoint/SplatMerge.h"
 #include "checkpoint/SplatPly.h"
@@ -75,6 +83,9 @@ int bad_value(const char* value, const char* flag) {
 int run_split(int argc, char** argv) {
     spirula::PartitionOptions opt;
     std::string dataset, output, roi_setting;
+#ifdef SS_TOOL_CLUSTER
+    std::string split_config;
+#endif
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* {
@@ -85,6 +96,9 @@ int run_split(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "--help" || a == "-h") { usage(); return 0; }
+#ifdef SS_TOOL_CLUSTER
+        else if (a == "--cluster-input") split_config = next();
+#endif
         else if (a == "--parts") opt.parts = std::atoi(next());
         else if (a == "--max-images") opt.max_images = std::atoi(next());
         else if (a == "--ring") opt.ring_fraction = (float)std::atof(next());
@@ -128,8 +142,32 @@ int run_split(int argc, char** argv) {
     std::printf("%s\n", format(P::log_reading, {dataset}).c_str());
     DatasetParserConfig dcfg;
     dcfg.require_image_files = false;
-    const ParsedDataset ds = parse_dataset(dataset, dcfg, "");
-    const spirula::SparseStats tracks = spirula::read_sparse_stats(dataset);
+    std::string data_format;
+#ifdef SS_TOOL_CLUSTER
+    std::unique_ptr<spirula::stream_input::Input> input;
+    std::optional<spirula::stream_input::Scope> mount;
+    if (!split_config.empty()) {
+        input = spirula::cluster::child_input(dataset);
+        mount.emplace(*input);
+        const auto cfg = spirula::cluster::split_training_config(input->reference(dataset, split_config));
+        data_format = cfg.data_format;
+        dcfg.recon_dir = cfg.colmap_recon_dir;
+        dcfg.image_dir = cfg.image_dir;
+        dcfg.mask_dir = cfg.mask_dir;
+        dcfg.depth_dir = cfg.depth_dir;
+        dcfg.normal_dir = cfg.normal_dir;
+        dcfg.metashape_xml = cfg.metashape_xml;
+        dcfg.metashape_ply = cfg.metashape_ply;
+        dcfg.metashape_psx = cfg.metashape_psx;
+        dcfg.outlier_threshold = cfg.outlier_threshold;
+        dcfg.exif_orientation = cfg.exif_orientation;
+        if (cfg.seed_pointcloud != spirula::dense::kSparseSeed) dcfg.seed_pointcloud = cfg.seed_pointcloud;
+    }
+#endif
+    const ParsedDataset ds = parse_dataset(dataset, dcfg, data_format);
+    spirula::SparseStats tracks;
+    if (dcfg.seed_pointcloud.empty() && (data_format.empty() || data_format == "colmap"))
+        tracks = spirula::read_sparse_stats(dcfg.recon_dir.empty() ? dataset : (fs::path(dataset) / dcfg.recon_dir).string());
     std::printf("%s\n", format(P::log_dataset,
                                {(long long)ds.num_cameras, (long long)ds.points.num(),
                                 tracks.empty() ? P::word_no.get() : P::word_yes.get()}).c_str());

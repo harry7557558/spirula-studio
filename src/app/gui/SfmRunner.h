@@ -33,6 +33,8 @@
 
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -361,8 +363,18 @@ public:
     // in its own units, not metres.
     bool not_metric() const { return _not_metric.load(); }
 
+#ifdef SS_TOOL_SFM
+    // Capture-relative groups, shared by the local manifest and Machines.
+    static std::vector<sfm::SequenceDef> build_sequences(const SfmJob& job);
+    static std::vector<sfm::RigDef> build_rigs(const PrepJob& prep,
+                                               const PrepResult* res = nullptr);
+#endif
+
 private:
-    void run(SfmJob job, MaskRecordDraft mask_draft);
+    friend void prepare_machine_capture(const std::filesystem::path&, const std::filesystem::path&);
+    using PrepareOnly = std::function<void(const SfmJob&, const PrepResult&, const LidarPrep&)>;
+    static void require_capture_plan(const WorkspaceState& prior, const DatasetPlan& plan);
+    void run(SfmJob job, MaskRecordDraft mask_draft, const PrepareOnly& prepare_only = {});
     // The three parts of update(), applied where the run reaches them.
     void take_reconstruction(SfmJob& job);
     void take_masking(PrepJob& prep);
@@ -382,10 +394,7 @@ private:
     // The panel's per-input lens and focal rows, as the file the run reads.
     sfm::Manifest build_manifest(const SfmJob& job, const PrepResult& prep);
     void append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm::Manifest& man);
-    static std::vector<sfm::SequenceDef> build_sequences(const SfmJob& job);
     void append_bag_captures(const SfmJob& job, const PrepInput& in, sfm::Manifest& man);
-    static std::vector<sfm::RigDef> build_rigs(const PrepJob& prep,
-                                               const PrepResult* res = nullptr);
 #endif
     std::vector<std::string> recon_args(const SfmJob& job,
                                         const PrepResult& prep);

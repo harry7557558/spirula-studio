@@ -239,7 +239,7 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
     // Dropping onto the batch screen extends the queue, which is how a
     // five-dataset run gets set up without typing five paths. What each path
     // is decides what its row does.
-    if (_screen == Screen::Batch && !_batch_active) {
+    if (_screen == Screen::Batch && !_batch_active && !_machines.lock_batch()) {
         std::vector<std::string> datasets, models, raw;
         for (const std::string& p : paths) {
             if (fs::is_directory(p, ec) && looks_like_model(p)) models.push_back(p);
@@ -419,6 +419,7 @@ const char* GuiApp::dir_key(PickAction a, FileDialog::Mode m) {
         case PickAction::BatchDatasetPresetFile:
         case PickAction::BatchMeshPresetFile: return "preset";
         case PickAction::OwnWeights:        return "weights";
+        case PickAction::MachineJob:        return "machine_job";
         case PickAction::MaskModelFile:
         case PickAction::ConfigPath:
         case PickAction::None:              return "";
@@ -675,6 +676,9 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
                 }
             }
             _pick_row = -1;
+            break;
+        case PickAction::MachineJob:
+            if (!path.empty()) _machines.job_file = path;
             break;
         case PickAction::BatchPresetFile:
             if (!path.empty() && (_pick_row == -2 || _pick_row == -3)) {

@@ -10,12 +10,16 @@
 //   spirula-sam segment ... 2>/dev/null > detections.tsv
 
 #include "app/Tools.h"
+#include "core/Ascii.h"
+#include "i18n/catalog/MaskEdit.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/SamHelp.h"
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
 #include "app/FrameMaskSvg.h"
 #include "data/ImageDiscovery.h"
+#include "data/ImageColors.h"
+#include "data/SelectedImages.h"
 #include "app/InferenceWorkerDevices.h"
 #include "app/MaskFrames.h"
 #include "nn/core/Log.h"
@@ -30,6 +34,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -101,6 +106,8 @@ void usage() {
     std::fprintf(stderr, "\n");
 
     line("track --model <file> --frames <dir> [options]");
+    help_row("--file-list <path>", H::trk_file_list);
+    help_row("--image-colors <json>", H::trk_image_colors);
     help_row("--text <phrase>", H::xh_text);
     help_row("--neg-text <phrase>", H::trk_neg_text);
     help_row("--feature-text <phrase>", H::trk_feature_text);
@@ -187,6 +194,7 @@ struct Options {
     std::string command;
     std::string model, image, frames, out_dir, text, neg_text, feature_text, video_path;
     std::string worker_devices;        // `track`: canonical UUIDs, comma-separated
+    std::optional<std::string> file_list, image_colors;
     std::string detector;
     float detector_threshold = 0.3f;   // sam::MaskOptions, same default
     std::optional<bool> keep;          // --keep-prompted / --remove-prompted
@@ -257,6 +265,10 @@ bool parse_args(int argc, char** argv, Options& o) {
                  colorspace::parse_exposure(o.image_exposure_text = next("--image-exposure"),
                                             o.image_exposure)) {}
         else if (a == "--frames") o.frames = next("--frames");
+        else if (a == "--file-list" && o.command == "track" && !o.file_list)
+            o.file_list = next("--file-list");
+        else if (a == "--image-colors" && o.command == "track" && !o.image_colors)
+            o.image_colors = next("--image-colors");
         else if (a == "--out") o.out_dir = next("--out");
         else if (a == "--text") o.text = next("--text");
         else if (a == "--neg-text") o.neg_text = next("--neg-text");
@@ -517,47 +529,117 @@ int cmd_segment(const Options& o) {
     return 0;
 }
 
+bool track_image(const fs::path& path) {
+    const auto ext = spirula::ascii_lower(path.extension().string());
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
+           ext == ".exr" || ext == ".tif" || ext == ".tiff";
+}
+
+// A worker recipe has one input colour. Only independent photos can be
+// regrouped this way; a tracked clip stays in order in one job.
+using FrameBatches = std::map<std::pair<std::string, std::optional<bool>>,
+                              std::vector<app::MaskFrame>>;
+
+void select_photos(const Options& o, FrameBatches& batches) {
+    if ((!o.mask_mode.empty() && o.mask_mode != "image") || !o.seeds.empty() ||
+        o.max_frames > 0)
+        throw std::invalid_argument("--file-list requires independent photos without "
+                                    "tracking, frame prompts or --max-frames");
+    const auto colors = o.image_colors ? spirula::read_image_colors(json_parse(*o.image_colors))
+                                       : spirula::ImageColors{};
+    const auto root = fs::u8path(o.frames);
+    const auto names = spirula::selected_images(root, *o.file_list);
+    fs::path out;
+    if (!o.out_dir.empty()) {
+        fs::create_directories(fs::u8path(o.out_dir));
+        out = spirula::cluster::detail::unlinked_root(fs::u8path(o.out_dir));
+    }
+    spirula::ImageSelection outputs;
+    for (const auto& name : names) {
+        const auto rel = fs::u8path(name);
+        if (!track_image(rel)) throw std::invalid_argument("--file-list: not an image: " + name);
+        fs::path dst;
+        if (!out.empty()) {
+            auto mask = rel;
+            mask.replace_extension(".png");
+            // Also reject two photos that would write the same mask, or a
+            // mask that would be a directory for another selected photo.
+            outputs.add({}, mask.generic_u8string(), false);
+            dst = out / mask;
+            auto dir = out;
+            for (const auto& part : mask.parent_path()) {
+                dir /= part;
+                const auto status = spirula::cluster::detail::named_status(dir);
+                if (!fs::exists(status)) break;
+                if (!fs::is_directory(status))
+                    throw std::invalid_argument(format(spirula::i18n::msg::samhelp::sam_out_exists, {dir.string()}));
+            }
+            if (fs::exists(spirula::cluster::detail::named_status(dst)))
+                throw std::invalid_argument(format(spirula::i18n::msg::samhelp::sam_out_exists, {dst.string()}));
+            if (o.overlay) fs::create_directories(dst.parent_path());
+        }
+        const auto* color = colors.empty() ? nullptr : spirula::image_color_for(colors, rel);
+        auto& frames = batches[{color ? color->gamut : o.image_gamut,
+                                color ? color->linear : o.image_is_linear}];
+        frames.push_back({root / rel, std::move(dst), (int64_t)frames.size(),
+                          !out.empty() && !o.overlay});
+    }
+}
+
 int cmd_track(const Options& o) {
     if (o.model.empty() || o.frames.empty()) {
         std::fprintf(stderr, "%s\n", cmsg::sam_track_needs.get());
         return 2;
     }
-    std::vector<std::string> files;
     std::error_code ec;
-    for (const auto& e : fs::directory_iterator(o.frames, ec)) {
-        if (!e.is_regular_file() || image_discovery::is_hidden(e.path())) continue;
-        std::string ext = e.path().extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
-            ext == ".exr" || ext == ".tif" || ext == ".tiff")
-            files.push_back(e.path().string());
-    }
-    std::sort(files.begin(), files.end());
-    if (files.empty()) {
-        std::fprintf(stderr, "%s\n",
-                     format(cmsg::sam_no_images_in, {o.frames}).c_str());
+    const bool write = !o.out_dir.empty();
+    if (o.file_list && write && fs::equivalent(o.out_dir, o.frames, ec)) {
+        std::fprintf(stderr, "%s\n", format(spirula::i18n::msg::samhelp::sam_out_is_input, {o.out_dir}).c_str());
         return 1;
     }
-    if (o.max_frames > 0 && (int)files.size() > o.max_frames)
-        files.resize((size_t)o.max_frames);
+    FrameBatches batches;
+    size_t count = 0;
+    if (o.file_list) {
+        try {
+            select_photos(o, batches);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s\n", format(cmsg::error_line, {e.what()}).c_str());
+            return 2;
+        }
+    } else {
+        if (o.image_colors) {
+            std::fprintf(stderr, "--image-colors requires --file-list\n");
+            return 2;
+        }
+        std::vector<std::string> files;
+        for (const auto& e : fs::directory_iterator(o.frames, ec)) {
+            if (e.is_regular_file() && !image_discovery::is_hidden(e.path()) && track_image(e.path()))
+                files.push_back(e.path().string());
+        }
+        std::sort(files.begin(), files.end());
+        if (files.empty()) {
+            std::fprintf(stderr, "%s\n", format(cmsg::sam_no_images_in, {o.frames}).c_str());
+            return 1;
+        }
+        if (o.max_frames > 0 && (int)files.size() > o.max_frames)
+            files.resize((size_t)o.max_frames);
+        auto& frames = batches[{o.image_gamut, o.image_is_linear}];
+        for (size_t f = 0; f < files.size(); ++f) {
+            char name[32];
+            std::snprintf(name, sizeof name, "frame_%05zu.png", f);
+            frames.push_back({files[f], write ? fs::path(o.out_dir) / name : fs::path(),
+                              (int64_t)f, write && !o.overlay});
+        }
+        if (write) fs::create_directories(o.out_dir, ec);
+    }
 
     // The mask policy lives in sam/Masking.h and the loop in app/MaskFrames.h,
     // both shared with the dataset screen, so the two cannot disagree.
     app::MaskFramesJob job;
     job.mask = mask_options(o);
-    job.gamut = o.image_gamut;
-    job.linear = o.image_is_linear;
     job.exposure = o.image_exposure_text;
     job.train = app::mask_has_target(job.mask);
     job.features = app::mask_has_features(job.mask);
-    const bool write = !o.out_dir.empty();
-    for (size_t f = 0; f < files.size(); ++f) {
-        char name[32];
-        std::snprintf(name, sizeof name, "frame_%05zu.png", f);
-        job.frames.push_back({files[f], write ? fs::path(o.out_dir) / name : fs::path(),
-                              (int64_t)f, write && !o.overlay});
-    }
-    if (write) fs::create_directories(o.out_dir, ec);
 
     // Children only pay off when there are masks to write; the overlay is
     // drawn in process.
@@ -574,27 +656,41 @@ int cmd_track(const Options& o) {
                 csv = nn::configured_device_selector();
             }
             job.workers = app::expand_worker_devices(app::parse_worker_devices(csv), copies);
+            if (!job.workers.empty()) {
+                job.scratch = fs::path(o.out_dir) / ".spirula-mask-attempts";
+                if (o.file_list && fs::exists(spirula::cluster::detail::named_status(job.scratch)))
+                    throw std::invalid_argument(format(spirula::i18n::msg::samhelp::sam_out_exists, {job.scratch.string()}));
+            }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s\n", format(cmsg::error_line, {e.what()}).c_str());
             return 2;
         }
-        job.scratch = fs::path(o.out_dir) / ".spirula-mask-attempts";
     }
 
     app::MaskFramesSinks sinks;
     sinks.log = [](const std::string& line) { std::fprintf(stderr, "%s\n", line.c_str()); };
-    sinks.warn = sinks.log;
+    bool skipped = false;
+    sinks.warn = [&](const std::string& line) {
+        skipped = true;
+        sinks.log(line);
+    };
     sinks.done = [&](const app::MaskFrameDone& d) {
         char pct[16];
         std::snprintf(pct, sizeof pct, "%.1f", 100.0 * d.kept);
-        std::fprintf(stderr, "%s\n",
-                     format(cmsg::sam_frame_line,
-                            {(long long)d.index, fs::path(files[d.index]).filename().string(),
-                             pct}).c_str());
+        const auto& src = job.frames[d.index].source;
+        const auto name = o.file_list ? src.lexically_relative(fs::u8path(o.frames)).generic_u8string()
+                                      : src.filename().string();
+        std::fprintf(stderr, "%s\n", format(cmsg::sam_frame_line,
+                     {(long long)(count + d.index), name, pct}).c_str());
     };
+    std::atomic<bool> overlay_failed{false};
     if (write && o.overlay)
         sinks.overlay = [&](size_t k, const nn::Image& image, const sam::Result& r) {
-            sam::save_overlay_png(image, r, job.frames[k].output.string());
+            const std::string path = job.frames[k].output.string();
+            if (!sam::save_overlay_png(image, r, path)) {
+                std::fprintf(stderr, "%s\n", format(spirula::i18n::msg::maskedit::err_write, {path}).c_str());
+                overlay_failed = true;
+            }
         };
     sinks.report = [&](sam::Masker& masker) {
         if (o.show_vram)
@@ -605,26 +701,34 @@ int cmd_track(const Options& o) {
     app::MaskFramesStats stats;
     std::string error;
     const double t_all = nn::now_ms();
-    const bool ok = app::mask_frames(job, sinks, error, &stats);
-    if (!job.scratch.empty()) fs::remove(job.scratch, ec);   // only once empty
-    if (!ok) {
-        std::fprintf(stderr, "%s\n", format(cmsg::error_line, {error}).c_str());
-        return 1;
+    for (auto& [color, frames] : batches) {
+        job.gamut = color.first;
+        job.linear = color.second;
+        job.frames = std::move(frames);
+        const bool ok = app::mask_frames(job, sinks, error, &stats);
+        if (!job.scratch.empty()) fs::remove(job.scratch, ec);   // only once empty
+        if (!ok) {
+            std::fprintf(stderr, "%s\n", format(cmsg::error_line, {error}).c_str());
+            return 1;
+        }
+        if (o.file_list && skipped) return 1;
+        count += job.frames.size();
     }
     const double total = nn::now_ms() - t_all;
-    const double n = (double)files.size();
+    const double n = (double)count;
     auto ms = [&](double v) {
         if (!job.workers.empty()) return std::string("-");
         char b[32];
         std::snprintf(b, sizeof b, "%.0f", v);
         return std::string(b);
     };
+    if (overlay_failed.load()) return 1;
     char secs[32], per[32];
     std::snprintf(secs, sizeof secs, "%.1f", total / 1000.0);
     std::snprintf(per, sizeof per, "%.0f", total / n);
     std::fprintf(stderr, "%s\n",
                  format(cmsg::sam_track_summary,
-                        {(long long)files.size(), secs, per, ms(stats.load_ms / n),
+                        {(long long)count, secs, per, ms(stats.load_ms / n),
                          ms(stats.model_ms / n), ms(stats.write_ms / n)}).c_str());
     return 0;
 }

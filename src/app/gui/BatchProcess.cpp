@@ -717,7 +717,8 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
                              std::vector<PrepInput>& sources,
                              DatasetSettings& settings, std::string& workspace,
                              std::string& error,
-                             const app::Pano360BuiltinGate& builtin) {
+                             const app::Pano360BuiltinGate& builtin,
+                             const BagTopics& topics) {
     sources.clear();
     settings = DatasetSettings{};
     const bool from_file = !row.dataset_preset.path.empty();
@@ -729,8 +730,18 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
             return false;
         }
     }
-    for (const std::string& p : row.sources)
+    for (const std::string& p : row.sources) {
         sources.push_back(make_source(p, settings.use_found_masks));
+        // Probe the selected cameras, not the suggested set: their order
+        // determines the folder names, first lens, rig and stencil rows.
+        if (auto it = topics.find(p); it != topics.end()) {
+            if (!sources.back().is_bag) {
+                error = "Topics require a bag source: " + p;
+                return false;
+            }
+            sources.back().bag.topics = it->second;
+        }
+    }
     probe_sources(sources, ffmpeg_exe, builtin);
 
     if (!from_file) {

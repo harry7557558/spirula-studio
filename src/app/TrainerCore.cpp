@@ -6,6 +6,7 @@
 #include "checkpoint/RegionCameras.h"
 #include "app/ForecastTrace.h"
 #include "backend/api/BackendRuntime.h"
+#include "core/CheckedImageWrite.h"
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
@@ -26,6 +27,7 @@
 #include "i18n/catalog/Log.h"
 #include "data/CameraMath.h"
 #include "data/ImageProbe.h"
+#include "data/StreamInput.h"
 #include "data/RandomPoints.h"
 #include "data/ScenePartition.h"
 #include "data/Json.h"
@@ -42,8 +44,6 @@
 #ifndef _WIN32
 #include <ftw.h>
 #endif
-
-#include "external/stb_image_write.h"
 
 #include <algorithm>
 #include <climits>
@@ -360,9 +360,9 @@ static void suppress_initial_scales(SeedSplats& s, int64_t n_distinct,
     for (int64_t i = 0; i < num * 3; i++) s.scales[(size_t)i] += re_offset;
 }
 
-SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
-                       const ColorResolution& color,
-                       const PostSplitCameras* post) {
+static SeedSplats seed_point_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
+                                    const ColorResolution& color,
+                                    const PostSplitCameras* post, int exact_count) {
     std::mt19937 rng(42);
     std::normal_distribution<float> gauss(0.f, 1.f);
     std::uniform_real_distribution<float> uni(0.f, 1.f);
@@ -370,19 +370,18 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
     float scale_init   = cfg.scale_init.value_or(0.5f);
     float opacity_init = cfg.opacity_init.value_or(0.1f);
 
-    // Resolve seed count into [min_init, cap_max].
-    int64_t n_src = pts.num();
+    const int64_t n_src = pts.num();
     if (n_src == 0) throw std::runtime_error("seed_splats: empty point cloud");
-    int64_t min_init = std::max<int64_t>(
-        (int64_t)(std::min(cfg.min_init_fraction, 1.0f) * cfg.cap_max), 1);
-    min_init = std::min<int64_t>(min_init, cfg.cap_max);
+    const int64_t limit = exact_count ? exact_count : cfg.cap_max;
+    const int64_t min_init = exact_count ? exact_count : std::min<int64_t>(limit,
+        std::max<int64_t>(1, (int64_t)(std::min(cfg.min_init_fraction, 1.0f) * cfg.cap_max)));
 
     std::vector<int64_t> pick;
-    if (n_src > cfg.cap_max) {
+    if (n_src > limit) {
         pick.resize(n_src);
         std::iota(pick.begin(), pick.end(), 0);
         std::shuffle(pick.begin(), pick.end(), rng);
-        pick.resize(cfg.cap_max);
+        pick.resize(limit);
     } else {
         // Repeat modulo when under min_init; the repeats are jittered apart
         // below, and pick[0 .. n_src) stay one per source point.
@@ -392,8 +391,7 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
     }
     const int64_t n_distinct = std::min<int64_t>((int64_t)pick.size(), n_src);
     const int64_t num = (int64_t)pick.size();
-    const int64_t cap = cfg.preallocate_splat_tensors
-        ? std::max<int64_t>(num, cfg.cap_max) : num;
+    const int64_t cap = cfg.preallocate_splat_tensors ? std::max(num, limit) : num;
     const ColorBasis basis{cfg.sh_degree, cfg.sb_lobes};
     const int64_t K = basis.coeffs();
 
@@ -457,8 +455,13 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
     return s;
 }
 
+SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
+                       const ColorResolution& color, const PostSplitCameras* post) {
+    return seed_point_splats(pts, cfg, color, post, 0);
+}
+
 SeedSplats seed_splats_from_ply(const std::string& path, const TrainConfig& cfg,
-                                const ColorResolution& color) {
+                                const ColorResolution& color, bool evaluating_merged_ply) {
     constexpr float kSHC0 = 0.28209479177387814f;  // band-0 SH, colour <-> DC
     if (!is_splat_ply(path))
         throw std::runtime_error(
@@ -501,7 +504,8 @@ SeedSplats seed_splats_from_ply(const std::string& path, const TrainConfig& cfg,
 
     const float rescale = cfg.relative_scale.value_or(1.0f);
     const float log_rescale = std::log(std::max(rescale, 1e-12f));
-    const PointToSplat to_splat(color);
+    std::optional<PointToSplat> to_splat;
+    if (!evaluating_merged_ply) to_splat.emplace(color);
 
     for (int64_t i = 0; i < num; i++) {
         const int64_t j = pick[(size_t)i];
@@ -516,16 +520,19 @@ SeedSplats seed_splats_from_ply(const std::string& path, const TrainConfig& cfg,
             s.quats[i*4 + d] = src.quats[j*4 + d] / std::max(qn, 1e-12f);
         s.opacities[i] = src.opacities[j];
 
-        float col[3];
-        for (int d = 0; d < 3; d++)
-            col[d] = src.features_dc[j*3 + d] * kSHC0 + 0.5f;
-        to_splat(col);
-        for (int d = 0; d < 3; d++)
-            s.features_dc[i*3 + d] = (col[d] - 0.5f) / kSHC0;
+        if (to_splat) {
+            float col[3];
+            for (int d = 0; d < 3; d++)
+                col[d] = src.features_dc[j*3 + d] * kSHC0 + 0.5f;
+            (*to_splat)(col);
+            for (int d = 0; d < 3; d++)
+                s.features_dc[i*3 + d] = (col[d] - 0.5f) / kSHC0;
+        } else {
+            std::copy_n(src.features_dc.data() + j*3, 3, s.features_dc.data() + i*3);
+        }
 
-        // A gamut change is linear and the DC carries it; the view-dependent
-        // terms ride an encoded curve, so they come across as they are and the
-        // first refinements re-fit them. Lobes the file lacks start fresh.
+        // View-dependent coefficients keep their stored values; missing lobes
+        // start fresh.
         for (int64_t k = 0; k < K_copy; k++)
             for (int d = 0; d < 3; d++)
                 s.features_sh[(i*K + k)*3 + d] =
@@ -1043,7 +1050,9 @@ void TrainerSession::write_run_record(const char* status, const std::string& err
     w.field("start_step", start_step);
     w.field("final_step", std::max(cur_step.load(), start_step));
     w.field("num_iterations", cfg.num_iterations);
-    w.field("final_checkpoint", _final_saved);
+    w.field("final_checkpoint", final_saved());
+    if (final_saved() && _final_checkpoint_step != cur_step.load())
+        w.field("final_checkpoint_step", _final_checkpoint_step);
     w.field("num_splats", (long long)_live_splats.load());
     w.field("device", _device_name);
 #ifdef SS_BACKEND_VULKAN
@@ -1438,13 +1447,24 @@ void TrainerSession::load_dataset() {
     cfg_as_set = cfg;
     train_scale_schedule(cfg);
     // Written back into cfg, so config.json names the cloud this run used.
+    const auto* streamed = stream_input::active();
     if (cfg.seed_pointcloud.empty() && cfg.resume.empty() && cfg.random_init != "always" &&
         (cfg.init_ply.empty() || cfg.init_ply_add_points)) {
         cfg.seed_pointcloud = spirula::dense::automatic_seed(cfg.data);
-        if (!cfg.seed_pointcloud.empty())
+        if (!cfg.seed_pointcloud.empty()) {
+            if (streamed)
+                cfg.seed_pointcloud = fs::path(cfg.seed_pointcloud).lexically_relative(
+                    fs::absolute(cfg.data).lexically_normal()).generic_u8string();
             log(lfmt(lmsg::dense_seed_automatic, {cfg.seed_pointcloud}));
+        }
     }
-    cfg.seed_pointcloud = spirula::dense::resolve_seed_path(cfg.data, cfg.seed_pointcloud);
+    if (streamed) {
+        // Validate the raw reference before normalization, and keep it portable.
+        if (!parser_seed(cfg.seed_pointcloud).empty())
+            streamed->reference(fs::path(cfg.data), cfg.seed_pointcloud);
+    } else {
+        cfg.seed_pointcloud = spirula::dense::resolve_seed_path(cfg.data, cfg.seed_pointcloud);
+    }
     DatasetParserConfig pcfg;
     pcfg.recon_dir            = cfg.colmap_recon_dir;
     pcfg.seed_pointcloud      = parser_seed(cfg.seed_pointcloud);
@@ -1491,8 +1511,15 @@ void TrainerSession::load_dataset() {
     // it, since DataManager hands the engine the raw samples. The halves are
     // adopted independently, so declaring one keeps the other.
     imagefile::DeclaredColor declared;
-    if (!ds.image_filenames.empty() &&
-        imagefile::declared_color_space(ds.image_filenames.front(), declared)) {
+    const auto read_color = [&](const std::string& path) {
+        if (const auto* facts = spirula::stream_input::image(path)) {
+            if (!facts->color) return false;
+            declared = *facts->color;
+            return true;
+        }
+        return imagefile::declared_color_space(path, declared);
+    };
+    if (!ds.image_filenames.empty() && read_color(ds.image_filenames.front())) {
         const bool take_gamut = cfg.image_color_gamut.empty();
         const bool take_linear = !cfg.image_color_is_linear.has_value();
         if (take_gamut) cfg.image_color_gamut = declared.gamut;
@@ -1650,14 +1677,22 @@ static std::vector<float> exif_exposure_evs(const ParsedDataset& ds,
     std::vector<double> gain(n, 0.0);
     n_found = 0;
     for (int64_t i = 0; i < n; i++) {
-        const sfm::ExifData e = sfm::readExif(ds.image_filenames[i]);
-        const unsigned parts = sfm::exifExposureParts(e);
+        const std::string& path = ds.image_filenames[i];
+        unsigned parts;
         double v;
-        if (!sfm::exifExposureEv(e, v)) continue;
+        if (const auto* facts = spirula::stream_input::image(path)) {
+            if (!facts->exposure) continue;
+            parts = facts->exposure->parts;
+            v = facts->exposure->ev;
+        } else {
+            const sfm::ExifData e = sfm::readExif(path);
+            parts = sfm::exifExposureParts(e);
+            if (!sfm::exifExposureEv(e, v)) continue;
+        }
         gain[i] = ev_scale * v;
         const std::string dir =
             parts == kAll ? std::string()
-                          : fs::path(ds.image_filenames[i]).parent_path().string();
+                          : fs::path(path).parent_path().string();
         groups[{dir, parts}].push_back(i);
         n_found++;
     }
@@ -1773,7 +1808,7 @@ void TrainerSession::setup_engine() {
     }
 }
 
-void TrainerSession::setup_engine_steps() {
+void TrainerSession::setup_engine_steps(const ProbeSetup* probe) {
 #ifndef SS_BACKEND_VULKAN
     check_cuda_runtime();
 #endif
@@ -1787,8 +1822,16 @@ void TrainerSession::setup_engine_steps() {
         }
     }
 
+    // Check before publishing run metadata or adapting any checkpoint arrays.
+    ckpt::ResolvedCheckpoint resume;
+    if (!cfg.resume.empty()) {
+        resume = ckpt::resolve_checkpoint(cfg.resume);
+        ckpt::check_resumable(resume.tar_path);
+        ckpt::verify_checkpoint(resume.tar_path, verified_checkpoints);
+    }
+
     // ---- Output dir ----------------------------------------------------
-    if (!out_dir_override.empty()) {
+    if (probe || !out_dir_override.empty()) {
         out_dir = fs::path(out_dir_override);
     } else {
         // Settings as set, so the name is the GUI's preview; <seed> is what was used.
@@ -1796,23 +1839,24 @@ void TrainerSession::setup_engine_steps() {
         out_dir = fs::path(cfg.output_dir_prefix) /
                   spirula::expand_run_name(cfg_as_set, {spirula::run_time_stamp(),
                       spirula::run_seed_label(cfg, dense, random_seeded)});
-        // Never into another run's folder unasked; a resume means to go back to it.
+        // A resume may reuse its own run folder, but not another run's folder.
         std::error_code ec;
-        if (cfg.resume.empty() && fs::exists(out_dir, ec)) {
+        const bool own = !resume.run_dir.empty() && fs::equivalent(out_dir, resume.run_dir, ec);
+        if (!own && fs::exists(out_dir, ec)) {
             const fs::path taken = out_dir;
             out_dir = spirula::next_free_run_dir(taken);
             log(lfmt(lmsg::run_dir_exists_renamed, {taken.string(), out_dir.string()}));
         }
     }
-    fs::create_directories(out_dir);
-    if (write_config_json) {
+    if (!probe || !out_dir.empty()) fs::create_directories(out_dir);
+    if (!probe && write_config_json) {
         TrainConfig as_set = cfg;
         train_unscale_schedule(as_set, cfg_as_set);
         save_config_json(as_set, out_dir, preset);
         save_scene_transform_json(ds, cfg, out_dir);
         _run_started = std::chrono::system_clock::now();
         _device_name = backend::device_info(backend::device_current()).name;
-        _final_saved = false;
+        _final_checkpoint_step = -1;
         _earlier_runs.clear();
         try {
             const JsonValue prev = json_parse_file((out_dir / "run.json").string());
@@ -1827,9 +1871,9 @@ void TrainerSession::setup_engine_steps() {
         }
         write_run_record("running");
     }
-    log(lfmt(lmsg::output_directory, {fs::absolute(out_dir).string()}));
+    if (!out_dir.empty()) log(lfmt(lmsg::output_directory, {fs::absolute(out_dir).string()}));
     _perf_dir.clear();
-    if (cfg.log_performance) {
+    if (!probe && cfg.log_performance) {
         _perf_dir = fs::absolute(TrainPerfLog::new_session_dir(out_dir));
         if (_system.start(_perf_dir)) log(lfmt(lmsg::perf_log_started, {_perf_dir.string()}));
         else log(lfmt(lmsg::perf_log_failed, {_perf_dir.string()}));
@@ -1839,7 +1883,8 @@ void TrainerSession::setup_engine_steps() {
     engine_reset();
 
     ColorResolution color = resolve_color(cfg);
-    SeedSplats seed = seed_world(color);
+    SeedSplats seed = probe ? seed_point_splats(ds.points, cfg, color, &post, probe->splats)
+                            : seed_world(color);
     int64_t cap = (int64_t)seed.opacities.size();
     if (cfg.primitive == "2dgs")
         for (int64_t i = 0; i < cap; i++) seed.scales[(size_t)i * 3 + 2] = kSurfelLogScaleZ;
@@ -1861,7 +1906,8 @@ void TrainerSession::setup_engine_steps() {
     setup_region();
     // Pixels showing only what lies outside the region train nothing the
     // merge keeps, and pull splats in front of the camera to explain them.
-    _region_masks = apply_region_masks(ds, has_mask, out_dir / "roi_masks");
+    if (!probe || !_region_masks)
+        _region_masks = apply_region_masks(ds, has_mask, out_dir / "roi_masks");
     if (_region_masks) has_mask = true;
 
     // Background blending.
@@ -1909,6 +1955,7 @@ void TrainerSession::setup_engine_steps() {
 
     DataManagerConfig dm;
     dm.cache_mode  = (cfg.cache_images == "disk") ? CacheMode::DISK : CacheMode::CPU;
+    dm.probe_views = probe ? probe->views : 0;
     dm.seed = (uint64_t)std::max(cfg.sampling_seed,0);
     // A split needs a mask even when none is on disk: the synthesized
     // all-white one becomes the post-split FOV mask (0 past the lens),
@@ -1943,7 +1990,8 @@ void TrainerSession::setup_engine_steps() {
             log(divisor > 1 ? lfmt(lmsg::progressive_stage, {(long long)divisor, (long long)from})
                             : lfmt(lmsg::progressive_stage_full, {(long long)from}));
     }
-    set_downscale_cache(dm);
+    set_downscale_cache(dm);   // after the stages, which it reads
+    const std::vector<int32_t> no_views;
     engine_setup_data_manager(
         dm, ds.camera_models, ds.camera_distortions,
         ds.image_filenames,
@@ -1959,9 +2007,9 @@ void TrainerSession::setup_engine_steps() {
         post.any_warp ? post.face_axes : std::vector<float>{},
         post.input_intrins, post.input_dist_coeffs,
         post.redistort_models, post.redistort_params,
-        ds.train_indices, ds.val_indices);
+        ds.train_indices, probe ? no_views : ds.val_indices);
     engine_set_view_stats(dm.deficit_sampling);
-    setup_val_views();
+    if (!probe) setup_val_views();
 
     // ---- Bilagrid / PPISP init -----------------------------------------
     // Enablement conditions are static here (dataset modalities known up
@@ -2076,7 +2124,7 @@ void TrainerSession::setup_engine_steps() {
     // built: the world must already be allocated at max_num_splats and every
     // appearance channel the checkpoint carries must already exist as a
     // restore target, which is what everything above establishes.
-    if (!cfg.resume.empty()) restore_checkpoint();
+    if (!resume.tar_path.empty()) restore_checkpoint(resume.tar_path);
 }
 
 // Where the run's first splats come from: the dataset's point cloud, an
@@ -2087,7 +2135,7 @@ SeedSplats TrainerSession::seed_world(const ColorResolution& color) {
 
     // A run or checkpoint directory resolves to its splat.ply, as --resume does.
     const std::string ply = find_splat_ply(cfg.init_ply).first;
-    SeedSplats s = seed_splats_from_ply(ply, cfg, color);
+    SeedSplats s = seed_splats_from_ply(ply, cfg, color, evaluating_merged_ply);
     const int64_t from_ply = s.num;
     if (cfg.init_ply_add_points) append_point_seeds(s, ds.points, cfg, color, &post);
     log(lfmt(lmsg::seeded_from_ply,
@@ -2098,10 +2146,7 @@ SeedSplats TrainerSession::seed_world(const ColorResolution& color) {
 // Restore engine state from cfg.resume, adapting the checkpoint's buffers on
 // the host first when its layout differs from the one just built (fewer
 // splats, different SH degree, bilagrid/PPISP added or dropped).
-void TrainerSession::restore_checkpoint() {
-    ckpt::ResolvedCheckpoint r = ckpt::resolve_checkpoint(cfg.resume);
-    ckpt::check_resumable(r.tar_path);
-
+void TrainerSession::restore_checkpoint(const fs::path& archive) {
     // The target is what the engine ACTUALLY holds, not what the config asks
     // for: a depth/normal grid also needs the dataset to carry those maps,
     // which setup_engine() resolved into `st`.
@@ -2120,15 +2165,15 @@ void TrainerSession::restore_checkpoint() {
     if (cfg.use_calib_warp)
         target.calib_warp = std::array<int, 2>{cfg.calib_warp_grid, cfg.calib_warp_parallax ? 4 : 2};
 
-    fs::path load_from = r.tar_path;
+    fs::path load_from = archive;
     fs::path tmp;
     bool adapted = false;
     {
-        JsonValue state = ckpt::read_state_json(r.tar_path);
+        JsonValue state = ckpt::read_state_json(archive);
         if (ckpt::needs_adapt(state, target)) {
             tmp = out_dir / ".resume_adapt";
             log(lmsg::ckpt_adapting.get());
-            adapted = ckpt::adapt_checkpoint(r.tar_path, target, tmp);
+            adapted = ckpt::adapt_checkpoint(archive, target, tmp);
             if (adapted) load_from = tmp;
         }
     }
@@ -2138,7 +2183,7 @@ void TrainerSession::restore_checkpoint() {
     } catch (const std::exception& e) {
         if (adapted) remove_tree(tmp);
         throw std::runtime_error(
-            std::string("cannot resume from ") + r.tar_path.string() + ": " +
+            std::string("cannot resume from ") + archive.string() + ": " +
             e.what());
     }
     if (adapted) remove_tree(tmp);
@@ -2152,7 +2197,7 @@ void TrainerSession::restore_checkpoint() {
         cfg.background_skybox_format = sv_format_name(bg_version);
         cfg.background_sv_cells = bg_cells;
     }
-    log(lfmt(lmsg::resumed_from, {r.tar_path.string(), (long long)start_step}));
+    log(lfmt(lmsg::resumed_from, {archive.string(), (long long)start_step}));
 }
 
 static std::string checkpoint_run_name(const fs::path& out_dir) {
@@ -2177,7 +2222,7 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
     const CheckpointExport files{
         cfg.background_export_height, basename, cfg.export_y_up, cfg.background_export_y_up,
         roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : "",
-        cfg.export_refinement_score};
+        cfg.export_refinement_score, verified_checkpoints};
     const std::string root = out_dir.string();
     if (periodic) {
         const auto vram = _forecast.vram(false);
@@ -2187,6 +2232,8 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
         if (save.pending.valid()) return std::move(save.pending);
     }
     std::lock_guard<std::mutex> lk(engine_mutex);
+    if (verified_checkpoints && full && step == 0)
+        engine_init_checkpoint_optimizer(build_step_config(cfg, st, step).optim);
     engine_save_checkpoint(root, full, step, files);
     return {};
 }
@@ -2234,7 +2281,7 @@ std::map<std::string, float> TrainerSession::train_step(int step) {
     // Divergence never recovers, and the run otherwise continues in silence to
     // a black render and a checkpoint with zero splats. Reported values sit
     // well under 10, so 1e3 is clear of anything legitimate.
-    if (!_diverged_loss_reported) {
+    if (_divergence.empty()) {
         for (const auto& [name, value] : losses) {
             if (name == "cur_num_splats" || name == "max_num_splats" ||
                 name == "num_added" || name == "num_dead" ||
@@ -2244,13 +2291,81 @@ std::map<std::string, float> TrainerSession::train_step(int step) {
             // units (depth, TV) with no comparable ceiling.
             const bool huge = name == "rgb_loss" && std::fabs(value) > 1e3f;
             if (std::isfinite(value) && !huge) continue;
-            _diverged_loss_reported = true;
-            log(lfmt(lmsg::warn_diverged_loss,
-                     {(long long)step, name, (double)value}));
+            _divergence = lfmt(lmsg::warn_diverged_loss, {(long long)step, name, (double)value});
+            log(_divergence);
             break;
         }
     }
     return losses;
+}
+
+std::array<double, 2> TrainerSession::benchmark(const TrainProbeWindow& window,
+                                                const fs::path& scratch) {
+    if (ds.train_indices.empty()) throw std::runtime_error("train probe has no training views");
+    if (roi && cfg.roi_mask_pixels && scratch.empty())
+        throw std::runtime_error("train probe region masks require a scratch directory");
+
+    cfg.eval_lpips = false;
+    cfg.cache_downscaled_images = false;
+    cfg.progressive_resolution = false;
+    cfg.refine_stop_iter = 0;
+    cfg.refine_stop_num_iter = cfg.num_iterations;
+    cfg.view_sampling = "uniform";
+    cfg.sampling_seed = cfg.sampling_seed > 0 ? cfg.sampling_seed : 42;
+    out_dir_override = scratch.string();
+
+    const int counts[] = {window.low_splats, window.high_splats};
+    std::array<double, 2> means{};
+    const int end = window.warmup_steps + window.timed_steps;
+    for (int c = 0; c < 2; ++c) {
+        const ProbeSetup probe{counts[c], window.views};
+        std::lock_guard<std::mutex> lk(engine_mutex);
+        struct StopPrefetch { ~StopPrefetch() { engine_stop_train_prefetch(); } } stop;
+        setup_engine_steps(&probe);
+        auto check_count = [&] {
+            const auto actual = engine_get_cur_num_splats();
+            if (actual != probe.splats)
+                throw std::runtime_error("train probe splat count changed: " + std::to_string(actual));
+        };
+        check_count();
+
+        auto step = [&](int i) {
+            train_step(i);
+            if (!_divergence.empty()) throw std::runtime_error(_divergence);
+            backend::device_synchronize();
+            if (const char* error = backend::last_error())
+                throw std::runtime_error(error);
+        };
+        backend::device_synchronize();
+        for (int i = 0; i < window.warmup_steps; ++i) step(i);
+        engine_take_data_wait_seconds();
+        TrainPerfLog perf;
+        if (!scratch.empty()) {
+            const auto dir = scratch / std::to_string(probe.splats);
+            perf.open(scratch, dir);
+            if (!perf.enabled())
+                throw std::runtime_error("cannot write train probe timings to " + dir.string());
+        }
+
+        for (int i = window.warmup_steps; i < end; ++i) {
+            const auto started = std::chrono::steady_clock::now();
+            step(i);
+            const double seconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - started).count();
+            means[c] += seconds;
+            check_count();
+            const double wait = engine_take_data_wait_seconds();
+            perf.add_step(seconds, wait, -1.0, 0.0);
+            perf.tick(i + 1, engine_train_resolution_divisor(), probe.splats, false, [] {
+                size_t bytes = engine_get_scratch_bytes();
+                for (const auto& e : engine_get_pool_breakdown()) bytes += std::get<2>(e);
+                return bytes;
+            }, [] { return spirula::processRamBytes(); });
+        }
+        means[c] /= window.timed_steps;
+    }
+    engine_reset();
+    return means;
 }
 
 void TrainerSession::pause_clock_start() {
@@ -2526,6 +2641,8 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
     }
 
     _perf.open(out_dir, _perf_dir);
+    cur_step = start_step;
+    _divergence.clear();
     early_stopped = false;
     has_val_metrics = false;
     last_val_psnr = 0.0f;
@@ -2629,6 +2746,7 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
             data_wait_s = engine_take_data_wait_seconds();
             empty_masks = engine_take_empty_masks();
         }
+        if (verified_checkpoints && !_divergence.empty()) throw std::runtime_error(_divergence);
         report_empty_masks(empty_masks);
         // Asking outside the lock: the front end may sit on this for minutes
         // while the user puts the dataset back, and the viewport still wants
@@ -2890,7 +3008,7 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
         // an early stop is finished, and a restored model has no optimizer state of its own.
         save_checkpoint(save_step, cfg.save_full_checkpoint ||
                                        (step < cfg.num_iterations && !early_stopped.load()));
-        _final_saved = true;
+        _final_checkpoint_step = save_step;
         log(lfmt(lmsg::checkpoint_saved, {fs::absolute(out_dir).string()}));
     }
 
@@ -3224,8 +3342,7 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
                               (int)j.index);
                 std::vector<uint8_t> bytes = to_png_bytes(img);
                 const fs::path path = out_dir / nm;
-                if (!stbi_write_png(path.string().c_str(), j.W, j.H, j.C,
-                                    bytes.data(), j.W * j.C))
+                if (!spirula::write_image_checked(path, bytes.data(), j.W, j.H, j.C))
                     throw std::runtime_error("cannot write " + path.string());
             };
             // Both sides, and 8-bit: what LPIPS scores, so the pair rescores

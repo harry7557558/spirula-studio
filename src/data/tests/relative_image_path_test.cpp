@@ -311,6 +311,11 @@ void test_metashape_poses(const fs::path& root) {
     expect_poses(parse_metashape_dataset(root.string(), pose_only),
                  root, {"images/left/rig.ppm", "images/right/rig.ppm", "z-missing"}, -1,
                  "Metashape relocated rig with both photos");
+    geometry.image_names = {"right/rig.ppm"};
+    const auto selected = parse_metashape_dataset(root.string(), geometry);
+    check(selected.num_cameras == 1 && selected.c2w[3] == 1 &&
+          fs::path(selected.image_filenames[0]) == root / "images/right/rig.ppm",
+          "Metashape selection preserves the named camera for a shared basename");
 
     fs::remove_all(root / "images");
     write_photo(root / "images/rig.ppm");
@@ -407,6 +412,23 @@ int main(int argc, char** argv) {
             } catch (const std::exception& e) {
                 check(false, label + ": " + e.what());
             }
+        }
+    }
+
+    for (bool text : {true, false}) {
+        const fs::path root = base / (text ? "selected_text" : "selected_binary");
+        const std::vector<std::string> names = {"left/one.png", u8"right/雪 one.png", "right/one.png"};
+        for (const auto& name : names) touch(root / "images" / fs::u8path(name));
+        write_colmap(root / "sparse/0", names, text);
+        DatasetParserConfig selection = cfg;
+        selection.image_names = {names[1], names[2]};
+        for (bool sibling_present : {true, false}) {
+            if (!sibling_present) fs::remove(root / "images" / names[0]);
+            const auto ds = parse_colmap_dataset(root.string(), selection);
+            check(ds.num_cameras == 2 && ds.c2w[3] == -2 && ds.c2w[15] == -1 &&
+                  fs::path(ds.image_filenames[0]) == root / "images" / names[2] &&
+                  fs::path(ds.image_filenames[1]) == root / "images" / fs::u8path(names[1]),
+                  "COLMAP selection keeps exact nested names, poses and order with or without sibling files");
         }
     }
 

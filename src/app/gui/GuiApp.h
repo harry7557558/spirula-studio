@@ -7,6 +7,7 @@
 #include "backend/api/BackendRuntime.h"
 #include "config/TrainConfig.h"
 #include "app/gui/BatchProcess.h"
+#include "app/gui/Machines.h"
 #include "app/gui/ColmapRunner.h"
 #include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
@@ -147,14 +148,14 @@ public:
     void set_dpi_scale(float s) { _scale.set_dpi(s); }
 
 private:
-    enum class Screen { Home, NewDataset, Train, Viewer, Batch, Mesh };
+    enum class Screen { Home, NewDataset, Train, Viewer, Batch, Mesh, Machines };
     enum class PickAction {
         None, OpenDataset, SourceImages, SourceVideo, SourceDataset,
         SourceReplace, Workspace,
         OutputPrefix, VocabTree, MaskModelFile, SplatFile,
         PresetFile, DatasetPresetFile, MeshPresetFile, PresetSaveFolder,
         BatchDataset, BatchOutput, BatchPresetFile, BatchDatasetPresetFile,
-        BatchMeshPresetFile, BatchSourceImages, BatchSourceVideo, BatchModel,
+        BatchMeshPresetFile, BatchSourceImages, BatchSourceVideo, BatchModel, MachineJob,
         MeshSource, MeshPhotos, MeshOutput, AddSplatFile, SplatFolder,
         EditSaveFile, EditSaveFolder, RenderProjectSave, RenderProjectOpen,
         RenderOutput, RenderAddModel, RenderBackground, StencilFile, SeedPointcloud,
@@ -755,6 +756,8 @@ private:
     // On the viewer over a finished mesh: what the run made, and which of its
     // files are shown.
     void draw_mesh_result();
+    Machines _machines;
+    void draw_machines();
     void draw_batch();
     void draw_batch_rows();
     void draw_batch_row(BatchRow& row, int index, int& remove, int& move);

@@ -7,6 +7,7 @@
 #include "data/FastFloat.h"
 #include "data/FileBytes.h"
 #include "data/Json.h"
+#include "data/parsers/DatasetPaths.h"
 
 #include "core/CameraModel.h"   // camera_model_from_name (CUDA-free)
 #include "data/DistortionFit.h"
@@ -434,21 +435,22 @@ void invert3x3d(const double m[3][3], double out[3][3]) {
 std::string dsparse::nerfstudio_ply_path(const JsonValue& meta, const fs::path& root) {
     if (const JsonValue* v = meta.find("ply_file_path")) return v->as_string();
     for (const char* name : {"sparse_pc.ply", "pointcloud.ply"})
-        if (fs::exists(root / name)) return name;
+        if (spirula::stream_input::active() ? paths::regular(root / name) : fs::exists(root / name))
+            return name;
     return {};
 }
 
 ParsedDataset parse_nerfstudio_dataset(const std::string& dataset_dir,
                                        const DatasetParserConfig& cfg) {
-    fs::path transforms_path = fs::path(dataset_dir) / "transforms.json";
-    if (!fs::exists(transforms_path))
+    const auto transforms_path = dsparse::paths::reference(dataset_dir, "transforms.json");
+    if (!spirula::stream_input::active() && !fs::exists(transforms_path))
         throw std::runtime_error("NerfstudioParser: " + transforms_path.string() +
                                  " does not exist");
     JsonValue meta = json_parse_file(transforms_path.string());
     ParsedDataset ds = parse_nerfstudio_meta(meta, dataset_dir, cfg);
     dsparse::read_gauge(dataset_dir, ds);
     std::error_code ec;
-    ds.edited_in_place = fs::exists(transforms_path.string() + ".orig", ec);
+    ds.edited_in_place = spirula::stream_input::exists(transforms_path.string() + ".orig", ec);
     return ds;
 }
 
@@ -460,25 +462,40 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
                                     const DatasetParserConfig& cfg,
                                     const ColmapPoints3D* given_points) {
     fs::path root(dataset_dir);
+    const auto* input = spirula::stream_input::active();
+    if (input && (!cfg.seed_pointcloud.empty() || given_points))
+        if (const auto* ply = meta.find("ply_file_path")) input->reference(root, ply->as_string());
     const JsonValue* jframes = meta.find("frames");
     if (!jframes || !jframes->is_array() || jframes->arr.empty())
         throw std::runtime_error("NerfstudioParser: no frames in transforms.json");
 
     // ---- Collect frames -------------------------------------------------
-    struct Frame { const JsonValue* j; std::string file_path, abs, sort_key; };
+    struct Frame {
+        const JsonValue* j;
+        std::string file_path, abs, sort_key;
+    };
     std::vector<Frame> frames;
+    const auto image_dir = dsparse::paths::candidate(root, cfg.image_dir).string();
     for (const JsonValue& fr : jframes->arr) {
         const JsonValue* fp = fr.find("file_path");
+        if (!fp && !input) continue;
+        std::string file_path = fp ? fp->as_string() : std::string{};
+        if (!cfg.image_names.empty()) {
+            const auto candidate = dsparse::paths::candidate(root, file_path);
+            if (!cfg.image_names.count(dsparse::relative_under(candidate.string(), image_dir))) continue;
+        }
+        if (input)
+            for (const char* key : {"mask_path", "depth_file_path", "normal_file_path"})
+                if (const JsonValue* v = fr.find(key)) input->reference(root, v->as_string());
         if (!fp) continue;
-        std::string file_path = fp->as_string();
+        const auto abs = dsparse::paths::reference(root, file_path).lexically_normal();
         if (cfg.require_image_files && fs::path(file_path).extension() == ".webp") {
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          spirula::i18n::format(dmsg::image_format_unsupported,
                                                {file_path}).c_str());
             continue;
         }
-        const fs::path abs = (root / file_path).lexically_normal();
-        if (cfg.require_image_files && !fs::is_regular_file(abs)) {
+        if (cfg.require_image_files && !input && !fs::is_regular_file(abs)) {
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          spirula::i18n::format(dmsg::image_missing,
                                                {file_path}).c_str());
@@ -535,9 +552,9 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
         points = *given_points;
     } else {
         const std::string ply_rel = dsparse::nerfstudio_ply_path(meta, root);
-        if (!ply_rel.empty()) {
-            const fs::path ply = root / ply_rel;
-            if ((cfg.require_image_files && !cfg.allow_missing_seed_pointcloud) ||
+        if (!ply_rel.empty() || (input && meta.find("ply_file_path"))) {
+            const auto ply = dsparse::paths::reference(root, ply_rel);
+            if (input || (cfg.require_image_files && !cfg.allow_missing_seed_pointcloud) ||
                 fs::exists(ply))
                 points = read_ply_points(ply.string());
         }
@@ -673,7 +690,7 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
     for (int64_t j = 0; j < N; j++) {
         const Frame& F = frames[subset[j]];
         paths_n[j] = F.abs;
-        std::string rel = dsparse::relative_under(F.abs, (root / cfg.image_dir).string());
+        std::string rel = dsparse::relative_under(F.abs, image_dir);
         if (rel.empty()) rel = dsparse::relative_under(F.abs, root.string());
         if (!F.j->find("mask_path")) mask_rel[j] = rel;
         if (!F.j->find("depth_file_path")) depth_rel[j] = rel;
@@ -681,11 +698,11 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
     }
     const std::vector<dsparse::ImageSize> sizes = dsparse::probe_image_sizes(cfg, paths_n);
     std::vector<std::string> mask_files =
-        dsparse::find_aux_files((root / cfg.mask_dir).string(), mask_rel, "mask");
+        dsparse::find_aux_files(dsparse::paths::candidate(root, cfg.mask_dir).string(), mask_rel, "mask");
     std::vector<std::string> depth_files =
-        dsparse::find_aux_files((root / cfg.depth_dir).string(), depth_rel, "depth");
+        dsparse::find_aux_files(dsparse::paths::candidate(root, cfg.depth_dir).string(), depth_rel, "depth");
     std::vector<std::string> normal_files =
-        dsparse::find_aux_files((root / cfg.normal_dir).string(), normal_rel, "normal");
+        dsparse::find_aux_files(dsparse::paths::candidate(root, cfg.normal_dir).string(), normal_rel, "normal");
     bool any_mask = false, any_depth = false, any_normal = false;
     const int EQUIRECT_V = (int)camera_model_from_name("EQUIRECTANGULAR");
     const int PINHOLE_V  = (int)camera_model_from_name("PINHOLE");
@@ -830,11 +847,11 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
         // Explicit frame paths win over the convention found above. Unlike the
         // Python parser's all-or-none, per-image absence is allowed ("" = none).
         if (const JsonValue* v = fr.find("mask_path"))
-            mask_files[j] = (root / v->as_string()).lexically_normal().string();
+            mask_files[j] = dsparse::paths::candidate(root, v->as_string()).lexically_normal().string();
         if (const JsonValue* v = fr.find("depth_file_path"))
-            depth_files[j] = (root / v->as_string()).lexically_normal().string();
+            depth_files[j] = dsparse::paths::candidate(root, v->as_string()).lexically_normal().string();
         if (const JsonValue* v = fr.find("normal_file_path"))
-            normal_files[j] = (root / v->as_string()).lexically_normal().string();
+            normal_files[j] = dsparse::paths::candidate(root, v->as_string()).lexically_normal().string();
         any_mask   |= !mask_files[j].empty();
         any_depth  |= !depth_files[j].empty();
         any_normal |= !normal_files[j].empty();

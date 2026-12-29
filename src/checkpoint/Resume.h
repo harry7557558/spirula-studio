@@ -30,6 +30,9 @@ int read_state_int(const JsonValue& state, const char* key, int limit, int fallb
 // save_full_checkpoint -- and so cannot restore training.
 void check_resumable(const std::filesystem::path& ckpt_dir);
 
+// Verify every member of a v2 archive. Legacy archives have no checksums.
+void verify_checkpoint(const std::filesystem::path& tar_path, bool require_checksums = false);
+
 // A run's config.json -> TrainConfig. Missing keys keep the given defaults,
 // except old runs without a scene_center setting load uncentred.
 TrainConfig config_from_json(const std::filesystem::path& config_json, TrainConfig defaults = {});

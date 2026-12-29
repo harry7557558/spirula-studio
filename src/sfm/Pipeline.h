@@ -99,6 +99,12 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg);
 void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
                       const std::string& image_dir);
 
+// Standalone stages may have just features, not the original frames. Their
+// headers still give the source-pixel size of each capture's lenses.
+void applyFeatureLenses(CameraSetupOptions& cam, const std::vector<TelemetryInput>& inputs,
+                        const std::vector<TrackFile>& tracks, const MatchesDatabase& db,
+                        const std::vector<FeatureSet>& feats);
+
 // The tracks over `db`'s images, answering for `base` as well (the IMU and
 // GPS source, or EXIF GPS, or null); null when they cover no image.
 std::unique_ptr<TrackPriors> makeTrackPriors(const std::vector<TrackFile>& tracks,
@@ -179,6 +185,8 @@ struct VerifyCalibration {
     // The run's camera tracks; null or empty skips them.
     const std::vector<TrackFile>* tracks = nullptr;
     std::unique_ptr<TrackPriors> track_priors;
+    // A standalone stage's capture, shared across relocated pair-plan workers.
+    std::string manifest_path;
     // The source GPS pairing uses: the telemetry's, else the EXIF's.
     PriorSource* positionPriors() const {
         if (priors) return priors.get();
@@ -199,12 +207,22 @@ struct VerifyCalibration {
 // Stages
 // ---------------------------------------------------------------------------
 
-// Features for every image under `imagedir`, written to `outdir` mirroring the
-// image tree. `reuse` keeps a whole file newer than its image and mask, and with
-// `trusted` an older one too, listed there; a file no image maps to is removed.
+// In UTF-8 photo path order, with image IDs ranked by feature path as in loadFeatureDir.
+struct ExtractionImage {
+    std::string name;
+    std::filesystem::path feature;
+    size_t image_id;
+};
+std::vector<ExtractionImage> extractionImages(const std::filesystem::path& imagedir,
+                                             const std::filesystem::path& maskdir = {});
+
+// Reuse complete features newer than their image and mask, or listed in `trusted`.
+// A file list names the full capture but processes only rows with take=true.
+// Only a directory run sweeps stale files.
 int extractDirectory(const std::string& imagedir, const std::filesystem::path& outdir,
                      const SfmConfig& cfg, ExtractStats& stats, bool reuse = false,
-                     std::vector<std::filesystem::path>* trusted = nullptr);
+                     std::vector<std::filesystem::path>* trusted = nullptr,
+                     const std::filesystem::path& file_list = {});
 
 // Where an interrupted run's matching left its work, and what those files must
 // carry to be this run's (sfm/core/Resume.h). Null is a run that starts over.
@@ -219,11 +237,27 @@ struct MatchResume {
 int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_descriptors,
                    std::vector<FeatureSet>& feats, MatchesDatabase& db);
 
+// Exactly one operation: write a plan for count pieces, write shard index to
+// shard, or read every <index>.part from join_dir into the ordinary database.
+struct MatchPartition {
+    std::filesystem::path plan, shard, join_dir;
+    int count = 0;
+    int index = -1;
+
+    bool valid() const {
+        if (plan.empty()) return false;
+        if (count > 0) return index == -1 && shard.empty() && join_dir.empty();
+        if (count != 0) return false;
+        if (index >= 0) return !shard.empty() && shard != plan && join_dir.empty();
+        return index == -1 && shard.empty() && !join_dir.empty();
+    }
+};
+
 // Pairing, matching and two-view verification over a feature directory.
 int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode mode,
                     bool verify, std::vector<FeatureSet>& feats, MatchesDatabase& db,
                     MatchStats& stats, VerifyCalibration* calib = nullptr,
-                    const MatchResume* res = nullptr);
+                    const MatchResume* res = nullptr, const MatchPartition* partition = nullptr);
 
 // `track`, when given, starts one model per tracked chunk from its poses
 // (Mapper::seedFromPoses) before the mapper looks for more.
@@ -340,6 +374,11 @@ struct AutoInputs {
     // What the presets moved, reported in the run header.
     std::vector<PresetChange> preset_changes;
 };
+
+// Finish parsing before any device selection. Standalone match/map keep their
+// own defaults without a manifest; with one they use auto's precedence.
+std::string finalizeStageConfig(SfmConfig& cfg, uint32_t cmd, const std::set<std::string>& seen,
+                                const std::string& manifest_path, AutoInputs* in = nullptr);
 
 struct AutoResult {
     // 0 ok, 2 failed, 3 partial, 4 no metric frame -- the CLI's exit codes,

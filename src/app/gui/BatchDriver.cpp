@@ -96,6 +96,7 @@ void GuiApp::add_batch_mesh_row(const std::string& model) {
 }
 
 void GuiApp::batch_edited() {
+    _machines.rows_changed();
     _batch_save.edited();
     _batch_checked = false;
 }

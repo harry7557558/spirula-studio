@@ -337,9 +337,11 @@ inline void applyLensPlans(CameraSetupOptions& cam, std::vector<LensPlan>& plans
 // The plans for every telemetry input's lenses: capture prefix + camN, sized by
 // the folder's first readable frame.
 using LensReader = std::vector<LensCalibration> (*)(const std::string&);
+using LensFrameSize = std::function<void(const std::string&, int&, int&)>;
 inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>& inputs,
                                               const std::string& image_dir,
-                                              LensReader read = video_lenses) {
+                                              LensReader read = video_lenses,
+                                              const LensFrameSize& frame_size = {}) {
     namespace fs = std::filesystem;
     std::vector<LensPlan> out;
     for (const TelemetryInput& in : inputs) {
@@ -351,6 +353,11 @@ inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>&
             p.prefix = l.track < 0 ? in.prefix : in.prefix.empty() ? cam : in.prefix + "/" + cam;
             p.source = in.path;
             p.lens = l;
+            if (frame_size) {
+                frame_size(p.prefix, p.width, p.height);
+                out.push_back(std::move(p));
+                continue;
+            }
             std::error_code ec;
             std::vector<fs::path> files;
             for (fs::directory_iterator it(fs::path(image_dir) / p.prefix, ec), end; !ec && it != end;

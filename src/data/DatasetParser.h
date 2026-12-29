@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -210,6 +211,10 @@ struct DatasetParserConfig {
     // >= 0 selects that component-group index (document order); the viewer uses
     // this to let the user pick a component.
     int metashape_component = -1;
+
+    // Empty: discover all images as usual. Otherwise only probe these exact
+    // slash-separated names under image_dir. The caller validates the list.
+    std::set<std::string> image_names;
 };
 
 // Everything main.cpp needs, PER-INPUT camera (length N), sorted by image

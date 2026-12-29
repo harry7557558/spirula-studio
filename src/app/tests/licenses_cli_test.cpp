@@ -90,6 +90,8 @@ int main() {
     check(has(r.out, "AprilTag") && has(r.out, "ArUco (OpenCV)"), "the bundled libraries' notices");
     check(has(r.out, "\nZstandard\n") && has(r.out, "Copyright (c) Meta Platforms, Inc."),
           "Zstandard, with its copyright notice");
+    check(has(r.out, "\nMbed TLS and TF-PSA-Crypto\n") && has(r.out, "Copyright The Mbed TLS Contributors."),
+          "Mbed TLS and TF-PSA-Crypto, with their copyright notice");
     check(has(r.out, "\nGP-Log2 LUT generator (GoPro Labs)\n"), "the GoPro Labs curve's licence");
     check(has(r.out, "\nRoMa v2\n") && has(r.out, "Copyright (c) 2025 Johan Edstedt"),
           "the RoMa v2 port's licence");

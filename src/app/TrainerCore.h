@@ -106,11 +106,10 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
                        const ColorResolution& color,
                        const PostSplitCameras* post = nullptr);
 
-// A warm start from a trained 3DGS PLY (--init-ply): the file supplies every
-// parameter, and only the layout is re-fitted to this run (cap_max, sh_degree,
-// relative_scale, splat gamut). The PLY must be in this run's training frame.
+// Seed from a trained 3DGS PLY, fitting capacity, basis and relative_scale.
+// Warm starts also convert DC from point space; merged evaluation preserves DC.
 SeedSplats seed_splats_from_ply(const std::string& path, const TrainConfig& cfg,
-                                const ColorResolution& color);
+                                const ColorResolution& color, bool evaluating_merged_ply);
 
 // The dataset's own seeds appended after the PLY's (--init-ply-add-points), so
 // the warm start covers what the source model has and the point cloud covers
@@ -239,6 +238,14 @@ struct TrainerCallbacks {
     std::function<bool(const std::string&)> on_data_error;
 };
 
+struct TrainProbeWindow {
+    int low_splats;
+    int high_splats;
+    int warmup_steps = 32;
+    int timed_steps = 200;
+    int views = 32;
+};
+
 class TrainerSession {
 public:
     TrainerSession() = default;
@@ -248,6 +255,8 @@ public:
     // Inputs. Set before check_config().
     TrainConfig cfg;
     std::string preset = "3dgs";
+    bool evaluating_merged_ply = false;
+    bool verified_checkpoints = false; // cluster children opt in; local saves remain v1
     // Human-readable progress/warning messages. Default (unset) = stdout.
     std::function<void(const std::string&)> log_fn;
 
@@ -297,6 +306,8 @@ public:
     // Clear before stop_requested to end the run without writing the final
     // checkpoint: whatever the last periodic save left on disk is the result.
     std::atomic<bool> save_on_stop{true};
+    // Whether this run wrote its final checkpoint; read once train() has returned.
+    bool final_saved() const { return _final_checkpoint_step >= 0; }
     std::atomic<bool> render_pending{false};
     std::atomic<int>  cur_step{0};
     std::atomic<bool>  early_stopped{false};
@@ -339,6 +350,9 @@ public:
     // or save_on_stop was cleared).
     void train(const TrainerCallbacks& cb = {});
 
+    std::array<double, 2> benchmark(const TrainProbeWindow& window,
+                                    const std::filesystem::path& scratch);
+
     // One step: build the EngineStepConfig for `step` and run it. This is the
     // whole of train()'s per-step work, and the reason TrainerCore exists --
     // build_step_config() is the ported logic that would otherwise drift.
@@ -358,10 +372,6 @@ public:
     // The seeds setup_engine() hands the engine, from the point cloud and/or
     // cfg.init_ply.
     SeedSplats seed_world(const ColorResolution& color);
-
-    // Restore engine state from cfg.resume; sets start_step. Called by
-    // setup_engine().
-    void restore_checkpoint();
 
     // Wall clock of the step loop, with paused spans excluded. 0 before
     // train() starts, frozen once it returns.
@@ -386,13 +396,18 @@ public:
     void log(const std::string& msg);
 
 private:
-    void setup_engine_steps();
+    struct ProbeSetup {
+        int splats;
+        int views;
+    };
+    void setup_engine_steps(const ProbeSetup* probe = nullptr);
+    void restore_checkpoint(const std::filesystem::path& archive);
     void train_steps(const TrainerCallbacks& cb);
     // <out_dir>/run.json. A no-op until setup_engine() has made out_dir.
     void write_run_record(const char* status, const std::string& error = {});
     std::chrono::system_clock::time_point _run_started{};
     std::string _device_name;
-    bool _final_saved = false;
+    int _final_checkpoint_step = -1;
     // The records a run.json already in out_dir held: a resume reuses the folder.
     std::vector<JsonValue> _earlier_runs;
 
@@ -436,7 +451,7 @@ private:
     double _paused_s = 0.0;
     mutable std::mutex _progress_mutex;    // guards the latency window
     std::deque<double> _step_latencies;    // last 100, seconds
-    bool _diverged_loss_reported = false;
+    std::string _divergence;   // empty until a loss diverges, then its message
 
     std::future<void> write_checkpoint(int step, bool full, bool periodic);
     void render_and_score(int64_t sources, const ViewForward& forward,

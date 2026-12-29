@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <csignal>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
@@ -27,7 +28,9 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -35,6 +38,8 @@
 #include "core/Env.h"
 #include "core/ExrImage.h"
 #include "core/HardwareThreads.h"
+#include "core/PortablePath.h"
+#include "data/ImageColors.h"
 #include "sfm/SfmConfig.h"
 #include "sfm/core/Cancel.h"
 #include "sfm/core/Manifest.h"
@@ -167,16 +172,25 @@ static void ownOptionsAuto(FILE* out) {
 }
 static void ownOptionsExtract(FILE* out) {
     helpLine(out, "-o, --output DIR|FILE", "features", H::opt_extract_output.get());
+    helpLine(out, "--file-list PATH", "", H::opt_extract_file_list.get());
+    helpLine(out, "--image-colors JSON", "", H::opt_extract_colors.get());
     helpLine(out, "-h, --help", "", H::opt_help.get());
 }
 static void ownOptionsMatch(FILE* out) {
     helpLine(out, "-o, --output FILE", "", H::opt_match_output.get());
+    helpLine(out, "--manifest FILE", "", H::opt_manifest.get());
+    helpLine(out, "--plan-pairs N", "", H::opt_match_plan.get());
+    helpLine(out, "--pair-plan FILE", "", H::opt_match_plan_input.get());
+    helpLine(out, "--shard I", "", H::opt_match_shard.get());
+    helpLine(out, "--join-shards DIR", "", H::opt_match_join.get());
+    helpLine(out, "--rig [KIND=]PREFIX,PREFIX,...", "", H::opt_rig.get());
     helpLine(out, "--sequence PREFIX[,PREFIX...]", "", H::opt_sequence.get());
     helpLine(out, "--progress-dir DIR", "", H::opt_progress_dir.get());
     helpLine(out, "-h, --help", "", H::opt_help.get());
 }
 static void ownOptionsMap(FILE* out) {
     helpLine(out, "-o, --output DIR", "", H::opt_map_output.get());
+    helpLine(out, "--manifest FILE", "", H::opt_manifest.get());
     helpLine(out, "--rig [KIND=]PREFIX,PREFIX,...", "", H::opt_rig.get());
     helpLine(out, "--sequence PREFIX[,PREFIX...]", "", H::opt_sequence.get());
     helpLine(out, "--audit", "", H::opt_map_audit.get());
@@ -206,6 +220,9 @@ static const CommandInfo kCommands[] = {
      {&H::desc_extract_1, &H::desc_extract_2, nullptr},
      ownOptionsExtract,
      "  spirula-sfm extract images/ -o features/\n"
+     "  spirula-sfm extract images/ -o features/ --image-colors '{\"cam\":{\"gamut\":\"ACEScg\",\"linear\":true}}'\n"
+     "  spirula-sfm extract images/ -o features/ --file-list photos.json\n"
+     "  photos.json: [{\"name\":\"cam/a.jpg\",\"take\":true},{\"name\":\"cam/b.jpg\",\"take\":false}]\n"
      "  spirula-sfm extract images/ -o features/ --masks masks/ --max-features 4096\n"
      "  spirula-sfm extract photo.jpg -o photo.bin",
      false},
@@ -215,6 +232,10 @@ static const CommandInfo kCommands[] = {
      {&H::desc_match_1, &H::desc_match_2, nullptr},
      ownOptionsMatch,
      "  spirula-sfm match features/ -o matches.bin\n"
+     "  spirula-sfm match features/ --plan-pairs 2 -o pairs.plan\n"
+     "  spirula-sfm match features/ --pair-plan pairs.plan --shard 0 -o parts/0.part\n"
+     "  spirula-sfm match features/ --pair-plan pairs.plan --shard 1 -o parts/1.part\n"
+     "  spirula-sfm match features/ --pair-plan pairs.plan --join-shards parts/ -o matches.bin\n"
      "  spirula-sfm match features/ -o matches.bin --pairs prefilter --threads 8\n"
      "  spirula-sfm match features/ -o matches.bin --camera-model opencv \\\n"
      "                             --camera-model cam0=thin-prism-fisheye --focal cam0=520",
@@ -599,13 +620,45 @@ static bool readModels(const std::string& dir, std::vector<Reconstruction>& mode
 static int cmdExtract(int argc, char** argv) {
     SfmConfig cfg;
     std::set<std::string> seen;
-    std::string image, output;
+    std::string image, output, file_list;
     for (int i = 0; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") { printCommandHelp(*findCommand("extract")); return 0; }
         if (a == "--output" || a == "-o") {
             if (i + 1 >= argc) return usageError("extract", "--output: missing value");
             output = argv[++i];
+            continue;
+        }
+        if (a == "--file-list") {
+            if (!file_list.empty() || i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-')
+                return usageError("extract", H::extract_list_usage.get());
+            file_list = argv[++i];
+            continue;
+        }
+        if (a == "--image-colors") {
+            if (!seen.insert("image-colors").second || i + 1 >= argc)
+                return usageError("extract", H::extract_colors_usage.get());
+            try {
+                const JsonValue colors = json_parse(argv[++i]);
+                for (const auto& [folder, color] : colors.obj) {
+                    if (folder != ".")
+                        spirula::portable_path::scan(folder, true, [](std::string_view) {});
+                    // read_image_colors also serves extensible manifests. On
+                    // the command line, don't silently ignore typos or repeats.
+                    if (color.obj.empty() ||
+                        color.obj.size() != size_t(color.has("gamut")) + size_t(color.has("linear")))
+                        return usageError("extract", H::extract_colors_usage.get());
+                }
+                cfg.image_colors = spirula::read_image_colors(colors);
+                if (cfg.image_colors.size() != colors.obj.size())
+                    return usageError("extract", H::extract_colors_usage.get());
+                for (const auto& entry : cfg.image_colors)
+                    (void)colorspace::gamut_to_rec709(entry.second.gamut);
+            } catch (const std::invalid_argument&) {
+                return usageError("extract", H::extract_colors_usage.get());
+            } catch (const std::runtime_error&) {
+                return usageError("extract", H::extract_colors_usage.get());
+            }
             continue;
         }
         int r = tableFlag(cfg, CMD_EXTRACT, "extract", a, argc, argv, i, seen);
@@ -626,10 +679,11 @@ static int cmdExtract(int argc, char** argv) {
 
     // ---- directory (batch) ----
     if (fs::is_directory(image)) {
-        adoptFileColorSpace(cfg, image, seen);
+        // A piece cannot infer capture-wide colour settings from its own files.
+        if (file_list.empty()) adoptFileColorSpace(cfg, image, seen);
         fs::path outdir = output.empty() ? fs::path("features") : fs::path(output);
         ExtractStats st;
-        int rc = extractDirectory(image, outdir, cfg, st);
+        int rc = extractDirectory(image, outdir, cfg, st, false, nullptr, fs::u8path(file_list));
         if (rc) return rc;
         L::out(Tag::Extract, M::extract_dir_done,
                {(long long)st.images, (unsigned long long)st.features});
@@ -645,6 +699,8 @@ static int cmdExtract(int argc, char** argv) {
     }
 
     // ---- single image ----
+    if (!file_list.empty())
+        return usageError("extract", spirula::i18n::format(M::run_not_a_directory, {image}));
     if (!output.empty() && !canWriteFeatureFile(output)) {
         L::fail(Tag::Extract, M::extract_not_feature_file, {output});
         return 1;
@@ -700,13 +756,39 @@ static int cmdExtract(int argc, char** argv) {
 static int cmdMatch(int argc, char** argv) {
     SfmConfig cfg;
     std::set<std::string> seen;
-    std::string featdir, output;
+    std::string featdir, output, manifest_path;
+    MatchPartition split;
+    bool partitioned = false;
+    auto splitError = [] { return usageError("match", H::match_partition_usage.get()); };
     for (int i = 0; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") { printCommandHelp(*findCommand("match")); return 0; }
         if (a == "--output" || a == "-o") {
             if (i + 1 >= argc) return usageError("match", "--output: missing value");
             output = argv[++i];
+            continue;
+        }
+        if (a == "--manifest") {
+            if (i + 1 >= argc || !argv[i + 1][0]) return usageError("match", "--manifest: missing value");
+            manifest_path = argv[++i];
+            continue;
+        }
+        if (a == "--plan-pairs" || a == "--pair-plan" || a == "--shard" || a == "--join-shards") {
+            if (!seen.insert(a).second || i + 1 >= argc || !argv[i + 1][0] || argv[i + 1][0] == '-')
+                return splitError();
+            partitioned = true;
+            const std::string value = argv[++i];
+            if (a == "--plan-pairs" || a == "--shard") {
+                int& number = a == "--plan-pairs" ? split.count : split.index;
+                const auto end = value.data() + value.size();
+                const auto parsed = std::from_chars(value.data(), end, number);
+                if (parsed.ec != std::errc{} || parsed.ptr != end ||
+                    (a == "--plan-pairs" ? number <= 0 : number < 0)) return splitError();
+            } else if (a == "--pair-plan") {
+                split.plan = fs::u8path(value);
+            } else {
+                split.join_dir = fs::u8path(value);
+            }
             continue;
         }
         if (a == "--progress-dir") {
@@ -719,6 +801,14 @@ static int cmdMatch(int argc, char** argv) {
             std::string err;
             if (!cameraOverride(cfg, kind, argv[++i], seen, err))
                 return usageError("match", err);
+            continue;
+        }
+        if (a == "--rig") {
+            if (i + 1 >= argc) return usageError("match", "--rig: missing value");
+            RigDef d;
+            if (std::string err = parseRigArg(argv[++i], d); !err.empty())
+                return usageError("match", err);
+            cfg.rigs.push_back(std::move(d));
             continue;
         }
         if (a == "--sequence") {
@@ -736,7 +826,23 @@ static int cmdMatch(int argc, char** argv) {
         if (!featdir.empty()) return usageError("match", "unexpected argument '" + a + "'");
         featdir = a;
     }
-    if (std::string err = cfg.finalize(CMD_MATCH); !err.empty())
+    if (partitioned) {
+        if (output.empty()) return splitError();
+        const fs::path dest = fs::u8path(output);
+        if (split.count > 0) {
+            if (!split.plan.empty()) return splitError();
+            split.plan = dest;
+        } else {
+            if (split.index >= 0) split.shard = dest;
+            std::error_code ec;
+            if (split.plan.empty() || fs::equivalent(dest, split.plan, ec)) return splitError();
+            if (!split.join_dir.empty() &&
+                fs::equivalent(fs::absolute(dest).parent_path(), split.join_dir, ec))
+                return splitError();
+        }
+        if (!split.valid()) return splitError();
+    }
+    if (std::string err = finalizeStageConfig(cfg, CMD_MATCH, seen, manifest_path); !err.empty())
         return usageError("match", err);
     if (std::string err = cfg.resolveDevice(); !err.empty())
         return usageError("match", err);
@@ -747,12 +853,27 @@ static int cmdMatch(int argc, char** argv) {
     calib.setup = cfg.camera;
     const SensorCaptures sensors = loadSensorCaptures(cfg, !cfg.quiet);
     calib.sensors = &sensors;
+    std::vector<TrackFile> tracks;
+    if (!manifest_path.empty()) {
+        calib.manifest_path = std::move(manifest_path);
+        tracks = loadTracks(cfg);
+        calib.tracks = &tracks;
+        // Feature-only workers have no photo tree. When present, it also
+        // supplies the photo's own lens and EXIF GPS, just as in auto.
+        if (!cfg.image_dir.empty() && fs::is_directory(fs::u8path(cfg.image_dir)))
+            calib.image_dir = cfg.image_dir;
+        applyMetricGpsAuto(cfg, sensors, calib.image_dir);
+    }
     std::vector<FeatureSet> feats;
     MatchesDatabase db;
     MatchStats stats;
     if (int rc = matchFeatureDir(featdir, cfg, cfg.pairMode(), cfg.verify, feats, db, stats,
-                                 &calib))
+                                 &calib, nullptr, partitioned ? &split : nullptr))
         return rc;
+    if (partitioned && split.join_dir.empty()) {
+        if (!cfg.quiet) L::err(Tag::Match, M::wrote_file, {output});
+        return 0;
+    }
     if (cfg.verify)
         L::out(Tag::Match, M::match_done_inliers,
                {(long long)stats.kept, (long long)stats.pairs,
@@ -776,7 +897,7 @@ static int cmdMatch(int argc, char** argv) {
 static int cmdMap(int argc, char** argv) {
     SfmConfig cfg;
     std::set<std::string> seen;
-    std::string matchesPath, output;
+    std::string matchesPath, output, manifest_path;
     bool audit_first = false;
     for (int i = 0; i < argc; i++) {
         std::string a = argv[i];
@@ -784,6 +905,11 @@ static int cmdMap(int argc, char** argv) {
         if (a == "--output" || a == "-o") {
             if (i + 1 >= argc) return usageError("map", "--output: missing value");
             output = argv[++i];
+            continue;
+        }
+        if (a == "--manifest") {
+            if (i + 1 >= argc || !argv[i + 1][0]) return usageError("map", "--manifest: missing value");
+            manifest_path = argv[++i];
             continue;
         }
         if (a == "--progress-dir") {
@@ -831,8 +957,19 @@ static int cmdMap(int argc, char** argv) {
         else if (cfg.feature_dir.empty()) cfg.feature_dir = a;
         else return usageError("map", "unexpected argument '" + a + "'");
     }
-    if (std::string err = cfg.finalize(CMD_MAP); !err.empty()) return usageError("map", err);
-    if (std::string err = cfg.resolveDevice(); !err.empty()) return usageError("map", err);
+    // Only actual command-line overrides supersede verification's measured
+    // cameras. The capture manifest describes the same inputs match used.
+    const bool cam_args = sawCameraFlags(seen) || !cfg.camera.overrides.empty();
+    if (std::string err = finalizeStageConfig(cfg, CMD_MAP, seen, manifest_path); !err.empty())
+        return usageError("map", err);
+    // Global positioning can use Vulkan independently of bundle adjustment.
+    // A CPU-only solve needs no device discovery unless a selector was supplied.
+    const bool cpu_only = cfg.mapper_mode != "global" && cfg.mapper.ba_real == "cpu" &&
+                          cfg.mapper.ba_real_coarse == "cpu";
+    const char* env_device = cpu_only && !cfg.device_request_set ? spirula::env("VK_DEVICE") : nullptr;
+    if (!cpu_only || cfg.device_request_set || (env_device && *env_device)) {
+        if (std::string err = cfg.resolveDevice(); !err.empty()) return usageError("map", err);
+    }
     if (matchesPath.empty() || cfg.feature_dir.empty())
         return usageError("map", "a match database and a feature directory are required");
 
@@ -904,10 +1041,14 @@ static int cmdMap(int argc, char** argv) {
 
     // The camera setup, in order of authority: what the command line asked for,
     // else what verification recorded in matches.bin (D47), else derived here.
-    const bool cam_args = sawCameraFlags(seen) || !cfg.camera.overrides.empty();
+    const std::vector<TrackFile> tracks = loadTracks(cfg);
     CameraSetup cs;
     const bool from_db = !cam_args && loadCameraSetup(db, cs);
-    if (!from_db) cs = buildCameras(db.images, feats, cfg.camera);
+    if (!from_db) {
+        if (!manifest_path.empty())
+            applyFeatureLenses(cfg.camera, cfg.telemetry_inputs, tracks, db, feats);
+        cs = buildCameras(db.images, feats, cfg.camera);
+    }
     if (opt.verbose) {
         printCameraSetup(Tag::Map, cs, cfg.camera, db.images.size());
         if (from_db)
@@ -963,7 +1104,6 @@ static int cmdMap(int argc, char** argv) {
                                   : nullptr;
     PriorSource* mapped = priors ? static_cast<PriorSource*>(priors.get()) : exif_priors.get();
     // A camera track answers for that source too, and seeds the models.
-    const std::vector<TrackFile> tracks = loadTracks(cfg);
     std::unique_ptr<TrackPriors> track_priors =
         cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
     if (track_priors) mapped = track_priors.get();

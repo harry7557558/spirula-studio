@@ -9,6 +9,7 @@
 #include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
 #include "data/RoiDocument.h"
+#include "i18n/catalog/ClusterMachines.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Edit.h"
 #include "i18n/catalog/Gui.h"
@@ -113,7 +114,7 @@ void GuiApp::draw_batch() {
     refresh_presets();
     refresh_dataset_presets();
     refresh_mesh_presets();
-    check_batch_if_stale();
+    if (!_machines.target) check_batch_if_stale();
 
     draw_screen_header(&msg::batch_title);
 
@@ -128,10 +129,13 @@ void GuiApp::draw_batch() {
         draw_batch_progress();
         ImGui::Spacing();
     }
+    const bool locked = _machines.lock_batch();
+    ImGui::BeginDisabled(locked);
     draw_batch_rows();
+    ImGui::EndDisabled();
 
     ImGui::Spacing();
-    ImGui::BeginDisabled(_batch_active);
+    ImGui::BeginDisabled(_batch_active || locked);
     if (ui::IconTextButton(msg::batch_add_create, Icon::Film)) {
         _pick_row = -1;
         open_pick(PickAction::BatchSourceVideo, msg::batch_pick_source.get(),
@@ -179,6 +183,13 @@ void GuiApp::draw_batch() {
     }
 
     ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ui::Text(msg::machine_run_on);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(px(180.0f));
+    ui::ComboRaw("###machine_run_on", &_machines.target,
+                 {&msg::machine_local, &msg::screen_machines});
+    if (ImGui::GetContentRegionAvail().x > px(1050)) ImGui::SameLine();
     // A batch's own dataset or meshing task is not something else.
     const bool busy_elsewhere =
         !_batch_active && (dataset_busy() || _mesh.busy());
@@ -203,40 +214,48 @@ void GuiApp::draw_batch() {
         ui::help_on_hover(msg::batch_clear_unchecked_help);
         ImGui::EndDisabled();
     }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(busy_elsewhere);
-    if (ui::IconTextButton(msg::batch_start, Icon::Play, ui::Tone::Primary, ImVec2(px(160.0f), 0)))
-        request_start_batch(/*skip_invalid=*/false);
-    // The way past a row that cannot be fixed right now. Only offered once a
-    // check has actually found one, so it is never the first thing tried.
-    int bad = 0, live = 0;
-    if (_batch_checked)
-        for (const BatchRow& r : _batch) {
-            if (!r.enabled) continue;
-            live++;
-            bad += batch_has_error(r.issues) ? 1 : 0;
+    if (!_machines.target) {
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < px(160)) ImGui::NewLine();
+        ImGui::BeginDisabled(busy_elsewhere);
+        if (ui::IconTextButton(msg::batch_start, Icon::Play, ui::Tone::Primary, ImVec2(px(160.0f), 0)))
+            request_start_batch(/*skip_invalid=*/false);
+        // Only offer skipping invalid rows after a check has found one.
+        int bad = 0, live = 0;
+        if (_batch_checked)
+            for (const BatchRow& r : _batch) {
+                if (!r.enabled) continue;
+                live++;
+                bad += batch_has_error(r.issues) ? 1 : 0;
+            }
+        if (bad > 0 && bad < live) {
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < ui::IconTextButtonWidth(msg::batch_start_skip))
+                ImGui::NewLine();
+            if (ui::IconTextButton(msg::batch_start_skip, Icon::Play))
+                request_start_batch(/*skip_invalid=*/true);
         }
-    if (bad > 0 && bad < live) {
-        ImGui::SameLine();
-        if (ui::IconTextButton(msg::batch_start_skip, Icon::Play))
-            request_start_batch(/*skip_invalid=*/true);
-    }
-    ImGui::EndDisabled();
-    if (busy_elsewhere) {
-        ImGui::SameLine();
-        ui::TextColored(kDim, msg::batch_busy_elsewhere);
+        ImGui::EndDisabled();
+        if (busy_elsewhere) {
+            ImGui::SameLine();
+            ui::TextColored(kDim, msg::batch_busy_elsewhere);
+        }
     }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
 
-    if (!_batch_msg.empty())
+    if (_machines.target && _machines.draw_batch(_batch))
+        open_pick(PickAction::MachineJob, msg::machine_job_file.get(), FileDialog::Mode::File, {".json"});
+    if (!_batch_msg.empty() && !_machines.target)
         ui::TextColoredWrappedRaw(_batch_msg_err ? kErr : kOk, _batch_msg);
     if (_batch_save.failed())
         ui::TextColoredWrapped(kErr, emsg::save_failed, {_batch_save.error()});
 
-    draw_batch_issues();
-    draw_batch_command();
-    draw_batch_plan();
+    if (!_machines.target) {
+        draw_batch_issues();
+        draw_batch_command();
+        draw_batch_plan();
+    }
     draw_batch_confirm_modal();
     ImGui::EndChild();
 
@@ -532,7 +551,9 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
     bool in_run = false;
     for (const BatchTask& t : _batch_tasks) in_run = in_run || t.row == index;
     const BatchStatus st = !in_run && row.done ? BatchStatus::Done : row_status(_batch_tasks, index);
-    if (st != BatchStatus::Pending || (_batch_active && in_run)) {
+    if (_machines.target) {
+        _machines.draw_row_status(index, row);
+    } else if (st != BatchStatus::Pending || (_batch_active && in_run)) {
         ImGui::Indent(ImGui::GetFrameHeight() * 2.0f);
         draw_status_word(st);
         // The newest thing this row has to say: what went wrong if anything
@@ -634,7 +655,7 @@ void GuiApp::draw_batch_row_train(BatchRow& row, int index) {
     const float bw = ImGui::GetFrameHeight() + 6.0f;
     // One region column for all the runs, so they line up. A region given by
     // path still shows with none saved, so it can be turned off.
-    const std::string ds = !row.dataset.empty() ? row.dataset : batch_dataset_workspace(row);
+    const std::string ds = _machines.target ? row.dataset : batch_dataset_workspace(row);
     const std::vector<std::string> roi_files =
         ds.empty() ? std::vector<std::string>() : spirula::list_roi_files(ds);
     bool roi_column = !roi_files.empty();
@@ -663,9 +684,9 @@ void GuiApp::draw_batch_row_train(BatchRow& row, int index) {
 
     ui::Text(msg::batch_col_output);
     ImGui::SetNextItemWidth(-bw);
-    if (ui::InputTextWithHintRaw("##out", msg::batch_output_hint, &row.output_dir))
-        batch_edited();
-    ui::help_on_hover(msg::batch_output_help);
+    const auto& hint = _machines.target ? msg::machine_output_hint : msg::batch_output_hint;
+    if (ui::InputTextWithHintRaw("##out", hint, &row.output_dir)) batch_edited();
+    ui::help_on_hover(_machines.target ? msg::machine_output_help : msg::batch_output_help);
     ImGui::SameLine(0, px(2.0f));
     if (ui::ButtonRaw("...##out")) {
         _pick_row = index;
@@ -897,7 +918,7 @@ void GuiApp::draw_batch_row_common_dataset(BatchRow& row, int index) {
         open_pick(PickAction::BatchDataset, msg::batch_pick_dataset.get(),
                   FileDialog::Mode::Folder, {}, row.dataset);
     }
-    if (row.does(BatchStage::Dataset) && row.dataset.empty()) {
+    if (!_machines.target && row.does(BatchStage::Dataset) && row.dataset.empty()) {
         const std::string ws = batch_dataset_workspace(row);
         if (!ws.empty()) ui::TextDisabledRaw(ws);
     }

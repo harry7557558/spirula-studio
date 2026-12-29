@@ -14,6 +14,7 @@
 #include "core/CheckpointIO.h"
 #include "core/HostMemory.h"
 #include "core/SphericalVoronoi.h"
+#include "data/JsonWrite.h"
 
 #include <algorithm>
 #include <climits>
@@ -43,11 +44,11 @@ std::function<void()> g_checkpoint_writer_gate;
 
 
 // Runtime scalars and layout validation; run configuration lives in config.json.
-static std::string _build_state_json(EngineState& s, int step, bool full) {
+static std::string _build_state_json(EngineState& s, int step, bool full, bool verified) {
     std::ostringstream j;
     auto b = [](bool v) { return v ? 1 : 0; };
     j << "{\n";
-    j << "  \"format_version\": 1,\n";
+    j << "  \"format_version\": " << (verified ? 2 : 1) << ",\n";
     j << "  \"full_resume\": " << b(full) << ",\n";
     j << "  \"quant_codec\": \"joint_u_log_sqrt_g2_v1\",\n";
     j << "  \"quant_block_size\": 256,\n";
@@ -428,7 +429,7 @@ static void write_checkpoint(const CheckpointData& d, const std::vector<const vo
     ckpt::StagedFiles staged;
     staged.write(root / (basename.empty() ? "splat.ply" : basename + ".ply"), [&](std::ostream& ply) {
         write_ply(ply, d, device, files.y_up, files.region_camera_hash);
-    });
+    }, files.verified);
     if (d.bg != kNoRange) {
         staged.write(root / "background.webp", [&](std::ostream& webp) {
             ckpt::Skybox sky;
@@ -444,23 +445,50 @@ static void write_checkpoint(const CheckpointData& d, const std::vector<const vo
             if (!ckpt::export_skybox_webp(webp, sky, 2 * height, height, d.bg_transfer,
                                           d.bg_linear, transform, files.background_y_up))
                 throw std::runtime_error("failed to write checkpoint background.webp");
-        });
+        }, files.verified);
     }
     staged.write(root / (basename.empty() ? "state.tar" : basename + ".tar"), [&](std::ostream& tar) {
-        ckpt::tar_write_bytes(tar, "state.json", d.state_json.data(), d.state_json.size());
+        JsonWriter sums;
+        if (files.verified) sums.object();
+        const auto write_member = [&](const std::string& name, const auto& write) {
+            if (!files.verified) {
+                write(nullptr);
+                return;
+            }
+            spirula::Sha256 sha;
+            write(&sha);
+            sums.field(name.c_str(), sha.hex());
+        };
+        write_member("state.json", [&](spirula::Sha256* sha) {
+            ckpt::tar_write_bytes(tar, "state.json", d.state_json.data(), d.state_json.size(), sha);
+        });
         std::vector<char> scratch;
         for (size_t i = 0; i < d.members.size(); ++i) {
             const auto& m = d.members[i];
-            ckpt::tar_write_npy(tar, m.name + ".npy", d.source(i, device), d.ranges[i].bytes,
-                                m.dtype, device ? &scratch : nullptr);
+            const std::string name = m.name + ".npy";
+            write_member(name, [&](spirula::Sha256* sha) {
+                ckpt::tar_write_npy(tar, name, d.source(i, device), d.ranges[i].bytes,
+                                    m.dtype, device ? &scratch : nullptr, sha);
+            });
             if (device) check_device_copy();
         }
+        if (files.verified) {
+            const auto list = sums.end().str();
+            ckpt::tar_write_bytes(tar, "checksums.json", list.data(), list.size());
+        }
         ckpt::tar_finish(tar);
-    });
+    }, files.verified);
     staged.publish();
 }
 
 }  // namespace
+
+void engine_init_checkpoint_optimizer(const OptimConfig& config) {
+    if (engine().optim.initialized) return;
+    engine().optim.use_fused_proj_bwd_optim = config.use_fused_proj_bwd_optim;
+    engine_ensure_optim_state(config.sh_optim_bits, config.sh_value_bits,
+                              config.non_sh_optim_bits, config.use_per_splat_bias_correction);
+}
 
 void engine_save_checkpoint(std::string output_dir, bool full_dump, int step,
                             const CheckpointExport& files) {
@@ -468,7 +496,7 @@ void engine_save_checkpoint(std::string output_dir, bool full_dump, int step,
     backend::device_synchronize();
     check_device_copy();
     auto c = describe_checkpoint(full_dump, files.refinement_score);
-    c.data.state_json = _build_state_json(engine(), step, full_dump);
+    c.data.state_json = _build_state_json(engine(), step, full_dump, files.verified);
     write_checkpoint(c.data, &c.device, output_dir, files);
 }
 
@@ -505,7 +533,7 @@ CheckpointSubmission engine_try_save_checkpoint_async(
         lock.unlock();
         return {{}, reason};
     }
-    c.data.state_json = _build_state_json(engine(), step, full_dump);
+    c.data.state_json = _build_state_json(engine(), step, full_dump, files.verified);
     for (size_t i = 0; i < c.device.size(); ++i) {
         const auto& range = c.data.ranges[i];
         backend::memcpy_sync(host.get() + range.offset, c.device[i], range.bytes,

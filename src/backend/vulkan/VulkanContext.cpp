@@ -315,14 +315,10 @@ std::string selection_error() {
     return g_selection_error;
 }
 
-struct Enumeration {
-    std::vector<EnumeratedDevice> devices;
-    std::vector<backend::DeviceIssue> issues;  // parallel to devices
-};
+struct EnumerationInstance {
+    VkInstance handle = VK_NULL_HANDLE;
 
-const Enumeration& enumeration() {
-    static const Enumeration list = [] {
-        Enumeration out;
+    EnumerationInstance() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "Spirula Studio";
         app.apiVersion = VK_API_VERSION_1_2;
@@ -332,24 +328,49 @@ const Enumeration& enumeration() {
         enable_portability(ici, inst_exts);
         MvkSettings mvk;
         enable_mvk_settings(ici, inst_exts, mvk);
-        VkInstance inst = VK_NULL_HANDLE;
-        if (vkCreateInstance(&ici, nullptr, &inst) != VK_SUCCESS) return out;
+        if (vkCreateInstance(&ici, nullptr, &handle) != VK_SUCCESS) handle = VK_NULL_HANDLE;
+    }
+
+    ~EnumerationInstance() {
+        if (handle) vkDestroyInstance(handle, nullptr);
+    }
+    EnumerationInstance(const EnumerationInstance&) = delete;
+    EnumerationInstance& operator=(const EnumerationInstance&) = delete;
+
+    std::vector<VkPhysicalDevice> devices() const {
         uint32_t n = 0;
-        vkEnumeratePhysicalDevices(inst, &n, nullptr);
-        std::vector<VkPhysicalDevice> devices(n);
-        vkEnumeratePhysicalDevices(inst, &n, devices.data());
+        if (!handle || vkEnumeratePhysicalDevices(handle, &n, nullptr) != VK_SUCCESS || !n)
+            return {};
+        std::vector<VkPhysicalDevice> out(n);
+        if (vkEnumeratePhysicalDevices(handle, &n, out.data()) != VK_SUCCESS) return {};
+        out.resize(n);
+        return out;
+    }
+};
+
+struct Enumeration {
+    std::vector<EnumeratedDevice> devices;
+    std::vector<backend::DeviceIssue> issues;  // parallel to devices
+};
+
+const Enumeration& enumeration() {
+    static const Enumeration list = [] {
+        Enumeration out;
+        const EnumerationInstance inst;
+        const auto devices = inst.devices();
+        const auto n = devices.size();
         for (uint32_t i = 0; i < n; i++) {
             DeviceProbe p = probe_device(devices[i]);
             EnumeratedDevice d;
             d.index = (int)i;
             sel::probeIdentity(devices[i], &d);
+            if (d.driver.empty()) d.driver = std::to_string(d.props.driverVersion);
             d.vram_bytes = (uint64_t)device_local_vram(devices[i]);
             d.usable = p.required_ok;
             if (!p.required_ok) d.unusable_reason = p.unusable;
             out.devices.push_back(std::move(d));
             out.issues.push_back(device_issue(p));
         }
-        vkDestroyInstance(inst, nullptr);
         return out;
     }();
     return list;
@@ -814,7 +835,40 @@ DeviceInfo device_info(int index) {
     info.vram_bytes = d.vram_bytes;
     info.usable = d.usable;
     info.issue = vk::enumeration().issues[index];
+    info.driver = d.driver.c_str();
     return info;
+}
+
+uint64_t device_vram_headroom(int index) {
+    const auto& list = vk::enumerate_devices();
+    if (index < 0 || index >= (int)list.size()) return 0;
+    const auto& target = list[index];
+    if (sel::uuidIsZero(target.uuid) || !target.vram_bytes) return 0;
+
+    // Use the identity behind the public ordinal, not the order in which a
+    // second instance happens to report physical devices.
+    const vk::EnumerationInstance inst;
+    for (VkPhysicalDevice pd : inst.devices()) {
+        VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props.pNext = &id;
+        vkGetPhysicalDeviceProperties2(pd, &props);
+        if (!sel::uuidEquals(target.uuid, id.deviceUUID)) continue;
+        if (!vk::has_extension(pd, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) return 0;
+        const auto budget = spirula::vkmemory::queryBudget(pd);
+        uint64_t available = std::min(target.vram_bytes, budget.available_bytes);
+#ifdef _WIN32
+        // Some Windows drivers' Vulkan budgets don't reflect other processes.
+        // The adapter counter measures total dedicated usage, so use a
+        // separate ceiling instead of subtracting that usage twice.
+        if (props.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && available) {
+            const auto used = spirula::vkmemory::othersLocalBytes(pd, id);
+            available = std::min(available, target.vram_bytes - std::min(target.vram_bytes, used));
+        }
+#endif
+        return available;
+    }
+    return 0;
 }
 
 bool device_select(int index) {

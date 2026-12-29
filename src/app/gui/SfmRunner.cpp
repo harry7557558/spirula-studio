@@ -1031,7 +1031,17 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
     return argv;
 }
 
-void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
+void SfmRunner::require_capture_plan(const WorkspaceState& prior, const DatasetPlan& plan) {
+    // A distributed solve cannot adopt an existing model, matches, or feature
+    // stamps. Recomputing them needs consent even if a local run could reuse them.
+    if (prior.features || prior.matched || prior.matching_part || prior.model ||
+        prior.geometry || prior.dense || prior.aligned || plan.ask() ||
+        (prior.frames && (makes(plan[Step::Frames].act) || plan[Step::Frames].sort)) ||
+        (prior.masks && (makes(plan[Step::Masks].act) || plan[Step::Masks].why == Why::Unrecorded)))
+        throw std::runtime_error("Existing dataset outputs would be rebuilt; set rebuild to true to continue.");
+}
+
+void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft, const PrepareOnly& prepare_only) {
     std::optional<sfm::resume::WorkspaceLock> workspace_lock;
     auto fail = [&](const std::string& why) {
         workspace_lock.reset();
@@ -1090,8 +1100,15 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         const DatasetRecord rec = read_plan_record(ws.string(), job.prep);
         const PlanRequest req = job.request;
         DatasetPlan plan = plan_dataset(plan_job(job), prior, rec, req);
+        if (prepare_only && !req.redo_frames) require_capture_plan(prior, plan);
         if (!req.redo_frames && plan[Step::Frames].ask && !plan[Step::Frames].can_keep)
             return fail(spirula::i18n::msg::dataset::rerun_section_help.get());
+        if (prepare_only) {
+            bool made[kNumSteps] = {};
+            made[(int)Step::Frames] = makes(plan[Step::Frames].act) || plan[Step::Frames].sort;
+            made[(int)Step::Masks] = makes(plan[Step::Masks].act);
+            write_record_settings(ws.string(), mask_draft.settings, mask_draft.inputs, made);
+        }
         StepRecorder record(ws.string(), rec, std::move(mask_draft));
         auto say = [&](Step s) {
             for (const std::string& l : plan_log_lines(s, plan[s], ws.string()))
@@ -1145,6 +1162,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                 SfmJob now = job;
                 now.prep = p;
                 plan = plan_dataset(plan_job(now), prior, rec, req, &plan, Step::Masks);
+                if (prepare_only && !req.redo_frames) require_capture_plan(prior, plan);
                 apply_masks_plan(plan[Step::Masks], p);
                 say(Step::Masks);
                 if (makes(plan[Step::Masks].act))
@@ -1237,6 +1255,16 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             planned.model.push_back({"scan_views", "", views});
         }
         plan = plan_dataset(planned, prior, rec, req, &plan, Step::Model);
+        if (prepare_only) {
+            // Still under the native workspace lock, before any feature,
+            // mapping or alignment output can be created.
+            prepare_only(job, prep, lidar);
+            write_record_folders(ws.string(),
+                                 {prep.image_dir_cfg, prep.mask_dir_cfg, prep.mask_dir_flipped});
+            _prog.finish(StageStatus::Done);
+            _state = State::Done;
+            return;
+        }
         if (!scanner_only) say(Step::Model);
         const bool reuse_model = scanner_only || !makes(plan[Step::Model].act);
         if (!reuse_model) {
