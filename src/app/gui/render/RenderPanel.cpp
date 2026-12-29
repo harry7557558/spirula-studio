@@ -1019,7 +1019,8 @@ bool RenderSession::precision_field(double& value, double fps, double low, doubl
 }
 
 bool RenderSession::transition_slider(const char* id, double& value, double lo, double hi,
-                                      const char* fmt, double reset, double low, double high, double fps) {
+                                      const char* fmt, double reset, double low, double high, double fps,
+                                      bool logarithmic) {
     const auto widget = ImGui::GetID(id);
     if (_precision_id == widget) {
         ImGui::PushID(id);
@@ -1042,7 +1043,8 @@ bool RenderSession::transition_slider(const char* id, double& value, double lo, 
     }
     const bool unavailable = low > high;
     ImGuiSliderFlags flags = ImGuiSliderFlags_NoInput;
-    if (fps > 0) flags |= ImGuiSliderFlags_NoRoundToFormat;
+    if (logarithmic) flags |= ImGuiSliderFlags_Logarithmic;
+    if (fps > 0 || logarithmic) flags |= ImGuiSliderFlags_NoRoundToFormat;
     ImGui::BeginDisabled(unavailable);
     const bool changed = ui::SliderFloatRaw(id, &current, (float)drag_low, (float)drag_high,
                                            fmt, flags);
@@ -1075,7 +1077,7 @@ bool RenderSession::transition_slider(const char* id, double& value, double lo, 
     if (until >= 0) state.SetFloat(pending, -1);
     if (!changed && until < 0) return false;
     const double next = current <= (float)drag_low ? drag_low :
-                        current >= (float)drag_high ? drag_high : current;
+                        current >= (float)drag_high ? drag_high : shortest_decimal(current);
     if (next == value) return false;
     value = next;
     return true;
@@ -1094,7 +1096,7 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
     auto slider = [&](const char* id, float* v, double lo, double hi, const char* fmt, const Msg& name) {
         ImGui::SetNextItemWidth(w);
         ::gui::form_label(name.get());
-        double number = *v == (float)lo ? lo : *v == (float)hi ? hi : *v;
+        double number = shortest_decimal(*v);
         if (transition_slider(id, number, lo, hi, fmt, defaults[v - param], lo, hi, 0)) {
             *v = (float)number;
             changed = true;
@@ -1407,7 +1409,20 @@ void RenderSession::draw_effects_section(float full) {
                 project_changed();
             }
             ui::help_on_hover(msg::point_size_help);
-            if (ui::Checkbox(msg::point_cameras, &y.cameras)) project_changed();
+            if (s.view.ds && s.view.ds->num_cameras > 0) {
+                if (ui::Checkbox(msg::point_cameras, &y.cameras)) project_changed();
+                if (y.cameras) {
+                    ImGui::SetNextItemWidth(w);
+                    ::gui::form_label(msg::key_camera_size.get());
+                    double scale = shortest_decimal(y.camera_scale);
+                    if (transition_slider("##camera_scale", scale, 0.1, 10, "\xc3\x97%.2f",
+                                          1, 0.1, 10, 0, true)) {
+                        y.camera_scale = (float)scale;
+                        project_changed();
+                    }
+                    ui::help_on_hover(msg::point_camera_size_help);
+                }
+            }
         } else if (s.view.kind == SourceView::Mesh) {
             if (ui::Checkbox(msg::mesh_shade, &y.shade)) project_changed();
             ImGui::SameLine();

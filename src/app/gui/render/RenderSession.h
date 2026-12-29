@@ -445,7 +445,7 @@ private:
     void begin_precision(unsigned id, double value);
     bool precision_field(double& value, double fps, double low, double high);
     bool transition_slider(const char* id, double& value, double lo, double hi, const char* format,
-                           double reset, double low, double high, double fps);
+                           double reset, double low, double high, double fps, bool logarithmic = false);
     // A shot's start, its arrival's end, or its own way out's start or end (0..3).
     int _drag_shot = -1;
     int _drag_shot_part = 0;

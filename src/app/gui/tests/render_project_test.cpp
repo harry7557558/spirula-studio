@@ -318,6 +318,10 @@ void test_json_and_moves() {
         check(zoom("0.05") && value == kMinTransitionZoom && zoom("2") &&
               value == kMaxTransitionZoom && !zoom("0.049") && !zoom("2.01") &&
               !zoom("100") && !zoom("1s"), "transition zoom input matches the rendered range");
+        bool same = shortest_decimal(0.35f) == 0.35 && shortest_decimal(0.1f) == 0.1 &&
+                    shortest_decimal((float)kMinTransitionZoom) == kMinTransitionZoom;
+        for (float v = 0.1f; v < 10.0f; v *= 1.0007f) same = same && (float)shortest_decimal(v) == v;
+        check(same, "a float shows the decimal that was typed and reads back unchanged");
         const auto file = dir / "safe.json";
         RenderProject custom = p;
         custom.shots.assign(1, Shot{});
@@ -632,6 +636,7 @@ void test_looks() {
     l.style = p.sources[0].style;
     l.style.colour = true;
     l.style.point_px = 6.0f;
+    l.style.camera_scale = 3.0f;
     p.keys[2].looks.push_back(l);
     const std::vector<double> times = {0.0, 2.0, 4.0};
     SourceStyle a, b;
@@ -639,6 +644,7 @@ void test_looks() {
     p.look_at(0, 1.0, times, a, b, mix);
     check(!a.colour && b.colour && std::fabs(mix - 0.25f) < 1e-6,
           "between two looks the picture is mixed by how far along it is");
+    check(a.camera_scale == 1.5f && b.camera_scale == 1.5f, "camera markers glide between looks");
     check(a.point_px == 3.0f && b.point_px == 3.0f, "a size glides instead of being mixed");
     p.look_at(0, 5.0, times, a, b, mix);
     check(a == l.style && b == l.style && mix == 0.0f, "after the last look it is held");
@@ -651,6 +657,15 @@ void test_looks() {
     p.keys[1].looks.push_back({3, l.style});
     check(project_from_json(project_to_json(p)).keys[1].looks.empty(),
           "a look for a model the project does not have is dropped on reading");
+    check(q.sources[0].style.camera_scale == 1 && q.keys[2].looks[0].style.camera_scale == 3,
+          "missing camera scale defaults to one and keyed scale survives");
+    RenderProject separate = q;
+    separate.sources.resize(2);
+    separate.sources[0].style.camera_scale = 0.25f;
+    separate.sources[1].style.camera_scale = 10;
+    const auto models = project_from_json(project_to_json(separate));
+    check(models.sources[0].style.camera_scale == 0.25f && models.sources[1].style.camera_scale == 10,
+          "hidden cameras retain separate sizes per model");
 }
 
 void test_refit_after_delete() {

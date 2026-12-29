@@ -919,7 +919,7 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
     return s.gl->render(W, H, view, (PreviewProjection)proj,
                         intr[0] / (0.5f * W), intr[1] / (0.5f * H),
                         std::max(2.0f, dist), std::max(dist, 0.05f), target,
-                        style.cameras, 1.0f, false, &ps);
+                        style.cameras, style.camera_scale, false, &ps);
 }
 
 unsigned FrameRenderer::target(int index) {

@@ -64,6 +64,7 @@ constexpr int kNumPointStyles = 4;
 // How one model is drawn. Each field means something for one kind only.
 struct SourceStyle {
     PointStyle point_style = PointStyle::Circle;
+    float camera_scale = 1.0f;         // dataset camera markers, relative to the automatic size
     float point_px = 3.0f;              // screen styles, pixels at 1080 lines
     float sphere_radius = 0.004f;       // Sphere, fraction of the scene's size
     bool cameras = false;               // a reconstruction's own cameras
@@ -152,6 +153,8 @@ struct Shot {
 // way in and its way out.
 void transition_defaults(Transition t, float param[2], float colour[3], bool& camera);
 bool parse_transition_value(std::string text, double fps, double low, double high, double& value);
+// A float as its shortest decimal: 0.35 rather than 0.3499999940395355.
+double shortest_decimal(float value);
 void shot_defaults(Shot& s);
 void exit_defaults(ShotExit& e);
 
