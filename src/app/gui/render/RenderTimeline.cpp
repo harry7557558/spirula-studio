@@ -317,6 +317,7 @@ void RenderSession::draw_timeline() {
             const ImGuiIO& io = ImGui::GetIO();
             // A plain click on a selected key keeps the group, to drag it.
             if (io.KeyShift || io.KeyCtrl || !selected(hot)) click_select(hot, io.KeyCtrl, io.KeyShift);
+            else _last_clicked = hot;
             // At constant speed only the ends have a time of their own.
             const bool fixed = _project.motion.constant_speed && hot > 0 &&
                                hot + 1 < (int)_project.keys.size();
@@ -353,7 +354,7 @@ void RenderSession::draw_timeline() {
                 _sel[i] = (size_t)order[i] < sel.size() ? sel[(size_t)order[i]] : 0;
                 if (order[i] == _drag_key) dragged = (int)i;
             }
-            _drag_key = dragged;
+            _last_clicked = _drag_key = dragged;
             // The first key always has a lens of its own: the one it showed.
             if (!_project.keys[0].own_lens) {
                 RenderProject p = _project;
