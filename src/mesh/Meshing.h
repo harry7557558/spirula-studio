@@ -183,6 +183,10 @@ public:
     int num_kept()   const { return num_kept_; }
     int64_t max_delaunay_points() const { return max_points_; }
 
+    // `fn` hears at every camera rendered how much of the query is done, 0..1,
+    // and how many loops over the cameras the query takes.
+    void on_cameras(std::function<void(double, int)> fn);
+
     // True when the rasterize-and-sample (dataset / camera-intrinsics) path is
     // active, i.e. camera-based visibility culling is possible.
     bool has_render_cameras() const;

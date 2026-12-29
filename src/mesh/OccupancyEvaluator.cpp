@@ -40,6 +40,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meshing {
@@ -591,7 +592,7 @@ void OccupancyEvaluator::evaluate(const float* xyz, int n, float* occ_out) {
     upload(d_xyz.get(), xyz, (size_t)n*3);
     if (impl_->render_path()) {
         render_evaluate_occupancy(impl_->rctx, impl_->render_cam_indices.data(),
-            (int)impl_->render_cam_indices.size(), d_xyz, n, d_occ);
+            (int)impl_->render_cam_indices.size(), d_xyz, n, d_occ, {mlog::Stage::Occupancy});
         impl_->combine_static_occupancy(d_xyz, n, d_occ);
     } else {
         impl_->occupancy_ranges(d_xyz, n, d_occ);
@@ -631,11 +632,12 @@ void OccupancyEvaluator::bisect_edges(
         // a step a loop, as before, is the least a loop serves
         const int64_t room = std::min<int64_t>(
             camera_loop_points(kOccPointBytes, impl_->image_bytes, n_edges), INT_MAX);
-        for (int left = impl_->cfg.bisection_iters; left > 0;) {
-            int steps = 1;
-            while (steps < std::min(left, kBisectionStepsPerLoop) &&
-                   (((int64_t)2 << steps) - 1) * n_edges <= room)
-                ++steps;
+        int fit = 1;   // the steps a loop has room for
+        while (fit < kBisectionStepsPerLoop && (((int64_t)2 << fit) - 1) * n_edges <= room) ++fit;
+        int left = impl_->cfg.bisection_iters;
+        CameraLoop loop{mlog::Stage::Bisection, 0, (left + fit - 1) / fit};
+        for (; left > 0; ++loop.index) {
+            const int steps = std::min(left, fit);
             left -= steps;
             const size_t total = (((size_t)1 << steps) - 1) * n;   // step k's points start at (2^k - 1) n
             DBuf<float> d_pts(total * 3), d_occ(total);
@@ -651,7 +653,7 @@ void OccupancyEvaluator::bisect_edges(
                     upload(d_pts + 3 * (first + per * e0), stage.data(), 3 * per * m);
                 }
             }
-            render_evaluate_occupancy(impl_->rctx, idx, ncam, d_pts, (int)total, d_occ);
+            render_evaluate_occupancy(impl_->rctx, idx, ncam, d_pts, (int)total, d_occ, loop);
             std::fill(turns.begin(), turns.end(), (uint8_t)0);
             for (int k = 0; k < steps; ++k) {
                 if (k == 0) {
@@ -731,12 +733,13 @@ void OccupancyEvaluator::colorize(const float* verts, int n, float* rgb_out) {
         n, camera_loop_points(kColorPointBytes, 2 * impl_->image_bytes, kColorsPerLoop));
     DBuf<float> d_v((size_t)chunk*3);
     DBuf<float> d_c((size_t)chunk*3);
-    for (int64_t first = 0; first < n; first += chunk) {
+    CameraLoop loop{mlog::Stage::Color, 0, (int)(((int64_t)n + chunk - 1) / chunk)};
+    for (int64_t first = 0; first < n; first += chunk, ++loop.index) {
         const int count = (int)std::min<int64_t>(chunk, n - first);
         upload(d_v.get(), verts + 3 * (size_t)first, (size_t)count*3);
         if (render)
             render_evaluate_color(impl_->rctx, impl_->render_cam_indices.data(),
-                (int)impl_->render_cam_indices.size(), d_v, count, d_c);
+                (int)impl_->render_cam_indices.size(), d_v, count, d_c, loop);
         for_ranges(count, kPointsPerLaunch, "color", [&](int i, int m) {
             const float* v = d_v + 3 * (size_t)i;
             float* c = d_c + 3 * (size_t)i;
@@ -757,7 +760,7 @@ void OccupancyEvaluator::view_texel_density(const float* verts, int n, float* de
     DBuf<float> d_d((size_t)n);
     upload(d_v.get(), verts, (size_t)n*3);
     render_evaluate_view_density(impl_->rctx, impl_->render_cam_indices.data(),
-        (int)impl_->render_cam_indices.size(), d_v, n, d_d);
+        (int)impl_->render_cam_indices.size(), d_v, n, d_d, {mlog::Stage::TexelDensity});
     download(dens_out, d_d.get(), (size_t)n);
 }
 
@@ -779,14 +782,16 @@ void OccupancyEvaluator::merge_fields(const float* verts, int nv, float* dens_ou
     const int chunk = (int)std::min<int64_t>(
         std::max(np, 1), camera_loop_points(kOccPointBytes, fixed, kProbesPerLoop));
     DBuf<float> d_p((size_t)chunk * 3), d_o((size_t)chunk);
-    for (int64_t first = 0; first == 0 || first < np; first += chunk) {
+    CameraLoop loop{mlog::Stage::TexelDensity, 0,
+                    std::max(1, (int)(((int64_t)np + chunk - 1) / chunk))};
+    for (int64_t first = 0; first == 0 || first < np; first += chunk, ++loop.index) {
         const int m = (int)std::max<int64_t>(0, std::min<int64_t>(chunk, np - first));
         if (m > 0) upload(d_p.get(), probes + 3 * (size_t)first, (size_t)m * 3);
         // The vertices ride with the first loop. The others render as it does,
         // so a probe's value does not depend on the loop it lands in.
         render_evaluate_merge(impl_->rctx, impl_->render_cam_indices.data(),
                               (int)impl_->render_cam_indices.size(), d_v, first == 0 ? nv : 0,
-                              d_d, rgb_out ? d_c.get() : nullptr, d_p, m, d_o);
+                              d_d, rgb_out ? d_c.get() : nullptr, d_p, m, d_o, loop);
         if (m > 0) {
             impl_->combine_static_occupancy(d_p, m, d_o);
             download(occ_out + first, d_o.get(), (size_t)m);
@@ -800,6 +805,10 @@ void OccupancyEvaluator::merge_fields(const float* verts, int nv, float* dens_ou
         });
         download(rgb_out, d_c.get(), (size_t)nv * 3);
     }
+}
+
+void OccupancyEvaluator::on_cameras(std::function<void(double, int)> fn) {
+    if (impl_->rctx) render_context_on_progress(impl_->rctx, std::move(fn));
 }
 
 bool OccupancyEvaluator::has_render_cameras() const {

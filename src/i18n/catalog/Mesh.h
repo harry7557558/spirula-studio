@@ -522,8 +522,6 @@ SS_MSG(intrinsics_varied,
     TR("kamera iç parametreleri: her kamerada ayrı çözünürlük, model {0} -- "
        "işleme yolu hazır"));
 
-// Read back by the GUI to move the bar WITHIN a stage, so the two numbers must
-// stay separated by something -- see the note at the top of this file.
 SS_MSG(cameras_rendered,
     EN("cameras rendered: {0}/{1}"),
     JA("描画したカメラ: {0}/{1}"),
@@ -538,6 +536,21 @@ SS_MSG(cameras_rendered,
     NL("gerenderde camera's: {0}/{1}"),
     RU("отрисовано камер: {0}/{1}"),
     TR("işlenen kamera: {0}/{1}"));
+// The same where one stage renders the cameras several times.
+SS_MSG(cameras_rendered_pass,
+    EN("pass {0}/{1}, cameras rendered: {2}/{3}"),
+    JA("パス {0}/{1}、描画したカメラ: {2}/{3}"),
+    ZH_HANS("第 {0}/{1} 遍，已渲染相机：{2}/{3}"),
+    ZH_HANT("第 {0}/{1} 遍，已算繪相機：{2}/{3}"),
+    KO("패스 {0}/{1}, 렌더링한 카메라: {2}/{3}"),
+    DE("Durchgang {0}/{1}, gerenderte Kameras: {2}/{3}"),
+    FR("passe {0}/{1}, caméras rendues : {2}/{3}"),
+    ES("pasada {0}/{1}, cámaras renderizadas: {2}/{3}"),
+    PT("passagem {0}/{1}, câmeras renderizadas: {2}/{3}"),
+    IT("passaggio {0}/{1}, camere renderizzate: {2}/{3}"),
+    NL("ronde {0}/{1}, gerenderde camera's: {2}/{3}"),
+    RU("проход {0}/{1}, отрисовано камер: {2}/{3}"),
+    TR("geçiş {0}/{1}, işlenen kamera: {2}/{3}"));
 
 // ===========================================================================
 // The pipeline

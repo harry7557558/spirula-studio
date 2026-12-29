@@ -18,12 +18,22 @@
  * backend.
  */
 
+#include "mesh/MeshLog.h"
+
 #include <cstdint>
+#include <functional>
 
 namespace meshing {
 
 struct RenderContext;
 struct OccFusion;   // mesh/MeshingDevice.h
+
+// A loop over the cameras: the stage its log lines name, and which of the
+// `count` loops of one query it is.
+struct CameraLoop {
+    mlog::Stage stage;
+    int index = 0, count = 1;
+};
 
 // All pointers are HOST arrays, uploaded here, laid out as Meshing.h's
 // CameraParams; the splat params are raw (un-activated). `verbose` reports
@@ -38,6 +48,9 @@ RenderContext* render_context_create(
 
 void render_context_destroy(RenderContext*);
 
+// Told at every camera how much of the query is done, 0..1, and its loops.
+void render_context_on_progress(RenderContext*, std::function<void(double, int)> fn);
+
 int render_context_width(const RenderContext*, int cam_idx);
 int render_context_height(const RenderContext*, int cam_idx);
 int render_context_num_cameras(const RenderContext*);
@@ -51,7 +64,7 @@ void render_camera_moments(RenderContext*, int cam_idx, void* d_moments);
 // the context's OccFusion says. Points no camera saw are free (0).
 void render_evaluate_occupancy(
     RenderContext*, const int* cam_indices, int num_cams,
-    const float* d_xyz, int n, float* d_occ);
+    const float* d_xyz, int n, float* d_occ, const CameraLoop& loop);
 
 // Evaluate vertex color at device query points d_xyz [n*3], writing d_rgb [n*3]
 // (device, RGB in [0,1]). Per camera, renders the full-ray DC color + moments,
@@ -60,7 +73,7 @@ void render_evaluate_occupancy(
 // caller can fall back to the static density-weighted color.
 void render_evaluate_color(
     RenderContext*, const int* cam_indices, int num_cams,
-    const float* d_xyz, int n, float* d_rgb);
+    const float* d_xyz, int n, float* d_rgb, const CameraLoop& loop);
 
 // Evaluate the observed screen-space resolution at device query points d_xyz
 // [n*3]: d_dens [n] receives max over the cameras that see the point (frustum
@@ -68,7 +81,7 @@ void render_evaluate_color(
 // unit. Points seen by no camera get 0.
 void render_evaluate_view_density(
     RenderContext*, const int* cam_indices, int num_cams,
-    const float* d_xyz, int n, float* d_dens);
+    const float* d_xyz, int n, float* d_dens, const CameraLoop& loop);
 
 // The three above in one pass over the cameras, each rendered once: view
 // density and (with d_rgb) colour at d_verts [nv*3], occupancy at d_probes
@@ -76,7 +89,7 @@ void render_evaluate_view_density(
 void render_evaluate_merge(
     RenderContext*, const int* cam_indices, int num_cams,
     const float* d_verts, int nv, float* d_dens, float* d_rgb,
-    const float* d_probes, int np, float* d_occ);
+    const float* d_probes, int np, float* d_occ, const CameraLoop& loop);
 
 // Visibility cull: visible[v]=1 iff some cam in cam_indices[0..num_cams) (or
 // all when null/<=0) sees verts[v] unoccluded by other faces (HOST arrays).

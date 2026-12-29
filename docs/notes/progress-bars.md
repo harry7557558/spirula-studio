@@ -80,7 +80,16 @@ spends more in its levels, which the clock's pace estimate then follows.
 from the sizes known so far -- points, cut edges, raw faces, the mesh after
 each merge, the atlas's texels -- and writes the share done into its report
 (`app/RunReport.h`); each stage's real size revises the stages after it.
-Estimated sizes are raised a fifth, so revisions move the bar forward. The
+Estimated sizes are raised a fifth, so revisions move the bar forward. Inside
+a stage the loops over the cameras report at every camera
+(`MeshProgress::cameras`, tested by `mesh_stages`), so the bar moves and the
+time left stays current through a stage that takes an hour. How long a camera
+takes depends on the splats, the resolution and the device far more than on the
+points the table goes by, so once 5% of a loop is timed, the loops still to
+come are costed at the pace so far and only the rest of their stage by the
+table. A query whose points do not fit one loop takes several, which the log
+numbers. How much of a stage its loops take was read off a run of 956k splats
+and 480 cameras on an RTX 5070. The
 costs were measured on one run (993k splats, 226 cameras, RTX 3070 laptop,
 125 s): the 8192^2 texture alone was 42% of it, where the old stage table put
 everything after colouring in the last 9% of the bar. Replayed with the
