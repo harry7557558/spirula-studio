@@ -541,6 +541,18 @@ void test_json_and_moves() {
         check(!copy && framed.sources[0].placement.t[0] == 3, "legacy workspace matrix remains editable");
         save_project(framed, file.string());
         check(load_project(file.string()).sources[0].placement.t[1] == 2, "legacy framing survives migration");
+        const std::string camera = R"({"format":"spirula-render","version":1,"sources":[)"
+                                   R"({"path":"points.ply","style":{"camera_scale":1)";
+        std::ofstream(file) << camera << "}}]}";
+        auto points = load_project(file.string(), &copy);
+        check(!copy, "explicit default camera size allows Save");
+        points.sources.at(0).style.point_px = 5;
+        save_project(points, file.string());
+        check(load_project(file.string()).sources.at(0).style.point_px == 5,
+              "a project with explicit camera size one saves in place");
+        std::ofstream(file) << camera << R"(,"future":42}}]})";
+        load_project(file.string(), &copy);
+        check(copy, "default camera size does not hide unknown style fields");
         const std::string extra = R"({"format":"spirula-render","version":1,"output":{"future":42}})";
         std::ofstream(file) << extra;
         failed = false;
