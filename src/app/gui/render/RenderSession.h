@@ -16,9 +16,9 @@
 #include "app/gui/render/FlightFit.h"
 #include "app/gui/render/FrameRenderer.h"
 #include "app/gui/render/FrameSink.h"
+#include "app/gui/render/KeyClipboard.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
-#include "app/gui/render/KeyClipboard.h"
 #include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
@@ -209,7 +209,7 @@ private:
     void aim_ahead(Keyframe& k);
     void look_through(double time);
     // `fit`: the keys left move to keep the path as it was.
-    void delete_selected(bool fit = false);
+    void delete_selected(bool fit = false, bool cut = false);
     void select_only(int index);
     bool selected(int index) const;
     int single_selected() const;
@@ -436,12 +436,16 @@ private:
     int _lens_key = 0;
 
     // Timeline.
-    int _drag_key = -1;
-    double _drag_key_from = 0.0;
+    double _key_drag_span = 0;
+    int _click_key = -1;
+    void copy_keys(bool cut);
     KeyClipboard _clipboard, _duplicate;
     double _paste_at = 0;
     bool _paste_conflict = false, _duplicating = false, _box_keys = false;
     void paste_keys(KeyClipboard::Action mode);
+
+    int _drag_key = -1;
+    double _drag_key_from = 0.0;
     unsigned _precision_id = 0;
     std::string _precision_text;
     bool _precision_focus = false;

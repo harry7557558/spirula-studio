@@ -14,9 +14,9 @@
 #include "data/ImageDiscovery.h"
 #include "data/JsonWrite.h"
 #include "i18n/catalog/EditTransform.h"
+#include "i18n/catalog/KeyClipboard.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
-#include "i18n/catalog/KeyClipboard.h"
 
 #include "imgui.h"
 
@@ -204,7 +204,7 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
 
     if (_duplicating || _paste_conflict) return;
     if (copy_k || cut_k) {
-        if (_clipboard.copy(_project, _sel) && cut_k) delete_selected();
+        copy_keys(cut_k);
         return;
     }
     if (paste_k) {

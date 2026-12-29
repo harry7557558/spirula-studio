@@ -9,8 +9,8 @@
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
 #include "i18n/catalog/Gui.h"
-#include "i18n/catalog/Render.h"
 #include "i18n/catalog/KeyClipboard.h"
+#include "i18n/catalog/Render.h"
 
 #include "imgui.h"
 
@@ -54,7 +54,20 @@ float RenderSession::timeline_height() const {
     return ImGui::GetFrameHeightWithSpacing() + px(66.0f) + ImGui::GetStyle().ItemSpacing.y;
 }
 
+void RenderSession::copy_keys(bool cut) {
+    if (!_clipboard.copy(_project, _sel) || !cut) return;
+    if (_project.motion.constant_speed) {
+        const auto& visits = trajectory().key_times();
+        for (size_t i = 0; i < visits.size() && i < _project.keys.size(); ++i)
+            _project.keys[i].time = visits[i];
+        _project.motion.constant_speed = false;
+        note(msg::keys_speed_off.get());
+    }
+    delete_selected(false, true);
+}
+
 void RenderSession::paste_keys(KeyClipboard::Action mode) {
+    const bool constant = _project.motion.constant_speed;
     const auto result = (_duplicating ? _duplicate : _clipboard).paste(_project, _paste_at, _sel, mode);
     _paste_conflict = result == KeyClipboard::Result::Conflict;
     if (_paste_conflict) return;
@@ -65,6 +78,7 @@ void RenderSession::paste_keys(KeyClipboard::Action mode) {
     }
     if (result != KeyClipboard::Result::Applied) return;
     _playing = false;
+    if (constant) note(msg::keys_speed_off.get());
     _time = _paste_at;
     _sel_anchor = (int)(std::find(_sel.begin(), _sel.end(), 1) - _sel.begin());
     project_changed();
@@ -153,10 +167,12 @@ void RenderSession::draw_timeline() {
     _timeline_hovered = hovered;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float pad = px(10.0f);
-    const double span = T * 1.04 + 1e-6;
+    const double span = _drag_key >= 0 && _key_drag_span > 0 ? _key_drag_span : T * 1.04 + 1e-6;
     auto x_of = [&](double t) { return a.x + pad + (float)(t / span) * (w - 2.0f * pad); };
     auto t_of = [&](float x) {
-        return std::clamp((double)(x - a.x - pad) / std::max(w - 2.0f * pad, 1.0f) * span, 0.0, T);
+        const double t = (double)(x - a.x - pad) / std::max(w - 2.0f * pad, 1.0f) * span;
+        // A key drag can extend the path beyond its old end.
+        return _drag_key >= 0 ? t : std::clamp(t, 0.0, T);
     };
     dl->AddRectFilled(a, b, ImGui::GetColorU32(kFrameBg), px(8.0f));
     dl->AddRect(a, b, ImGui::GetColorU32(kLine), px(8.0f));
@@ -311,22 +327,30 @@ void RenderSession::draw_timeline() {
     dl->AddLine(ImVec2(xh, a.y + px(4.0f)), ImVec2(xh, b.y - px(2.0f)), head, px(2.0f));
     dl->AddCircleFilled(ImVec2(xh, a.y + px(5.0f)), px(4.5f), head);
 
-    // Input: a key is picked and dragged in time; anywhere else scrubs.
-    const double frame = 1.0 / fps;
     if (_duplicating && !_paste_conflict) {
-        _paste_at = std::round(t_of(mouse.x) * fps) / fps;
+        const double target = std::clamp((double)(mouse.x - a.x - pad) /
+                                         std::max(w - 2.0f * pad, 1.0f) * span, 0.0, span);
+        _paste_at = std::round(target * fps) / fps;
         for (const auto& key : _duplicate.keys)
             dl->AddCircle(ImVec2(x_of(_paste_at + key.time), key_y), px(6), head, 12, px(2));
         if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsMouseClicked(1)) _duplicating = false;
         else if (ImGui::IsKeyPressed(ImGuiKey_Enter) || (hovered && ImGui::IsMouseClicked(0)))
             paste_keys(KeyClipboard::Action::Ask);
+        else ui::SetTooltipWrapped(msg::keys_place_help);
         return;
     }
     if (_paste_conflict) {
         ImGui::OpenPopup("##collision");
         if (ImGui::BeginPopup("##collision")) {
             if (ui::Button(msg::overwrite_replace)) paste_keys(KeyClipboard::Action::Replace);
+            ui::help_on_hover(msg::keys_replace_help);
             if (ui::Button(msg::keys_insert)) paste_keys(KeyClipboard::Action::Insert);
+            ui::help_on_hover(msg::keys_insert_help);
+            if (ui::Button(msg::keys_append)) {
+                _paste_at = T + 1.0;
+                paste_keys(KeyClipboard::Action::Ask);
+            }
+            ui::help_on_hover(msg::keys_append_help);
             if (ui::Button(msg::render_cancel) || ImGui::IsKeyPressed(ImGuiKey_Escape))
                 _paste_conflict = _duplicating = false;
             if (!_paste_conflict) ImGui::CloseCurrentPopup();
@@ -334,6 +358,8 @@ void RenderSession::draw_timeline() {
         }
         return;
     }
+    // Input: a key is picked and dragged in time; anywhere else scrubs.
+    const double frame = 1.0 / fps;
     if (transition_shot >= 0) {
         _precision_exit = transition_exit;
         _precision_shot = transition_shot;
@@ -353,7 +379,9 @@ void RenderSession::draw_timeline() {
     } else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         if (hot >= 0) {
             const ImGuiIO& io = ImGui::GetIO();
-            // A plain click on a selected key keeps the group, to drag it.
+            // Keep the group until release so dragging any member moves all of it.
+            _click_key = !io.KeyShift && !io.KeyCtrl && selected(hot) ? hot : -1;
+            _key_drag_span = span;
             if (io.KeyShift || io.KeyCtrl || !selected(hot)) click_select(hot, io.KeyCtrl, io.KeyShift);
             // At constant speed only the ends have a time of their own.
             const bool fixed = _project.motion.constant_speed && hot > 0 &&
@@ -363,7 +391,7 @@ void RenderSession::draw_timeline() {
             _time = visits[(size_t)hot];
         } else {
             _box_keys = std::abs(mouse.y - key_y) < px(10);
-            _scrubbing = true;
+            _scrubbing = !_box_keys;
             _playing = false;
         }
     }
@@ -372,11 +400,13 @@ void RenderSession::draw_timeline() {
         const double dt = t_of(mouse.x) - t_of(ImGui::GetIO().MouseClickedPos[0].x);
         const double moved = std::round((_drag_key_from + dt) / frame) * frame;
         // Every selected key shifts together, so a group keeps its spacing.
-        const double shift = std::max(0.0, moved) - _project.keys[(size_t)_drag_key].time;
+        double shift = moved - _project.keys[(size_t)_drag_key].time;
+        for (int i = 0; i < (int)_project.keys.size(); ++i)
+            if (selected(i) || i == _drag_key) shift = std::max(shift, -_project.keys[(size_t)i].time);
         if (std::fabs(shift) > 1e-9) {
             for (int i = 0; i < (int)_project.keys.size(); i++)
                 if (selected(i) || i == _drag_key)
-                    _project.keys[(size_t)i].time = std::max(0.0, _project.keys[(size_t)i].time + shift);
+                    _project.keys[(size_t)i].time += shift;
             const double keep = _project.keys[(size_t)_drag_key].time;
             std::vector<uint8_t> sel = _sel;
             std::vector<int> order;
@@ -442,9 +472,17 @@ void RenderSession::draw_timeline() {
         _sel.assign(_project.keys.size(), 0);
         for (size_t i = 0; i < visits.size() && i < _sel.size(); ++i)
             _sel[i] = x_of(visits[i]) >= left && x_of(visits[i]) <= right;
-    } else if (_scrubbing && active) _time = std::round(t_of(mouse.x) / frame) * frame;
+    }
     if (!active) {
+        if (ImGui::IsMouseReleased(0) && ImGui::GetIO().MouseDragMaxDistanceSqr[0] < 4.0f) {
+            if (_click_key >= 0 && _click_key < (int)_project.keys.size()) select_only(_click_key);
+            if (_box_keys) _time = std::round(t_of(mouse.x) / frame) * frame;
+        }
+        _click_key = -1;
         _box_keys = false;
+    }
+    if (_scrubbing && active) _time = std::round(t_of(mouse.x) / frame) * frame;
+    if (!active) {
         _drag_key = -1;
         _drag_shot = -1;
         _scrubbing = false;
@@ -467,13 +505,18 @@ void RenderSession::draw_timeline() {
             }
             if (ui::MenuItem(msg::key_update)) update_key_from_view(one);
         }
-        if (ui::MenuItem(msg::keys_copy, "Ctrl+C")) _clipboard.copy(_project, _sel);
-        if (ui::MenuItem(msg::keys_cut, "Ctrl+X") && _clipboard.copy(_project, _sel)) delete_selected();
-        if (ui::MenuItem(msg::keys_paste, "Ctrl+V", false, !_clipboard.keys.empty())) {
+        const std::string ctrl = std::string(ctrl_key_label()) + "+";
+        if (ui::MenuItem(msg::keys_copy, (ctrl + "C").c_str())) copy_keys(false);
+        ui::help_on_hover(msg::keys_copy_help);
+        if (ui::MenuItem(msg::keys_cut, (ctrl + "X").c_str())) copy_keys(true);
+        ui::help_on_hover(msg::keys_cut_help);
+        if (ui::MenuItem(msg::keys_paste, (ctrl + "V").c_str(), false, !_clipboard.keys.empty())) {
             _paste_at = _time;
             paste_keys(KeyClipboard::Action::Ask);
         }
+        ui::help_on_hover_disabled(msg::keys_paste_help);
         if (ui::MenuItem(msg::keys_duplicate, "Shift+D")) _duplicating = _duplicate.copy(_project, _sel);
+        ui::help_on_hover(msg::keys_duplicate_help);
         if (ui::MenuItem(msg::key_delete, "X")) delete_selected();
         ImGui::EndPopup();
     }

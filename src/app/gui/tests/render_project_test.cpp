@@ -294,62 +294,6 @@ void test_json_and_moves() {
     }
     check(rigid, "transform_project moves the whole path rigidly");
 
-    {
-        RenderProject original;
-        original.sources.resize(2);
-        original.sources[0].path = "a";
-        original.sources[1].path = "b";
-        original.keys.resize(3);
-        original.keys[0].own_lens = true;
-        original.keys[0].lens.focal = 2;
-        original.keys[1].time = 2;
-        original.keys[1].hold = true;
-        original.keys[1].aim = true;
-        original.keys[1].target[0] = 4;
-        original.keys[1].roll = 15;
-        original.keys[1].pos[1] = 2;
-        original.keys[1].looks.push_back({1, SourceStyle{}});
-        original.keys[2].time = 5;
-        KeyClipboard clip;
-        using Action = KeyClipboard::Action;
-        using Result = KeyClipboard::Result;
-        std::vector<uint8_t> mask{0, 1, 1};
-        clip.copy(original, mask);
-        RenderProject dest = original;
-        std::swap(dest.sources[0], dest.sources[1]);
-        check(clip.paste(dest, 6, mask, Action::Ask) == Result::Applied && dest.duration() == 9 &&
-              dest.keys[3].hold && !dest.keys[3].own_lens && dest.keys[3].looks[0].source == 0 &&
-              mask == std::vector<uint8_t>({0,0,0,1,1}), "paste remaps looks and preserves spacing and inheritance");
-        check(dest.keys[3].aim && dest.keys[3].target[0] == 4 && dest.keys[3].roll == 15 &&
-              dest.keys[3].pos[1] == 2, "paste preserves an aimed pose and roll");
-        const auto old = project_to_json(dest);
-        const auto selection = mask;
-        check(!clip.copy(dest, {}) && clip.paste(dest, -1, mask, Action::Ask) == Result::Empty &&
-              project_to_json(dest) == old && mask == selection, "empty copy and invalid paste leave state intact");
-        check(clip.paste(dest, 2, mask, Action::Ask) == Result::Conflict && project_to_json(dest) == old &&
-              mask == selection,
-              "collision is atomic before choice");
-        check(clip.paste(dest, 2, mask, Action::Replace) == Result::Applied && dest.keys.size() == 5,
-              "replace only overlapping keys");
-        check(clip.paste(dest, 2, mask, Action::Insert) == Result::Applied && dest.keys.size() == 7 &&
-              dest.keys[3].time > 5, "insert moves later keys");
-        dest.keys.clear();
-        clip.paste(dest, 0, mask, Action::Ask);
-        check(dest.keys.front().own_lens && dest.keys.front().lens.focal == 2,
-              "inherited lens resolved when pasted first");
-        dest.sources.clear();
-        check(clip.paste(dest, 8, mask, Action::Ask) == Result::MissingSource && dest.keys.size() == 2,
-              "missing model leaves paste unapplied");
-        dest = original;
-        dest.output.fps = 24;
-        dest.keys[1].time = 1;
-        check(clip.paste(dest, 0, mask, Action::Replace) == Result::Applied && dest.keys.size() == 4 &&
-              dest.keys[1].time == 1 && !mask[1], "replace preserves keys between copied timestamps");
-        check(clip.paste(dest, 3, mask, Action::Insert) == Result::Applied &&
-              std::abs(dest.keys[4].time - (6.0 + 1.0 / 24)) < 1e-8,
-              "insert leaves one output frame after the copied span");
-    }
-
     // A model saved moved gets moved copies beside it; the originals stay.
     const fs::path dir = fs::temp_directory_path() / "spirula_render_project_test";
     fs::remove_all(dir);
@@ -565,6 +509,107 @@ void test_lens_glides() {
     const Lens held = p.lens_at(1);
     check(held.projection == Projection::Perspective && held.focal == 1.0,
           "across a change of projection the lens before is held");
+}
+
+void test_key_clipboard() {
+    {
+        RenderProject original;
+        original.sources.resize(2);
+        original.sources[0].path = "a";
+        original.sources[1].path = "b";
+        original.keys.resize(3);
+        original.keys[0].own_lens = true;
+        original.keys[0].lens.focal = 2;
+        original.keys[1].time = 2;
+        original.keys[1].hold = true;
+        original.keys[1].aim = true;
+        original.keys[1].target[0] = 4;
+        original.keys[1].roll = 15;
+        original.keys[1].pos[1] = 2;
+        original.keys[1].looks.push_back({1, SourceStyle{}});
+        original.keys[2].time = 5;
+        KeyClipboard clip;
+        using Action = KeyClipboard::Action;
+        using Result = KeyClipboard::Result;
+        std::vector<uint8_t> mask{0, 1, 1};
+        clip.copy(original, mask);
+        RenderProject dest = original;
+        std::swap(dest.sources[0], dest.sources[1]);
+        check(clip.paste(dest, 6, mask, Action::Ask) == Result::Applied && dest.duration() == 9 &&
+              dest.keys[3].hold && !dest.keys[3].own_lens && dest.keys[3].looks[0].source == 0 &&
+              mask == std::vector<uint8_t>({0,0,0,1,1}), "paste remaps looks and preserves spacing and inheritance");
+        check(dest.keys[3].aim && dest.keys[3].target[0] == 4 && dest.keys[3].roll == 15 &&
+              dest.keys[3].pos[1] == 2, "paste preserves an aimed pose and roll");
+        const auto old = project_to_json(dest);
+        const auto selection = mask;
+        check(!clip.copy(dest, {}) && clip.paste(dest, -1, mask, Action::Ask) == Result::Empty &&
+              project_to_json(dest) == old && mask == selection, "empty copy and invalid paste leave state intact");
+        check(clip.paste(dest, 2, mask, Action::Ask) == Result::Conflict && project_to_json(dest) == old &&
+              mask == selection,
+              "collision is atomic before choice");
+        check(clip.paste(dest, 2, mask, Action::Replace) == Result::Applied && dest.keys.size() == 5,
+              "replace only overlapping keys");
+        check(clip.paste(dest, 2, mask, Action::Insert) == Result::Applied && dest.keys.size() == 7 &&
+              dest.keys[3].time > 5, "insert moves later keys");
+        dest.keys.clear();
+        clip.paste(dest, 0, mask, Action::Ask);
+        check(dest.keys.front().own_lens && dest.keys.front().lens.focal == 2,
+              "inherited lens resolved when pasted first");
+        dest.sources.clear();
+        check(clip.paste(dest, 8, mask, Action::Ask) == Result::MissingSource && dest.keys.size() == 2,
+              "missing model leaves paste unapplied");
+        dest = original;
+        dest.output.fps = 24;
+        dest.keys[1].time = 1;
+        check(clip.paste(dest, 0, mask, Action::Replace) == Result::Applied && dest.keys.size() == 4 &&
+              dest.keys[1].time == 1 && !mask[1], "replace preserves keys between copied timestamps");
+        check(clip.paste(dest, 3, mask, Action::Insert) == Result::Applied &&
+              std::abs(dest.keys[4].time - (6.0 + 1.0 / 24)) < 1e-8,
+              "insert leaves one output frame after the copied span");
+    }
+
+    using Action = KeyClipboard::Action;
+    using Result = KeyClipboard::Result;
+    RenderProject p;
+    p.keys = {key(0, 0, 0, 0), key(2, 3, 0, 0), key(4, 3.5, 0, 0), key(6, 5, 0, 0)};
+    p.keys[0].own_lens = true;
+    p.output.fps = 30;
+    p.shots.resize(3);
+    p.shots[1].start = 2;
+    p.shots[2].start = 4;
+    KeyClipboard clip;
+    std::vector<uint8_t> mask{1, 0, 0, 0};
+    clip.copy(p, mask);
+    for (double offset : {-0.5, -0.1, 0.0, 0.1, 0.5}) {
+        auto copy = p;
+        check(clip.paste(copy, 2 + offset / 30, mask, Action::Ask) == Result::Conflict &&
+              project_to_json(copy) == project_to_json(p), "half-frame collision keeps the project intact");
+    }
+    auto copy = p;
+    check(clip.paste(copy, 2.02, mask, Action::Ask) == Result::Applied && copy.keys.size() == 5,
+          "more than half a frame apart does not collide");
+    copy = p;
+    check(clip.paste(copy, 2, mask, Action::Insert) == Result::Applied && copy.keys[2].time == 3 &&
+          copy.keys.back().time == 7 && copy.shots[0].start == 0 && copy.shots[1].start == 3 &&
+          copy.shots[2].start == 5, "one-key insert makes one second of room and carries shot starts");
+    copy = p;
+    clip.copy(copy, {1,1,0,0});
+    check(clip.paste(copy, 7, mask, Action::Ask) == Result::Applied && copy.keys[3].time == 6 &&
+          copy.keys[4].time == 7 && copy.keys[5].time == 9, "appending preserves the final key");
+    p.motion.constant_speed = true;
+    p.motion.ease = false;
+    p.motion.curve = Curve::Linear;
+    const auto visits = Trajectory(p).key_times();
+    clip.copy(p, {0,1,1,0});
+    check(std::abs(clip.keys.back().time - (visits[2] - visits[1])) < 1e-9,
+          "copy preserves displayed constant-speed spacing");
+    const auto before = project_to_json(p);
+    check(clip.paste(p, visits[1], mask, Action::Ask) == Result::Conflict && before == project_to_json(p),
+          "cancelled paste keeps constant speed and original times");
+    clip.copy(p, {1,0,0,0});
+    check(clip.paste(p, 5, mask, Action::Ask) == Result::Applied && !p.motion.constant_speed &&
+          p.keys[1].time == visits[1] && p.keys[2].time == visits[2] && p.keys[3].time == 5,
+          "constant-speed paste keeps visible times and lands on the playhead");
 }
 
 void test_key_times() {
@@ -1450,6 +1495,7 @@ int main() {
     test_closed_loop();
     test_lens_kept_on_sort();
     test_lens_glides();
+    test_key_clipboard();
     test_key_times();
     test_looks();
     test_refit_after_delete();

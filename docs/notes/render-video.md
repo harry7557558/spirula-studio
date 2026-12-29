@@ -150,6 +150,23 @@ is kept only if the camera accelerates less over the whole move
 failing that it is tried at half the strength, and at worst changes nothing
 and says so.
 
+### Editing keys on the timeline
+
+Drag across the key row to select a group without moving the playhead.
+Drag a selected key to move the group. Its first key stops at zero.
+Click and release one key without dragging to select just that key.
+
+Copy or cut the selection and paste at the playhead. Shift+D previews a
+duplicate. Click or press Enter to place it, or cancel with Escape or a
+right-click. Cutting or pasting with Constant speed on keeps the displayed
+times and switches Constant speed off. Copying alone leaves it on.
+
+When a pasted key lands within half a frame of an existing one, choose
+**Replace** to overwrite matching keys only, **Append** to start one second
+after the end, or **Insert and shift** to make room. Insert shifts later
+keys and shot starts by one second for a single key or by the group's
+duration plus one frame. A shot starting at zero stays there.
+
 ## Flying a path
 
 *Fly a path* records the viewport's own camera while the user flies it -- any
