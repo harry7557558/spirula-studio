@@ -3,7 +3,8 @@
 // encoder with axial RoPE, a DPT decoder and a full-resolution image branch.
 // Geometry predicts unit rays, unit normals and metric distance, and reads
 // pinhole, distorted and fisheye frames as they are (not panoramas); masks
-// predict one probability per class. src/ssnet/README.md.
+// predict one probability per class. A fast id runs its base at half size
+// and a small refiner pack brings the head back to full. src/ssnet/README.md.
 
 #include "nn/io/Fetch.h"
 #include "nn/io/OwnWeights.h"
@@ -19,6 +20,10 @@ namespace ssnet {
 enum class Task { Geometry, Masks };
 
 bool is_model_id(const std::string& id);
+// Whether `id` runs at half size with a refiner (spirula-*-fast), and its
+// full-size id, else null.
+bool is_fast_id(const std::string& id);
+const char* base_id(const std::string& id);
 // Comma-separated known ids, for a usage message; the second, of one task.
 std::string model_id_list();
 std::string model_id_list(Task task);
@@ -34,9 +39,12 @@ const nn::KnownWeights* known_weights(size_t& n);
 nn::WeightsIdentity identify(const std::string& path);
 
 // An id resolves to the file chosen for it, checked, else to its download,
-// fetched when missing; anything else must be a file that exists. Throws
-// nn::Error naming what to do.
+// fetched when missing (a fast id: its base, then its refiner pack); anything
+// else must be a file that exists. Throws nn::Error naming what to do.
 std::string resolve_model(const std::string& id_or_path);
+// The base model of a refiner pack, resolved as its id would be; empty for
+// any other file.
+std::string resolve_base(const std::string& refiner_path);
 
 // Whether `id_or_path` is a Spirula pack for `task`: an id of that task, or a
 // pack whose metadata says so. Reads the table of contents only; never throws
@@ -55,6 +63,9 @@ struct Options {
     int max_side = 1008;
     // Caps the encoder's patch grid when positive, by shrinking the frame.
     int max_tokens = 0;
+    // The network at half the working size, a refiner restoring it. Must match
+    // the loaded pack: Predictor::prepare sets it.
+    bool half = false;
 };
 
 struct GeometryOptions : Options {
@@ -70,11 +81,13 @@ struct GeometryOptions : Options {
 // Needs no model or device, so one frame's can be made on another thread
 // while the previous frame's pass runs.
 struct Input {
-    int width = 0, height = 0;           // the network's input and output
+    int width = 0, height = 0;           // the working size: the head's
+    int half_width = 0, half_height = 0; // the image branch's when Options::half, else 0
     int enc_width = 0, enc_height = 0;   // the encoder's, on the patch grid
     int out_width = 0, out_height = 0;   // what the head is resized to
     std::vector<float> encoder;          // [enc_height, enc_width, 3], normalized
-    std::vector<float> detail;           // [height, width, 5]: rgb in [-1, 1], x, y
+    std::vector<float> detail;           // [h, w, 5] of the image branch: rgb in [-1, 1], x, y
+    std::vector<float> pixels;           // half: [half_h, half_w, 12], (rgb - 0.5) * 4 by 2x2 cell
     std::vector<float> rgb;              // the working-size frame, for SSNET_DUMP only
 };
 
@@ -103,9 +116,15 @@ public:
     Predictor(const Predictor&) = delete;
     Predictor& operator=(const Predictor&) = delete;
 
-    // An id or a .sswp path. Throws nn::Error.
-    void load(const std::string& id_or_path);
+    // An id or a .sswp path; a refiner pack loads its base first. `refiner`
+    // pairs a base path with a refiner pack's path. Throws nn::Error.
+    void load(const std::string& id_or_path, const std::string& refiner = {});
     bool loaded() const;
+    // Whether a refiner is loaded: inputs come from prepare() below.
+    bool fast() const;
+    // ssnet::prepare with Options::half set for the loaded pack; any thread.
+    Input prepare(const float* rgb, int width, int height, int out_w, int out_h,
+                  Options opts = {}) const;
     void unload();
     uint64_t deviceBytes() const;
 

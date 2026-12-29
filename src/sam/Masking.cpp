@@ -458,7 +458,7 @@ bool Masker::prepare(const nn::Image& image, MaskStage& stage) const {
             nn::parallel_for((int64_t)f.size(), [src, dst](int64_t lo, int64_t hi) {
                 for (int64_t i = lo; i < hi; ++i) dst[i] = src[i] * (1.0f / 255.0f);
             }, /*min_chunk=*/65536);
-            st.input = ssnet::prepare(f.data(), rgb.width, rgb.height, st.scaled_w, st.scaled_h);
+            st.input = s.classes.prepare(f.data(), rgb.width, rgb.height, st.scaled_w, st.scaled_h);
             st.scaled = nn::Image();
         }
     } catch (const std::exception& e) {

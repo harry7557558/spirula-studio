@@ -120,7 +120,9 @@ int geometry_model_preflight(const std::string& id_or_path, bool depth, bool nor
         return 1;
     }
     if (is_ssnet(id_or_path)) {
-        reserve_file(ssnet::resolve_model(id_or_path));
+        const std::string path = ssnet::resolve_model(id_or_path);
+        reserve_file(path);
+        if (const std::string base = ssnet::resolve_base(path); !base.empty()) reserve_file(base);
         return 1;
     }
     std::string path = id_or_path;
@@ -329,8 +331,8 @@ GeometryInputs GeometryModel::prepareInputs(const std::vector<const float*>& rgb
     if (!impl_->is_ssnet) return in;
     in.d_.reset(new GeometryInputs::Data());
     for (size_t i = 0; i < rgb.size() && i < reqs.size(); ++i)
-        in.d_->ssnet.push_back(ssnet::prepare(rgb[i], reqs[i].width, reqs[i].height,
-                                              reqs[i].width, reqs[i].height));
+        in.d_->ssnet.push_back(impl_->ssnet.prepare(rgb[i], reqs[i].width, reqs[i].height,
+                                                    reqs[i].width, reqs[i].height));
     return in;
 }
 
@@ -390,9 +392,9 @@ GeometryPrediction GeometryModel::predict(const float* rgb, const GeometryReques
     if (impl_->is_marigold) return std::move(predictBatch({rgb}, {req})[0]);
     GeometryPrediction out;
     if (impl_->is_ssnet)
-        return ssnet_prediction(impl_->ssnet,
-                                ssnet::prepare(rgb, req.width, req.height, req.width, req.height),
-                                req);
+        return ssnet_prediction(
+            impl_->ssnet, impl_->ssnet.prepare(rgb, req.width, req.height, req.width, req.height),
+            req);
     if (impl_->is_moge) {
         moge::PredictOptions po;
         po.want_depth = req.want_depth;

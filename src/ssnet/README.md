@@ -21,6 +21,10 @@ two ids, so a file of theirs chosen with `spirula weights` draws no warning.
 | `spirula-masks-base` | Spirula mask base, the 360 camera preset's | 156 MB | 183 MB | 72 / 104 |
 | `spirula-masks-small` | Spirula mask small | 46 MB | 54 MB | 58 / 84 |
 
+Each has a `-fast` id (`spirula-geometry-base-fast`, ...): the same pack at
+half size plus a refiner pack of 23-41 KB from the same release, about 2.5x
+faster ("Fast mode" below). A fast id downloads both files.
+
 Geometry packs output rays, normal, logd, sky, see_through and valid; masks
 packs person, vehicle, animal, sky, water, glass, mirror, screen and valid.
 Base is a ViT-B encoder and small a ViT-S, with the same decoder, so a size
@@ -79,6 +83,42 @@ FP16 GEMMs 17 ms. FP16 im2col columns would be the next step.
 
 `ssnet_test --profile` with `SS_PROFILE=1` prints the per-kernel table.
 
+## Fast mode
+
+A refiner pack (`@refiner half_<width>x<depth>_dpt<n>`) pairs with the base
+pack of its task and size; `Predictor::load` of one resolves the base as its id
+would, so a file chosen with `spirula weights` is used too. `@source_step`
+records the base step it was trained on, but any step of that size loads.
+
+The working frame (longest side 1008) is padded to even sides by repeating
+the far edge, halved with the antialiased filter, and run through the whole
+network. The refiner, in FP32, reads the full frame's 2x2 cells as 12
+channels of `(rgb - 0.5) * 4`, the coarse head as guides (geometry: normals
+less the forward axis, logd, mask logits x 0.1; masks: logits x 0.1) and a
+1x1 projection of the head's 48 input channels, through 3x3 GELU convs on the
+half grid. A 1x1 conv and PixelShuffle(2) (`nn::conv_transpose_patch` with a
+per-tap bias) add its correction to the coarse head bilinearly doubled; rays
+are never corrected. `Network::forwardHalf`, planned by `planHalfArena`.
+
+| id | refiner | step | GPU ms at 1008x567 (RTX 5070), full / fast |
+|---|---|---|---|
+| `spirula-geometry-base-fast` | 24x2 | 25 500 | 124 / 49 |
+| `spirula-geometry-small-fast` | 24x2 | 29 500 | 111 / 45 |
+| `spirula-masks-base-fast` | 16x2 | 30 000 | 125 / 49 |
+| `spirula-masks-small-fast` | 24x2 | 10 000 | 103 / 45 |
+
+Times are a whole `Predictor` call, host resize included. Against the PyTorch
+FP32 reference from the same input (779x520, 980x545, 1008x371, so
+every crop path): per-channel mean relative error 4e-5 to 2.8e-3 and logit
+signs agreeing on at least 99.987% of pixels, while the refiner itself moves
+each channel 43-60 times that. On 65 real photos the refined heads were closer
+to the full-size model than plain bilinear doubling (normals 13.76 against
+13.97 degrees for base) and keep thin structures -- sky between branches,
+window bars, glass edges -- that doubling loses; fine texture stays softer
+than full size, and what the half-size pass misses outright (small distant
+objects) stays missed. Below a 1008 side the network runs under the 504 it
+was trained on.
+
 ## Geometry
 
 `Predictor::geometry`: rays are `normalize(raw[0:3] + (0,0,1))`, normals
@@ -131,6 +171,8 @@ lens switched off turns it back on, its black half known
 ```bash
 ./build_vulkan/ssnet_test                                   # resize and ids; SKIP without a pack
 ./build_vulkan/ssnet_test --model geometry-base.sswp --model masks-small.sswp
+./build_vulkan/ssnet_test --model geometry-base.sswp --refiner geometry-base-refiner.sswp
+./build_vulkan/ssnet_test --model F [--refiner R] --dump DIR IMG...   # raw heads as .npy
 SS_SSNET_DUMP=/tmp/ours ./build_vulkan/ssnet_test --model F --image IMG   # rgb, raw, scale
 ./build_vulkan/spirula geometry --check                     # includes native frames
 ```

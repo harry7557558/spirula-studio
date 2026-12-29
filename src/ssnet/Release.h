@@ -31,4 +31,30 @@ inline constexpr nn::FetchFile kMasksSmallFile{
     "masks-small.sswp",
     "d75c0dd68a03524101541f895699cf782c02c08af9364f91aab26bc8ef212752", 46271239ull};
 
+// Fast mode's refiner packs: each pairs with the pack of its task and size
+// (README.md, "Fast mode").
+inline constexpr nn::FetchFile kGeometryBaseRefinerFile{
+    "spirula-geometry-base-refiner-v2026.12.27.sswp",
+    "https://github.com/harry7557558/spirula-vision-models/releases/download/v2026.12.27/"
+    "geometry-base-refiner.sswp",
+    "9cd6e7be956418607fbfc3f1f48954a0910ecd48706c821f772115e54506c8f9", 38627ull};
+
+inline constexpr nn::FetchFile kGeometrySmallRefinerFile{
+    "spirula-geometry-small-refiner-v2026.12.27.sswp",
+    "https://github.com/harry7557558/spirula-vision-models/releases/download/v2026.12.27/"
+    "geometry-small-refiner.sswp",
+    "0485f8a8f8fc83f21ee84b27a66bd0e2f0ea7fd5c0f25e0c790d17d49429ee95", 38526ull};
+
+inline constexpr nn::FetchFile kMasksBaseRefinerFile{
+    "spirula-masks-base-refiner-v2026.12.27.sswp",
+    "https://github.com/harry7557558/spirula-vision-models/releases/download/v2026.12.27/"
+    "masks-base-refiner.sswp",
+    "7236d1615f6f538a977d191b7d697f028421eee954ec2adc3cee408af59e2e26", 23646ull};
+
+inline constexpr nn::FetchFile kMasksSmallRefinerFile{
+    "spirula-masks-small-refiner-v2026.12.27.sswp",
+    "https://github.com/harry7557558/spirula-vision-models/releases/download/v2026.12.27/"
+    "masks-small-refiner.sswp",
+    "69cad774ecb4544336ce176f73db25c09e6a9dbe154329a9c692ad7a6a96055c", 40501ull};
+
 }  // namespace ssnet

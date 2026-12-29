@@ -12309,6 +12309,92 @@ SS_MSG(geom_model_spirula_s_blurb,
     TR("46 MB, ortadan yaklaşık beşte bir hızlı. Balık gözü ve bozuk kareleri olduğu "
        "gibi okur; metrik derinlik, gökyüzü referanssız."));
 
+SS_MSG(geom_model_spirula_b_fast,
+    EN("Spirula base, fast"),
+    JA("Spirula ベース・高速"),
+    ZH_HANS("Spirula 中（快速）"),
+    ZH_HANT("Spirula 中（快速）"),
+    KO("Spirula 베이스, 빠름"),
+    DE("Spirula mittel, schnell"),
+    FR("Spirula moyen, rapide"),
+    ES("Spirula medio, rápido"),
+    PT("Spirula médio, rápido"),
+    IT("Spirula medio, veloce"),
+    NL("Spirula middel, snel"),
+    RU("Spirula средняя, быстрая"),
+    TR("Spirula orta, hızlı"));
+
+SS_MSG(geom_model_spirula_b_fast_blurb,
+    EN("Spirula base at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula base too."),
+    JA("Spirula ベース を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula ベース もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 中，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 中。"),
+    ZH_HANT("以半解析度執行 Spirula 中，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 中。"),
+    KO("Spirula 베이스를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 베이스도 내려받습니다."),
+    DE("Spirula mittel in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula mittel mit."),
+    FR("Spirula moyen à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula moyen."),
+    ES("Spirula medio a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula medio."),
+    PT("Spirula médio a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula médio."),
+    IT("Spirula medio a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula medio."),
+    NL("Spirula middel op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula middel."),
+    RU("Spirula средняя в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula средняя."),
+    TR("Yarı çözünürlükte Spirula orta, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula orta da indirilir."));
+
+SS_MSG(geom_model_spirula_s_fast,
+    EN("Spirula small, fast"),
+    JA("Spirula スモール・高速"),
+    ZH_HANS("Spirula 小（快速）"),
+    ZH_HANT("Spirula 小（快速）"),
+    KO("Spirula 스몰, 빠름"),
+    DE("Spirula klein, schnell"),
+    FR("Spirula petit, rapide"),
+    ES("Spirula pequeño, rápido"),
+    PT("Spirula pequeno, rápido"),
+    IT("Spirula piccolo, veloce"),
+    NL("Spirula klein, snel"),
+    RU("Spirula малая, быстрая"),
+    TR("Spirula küçük, hızlı"));
+
+SS_MSG(geom_model_spirula_s_fast_blurb,
+    EN("Spirula small at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula small too."),
+    JA("Spirula スモール を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula スモール もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 小，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 小。"),
+    ZH_HANT("以半解析度執行 Spirula 小，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 小。"),
+    KO("Spirula 스몰를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 스몰도 내려받습니다."),
+    DE("Spirula klein in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula klein mit."),
+    FR("Spirula petit à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula petit."),
+    ES("Spirula pequeño a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula pequeño."),
+    PT("Spirula pequeno a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula pequeno."),
+    IT("Spirula piccolo a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula piccolo."),
+    NL("Spirula klein op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula klein."),
+    RU("Spirula малая в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula малая."),
+    TR("Yarı çözünürlükte Spirula küçük, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula küçük da indirilir."));
+
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
     JA("MoGe-2 ベース"), ZH_HANS("MoGe-2 中"), ZH_HANT("MoGe-2 中"),
@@ -13295,6 +13381,92 @@ SS_MSG(model_spirula_masks_base_blurb,
        "небо, воду, стекло, зеркала, экраны и то, что за краем объектива; без кликов."),
     TR("156 MB, 360 kamera ön ayarının kullandığı. İnsanları, araçları, hayvanları, "
        "gökyüzünü, suyu, camı, aynaları, ekranları ve lensin dışını maskeler; tıklama yok."));
+
+SS_MSG(model_spirula_masks_base_fast_label,
+    EN("Spirula mask base, fast"),
+    JA("Spirula マスク ベース・高速"),
+    ZH_HANS("Spirula 蒙版 中（快速）"),
+    ZH_HANT("Spirula 遮罩 中（快速）"),
+    KO("Spirula 마스크 베이스, 빠름"),
+    DE("Spirula-Maske mittel, schnell"),
+    FR("Spirula masque moyen, rapide"),
+    ES("Spirula máscara media, rápida"),
+    PT("Spirula máscara média, rápida"),
+    IT("Spirula maschera media, veloce"),
+    NL("Spirula-masker middel, snel"),
+    RU("Spirula маска средняя, быстрая"),
+    TR("Spirula maske orta, hızlı"));
+
+SS_MSG(model_spirula_masks_base_fast_blurb,
+    EN("Spirula mask base at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula mask base too."),
+    JA("Spirula マスク ベース を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula マスク ベース もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 蒙版 中，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 蒙版 中。"),
+    ZH_HANT("以半解析度執行 Spirula 遮罩 中，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 遮罩 中。"),
+    KO("Spirula 마스크 베이스를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 마스크 베이스도 내려받습니다."),
+    DE("Spirula-Maske mittel in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula-Maske mittel mit."),
+    FR("Spirula masque moyen à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula masque moyen."),
+    ES("Spirula máscara media a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula máscara media."),
+    PT("Spirula máscara média a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula máscara média."),
+    IT("Spirula maschera media a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula maschera media."),
+    NL("Spirula-masker middel op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula-masker middel."),
+    RU("Spirula маска средняя в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula маска средняя."),
+    TR("Yarı çözünürlükte Spirula maske orta, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula maske orta da indirilir."));
+
+SS_MSG(model_spirula_masks_fast_label,
+    EN("Spirula mask small, fast"),
+    JA("Spirula マスク スモール・高速"),
+    ZH_HANS("Spirula 蒙版 小（快速）"),
+    ZH_HANT("Spirula 遮罩 小（快速）"),
+    KO("Spirula 마스크 스몰, 빠름"),
+    DE("Spirula-Maske klein, schnell"),
+    FR("Spirula masque petit, rapide"),
+    ES("Spirula máscara pequeña, rápida"),
+    PT("Spirula máscara pequena, rápida"),
+    IT("Spirula maschera piccola, veloce"),
+    NL("Spirula-masker klein, snel"),
+    RU("Spirula маска малая, быстрая"),
+    TR("Spirula maske küçük, hızlı"));
+
+SS_MSG(model_spirula_masks_fast_blurb,
+    EN("Spirula mask small at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula mask small too."),
+    JA("Spirula マスク スモール を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula マスク スモール もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 蒙版 小，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 蒙版 小。"),
+    ZH_HANT("以半解析度執行 Spirula 遮罩 小，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 遮罩 小。"),
+    KO("Spirula 마스크 스몰를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 마스크 스몰도 내려받습니다."),
+    DE("Spirula-Maske klein in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula-Maske klein mit."),
+    FR("Spirula masque petit à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula masque petit."),
+    ES("Spirula máscara pequeña a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula máscara pequeña."),
+    PT("Spirula máscara pequena a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula máscara pequena."),
+    IT("Spirula maschera piccola a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula maschera piccola."),
+    NL("Spirula-masker klein op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula-masker klein."),
+    RU("Spirula маска малая в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula маска малая."),
+    TR("Yarı çözünürlükte Spirula maske küçük, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula maske küçük da indirilir."));
 
 SS_MSG(model_spirula_masks_label,
     EN("Spirula mask small"),

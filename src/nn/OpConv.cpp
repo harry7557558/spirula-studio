@@ -277,7 +277,8 @@ void conv_transpose2x2(vk::Arena& arena, const Tensor& out, const Tensor& in,
 }
 
 void conv_transpose_patch(vk::Arena& arena, const Tensor& out, const Tensor& in,
-                          const Tensor& w_packed, const Tensor& bias, int patch, Act act) {
+                          const Tensor& w_packed, const Tensor& bias, int patch, Act act,
+                          const Tensor& tap_bias) {
     NN_CHECK(out.ndim == 3 && in.ndim == 3, "conv_transpose_patch expects [H, W, C]");
     NN_CHECK(patch > 0 && patch <= 16, "conv_transpose_patch: patch must be 1..16");
     const int64_t Hi = in.shape[0], Wi = in.shape[1], Ci = in.shape[2];
@@ -291,7 +292,9 @@ void conv_transpose_patch(vk::Arena& arena, const Tensor& out, const Tensor& in,
     vk::ArenaScope scope(arena);
     Tensor packed = arena_tensor(arena, DType::F32, Hi * Wi, Co * taps);
     // One bias serves every tap of a channel, so it belongs to the scatter.
-    linear(packed, in.view(Hi * Wi, Ci), w_packed);
+    LinearOpts lo;
+    lo.bias = tap_bias;
+    linear(packed, in.view(Hi * Wi, Ci), w_packed, lo);
 
     const KernelName entry = span_entry("misc.convt_scatter", {out, packed});
     ConvTScatterParams p{};

@@ -26,7 +26,8 @@ namespace vk = nn::vk;
 const float kMean[3] = {0.485f, 0.456f, 0.406f}, kStd[3] = {0.229f, 0.224f, 0.225f};
 
 struct Size {
-    int w = 0, h = 0;     // the network's input and output
+    int w = 0, h = 0;     // the working size, the head's
+    int bw = 0, bh = 0;   // the image branch's: w and h, or half of them rounded up
     int we = 0, he = 0;   // the encoder's, on the patch grid
 };
 
@@ -41,8 +42,10 @@ Size working_size(int width, int height, const Options& o) {
     for (int pass = 0;; ++pass) {
         z.w = std::max(1, (int)std::lround(width * s));
         z.h = std::max(1, (int)std::lround(height * s));
-        z.we = on_grid(z.w);
-        z.he = on_grid(z.h);
+        z.bw = o.half ? (z.w + 1) / 2 : z.w;
+        z.bh = o.half ? (z.h + 1) / 2 : z.h;
+        z.we = on_grid(z.bw);
+        z.he = on_grid(z.bh);
         const int64_t tokens = (int64_t)(z.we / 16) * (z.he / 16);
         if (o.max_tokens <= 0 || tokens <= o.max_tokens || tokens == 1 || pass == 32) break;
         s *= std::fmin(0.98, std::sqrt((double)o.max_tokens / (double)tokens));
@@ -94,24 +97,56 @@ Input prepare(const float* rgb, int width, int height, int out_w, int out_h,
         shrunk = nn::resize_rgb_bilinear(rgb, width, height, z.w, z.h);
         img = shrunk.data();
     }
-    in.encoder = z.we == z.w && z.he == z.h
-                     ? std::vector<float>(img, img + (size_t)z.w * z.h * 3)
-                     : nn::resize_rgb_bilinear(img, z.w, z.h, z.we, z.he);
+    std::vector<float> padded, half;
+    const float* branch = img;
+    if (opts.half) {
+        // The reference replicates the far edge of an odd side, then halves.
+        const int wp = 2 * z.bw, hp = 2 * z.bh;
+        const float* full = img;
+        if (wp != z.w || hp != z.h) {
+            padded.resize((size_t)wp * hp * 3);
+            for (int y = 0; y < hp; ++y)
+                for (int x = 0; x < wp; ++x)
+                    std::copy_n(&img[((size_t)std::min(y, z.h - 1) * z.w + std::min(x, z.w - 1)) * 3],
+                                3, &padded[((size_t)y * wp + x) * 3]);
+            full = padded.data();
+        }
+        half = nn::resize_rgb_bilinear(full, wp, hp, z.bw, z.bh);
+        branch = half.data();
+        in.half_width = z.bw;
+        in.half_height = z.bh;
+        // pixel_unshuffle's order: channel * 4 + dy * 2 + dx.
+        in.pixels.resize((size_t)z.bw * z.bh * 12);
+        float* px = in.pixels.data();
+        nn::parallel_for(z.bh, [&, px, full](int64_t y0, int64_t y1) {
+            for (int64_t y = y0; y < y1; ++y)
+                for (int x = 0; x < z.bw; ++x)
+                    for (int c = 0; c < 3; ++c)
+                        for (int d = 0; d < 4; ++d) {
+                            const size_t at = ((size_t)(2 * y + d / 2) * wp + 2 * x + d % 2) * 3 + c;
+                            px[((size_t)y * z.bw + x) * 12 + c * 4 + d] = (full[at] - 0.5f) * 4.0f;
+                        }
+        });
+    }
+    in.encoder = z.we == z.bw && z.he == z.bh
+                     ? std::vector<float>(branch, branch + (size_t)z.bw * z.bh * 3)
+                     : nn::resize_rgb_bilinear(branch, z.bw, z.bh, z.we, z.he);
     float* enc = in.encoder.data();
     nn::parallel_for((int64_t)z.he * z.we, [enc](int64_t lo, int64_t hi) {
         for (int64_t p = lo; p < hi; ++p)
             for (int c = 0; c < 3; ++c) enc[p * 3 + c] = (enc[p * 3 + c] - kMean[c]) / kStd[c];
     }, /*min_chunk=*/16384);
     // rgb * 2 - 1 and torch.linspace(-1, 1) over each axis.
-    in.detail.resize((size_t)z.w * z.h * 5);
-    nn::parallel_for(z.h, [&](int64_t y0, int64_t y1) {
+    const int bw = z.bw, bh = z.bh;
+    in.detail.resize((size_t)bw * bh * 5);
+    nn::parallel_for(bh, [&](int64_t y0, int64_t y1) {
         for (int64_t y = y0; y < y1; ++y) {
-            const float gy = z.h > 1 ? -1.0f + 2.0f * (float)y / (float)(z.h - 1) : -1.0f;
-            for (int x = 0; x < z.w; ++x) {
-                const size_t i = (size_t)y * z.w + x;
+            const float gy = bh > 1 ? -1.0f + 2.0f * (float)y / (float)(bh - 1) : -1.0f;
+            for (int x = 0; x < bw; ++x) {
+                const size_t i = (size_t)y * bw + x;
                 float* d = &in.detail[i * 5];
-                for (int c = 0; c < 3; ++c) d[c] = img[i * 3 + c] * 2.0f - 1.0f;
-                d[3] = z.w > 1 ? -1.0f + 2.0f * (float)x / (float)(z.w - 1) : -1.0f;
+                for (int c = 0; c < 3; ++c) d[c] = branch[i * 3 + c] * 2.0f - 1.0f;
+                d[3] = bw > 1 ? -1.0f + 2.0f * (float)x / (float)(bw - 1) : -1.0f;
                 d[4] = gy;
             }
         }
@@ -138,21 +173,35 @@ struct Predictor::Impl {
 
 Predictor::Impl::Pass Predictor::Impl::run(const Input& in, bool keep_work) {
     NN_CHECK(net.loaded, "ssnet: no model loaded");
-    NN_CHECK(in.width > 0 && in.height > 0 && in.out_width > 0 && in.out_height > 0 &&
-                 in.encoder.size() == (size_t)in.enc_width * in.enc_height * 3 &&
-                 in.detail.size() == (size_t)in.width * in.height * 5,
-             "ssnet: an input prepare() did not make");
+    const bool half = net.refiner.loaded;
+    NN_CHECK(half == (in.half_width > 0),
+             half ? "ssnet: a fast pack's input comes from Predictor::prepare"
+                  : "ssnet: a half-size input for a full-size pack");
     Pass pass;
-    const Size z = pass.z = {in.width, in.height, in.enc_width, in.enc_height};
+    Size& z = pass.z;
+    z.w = in.width;
+    z.h = in.height;
+    z.bw = half ? in.half_width : in.width;
+    z.bh = half ? in.half_height : in.height;
+    z.we = in.enc_width;
+    z.he = in.enc_height;
+    const int64_t branch = (int64_t)z.bw * z.bh;
+    NN_CHECK(z.w > 0 && z.h > 0 && in.out_width > 0 && in.out_height > 0 &&
+                 in.encoder.size() == (size_t)z.we * z.he * 3 &&
+                 in.detail.size() == (size_t)branch * 5 &&
+                 in.pixels.size() == (size_t)(half ? branch * 12 : 0),
+             "ssnet: an input prepare() did not make");
     const int out_w = in.out_width, out_h = in.out_height;
 
     const int C = net.channels;
     const bool resize = out_w != z.w || out_h != z.h;
     auto bytes = [](int64_t floats) { return vk::Arena::alignedBytes((uint64_t)floats * 4); };
-    const uint64_t inputs = bytes((int64_t)z.he * z.we * 3) + bytes((int64_t)z.h * z.w * 5) +
-                            bytes((int64_t)z.h * z.w * C) + bytes(1);
-    const uint64_t after =
-        std::max(net.planArena(z.he, z.we, z.h, z.w), resize ? bytes((int64_t)out_h * out_w * C) : 0);
+    const uint64_t inputs = bytes((int64_t)z.he * z.we * 3) + bytes(branch * 5) +
+                            (half ? bytes(branch * 12) : 0) + bytes((int64_t)z.h * z.w * C) +
+                            bytes(1);
+    const uint64_t plan = half ? net.planHalfArena(z.he, z.we, z.bh, z.bw, z.h, z.w)
+                               : net.planArena(z.he, z.we, z.h, z.w);
+    const uint64_t after = std::max(plan, resize ? bytes((int64_t)out_h * out_w * C) : 0);
     // The plan is exact to the byte where measured; the margin is for a kernel
     // that starts taking scratch.
     net.arena.reserve(inputs + after + after / 32 + (8ull << 20));
@@ -161,12 +210,19 @@ Predictor::Impl::Pass Predictor::Impl::run(const Input& in, bool keep_work) {
     {
         vk::ArenaScope scope(net.arena);
         Tensor vit = nn::arena_tensor(net.arena, DType::F32, z.he, z.we, 3, 1, 3);
-        Tensor det = nn::arena_tensor(net.arena, DType::F32, z.h, z.w, 5, 1, 3);
+        Tensor det = nn::arena_tensor(net.arena, DType::F32, z.bh, z.bw, 5, 1, 3);
+        Tensor pix = half ? nn::arena_tensor(net.arena, DType::F32, branch, 12) : Tensor();
         Tensor raw = nn::arena_tensor(net.arena, DType::F32, z.h, z.w, C, 1, 3);
         Tensor scale = nn::arena_tensor(net.arena, DType::F32, 1);
         nn::tensor_from_host(vit, in.encoder.data(), (int64_t)in.encoder.size());
         nn::tensor_from_host(det, in.detail.data(), (int64_t)in.detail.size());
-        net.forward(vit, det, raw, net.scale_head ? scale : Tensor());
+        const Tensor sc = net.scale_head ? scale : Tensor();
+        if (half) {
+            nn::tensor_from_host(pix, in.pixels.data(), (int64_t)in.pixels.size());
+            net.forwardHalf(vit, det, pix, raw, sc);
+        } else {
+            net.forward(vit, det, raw, sc);
+        }
         if (keep_work || !resize || dump.on()) {
             pass.work.resize((size_t)z.h * z.w * C);
             nn::tensor_to_host(raw, pass.work.data(), (int64_t)pass.work.size());
@@ -199,12 +255,32 @@ Predictor::Impl::Pass Predictor::Impl::run(const Input& in, bool keep_work) {
 Predictor::Predictor() : impl_(new Impl) {}
 Predictor::~Predictor() { unload(); }
 
-void Predictor::load(const std::string& id_or_path) {
+void Predictor::load(const std::string& id_or_path, const std::string& refiner) {
     unload();
-    impl_->net.load(resolve_model(id_or_path));
+    std::string path = resolve_model(id_or_path), head;
+    if (!refiner.empty()) {
+        head = resolve_model(refiner);
+    } else if (std::string base = resolve_base(path); !base.empty()) {
+        head = path;
+        path = std::move(base);
+    }
+    try {
+        impl_->net.load(path);
+        if (!head.empty()) impl_->net.loadRefiner(head);
+    } catch (...) {
+        impl_->net.release();
+        throw;
+    }
 }
 
 bool Predictor::loaded() const { return impl_->net.loaded; }
+bool Predictor::fast() const { return impl_->net.refiner.loaded; }
+
+Input Predictor::prepare(const float* rgb, int width, int height, int out_w, int out_h,
+                         Options opts) const {
+    opts.half = fast();
+    return ssnet::prepare(rgb, width, height, out_w, out_h, opts);
+}
 
 void Predictor::unload() {
     if (!impl_->net.loaded) return;

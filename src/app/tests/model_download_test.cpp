@@ -86,9 +86,15 @@ int main() {
             ++packs;
             require(!e.own_weights && e.url && e.sha256 && std::string(e.sha256).size() == 64,
                     "a Spirula masks entry is not a checked download");
+            // A fast entry fetches its full-size base first.
+            const gui::ModelEntry* base = e.base_id ? gui::find_model(e.base_id) : nullptr;
+            require(!e.base || (base && base->base == nullptr &&
+                                std::string(base->file) == e.base->file),
+                    "a fast Spirula masks entry does not name its listed base");
         }
-        require(packs == 2 && gui::find_model("spirula-masks-small"),
-                "Spirula mask base and small are not both listed");
+        require(packs == 4 && gui::find_model("spirula-masks-small") &&
+                    gui::find_model("spirula-masks-small-fast"),
+                "Spirula mask base and small, full and fast, are not all listed");
         // A file chosen for a downloadable entry stands in for its download.
         const fs::path conf = fixture.root / "config";
 #ifdef _WIN32

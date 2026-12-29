@@ -64,6 +64,12 @@ const std::vector<GeometryModel>& geometry_models() {
          &dmsg::geom_model_spirula_b_blurb, ssnet::kGeometryBaseFile.bytes},
         {"spirula-geometry-small", &dmsg::geom_model_spirula_s,
          &dmsg::geom_model_spirula_s_blurb, ssnet::kGeometrySmallFile.bytes},
+        {"spirula-geometry-base-fast", &dmsg::geom_model_spirula_b_fast,
+         &dmsg::geom_model_spirula_b_fast_blurb,
+         ssnet::kGeometryBaseFile.bytes + ssnet::kGeometryBaseRefinerFile.bytes},
+        {"spirula-geometry-small-fast", &dmsg::geom_model_spirula_s_fast,
+         &dmsg::geom_model_spirula_s_fast_blurb,
+         ssnet::kGeometrySmallFile.bytes + ssnet::kGeometrySmallRefinerFile.bytes},
         {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb, 0},
         {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
         {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
@@ -145,9 +151,11 @@ std::string geometry_own_weights_missing(const std::string& id) {
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     std::vector<PendingDownload> out;
 #ifdef SS_TOOL_GEOMETRY
-    if (const nn::FetchFile* f = pack_download(id);
-        f && app::own_weights_path(id).empty() && !file_is_cached(nn::cached_path(*f), f->bytes))
-        out.push_back(pending_download(*f));
+    // A fast id needs its full-size base pack as well as its refiner.
+    for (const char* k : {id.c_str(), ssnet::base_id(id)})
+        if (const nn::FetchFile* f = k ? pack_download(k) : nullptr;
+            f && app::own_weights_path(k).empty() && !file_is_cached(nn::cached_path(*f), f->bytes))
+            out.push_back(pending_download(*f));
     if (id == marigold::kModelId) {
         // Both maps: a run that later turns depth on should not stop for a second
         // install. The child checks the disk before anything streams.

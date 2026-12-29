@@ -17,13 +17,22 @@ struct Variant {
     const char* name;
     const char* task;   // the pack's @task and @size
     const char* size;
-    const nn::FetchFile* file;
+    const nn::FetchFile* file;    // a fast id's is its refiner pack
+    const char* base = nullptr;   // a fast id's full-size id
 };
 const Variant kVariants[] = {
     {"spirula-geometry-base", "Spirula base", "geometry", "base", &kGeometryBaseFile},
     {"spirula-geometry-small", "Spirula small", "geometry", "small", &kGeometrySmallFile},
     {"spirula-masks-base", "Spirula mask base", "masks", "base", &kMasksBaseFile},
     {"spirula-masks-small", "Spirula mask small", "masks", "small", &kMasksSmallFile},
+    {"spirula-geometry-base-fast", "Spirula base, fast", "geometry", "base",
+     &kGeometryBaseRefinerFile, "spirula-geometry-base"},
+    {"spirula-geometry-small-fast", "Spirula small, fast", "geometry", "small",
+     &kGeometrySmallRefinerFile, "spirula-geometry-small"},
+    {"spirula-masks-base-fast", "Spirula mask base, fast", "masks", "base",
+     &kMasksBaseRefinerFile, "spirula-masks-base"},
+    {"spirula-masks-small-fast", "Spirula mask small, fast", "masks", "small",
+     &kMasksSmallRefinerFile, "spirula-masks-small"},
 };
 
 // Earlier releases, still recognized in a file chosen for their id.
@@ -53,6 +62,16 @@ const char* task_name(Task t) { return t == Task::Geometry ? "geometry" : "masks
 }  // namespace
 
 bool is_model_id(const std::string& id) { return find(id) != nullptr; }
+
+bool is_fast_id(const std::string& id) {
+    const Variant* v = find(id);
+    return v && v->base;
+}
+
+const char* base_id(const std::string& id) {
+    const Variant* v = find(id);
+    return v ? v->base : nullptr;
+}
 
 std::string model_id_list() {
     std::string s;
@@ -99,9 +118,11 @@ nn::WeightsIdentity identify(const std::string& path) {
         }
         const nn::WeightPack pack(path);
         const std::string task = pack.meta("task"), size = pack.meta("size");
+        const bool refiner = !pack.meta("refiner").empty();
         out.family = true;
         for (const Variant& v : kVariants)
-            if (task == v.task && size == v.size) out.ids = {v.id};
+            if (task == v.task && size == v.size && refiner == (v.base != nullptr))
+                out.ids = {v.id};
         if (out.ids.empty())
             out.what = "a Spirula " + task + " model of size '" + size +
                        "', which no model id names";
@@ -112,6 +133,10 @@ nn::WeightsIdentity identify(const std::string& path) {
 }
 
 std::string resolve_model(const std::string& id_or_path) {
+    if (const Variant* v = find(id_or_path); v && v->base) {
+        resolve_model(v->base);
+        return nn::ensure_file(*v->file, "ssnet");
+    }
     if (const Variant* v = find(id_or_path)) {
         size_t n = 0;
         const nn::KnownWeights* known = known_weights(n);
@@ -123,6 +148,18 @@ std::string resolve_model(const std::string& id_or_path) {
              "'%s' is neither a known model id (%s) nor a file that exists",
              id_or_path.c_str(), model_id_list().c_str());
     return id_or_path;
+}
+
+std::string resolve_base(const std::string& refiner_path) {
+    if (find(refiner_path) || nn::weight_format(refiner_path) != nn::WeightFormat::Pack)
+        return {};
+    const nn::WeightPack pack(refiner_path);
+    if (pack.meta("refiner").empty()) return {};
+    const std::string task = pack.meta("task"), size = pack.meta("size");
+    for (const Variant& v : kVariants)
+        if (!v.base && task == v.task && size == v.size) return resolve_model(v.id);
+    nn::fail("'%s' refines a %s model of size '%s', which no model id names",
+             refiner_path.c_str(), task.c_str(), size.c_str());
 }
 
 bool is_task(const std::string& id_or_path, Task task) {

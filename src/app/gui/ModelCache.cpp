@@ -65,6 +65,22 @@ ModelEntry class_pack(const char* id, const nn::FetchFile& f, const spirula::i18
             f.sha256};
 }
 
+// Its refiner pack, run on the base pack at half size.
+ModelEntry fast_pack(const char* id, const nn::FetchFile& f, const char* base_id,
+                     const nn::FetchFile& base, const spirula::i18n::Msg& label,
+                     const spirula::i18n::Msg& blurb) {
+    ModelEntry e = class_pack(id, f, label, blurb);
+    e.base = &base;
+    e.base_id = base_id;
+    return e;
+}
+
+// The base is ready when chosen with `spirula weights` or downloaded.
+bool base_ready(const ModelEntry& e) {
+    return !e.base || !app::own_weights_path(e.base_id).empty() ||
+           file_is_cached(cache_file(e.base->file), e.base->bytes);
+}
+
 }  // namespace
 
 std::string human_bytes(uint64_t b) {
@@ -83,6 +99,12 @@ const std::vector<ModelEntry>& model_catalog() {
                    dmsg::model_spirula_masks_base_label, dmsg::model_spirula_masks_base_blurb),
         class_pack("spirula-masks-small", ssnet::kMasksSmallFile,
                    dmsg::model_spirula_masks_label, dmsg::model_spirula_masks_blurb),
+        fast_pack("spirula-masks-base-fast", ssnet::kMasksBaseRefinerFile, "spirula-masks-base",
+                  ssnet::kMasksBaseFile, dmsg::model_spirula_masks_base_fast_label,
+                  dmsg::model_spirula_masks_base_fast_blurb),
+        fast_pack("spirula-masks-small-fast", ssnet::kMasksSmallRefinerFile, "spirula-masks-small",
+                  ssnet::kMasksSmallFile, dmsg::model_spirula_masks_fast_label,
+                  dmsg::model_spirula_masks_fast_blurb),
         {"sam3-q4_0", "sam3-q4_0.ggml",
          &dmsg::model_sam3_label, &dmsg::model_sam3_blurb,
          0, true, MaskModelKind::Sam, nullptr, nullptr, nullptr, true},
@@ -134,6 +156,7 @@ std::string detector_path(const TextDetector& d) {
 
 bool model_is_cached(const ModelEntry& e) {
     if (e.own_weights) return !model_path(e).empty();
+    if (!base_ready(e)) return false;
     return !app::own_weights_path(e.id).empty() || file_is_cached(cache_file(e.file), e.bytes);
 }
 
@@ -183,6 +206,7 @@ const TextDetector* detector_for(const ModelEntry& e, const std::string& detecto
 
 uint64_t missing_download_bytes(const ModelEntry& e, const TextDetector* d) {
     uint64_t n = model_is_cached(e) || e.own_weights ? 0 : e.bytes;
+    if (!base_ready(e)) n += e.base->bytes;
     if (d && !detector_weights_ready(*d)) n += d->weights->bytes;
     if (d && !vocab_ready(*d)) n += d->vocab->bytes;
     return n;
@@ -303,6 +327,12 @@ void FileDownload::run_command(std::vector<std::string> argv) {
 
 bool FileDownload::start(const ModelEntry& e, const TextDetector* d) {
     if (e.own_weights && !model_is_cached(e)) return false;
+    if (!base_ready(e)) {
+        const nn::FetchFile& b = *e.base;
+        start(PendingDownload{b.url, cache_file(b.file), b.bytes, spirula::mirror_for(b.file, b.mirror),
+                              b.sha256});
+        return true;
+    }
     if (!model_is_cached(e)) {
         start(PendingDownload{e.url ? std::string(e.url) : std::string(kBaseUrl) + e.file,
                               cache_file(e.file), e.bytes, spirula::mirror_for(e.file, e.mirror),
