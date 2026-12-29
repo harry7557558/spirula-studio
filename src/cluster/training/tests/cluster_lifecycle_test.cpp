@@ -20,6 +20,7 @@ using namespace spirula::cluster;
 using namespace spirula::cluster::jobs_detail;
 using Type = JsonValue::Type;
 constexpr std::string_view photo = "P3\n1 1\n255\n0 0 0\n";
+constexpr std::string_view completed_record = R"({"status":"completed","final_checkpoint":true,"final_step":7})";
 
 void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
@@ -149,8 +150,7 @@ void write_checkpoint(const fs::path& path) {
     check(bool(out), "fixture checkpoint write failed");
 }
 
-void retry_upload() {
-    Fixture t;
+std::string retry_upload(Fixture& t) {
     auto b = trainer("b");
     Coordinator host(t.host, t.cache, "host", "test");
     const auto node = host.hooks("b");
@@ -173,8 +173,7 @@ void retry_upload() {
     config.object().field("preset", "3dgs");
     for (const auto& [key, value] : train_config_json_pairs(cfg)) config.field_raw(key, value);
     atomic_text(files / "config.json", config.end().str());
-    constexpr std::string_view record = R"({"status":"completed","final_checkpoint":true,"final_step":7})";
-    atomic_text(files / "run.json", record);
+    atomic_text(files / "run.json", completed_record);
     const double center[3]{};
     atomic_text(files / "scene_transform.json", spirula::scene_transform_json({}, "none", center));
     atomic_text(files / "run.ply", "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n");
@@ -215,9 +214,84 @@ void retry_upload() {
     const auto completed = task_status(host, job);
     check(phase(completed) == "completed" && field(completed, "detail", Type::String).str.empty() &&
           fs::u8path(field(completed, "output", Type::String).str) == output &&
-          read_small(output / "run.json", 4096) == record,
+          read_small(output / "run.json", 4096) == completed_record,
           "retry did not complete with the worker's real output");
     check(node.publish(result, fetch) == Receipt::AlreadyPublished, "completed upload was published twice");
+    return job;
+}
+
+void recover_publication(Fixture& t, const std::string& job) {
+    const auto output = fs::canonical(t.temp.root / "published" / job / "fit" / "attempt-1");
+    const auto run = output / "run.json";
+    const auto checkpoint = spirula::sha256_file(output / "run.tar");
+    const auto foreign = output.parent_path() / "attempt-1.partial" / "nested" / "sentinel";
+    const auto abandoned = output.parent_path() / "attempt-1.partial-123-456" / "sentinel";
+    atomic_text(foreign, "not coordinator-owned");
+    atomic_text(abandoned, "unknown provenance");
+
+    const auto restart = [&] {
+        Coordinator recovered(t.host, t.cache, "host", "test");
+        check(read_small(foreign, 64) == "not coordinator-owned" &&
+              read_small(abandoned, 64) == "unknown provenance", "restart removed foreign staging data");
+        return task_status(recovered, job);
+    };
+    const auto complete = [&] {
+        const auto task = restart();
+        check(phase(task) == "completed" &&
+              fs::u8path(field(task, "output", Type::String).str) == output &&
+              read_small(run, 4096) == completed_record &&
+              spirula::sha256_file(output / "run.tar") == checkpoint,
+              "restart lost an acknowledged result");
+    };
+    const auto conflict = [&] {
+        const auto task = restart();
+        check(phase(task) == "failed" && field(task, "output", Type::String).str.empty() &&
+              field(task, "detail", Type::String).str.find("cannot recover acknowledged cluster output") != std::string::npos,
+              "restart reported conflicting output as delivered");
+    };
+
+    complete();
+    const auto mtime = fs::last_write_time(run);
+    auto modified = std::string(completed_record);
+    modified[modified.find('7')] = '8';
+    atomic_text(run, modified);
+    fs::last_write_time(run, mtime);
+    conflict();
+    check(read_small(run, 4096) == modified, "restart overwrote modified output");
+
+    fs::remove(run);
+    conflict();
+    check(!fs::exists(run), "restart changed an incomplete output directory");
+    atomic_text(run, completed_record);
+
+    const auto extra = output / "extra";
+    atomic_text(extra, "foreign file");
+    conflict();
+    check(read_small(extra, 64) == "foreign file", "restart removed an extra file");
+    fs::remove(extra);
+    fs::create_directory(extra);
+    conflict();
+    check(fs::is_directory(extra), "restart removed an extra directory");
+    fs::remove(extra);
+
+    fs::remove(run);
+    fs::create_hard_link(t.temp.root / "worker-output" / "run.json", run);
+    conflict();
+    check(fs::hard_link_count(run) == 2, "restart replaced a linked output file");
+#ifndef _WIN32
+    fs::remove(run);
+    fs::create_symlink(t.temp.root / "missing", run);
+    conflict();
+    check(fs::is_symlink(fs::symlink_status(run)), "restart replaced a dangling output link");
+#endif
+
+    fs::remove_all(output);
+    fs::create_directory(output);
+    conflict();
+    check(fs::is_empty(output), "restart overwrote an empty destination directory");
+    fs::remove(output);
+    complete();  // Rebuild a missing destination from the durable result.
+    complete();
 }
 }  // namespace
 
@@ -225,7 +299,9 @@ int main() {
     try {
         cancel_before_delivery();
         cancel_after_delivery();
-        retry_upload();
+        Fixture t;
+        const auto job = retry_upload(t);
+        recover_publication(t, job);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 1;

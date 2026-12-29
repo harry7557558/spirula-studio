@@ -4,6 +4,8 @@
 #include "cluster/LocalControl.h"
 #include "cluster/jobs/JobFiles.h"
 #include "cluster/jobs/TaskFields.h"
+#include "cluster/store/ManifestPaths.h"
+#include "cluster/store/PathSafety.h"
 #include "cluster/training/BenchmarkJobs.h"
 #include "cluster/training/Capture.h"
 #include "cluster/training/MeshJobs.h"
@@ -14,12 +16,19 @@
 #include "data/JsonWrite.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <mutex>
 #include <set>
 #include <tuple>
 #include <unordered_set>
+
+#ifdef __linux__
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
 
 namespace spirula::cluster {
 namespace {
@@ -193,10 +202,43 @@ fs::path destination(const Submission& job, const Attempt& a) {
     return job.spec.output / a.job / a.task / ("attempt-" + std::to_string(a.number));
 }
 
-fs::path delivery_stage(const Submission& job, const Attempt& a) {
-    auto path = destination(job, a);
-    path += ".partial";
-    return path;
+void verify_delivery(const fs::path& output, Manifest files) {
+    if (!fs::is_directory(detail::plain_status(output)))
+        throw std::runtime_error("output is not a directory");
+    const ManifestPaths expected(std::move(files));
+    std::size_t matched = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(output)) {
+        const auto& path = entry.path();
+        const auto name = path.lexically_relative(output).generic_u8string();
+        if (name.find('\\') != std::string::npos) throw std::runtime_error("unexpected output path: " + name);
+        if (fs::is_directory(detail::plain_status(path))) {
+            if (!expected.is_directory(name)) throw std::runtime_error("unexpected output directory: " + name);
+        } else {
+            const auto* file = expected.file(name);
+            if (!file) throw std::runtime_error("unexpected output file: " + name);
+            if (fs::file_size(path) != file->blob.size || sha256_file(path) != file->blob.sha256)
+                throw std::runtime_error("output content differs from the acknowledged result: " + name);
+            ++matched;
+        }
+    }
+    if (matched != expected.files().size()) throw std::runtime_error("acknowledged output files are missing");
+}
+
+void install_delivery(const fs::path& stage, const fs::path& output) {
+    // POSIX rename may replace an empty directory created while delivery was in flight.
+#ifdef _WIN32
+    if (MoveFileExW(stage.c_str(), output.c_str(), 0)) return;
+    const std::error_code error(static_cast<int>(GetLastError()), std::system_category());
+#elif defined(__linux__) && defined(SYS_renameat2)
+    if (syscall(SYS_renameat2, AT_FDCWD, stage.c_str(), AT_FDCWD, output.c_str(), RENAME_NOREPLACE) == 0) return;
+    const std::error_code error(errno, std::generic_category());
+#elif defined(__APPLE__)
+    if (renamex_np(stage.c_str(), output.c_str(), RENAME_EXCL) == 0) return;
+    const std::error_code error(errno, std::generic_category());
+#else
+    const auto error = std::make_error_code(std::errc::operation_not_supported);
+#endif
+    throw fs::filesystem_error("cannot install cluster output", stage, output, error);
 }
 
 std::string new_id() {
@@ -289,14 +331,10 @@ struct Coordinator::Impl {
                 if (state->phase != TaskPhase::Completed && state->phase != TaskPhase::Cancelled &&
                     state->phase != TaskPhase::Failed && state->phase != TaskPhase::Blocked) job.index(spec);
                 try {
-                    for (auto a = current; a.number; --a.number) {
-                        const auto staging = delivery_stage(job, a);
-                        if (!fs::exists(staging)) continue;
-                        fs::remove_all(resolve_path(job.spec.output, staging.lexically_relative(job.spec.output).generic_u8string()));
-                    }
-                    if (state->result && state->result->manifest && !fs::exists(destination(job, state->result->attempt)))
-                        deliver(job, *state->result, nullptr);
-                } catch (const std::exception& e) { publishing[key(current)] = e.what(); }
+                    if (state->result && state->result->manifest) deliver(job, *state->result, nullptr);
+                } catch (const std::exception& e) {
+                    publishing[key(current)] = "cannot recover acknowledged cluster output: " + std::string(e.what());
+                }
             }
             std::unique_lock<std::mutex> lock(mutex);
             advance(job, lock);
@@ -593,12 +631,25 @@ struct Coordinator::Impl {
 
     Receipt deliver(const Submission& job, const TaskResult& result, VerifiedResult* pending, double* rate = nullptr) {
         const auto& a = result.attempt;
-        const auto output = destination(job, a);
+        const auto requested = destination(job, a);
         fs::create_directories(job.spec.output);
-        resolve_path(job.spec.output, output.lexically_relative(job.spec.output).generic_u8string());
+        const auto output = resolve_path(job.spec.output, requested.lexically_relative(job.spec.output).generic_u8string());
+        const bool exists = fs::exists(output);
+        if (exists && pending) throw std::runtime_error("cluster output directory already exists");
+
+        const auto& table = *result.manifest;
+        const auto encoded = read_small(scheduler.result_blob(table), table_limit);
+        Sha256 digest;
+        digest.update(reinterpret_cast<const std::uint8_t*>(encoded.data()), encoded.size());
+        if (encoded.size() != table.size || digest.hex() != table.sha256)
+            throw std::runtime_error("acknowledged result manifest hash or size mismatch");
+        auto manifest = decode_manifest(encoded);
+        if (exists) {
+            verify_delivery(output, std::move(manifest));
+            return Receipt::Published;
+        }
+
         fs::create_directories(output.parent_path());
-        if (fs::exists(output)) throw std::runtime_error("cluster output directory already exists");
-        const auto manifest = decode_manifest(read_small(scheduler.result_blob(*result.manifest), table_limit));
         std::uint64_t bytes = 0;
         for (const auto& entry : manifest) {
             if (entry.blob.size > std::numeric_limits<std::uint64_t>::max() - bytes)
@@ -606,9 +657,8 @@ struct Coordinator::Impl {
             bytes += entry.blob.size;
         }
         const auto space = cache.reserve_output(output.parent_path(), bytes);
-        auto stage = delivery_stage(job, a);
-        if (!fs::create_directory(stage)) throw std::runtime_error("cluster output staging directory already exists");
-        Temporary staging{std::move(stage)};
+        // ponytail: Leave crash leftovers alone; the receipt can be delivered using a fresh stage.
+        Temporary staging{reserve_file_directory(output)};
         for (const auto& entry : manifest) {
             copy_verified(scheduler.result_blob(entry.blob), entry.blob, resolve_path(staging.path, entry.path));
             cache.written(space, entry.blob.size);
@@ -640,7 +690,7 @@ struct Coordinator::Impl {
             const auto verdict = scheduler.publish_result(std::move(*pending));
             if (verdict != Receipt::Published) return verdict;
         }
-        fs::rename(staging.path, output);
+        install_delivery(staging.path, output);
         staging.path.clear();
         return Receipt::Published;
     }
