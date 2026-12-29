@@ -318,6 +318,7 @@ void RenderSession::reset_history() {
     _precision_id = 0;
     _hist.assign(1, Step{project_to_json(_project), &msg::hist_start, _src_uid});
     _head = 0;
+    _last_clicked = -1;
 }
 
 void RenderSession::commit_history() {
@@ -421,7 +422,10 @@ void RenderSession::goto_step(int i) {
     _asked_close.clear();
     reconcile_sources();
     // Same keys, same selection: undoing a move leaves the camera in hand.
-    if (_sel.size() != _project.keys.size()) _sel.assign(_project.keys.size(), 0);
+    if (_sel.size() != _project.keys.size()) {
+        _sel.assign(_project.keys.size(), 0);
+        _last_clicked = -1;
+    }
     project_changed();
 }
 
@@ -625,7 +629,7 @@ int RenderSession::single_selected() const {
 void RenderSession::select_only(int index) {
     _sel.assign(_project.keys.size(), 0);
     if (index >= 0 && index < (int)_sel.size()) _sel[(size_t)index] = 1;
-    _sel_anchor = index;
+    _last_clicked = _sel_anchor = index;
 }
 
 // A list's click: alone, Ctrl toggles one, Shift takes the run from the
@@ -634,6 +638,7 @@ void RenderSession::click_select(int index, bool ctrl, bool shift) {
     const int n = (int)_project.keys.size();
     if (index < 0 || index >= n) return;
     _sel.resize((size_t)n, 0);
+    _last_clicked = index;
     if (shift && _sel_anchor >= 0 && _sel_anchor < n) {
         if (!ctrl) _sel.assign((size_t)n, 0);
         const int a = std::min(_sel_anchor, index), b = std::max(_sel_anchor, index);
@@ -851,7 +856,7 @@ void RenderSession::delete_selected(bool fit) {
     _project.keys = std::move(kept);
     if (fit) refit_keys(_project, before, 1.0 / std::max(_w2s.s, 1e-12));
     _sel.assign(_project.keys.size(), 0);
-    _sel_anchor = -1;
+    _last_clicked = _sel_anchor = -1;
     project_changed();
 }
 
@@ -1252,7 +1257,7 @@ void RenderSession::refit_flight() {
     _project.end = p.end;
     _fit.length = _project.keys.back().time - _project.keys.front().time;
     _sel.assign(_project.keys.size(), 0);
-    _sel_anchor = -1;
+    _last_clicked = _sel_anchor = -1;
     _time = 0.0;
     project_changed();
     _fit_keys = keys_json();
@@ -1344,6 +1349,10 @@ bool RenderSession::xform_frame(XformFrame& f, XformKind kind) {
             c[d] = v.size() % 2 ? v[v.size() / 2]
                                 : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
         }
+    } else if (n > 1 && _pivot == 3 && selected(_last_clicked) && _last_clicked < (int)keys.size()) {
+        const Keyframe& k = keys[(size_t)_last_clicked];
+        if (k.aim)
+            for (int d = 0; d < 3; d++) c[d] = k.target[d];
     }
     to_shared(c, f.pivot);
     for (int a = 0; a < 3; a++)
@@ -1536,6 +1545,8 @@ bool RenderSession::on_viewport_input(const ViewportInput& in) {
         // S on one camera is its zoom; on several, their spread.
         const bool fov = _xform.kind() == XformKind::Scale && single_selected() >= 0;
         if (r == TransformTool::Result::Cancelled) {
+            // Esc also activates keyboard navigation, which masks hover until the mouse moves.
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::SetNavCursorVisible(false);
             _project.keys = _xform_from;
             project_changed();
         } else {
@@ -1608,7 +1619,7 @@ bool RenderSession::on_viewport_input(const ViewportInput& in) {
         _press_key = -1;
         if (in.shift || in.ctrl) click_select(_hot, in.ctrl, in.shift);
         else if (!selected(_hot)) select_only(_hot);
-        else _press_key = _hot;
+        else _last_clicked = _press_key = _hot;
         _time = key_visit(_hot);
         // Pressing on a camera and dragging moves it, the way a handle does.
         if (selected(_hot)) begin_xform(XformKind::Move, in.x, in.y, true);

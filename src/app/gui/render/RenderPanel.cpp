@@ -613,10 +613,11 @@ void RenderSession::draw_keys_section(float full) {
         ImGui::SameLine();
         if (ui::KeyButton(msg::key_pick_target, 0.0f, "T", _pick_target && !_pick_focus)) start_pick(false);
         ui::help_on_hover(msg::keys_pick_many_help);
-        const Msg* pivots[3] = {&xmsg::pivot_origin, &xmsg::pivot_median, &xmsg::pivot_mean};
+        const Msg* pivots[] = {&xmsg::pivot_origin, &xmsg::pivot_median,
+                               &xmsg::pivot_mean, &msg::key_target};
         ImGui::SetNextItemWidth(full * 0.55f);
         ::gui::form_label(xmsg::pivot.get());
-        combo_msgs("##pivot", &_pivot, pivots, 3);
+        combo_msgs("##pivot", &_pivot, pivots, 4);
         ui::help_on_hover(xmsg::pivot_help);
     }
 

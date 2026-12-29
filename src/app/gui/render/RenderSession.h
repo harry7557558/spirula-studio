@@ -361,10 +361,11 @@ private:
 
     std::vector<uint8_t> _sel;           // one flag per key
     int _sel_anchor = -1;                // where a Shift-click range starts
+    int _last_clicked = -1;             // the other end of a Shift-click range
     float _smooth_strength = 0.5f;
     int _smooth_what = 0;
     // What several keys turn and scale about: 0 the origin, 1 their median,
-    // 2 their mean.
+    // 2 their mean, 3 the last camera's target (mean if unavailable).
     int _pivot = 1;
     float _cam_size = 1.0f;
     double _time = 0.0;                  // the playhead, seconds
