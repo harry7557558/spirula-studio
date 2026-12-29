@@ -316,6 +316,8 @@ const Trajectory& RenderSession::trajectory() {
 
 void RenderSession::reset_history() {
     _precision_id = 0;
+    _click_key = -1;
+    _paste_conflict = _duplicating = _box_keys = false;
     _hist.assign(1, Step{project_to_json(_project), &msg::hist_start, _src_uid});
     _head = 0;
     _last_clicked = -1;
@@ -826,9 +828,10 @@ void RenderSession::look_through(double time) {
     _panel->set_view_lens((int)c.lens.projection, (float)lens_fov(c.lens));
 }
 
-void RenderSession::delete_selected(bool fit) {
+void RenderSession::delete_selected(bool fit, bool cut) {
     const RenderProject before = _project;
     std::vector<Keyframe> kept;
+    std::vector<Lens> shown;
     // A deleted key's own lens passes to the next key that has none, so the
     // zoom still reaches it.
     bool carry = false;
@@ -842,19 +845,26 @@ void RenderSession::delete_selected(bool fit) {
         }
         if (first < 0) first = i;
         kept.push_back(k);
-        if (carry && !k.own_lens) {
+        shown.push_back(before.lens_at(i));
+        if (!cut && carry && !k.own_lens) {
             kept.back().own_lens = true;
             kept.back().lens = carried;
         }
         carry = false;
     }
     if (kept.size() == before.keys.size()) return;
-    if (!kept.empty() && !kept[0].own_lens) {
+    const bool promoted = !kept.empty() && !kept[0].own_lens;
+    if (promoted) {
         kept[0].own_lens = true;
         kept[0].lens = before.lens_at(first);
     }
     _project.keys = std::move(kept);
     if (fit) refit_keys(_project, before, 1.0 / std::max(_w2s.s, 1e-12));
+    if (cut) {
+        _clipboard.promoted = keep_lenses(_project, shown);
+        if (promoted) _clipboard.promoted[0] = 1;
+        _clipboard.promoted_lens_state = project_to_json(_project);
+    }
     _sel.assign(_project.keys.size(), 0);
     _last_clicked = _sel_anchor = -1;
     project_changed();
