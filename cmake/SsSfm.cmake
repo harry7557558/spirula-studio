@@ -135,7 +135,7 @@ list(LENGTH _sfm_blobs _sfm_nblobs)
 message(STATUS "SfM SPIR-V: ${_sfm_nblobs} blobs "
     "(reals: ${SS_SFM_REALS}; losses: ${SS_SFM_LOSSES})")
 
-ss_embed_spirv(_sfm_embed_sources ${_sfm_embed_cpp} ${_sfm_spirv_dir}/blobs.txt
+ss_embed_spirv(_sfm_embed_target ${_sfm_embed_cpp} ${_sfm_spirv_dir}/blobs.txt
     "Embedding SfM SPIR-V (${_sfm_nblobs} blobs)"
     BLOBS ${_sfm_blobs} FLAGS --sfm)
 
@@ -147,7 +147,6 @@ list(FILTER SS_SFM_SOURCES EXCLUDE REGEX "/tests/")
 
 add_library(ss_sfm STATIC
     ${SS_SFM_SOURCES}
-    ${_sfm_embed_sources}
     # Instantiated once for the repository. As archive members these are only
     # pulled in when nothing else provides them, so spirula-gui -- which links
     # the engine, and with it the same TUs -- sees no duplicate definition.
@@ -162,7 +161,8 @@ add_library(ss_sfm STATIC
     ${SS_SRC}/external/miniz.c
 )
 target_include_directories(ss_sfm PUBLIC ${SS_SRC})
-target_link_libraries(ss_sfm PUBLIC ss_vulkan Threads::Threads ss_i18n)
+target_link_libraries(ss_sfm PUBLIC ss_vulkan Threads::Threads ss_i18n
+    PRIVATE ${_sfm_embed_target})
 
 # The learned frontend (src/aliked/) is optional: it sits on the inference
 # layer, which is SS_BUILD_SAM. Without it `--features aliked-*` is a
@@ -183,6 +183,7 @@ target_compile_options(ss_sfm PRIVATE
 if(MSVC)
     # Pipeline.cpp exceeds COFF's section limit with the header-only mapper.
     target_compile_options(ss_sfm PRIVATE /bigobj)
+    target_compile_options(${_sfm_embed_target} PRIVATE /bigobj)
 endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
     set_property(SOURCE ${SS_SFM_SRC}/ba/CpuDenseAvx.cpp APPEND PROPERTY

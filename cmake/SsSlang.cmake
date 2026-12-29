@@ -142,11 +142,11 @@ function(ss_build_spirv_tool out_var)
     set(${out_var} ${tool_exe} PARENT_SCOPE)
 endfunction()
 
-# ss_embed_spirv(<sources_var> <out_cpp> <listfile> <comment> BLOBS <spv>... FLAGS <arg>... DEPENDS <file>...)
+# ss_embed_spirv(<target_var> <out_cpp> <listfile> <comment> BLOBS <spv>... FLAGS <arg>... DEPENDS <file>...)
 #
-# The one route from .spv blobs into a binary; <sources_var> gets what to compile.
+# Returns a static archive to link privately from the shader set's owner.
 # Records <listfile> for shader_limits_test, so no embedded shader set escapes it.
-function(ss_embed_spirv sources_var out_cpp listfile comment)
+function(ss_embed_spirv target_var out_cpp listfile comment)
     cmake_parse_arguments(PARSE_ARGV 4 _e "" "" "BLOBS;FLAGS;DEPENDS")
     ss_build_spirv_tool(_tool)
     string(REPLACE ";" "\n" _body "${_e_BLOBS}")
@@ -155,6 +155,9 @@ function(ss_embed_spirv sources_var out_cpp listfile comment)
     # none, as an object the tool writes. As C++ array literals, 225 MB of
     # SPIR-V cost g++ 6.7 GB in one compile.
     string(REGEX REPLACE "\\.cpp$" "" _base "${out_cpp}")
+    get_filename_component(_name "${_base}" NAME)
+    set(_target ss_${_name})
+    set(_sources ${out_cpp})
     set(_coff "")
     if(MSVC)
         set(_pack ${_base}.obj)
@@ -168,19 +171,33 @@ function(ss_embed_spirv sources_var out_cpp listfile comment)
         endif()
         set_source_files_properties(${_pack} PROPERTIES
             EXTERNAL_OBJECT TRUE GENERATED TRUE)
-        set(${sources_var} ${out_cpp} ${_pack} PARENT_SCOPE)
+        list(APPEND _sources ${_pack})
     else()
         set(_pack ${_base}.bin)
         set_source_files_properties(${out_cpp} PROPERTIES OBJECT_DEPENDS ${_pack})
-        set(${sources_var} ${out_cpp} PARENT_SCOPE)
     endif()
     add_custom_command(OUTPUT ${out_cpp} ${_pack}
         COMMAND ${_tool} embed ${_e_FLAGS} ${_coff} ${out_cpp} --list ${listfile}
         DEPENDS ${_tool} ${_e_BLOBS} ${listfile} ${_e_DEPENDS}
         COMMENT "${comment}"
         VERBATIM)
+    cmake_policy(PUSH)
+    if(POLICY CMP0154)
+        cmake_policy(SET CMP0154 NEW)
+    endif()
+    add_library(${_target} STATIC ${_sources})
+    if(POLICY CMP0154)
+        # The archive exports no generated headers. An empty file set opts into
+        # CMP0154 so its generated sources don't gate consumers' compilation.
+        target_sources(${_target} PRIVATE FILE_SET HEADERS)
+    endif()
+    cmake_policy(POP)
+    target_compile_options(${_target} PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+
     set_property(GLOBAL APPEND PROPERTY SS_SPIRV_LISTFILES ${listfile})
     set_property(GLOBAL APPEND PROPERTY SS_SPIRV_BLOBS ${_e_BLOBS})
+    set(${target_var} ${_target} PARENT_SCOPE)
 endfunction()
 
 # ss_shader_limits_test()
