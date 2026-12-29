@@ -287,7 +287,7 @@ void dispatch_ssim(const char* entry, int64_t W, int64_t H, int64_t B,
     if (std::strcmp(entry, "fused_ssim.ssim_bt_bwd") == 0) {
         const bool supported = backend::vk::supports_workgroup_size("fused_ssim.ssim_bt_bwd_wide", 512u);
         const char* force = spirula::env("VK_SSIM_THREADS");
-        const int threads = force ? std::atoi(force) : (t == 24u && supported ? 512 : 256);
+        const int threads = force ? std::atoi(force) : (supported ? 512 : 256);
         if (threads != 256 && threads != 512)
             throw std::runtime_error("SS_VK_SSIM_THREADS must be 256 or 512");
         if (threads == 512 && !supported)

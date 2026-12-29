@@ -5,6 +5,7 @@
 //
 //   CUDA build:   ./msloss_parity dump ref.bin
 //   Vulkan build: ./msloss_parity compare ref.bin   (per device)
+//                 ./msloss_parity ssim-threads      (no fixture)
 //
 // Ref format: [nf tight floats] [nl loose floats]. Which values go in which
 // channel, and the one expected CUDA/Vulkan mismatch: docs/testing.md.
@@ -13,9 +14,16 @@
 #include <kernels/densify/Densify.cuh>
 #include <core/Tensor.h>
 
+#ifdef SS_BACKEND_VULKAN
+#include <backend/vulkan/VulkanContext.h>
+#include <backend/vulkan/VulkanPipelines.h>
+#endif
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -108,7 +116,7 @@ struct MsCfg {
     bool seg_ign = false;  // 3-class mask: 0 ignore, 1 keep, 2 segment
 };
 
-void run_ms_cfg(Rng& r, const MsCfg& c) {
+void run_ms_cfg(Rng& r, const MsCfg& c, bool ssim_only = false) {
     const int64_t np = c.B * c.H * c.W;
     const int64_t Hd = c.Hd ? c.Hd : c.H, Wd = c.Wd ? c.Wd : c.W;
     const int64_t Hn = c.Hn ? c.Hn : c.H, Wn = c.Wn ? c.Wn : c.W;
@@ -216,7 +224,10 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     for (auto& w : weights) w = r.uf(0.1f, 1.0f);
     const float w_ssim = r.uf(0.1f, 0.5f);
 
-    float* v_losses = upload(r.vec((int)LossIndex::length, -1.0f, 1.0f));
+    // SSIM has its own upstream weight. Zero the other adjoints to isolate
+    // its RGB gradient when comparing workgroup widths.
+    float* v_losses = ssim_only ? alloc_zero<float>((int)LossIndex::length)
+                               : upload(r.vec((int)LossIndex::length, -1.0f, 1.0f));
     float* loss_map_out = alloc_zero<float>(np);
 
     const int n_grads = c.minimal ? 1 : 13;
@@ -293,23 +304,27 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     }
     if (c.loss_map_mode != (int)DensifyLossMapMode::None)
         readback_f(g_tight, loss_map_out, np);
-    g_loose.push_back(lv.rgb_loss);
-    g_loose.push_back(lv.rgb_psnr);
-    g_loose.push_back(lv.depth_sup);
-    g_loose.push_back(lv.normal_sup);
-    g_loose.push_back(lv.alpha_sup);
-    g_loose.push_back(lv.normal_reg);
-    g_loose.push_back(lv.alpha_reg);
-    g_loose.push_back(lv.rgb_dist_reg);
-    g_loose.push_back(lv.depth_dist_reg);
-    g_loose.push_back(lv.normal_dist_reg);
-    g_loose.push_back(lv.mean_median_depth_sup);
-    g_loose.push_back(lv.median_depth_normal_reg);
-    g_loose.push_back(lv.median_normal_sup);
-    g_loose.push_back(lv.median_render_normal_reg);
-    g_loose.push_back(lv.ssim);
-    g_loose.push_back(lv.delta_e);
-    g_loose.push_back(lv.flip);
+    if (ssim_only) {
+        g_loose.push_back(lv.ssim);
+    } else {
+        g_loose.push_back(lv.rgb_loss);
+        g_loose.push_back(lv.rgb_psnr);
+        g_loose.push_back(lv.depth_sup);
+        g_loose.push_back(lv.normal_sup);
+        g_loose.push_back(lv.alpha_sup);
+        g_loose.push_back(lv.normal_reg);
+        g_loose.push_back(lv.alpha_reg);
+        g_loose.push_back(lv.rgb_dist_reg);
+        g_loose.push_back(lv.depth_dist_reg);
+        g_loose.push_back(lv.normal_dist_reg);
+        g_loose.push_back(lv.mean_median_depth_sup);
+        g_loose.push_back(lv.median_depth_normal_reg);
+        g_loose.push_back(lv.median_normal_sup);
+        g_loose.push_back(lv.median_render_normal_reg);
+        g_loose.push_back(lv.ssim);
+        g_loose.push_back(lv.delta_e);
+        g_loose.push_back(lv.flip);
+    }
 
     int64_t nonfinite = 0;
     for (size_t i = tight_from; i < g_tight.size(); i++) nonfinite += !std::isfinite(g_tight[i]);
@@ -399,10 +414,94 @@ void run_normalize_clip(Rng& r) {
     std::printf("msloss_parity: cfg %-12s done\n", "norm_clip");
 }
 
+static void cmp_f(const std::vector<float>& got, const std::vector<float>& want,
+                  int64_t& viol, double& max_abs, double& rel_rms) {
+    viol = 0;
+    max_abs = 0;
+    double se = 0, sr = 0;
+    for (size_t i = 0; i < got.size(); i++) {
+        bool gfin = std::isfinite(got[i]), wfin = std::isfinite(want[i]);
+        if (!gfin || !wfin) {
+            if (gfin != wfin) viol++;
+            continue;
+        }
+        double d = std::fabs((double)got[i] - (double)want[i]);
+        double tol = 5e-3 + 1e-3 * std::fabs((double)want[i]);
+        max_abs = std::max(max_abs, d);
+        if (d > tol) viol++;
+        se += d * d;
+        sr += (double)want[i] * (double)want[i];
+    }
+    rel_rms = sr > 0 ? std::sqrt(se / sr) : 0.0;
+}
+
+#ifdef SS_BACKEND_VULKAN
+static int compare_ssim_threads() {
+    const auto& ctx = backend::vk::Context::get();
+    if (!ctx.ok()) return 2;
+    const auto& caps = ctx.caps();
+    std::printf("msloss_parity: %s: shared memory %u B, max workgroup "
+                "invocations %u, max X %u, max subgroups %u, "
+                "subgroup size %u (min %u, max %u, override %u)\n",
+                ctx.device_name().c_str(), caps.max_shared_memory,
+                caps.max_workgroup_invocations, caps.max_workgroup_size_x,
+                caps.max_workgroup_subgroups, caps.subgroup_size,
+                caps.subgroup_min, caps.subgroup_max, caps.subgroup_force);
+    if (!backend::vk::supports_workgroup_size("fused_ssim.ssim_bt_bwd_wide", 512u)) {
+        std::fprintf(stderr, "msloss_parity: this device cannot run 512 SSIM threads\n");
+        return 2;
+    }
+
+    // Both scales have partial tiles. Use the same masked RGB inputs and
+    // upstream SSIM weight on both sides.
+    const MsCfg cfg{"ssim_bt_threads", 1, 37, 53, 2, 0, 0, 0, 0, 0, 0,
+        true, false, true, (int)DensifyLossMapMode::None, 0.9f, 0.5f, -1.0f,
+        (int)PerceptualLoss::SsimBlurTolerant};
+    std::vector<float> grad256, loss256;
+    for (const char* threads : {"256", "512"}) {
+#ifdef _WIN32
+        const int status = _putenv_s("SS_VK_SSIM_THREADS", threads);
+#else
+        const int status = setenv("SS_VK_SSIM_THREADS", threads, 1);
+#endif
+        if (status != 0) {
+            std::fprintf(stderr, "msloss_parity: cannot set SS_VK_SSIM_THREADS=%s\n", threads);
+            return 2;
+        }
+        Rng r(260734u);
+        run_ms_cfg(r, cfg, /*ssim_only=*/true);
+        if (grad256.empty()) {
+            grad256.swap(g_tight);
+            loss256.swap(g_loose);
+        }
+    }
+    int64_t grad_viol, loss_viol;
+    double grad_abs, grad_rel, loss_abs, loss_rel;
+    cmp_f(g_tight, grad256, grad_viol, grad_abs, grad_rel);
+    cmp_f(g_loose, loss256, loss_viol, loss_abs, loss_rel);
+    const bool pass = grad_viol == 0 && grad_rel <= 5e-3 && loss_viol == 0 &&
+        g_nonfinite == 0 && loss256[0] != 0.0f &&
+        std::any_of(grad256.begin(), grad256.end(), [](float x) { return x != 0.0f; });
+    std::printf("msloss_parity: 256 vs 512: SSIM %.9g vs %.9g "
+                "(abs delta %.3g); %zu RGB gradients, max abs %.3g, "
+                "relative RMS %.3g, violations %lld: %s\n",
+                loss256[0], g_loose[0], loss_abs, grad256.size(), grad_abs,
+                grad_rel, (long long)grad_viol, pass ? "PASSED" : "FAILED");
+    return pass ? 0 : 1;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef SS_BACKEND_VULKAN
+    if (argc == 2 && std::strcmp(argv[1], "ssim-threads") == 0)
+        return compare_ssim_threads();
+#endif
     if (argc != 3 ||
         (std::strcmp(argv[1], "dump") && std::strcmp(argv[1], "compare"))) {
         std::fprintf(stderr, "usage: %s dump|compare <ref.bin>\n", argv[0]);
+#ifdef SS_BACKEND_VULKAN
+        std::fprintf(stderr, "       %s ssim-threads\n", argv[0]);
+#endif
         return 2;
     }
     const bool dumping = std::strcmp(argv[1], "dump") == 0;
@@ -579,27 +678,6 @@ int main(int argc, char** argv) {
     // Paired with a relative-RMS gate: the NMS / quantile / clip modes make
     // discrete per-pixel choices that flip where an architecture's rounding
     // differs, so a few large outliers are expected (docs/testing.md).
-    auto cmp_f = [](const std::vector<float>& got,
-                    const std::vector<float>& want, int64_t& viol,
-                    double& max_abs, double& rel_rms) {
-        viol = 0;
-        max_abs = 0;
-        double se = 0, sr = 0;
-        for (size_t i = 0; i < got.size(); i++) {
-            bool gfin = std::isfinite(got[i]), wfin = std::isfinite(want[i]);
-            if (!gfin || !wfin) {
-                if (gfin != wfin) viol++;
-                continue;
-            }
-            double d = std::fabs((double)got[i] - (double)want[i]);
-            double tol = 5e-3 + 1e-3 * std::fabs((double)want[i]);
-            max_abs = std::max(max_abs, d);
-            if (d > tol) viol++;
-            se += d * d;
-            sr += (double)want[i] * (double)want[i];
-        }
-        rel_rms = sr > 0 ? std::sqrt(se / sr) : 0.0;
-    };
     int64_t fviol = 0, lviol = 0;
     double fmax = 0, lmax = 0, frms = 0, lrms = 0;
     cmp_f(g_tight, ref, fviol, fmax, frms);

@@ -67,6 +67,20 @@ static const float* _h2d_stage_floats(
 }
 
 
+void stage_warped_training_photo(BufferView<4>& rgb, BufferView<4>& mask,
+                                 BufferView<4>& depth, BufferView<4>& normal)
+{
+    if (rgb.data == nullptr) return;
+    StepTimingScope timing(StepPart::Loading, StepScale::Pixels);
+    // Unlike per-pass staging, all four inputs must stay live together.
+    rgb = _on_device(rgb.elem_size == 2 ? PoolSlot::GtStagingU16
+                                       : PoolSlot::GtStagingU8, rgb);
+    mask = _on_device(PoolSlot::GtWarpStagingMask, mask);
+    depth = _on_device(PoolSlot::GtWarpStagingDepth, depth);
+    normal = _on_device(PoolSlot::GtWarpStagingNormal, normal);
+}
+
+
 void set_training_data_warped(
     // Input-side camera model name (FISHEYE / EQUISOLID / EQUIRECTANGULAR).
     // The kernel dispatcher uses this to pick wide vs equirectangular warp.
