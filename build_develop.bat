@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 rem Development build for Windows. Extra arguments are passed to CMake, e.g.
 rem   build_develop.bat -DSS_BACKEND=vulkan -DSS_BUILD_GUI=OFF
 rem Warnings fail the compile. --allow-warnings only prints them, a way past
@@ -13,25 +13,59 @@ rem newest installed CUDA toolkit unless CUDA_PATH is already set.
 cd /d "%~dp0"
 
 rem ---------------------------------------------------------------------------
-rem One tree per backend, so building one does not reconfigure the other. The
-rem arguments are read, never rebuilt: your own -B still reaches CMake, and the
-rem build step below would then target a tree it did not configure.
+rem One tree per backend, so building one does not reconfigure the other.
+rem Your own -B still reaches CMake and the build step would then target a
+rem tree it did not configure.
 rem ---------------------------------------------------------------------------
 set "BACKENDSEL=cuda"
 echo %* | findstr /i /c:"BACKEND=vulkan" >nul && set "BACKENDSEL=vulkan"
 set "BUILDDIR=build_%BACKENDSEL%"
 
-rem The warning flags are cut out of the text: cmd would split -DX=Y at its "=".
-set "SSARGS=%*"
+rem Scan the raw command line: SHIFT splits unquoted -Dkey=value at "=".
+rem Keep the original quotes on each argument forwarded to CMake.
+set SSINPUT=%*
+setlocal EnableDelayedExpansion
+set "SSARGS="
+set "APP_TARGET="
 set "WARNMODE=error"
-echo %* | findstr /i /c:"--warnings-at-end" >nul || goto :no_at_end
-set "WARNMODE=at-end"
-set "SSARGS=%SSARGS:--warnings-at-end=%"
-:no_at_end
-echo %* | findstr /i /c:"--allow-warnings" >nul || goto :no_allow
-set "WARNMODE=allow"
-set "SSARGS=%SSARGS:--allow-warnings=%"
-:no_allow
+set "ARG="
+set "IN_QUOTE="
+set "ODD_SLASH="
+:scan_arg
+if not defined SSINPUT goto :consume_arg
+set "CH=!SSINPUT:~0,1!"
+set "SSINPUT=!SSINPUT:~1!"
+if not defined IN_QUOTE (
+    if "!CH!"==" " goto :consume_arg
+    if "!CH!"=="	" goto :consume_arg
+)
+set "NOT_QUOTE=!CH:"=!"
+if not defined NOT_QUOTE if not defined ODD_SLASH (
+    if defined IN_QUOTE (set "IN_QUOTE=") else set "IN_QUOTE=1"
+)
+if "!CH!"=="\" (
+    if defined ODD_SLASH (set "ODD_SLASH=") else set "ODD_SLASH=1"
+) else set "ODD_SLASH="
+set "ARG=!ARG!!CH!"
+goto :scan_arg
+
+:consume_arg
+if not defined ARG goto :next_arg
+set "ARG_NAME=!ARG:"=!"
+if "!ARG_NAME!"=="--app-only" (
+    set "APP_TARGET= --target spirula"
+) else if /i "!ARG_NAME!"=="--allow-warnings" (
+    set "WARNMODE=allow"
+) else if /i "!ARG_NAME!"=="--warnings-at-end" (
+    if not "!WARNMODE!"=="allow" set "WARNMODE=at-end"
+) else (
+    set "SSARGS=!SSARGS! !ARG!"
+)
+set "ARG="
+:next_arg
+set "ODD_SLASH="
+if defined SSINPUT goto :scan_arg
+setlocal DisableDelayedExpansion
 set "WERROR=ON"
 if not "%WARNMODE%"=="error" set "WERROR=OFF"
 if not "%WARNMODE%"=="at-end" goto :args_done
@@ -129,8 +163,10 @@ rem The configure sizes its slangc pool from the same figure.
 set "SS_BUILD_FREE_MB=%AVAILABLE_MB%"
 
 rem After the default, so an explicit -DSS_WARNINGS_AS_ERRORS=OFF wins.
-cmake -G Ninja -B "%BUILDDIR%" -DCMAKE_BUILD_TYPE=Release -DSS_WARNINGS_AS_ERRORS=%WERROR% %CUDAARG% %SSARGS%
+setlocal EnableDelayedExpansion
+cmake -G Ninja -B "!BUILDDIR!" -DCMAKE_BUILD_TYPE=Release -DSS_WARNINGS_AS_ERRORS=!WERROR! !CUDAARG! !SSARGS!
 if %ERRORLEVEL% neq 0 exit /b 1
+endlocal
 
 rem ---------------------------------------------------------------------------
 rem Repair the ninja dependency log. build_develop.bash carries the long form:
@@ -164,7 +200,7 @@ echo.
 
 rem `if errorlevel 1` is a >= test on a SIGNED value, so it reads a negative
 rem exit code as success -- a failed link returning -1 printed "Build complete".
-set "BUILDCMD=cmake --build "%BUILDDIR%" -j %JOBS%"
+set "BUILDCMD=cmake --build "%BUILDDIR%" -j %JOBS%%APP_TARGET%"
 if "%WARNMODE%"=="at-end" set "BUILDCMD=python tools\check_build_warnings.py -- %BUILDCMD%"
 %BUILDCMD%
 if %ERRORLEVEL% equ 0 goto :built

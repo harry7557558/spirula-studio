@@ -6,14 +6,18 @@
 # warning your compiler raises and ours do not. --warnings-at-end (CI) builds
 # to the end and then fails, so the log lists every warning.
 
-# One tree per backend, so building one does not reconfigure the other. Only
-# the warning flags are consumed: your own -B still reaches CMake, and the
+# One tree per backend, so building one does not reconfigure the other.
+# Only wrapper flags are consumed: your own -B still reaches CMake, and the
 # build step below would then target a tree it did not configure.
 ss_backend=cuda
 ss_warnings=error
+ss_target=()
 for arg in "$@"; do
     shift
     case "$arg" in
+        --app-only)
+            ss_target=(--target spirula)
+            continue ;;
         --warnings-at-end)
             [ "$ss_warnings" = allow ] || ss_warnings=at-end
             continue ;;
@@ -189,7 +193,7 @@ echo "CPU cores     : ${CPU_CORES}"
 echo "Using jobs    : ${JOBS}"
 echo ""
 # Propagate the build's exit status.
-ss_build=(cmake --build "$build_dir" -j"${JOBS}")
+ss_build=(cmake --build "$build_dir" -j"${JOBS}" "${ss_target[@]}")
 [ "$ss_warnings" = at-end ] && ss_build=(python3 tools/check_build_warnings.py -- "${ss_build[@]}")
 if ! "${ss_build[@]}"; then
     echo "BUILD FAILED" >&2
