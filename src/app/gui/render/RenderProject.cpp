@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -454,9 +456,9 @@ void RenderProject::look_at(int source, double t, const std::vector<double>& key
     from.point_px = (float)(a->point_px + (b->point_px - a->point_px) * w);
     from.sphere_radius = (float)(a->sphere_radius + (b->sphere_radius - a->sphere_radius) * w);
     to = *b;
-    to.camera_scale = from.camera_scale;
     to.point_px = from.point_px;
     to.sphere_radius = from.sphere_radius;
+    to.camera_scale = from.camera_scale;
     if (to == from) return;
     mix = (float)w;
 }
@@ -735,6 +737,17 @@ bool parse_transition_value(std::string text, double fps, double low, double hig
     if (!std::isfinite(result) || result < low || result > high) return false;
     value = result;
     return true;
+}
+
+double shortest_decimal(float value) {
+    char text[32];
+    double decimal = value;
+    for (int digits = 6; digits <= 9; digits++) {
+        std::snprintf(text, sizeof text, "%.*g", digits, value);
+        decimal = std::strtod(text, nullptr);
+        if ((float)decimal == value) break;
+    }
+    return decimal;
 }
 
 RenderProject project_from_json(const std::string& text) {

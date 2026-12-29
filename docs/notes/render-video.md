@@ -586,6 +586,7 @@ current folder, then beside the project. At most 8 models.
 | `point_px` | `3` | Points: pixels at 1080 lines |
 | `sphere_radius` | `0.004` | `sphere` points: share of the scene's size |
 | `cameras` | `false` | A reconstruction's own cameras |
+| `camera_scale` | `1` | Their size, times the automatic one: 0.1 to 10 |
 | `shade`, `flat`, `colour` | `true`, `false`, `true` | Meshes |
 | `sh_degree` | `-1` | Splats: -1 is all the file has |
 | `primitive` | automatic | Splats: a `--primitive` name, e.g. `3dgut` |

@@ -3057,6 +3057,21 @@ SS_MSG(point_cameras,
     RU("Показать камеры"),
     TR("Kameraları göster"));
 
+SS_MSG(point_camera_size_help,
+    EN("Size of this model's cameras in the preview and export. The 3D view has its own size under Options. Double-click to type a value, right-click to reset."),
+    JA("プレビューと書き出しでのカメラの大きさ。3D ビューは「オプション」で変更。ダブルクリックで数値入力、右クリックでリセット。"),
+    ZH_HANS("此模型的相机在预览和导出中的大小。3D 视图的相机大小在“选项”中单独设置。双击可输入数值；右键点击恢复默认值。"),
+    ZH_HANT("此模型的相機在預覽和匯出中的大小。3D 檢視的相機大小在「選項」中另行設定。按兩下可輸入數值；右鍵點擊恢復預設值。"),
+    KO("미리보기와 내보내기에서 이 모델의 카메라 크기입니다. 3D 뷰의 크기는 '옵션'에서 따로 정합니다. 더블 클릭하면 값을 입력하고, 오른쪽 클릭하면 기본값으로 돌아갑니다."),
+    DE("Kameragröße dieses Modells in Vorschau und Export; für die 3D-Ansicht siehe „Optionen“. Doppelklick: Wert eingeben; Rechtsklick: zurücksetzen."),
+    FR("Taille des caméras de ce modèle dans l'aperçu et l'export. La vue 3D a sa propre taille dans Options. Double-clic : saisir une valeur ; clic droit : réinitialiser."),
+    ES("Tamaño de las cámaras en vista previa y exportación; el de la vista 3D está en Opciones. Doble clic: escribir un valor; clic derecho: restablecer."),
+    PT("Tamanho das câmeras deste modelo na prévia e na exportação. A vista 3D tem o seu em Opções. Clique duplo: digitar um valor; clique direito: redefinir."),
+    IT("Dimensione delle camere in anteprima ed esportazione; quella della vista 3D è in Opzioni. Doppio clic: inserire un valore; clic destro: ripristinare."),
+    NL("Cameragrootte van dit model in voorbeeld en export; die van de 3D-weergave staat onder Opties. Dubbelklik: waarde typen; rechtsklik: terugzetten."),
+    RU("Размер камер в предпросмотре и экспорте; для 3D-вида — в меню «Параметры». Двойной щелчок: ввести значение; правый: сбросить."),
+    TR("Modelin önizleme ve dışa aktarmadaki kamera boyutu; 3B görünümünki Seçenekler'dedir. Çift tıklama: değer yazın; sağ tıklama: sıfırlar."));
+
 SS_MSG(mesh_shade,
     EN("Shading"),
     JA("陰影"),
