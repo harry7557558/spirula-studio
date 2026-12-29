@@ -374,6 +374,38 @@ void test_json_and_moves() {
         trimmed = path;
         check(trimmed.resize_timeline(7, Mode::Trim) && !trimmed.looped() &&
               dist3(trimmed.keys.back().pos, loop_cut.pos) < 1e-9, "a cut in the return leg opens the loop");
+        // At constant speed the middle key is passed at 4.5 s, not at its own 1 s.
+        RenderProject steady = path;
+        steady.motion.loop = false;
+        steady.motion.constant_speed = true;
+        steady.keys[1].time = 1;
+        steady.keys[1].pos[0] = 6;
+        steady.keys[2].pos[1] = 2;
+        for (double at : {3.0, 5.0}) {
+            trimmed = steady;
+            bool same = trimmed.resize_timeline(at, Mode::Trim);
+            const Trajectory was(steady), now(trimmed);
+            for (double t = 0; t <= at; t += 0.1) same = same && dist3(was.at(t).pos, now.at(t).pos) < 0.05;
+            check(same && trimmed.keys.size() == (at < 4 ? 2 : 3),
+                  "a cut at constant speed keeps the path before it");
+        }
+        RenderProject styled = path;
+        styled.motion.loop = false;
+        styled.sources.resize(1);
+        for (Keyframe& k : styled.keys) k.aim = true;
+        KeyLook big{0, {}};
+        big.style.point_px = 9;
+        styled.keys[2].looks = {big};
+        for (double at : {2.0, 4.0}) {
+            trimmed = styled;
+            SourceStyle was, now, next;
+            float mix = 0;
+            styled.look_at(0, at / 2, Trajectory(styled).key_times(), was, next, mix);
+            check(trimmed.resize_timeline(at, Mode::Trim), "trim under a gliding look");
+            trimmed.look_at(0, at / 2, Trajectory(trimmed).key_times(), now, next, mix);
+            check(was.point_px > 3 && std::fabs(was.point_px - now.point_px) < 1e-5 && trimmed.keys.back().aim,
+                  "a cut keeps a gliding look and what the camera aims at");
+        }
         path.motion.loop = false;
         check(path.resize_timeline(8, Mode::Retime), "retime sets an explicit duration");
         path.keys.back().time = 5;
@@ -550,6 +582,10 @@ void test_json_and_moves() {
         save_project(points, file.string());
         check(load_project(file.string()).sources.at(0).style.point_px == 5,
               "a project with explicit camera size one saves in place");
+        std::ofstream(file) << camera
+                            << R"(,"splat_scale":1,"splat_opacity":1,"subpixel":false,"primitive":""}}]})";
+        load_project(file.string(), &copy);
+        check(!copy, "explicit default splat and point fields allow Save");
         std::ofstream(file) << camera << R"(,"future":42}}]})";
         load_project(file.string(), &copy);
         check(copy, "default camera size does not hide unknown style fields");

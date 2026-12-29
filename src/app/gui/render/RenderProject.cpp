@@ -326,16 +326,47 @@ bool RenderProject::resize_timeline(double seconds, Resize mode) {
     } else if (mode == Resize::Trim) {
         if (!keys.empty() && seconds < keys.front().time) return false;
         if (seconds < motion_end()) {
-            const CameraState cut = Trajectory(*this, false).at(seconds);
-            while (keys.back().time > seconds) keys.pop_back();
+            const Trajectory path(*this, false);
+            const CameraState cut = path.at(seconds);
+            const std::vector<double> seen = path.key_times();
+            const size_t kept = (size_t)(std::upper_bound(seen.begin(), seen.end(), seconds) - seen.begin());
+            // A look still gliding to a later key stops where it had got to.
+            std::vector<KeyLook> looks;
+            for (size_t k = kept; k < keys.size(); k++)
+                for (const KeyLook& l : keys[k].looks) {
+                    KeyLook now{l.source, {}};
+                    SourceStyle next;
+                    float mix = 0;
+                    look_at(l.source, seconds, seen, now.style, next, mix);
+                    looks.push_back(now);
+                }
+            const Keyframe after = keys[kept % keys.size()];
+            // Constant speed passes the keys at other times than they store.
+            for (size_t k = 0; k < keys.size(); k++) keys[k].time = seen[k];
+            keys.resize(kept);
             if (keys.back().time < seconds) {
+                const Keyframe& last = keys.back();
                 Keyframe key;
                 key.time = seconds;
                 std::copy_n(cut.pos, 3, key.pos);
                 std::copy_n(cut.rot, 4, key.rot);
                 key.lens = cut.lens;
                 key.own_lens = true;
+                if (last.aim && after.aim) {
+                    const double next = kept < seen.size() ? seen[kept] : motion_end();
+                    const double f = (seconds - last.time) / (next - last.time);
+                    key.aim = true;
+                    for (int d = 0; d < 3; d++)
+                        key.target[d] = last.target[d] + (after.target[d] - last.target[d]) * f;
+                    key.roll = roll_of(key.rot, key.pos, key.target, up);
+                    update_aim(key, up);
+                }
                 keys.push_back(key);
+            }
+            for (const KeyLook& l : looks) {
+                auto& own = keys.back().looks;
+                if (std::none_of(own.begin(), own.end(), [&](const KeyLook& o) { return o.source == l.source; }))
+                    own.push_back(l);
             }
             motion.loop = false;
             end = 0;
@@ -1137,9 +1168,13 @@ static bool loses_fields(const JsonValue& input, const JsonValue& saved, const s
                     if (identity) continue;
                 }
             }
-            // Default camera size is omitted from both source and keyframe styles.
-            if (parent == "style" && name == "camera_scale" &&
-                child.type == JsonValue::Type::Number && child.num == 1.0) continue;
+            // Defaults omitted from both source and keyframe styles.
+            if (parent == "style") {
+                if ((name == "camera_scale" || name == "splat_scale" || name == "splat_opacity") &&
+                    child.type == JsonValue::Type::Number && child.num == 1.0) continue;
+                if (name == "subpixel" && flag && !child.b) continue;
+                if (name == "primitive" && child.type == JsonValue::Type::String && child.str.empty()) continue;
+            }
             if (parent == "keyframes") {
                 if ((name == "hold" && flag && !child.b) || (name == "roll" && zero)) continue;
                 if (name == "looks" && child.is_array() && child.arr.empty()) continue;

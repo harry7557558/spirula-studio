@@ -112,8 +112,10 @@ void RenderSession::open(ViewportPanel* panel) {
 void RenderSession::close(bool switching) {
     cancel_export();
     // A camera move is work: one left unsaved goes to autosave.json, never
-    // over a project the user named.
-    if (_panel && dirty() && !_sources.empty()) {
+    // over a project the user named. A lone key with only settings changed is
+    // not worth replacing the move autosaved before.
+    const bool work = _project.keys.size() >= 2 || _project.timeline.enabled() || _project.enhanced();
+    if (_panel && work && dirty() && !_sources.empty()) {
         const std::string dir = default_project_dir(_sources[0].path);
         if (!dir.empty()) {
             try {

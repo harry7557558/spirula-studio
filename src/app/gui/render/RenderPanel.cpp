@@ -1791,9 +1791,18 @@ void RenderSession::draw_effects_section(float full) {
             else
                 kinds.push_back(SourceView::Points);
         }
+        // A missing file gets no shot: it would play black and stop the export.
+        std::error_code ec;
         for (SourceView::Kind kind : {SourceView::Points, SourceView::Splats, SourceView::Mesh})
             for (int i = 0; i < (int)kinds.size(); ++i)
-                if (kinds[(size_t)i] == kind) order.push_back(i);
+                if (kinds[(size_t)i] == kind &&
+                    (rt(i) >= 0 || fs::exists(fs::u8path(_project.sources[(size_t)i].path), ec))) order.push_back(i);
+        if (order.size() < 2) {
+            _status = msg::story_needs.get();
+            _status_err = true;
+            ImGui::EndDisabled();
+            return;
+        }
         solo_model(-1);
         _preview_mode = PreviewMode::Through;
         const double each = T / (double)order.size();
