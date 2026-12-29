@@ -180,7 +180,7 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
     _t.resize((size_t)K);
     for (int i = 0; i < K; i++) {
         _src[(size_t)i] = i < n ? i : 0;
-        _t[(size_t)i] = i < n ? k[(size_t)i].time : p.duration();
+        _t[(size_t)i] = i < n ? k[(size_t)i].time : p.motion_end();
     }
     auto key = [&](int knot) -> const Keyframe& { return k[(size_t)_src[(size_t)knot]]; };
 
@@ -521,7 +521,7 @@ CameraState Trajectory::eval(double u) const {
 void refit_keys(RenderProject& p, const RenderProject& before, double unit) {
     const int n = (int)p.keys.size();
     if (n < 2) return;
-    const double t0 = p.keys.front().time, t1 = p.duration();
+    const double t0 = p.keys.front().time, t1 = p.motion_end();
     if (!(t1 > t0)) return;
     const Trajectory old_tr(before);
     const int S = std::clamp(12 * n, 48, 240);
@@ -664,7 +664,7 @@ std::vector<double> Trajectory::sample_path(int n) const {
 double motion_energy(const RenderProject& p, double unit) {
     if (p.keys.size() < 2) return 0.0;
     const Trajectory tr(p);
-    const double t0 = p.keys.front().time, t1 = p.duration();
+    const double t0 = p.keys.front().time, t1 = p.motion_end();
     if (!(t1 > t0)) return 0.0;
     const int n = std::max(8, (int)std::ceil((t1 - t0) * 30.0));
     const double dt = (t1 - t0) / n;
@@ -706,7 +706,7 @@ void smooth_key_speeds(RenderProject& p, const std::vector<uint8_t>& movable, do
     };
     std::vector<double> t((size_t)n + 1), len((size_t)m), lv((size_t)m);
     for (int i = 0; i < n; i++) t[(size_t)i] = k[(size_t)i].time;
-    t[(size_t)n] = p.duration();
+    t[(size_t)n] = p.motion_end();
     for (int i = 0; i < m; i++) {
         const Keyframe& a = k[(size_t)i];
         const Keyframe& b = k[(size_t)((i + 1) % n)];

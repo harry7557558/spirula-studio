@@ -185,9 +185,8 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
         }
     }
     std::unique_ptr<FrameSink> sink = open_output_sink(p, e, frames);
-    const double first = p.keys.front().time;
     auto time_of = [&](int i) {
-        return photo ? photo_time : std::min(first + i / std::max(o.fps, 1.0), p.duration());
+        return photo ? photo_time : p.sample_time(i);
     };
     auto give_up = [&](Pass why) {
         sink->cancel();
@@ -276,7 +275,7 @@ int run(const Options& opt) {
         return 2;
     }
     const bool photo = o.kind == OutputKind::Photo;
-    if (!photo && p.duration() <= p.keys.front().time) {
+    if (!photo && p.range_end(false) <= p.range_start(false)) {
         std::fprintf(stderr, "%s\n", msg::need_two_keys.get());
         return 2;
     }
@@ -289,7 +288,8 @@ int run(const Options& opt) {
         std::fprintf(stderr, "%s\n", format(msg::cli_output_exists, {o.path}).c_str());
         return 2;
     }
-    if (p.sources.empty() || p.sources[0].path.empty()) {
+    const auto used = p.used_sources();
+    if (p.sources.empty() || (used[0] && p.sources[0].path.empty())) {
         std::fprintf(stderr, "%s\n", msg::cli_no_model.get());
         return 2;
     }
@@ -328,7 +328,10 @@ int run(const Options& opt) {
     }
     ModelPool pool;
     pool.engine = &models.engine;
+    std::vector<size_t> indices;
     for (size_t i = 0; !stream && i < p.sources.size(); i++) {
+        if (!used[i]) continue;
+        indices.push_back(i);
         auto v = std::make_unique<SplatViewer>();
         v->open(p.sources[i].path, (int)i, &models.engine, 0);
         models.viewers.push_back(std::move(v));
@@ -342,7 +345,7 @@ int run(const Options& opt) {
         for (const std::string& line : v.drain_log()) std::printf("%s\n", line.c_str());
         if (!v.ready()) {
             std::fprintf(stderr, "%s\n",
-                         format(msg::cli_model_failed, {p.sources[i].path, v.error()}).c_str());
+                         format(msg::cli_model_failed, {p.sources[indices[i]].path, v.error()}).c_str());
             return 1;
         }
     }
@@ -355,11 +358,12 @@ int run(const Options& opt) {
             ~GlRelease() { fr.destroy_gl(); }
         } release{fr};
         std::vector<SourceView> views;
-        std::vector<int> rt;
+        std::vector<int> rt(p.sources.size(), -1);
         for (auto& v : models.viewers) {
-            rt.push_back((int)views.size());
+            const size_t index = indices[views.size()];
+            rt[index] = (int)views.size();
             auto view = source_view_of(*v);
-            view.norm_to_world = p.sources[views.size()].placement * view.norm_to_world;
+            view.norm_to_world = p.sources[index].placement * view.norm_to_world;
             views.push_back(std::move(view));
         }
         fr.set_sources(views);

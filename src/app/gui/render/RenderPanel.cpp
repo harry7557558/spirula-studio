@@ -17,6 +17,7 @@
 #include "data/JsonWrite.h"
 #include "i18n/catalog/EditTransform.h"
 #include "i18n/catalog/Gui.h"
+#include <imgui_internal.h>
 #include "i18n/catalog/Render.h"
 #include "i18n/catalog/RenderSources.h"
 
@@ -226,7 +227,7 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
         set_playing(!_playing);
         return;
     }
-    const double frame = 1.0 / std::max(_project.output.fps, 1.0);
+    const double frame = 1.0 / std::max(_project.edit_fps(), 1.0);
     if (home_k && !_project.keys.empty()) _time = _project.keys.front().time;
     if (end_k) _time = _project.duration();
     if (fwd_k) _time = std::min(_time + frame, _project.duration());
@@ -952,7 +953,7 @@ void RenderSession::draw_motion_section(float full) {
     if (ui::Checkbox(msg::motion_loop, &m.loop)) project_changed();
     ui::help_on_hover(msg::motion_loop_help);
     if (m.loop && _project.keys.size() >= 2) {
-        float end = (float)_project.duration();
+        float end = (float)_project.motion_end();
         ImGui::SetNextItemWidth(w);
         ::gui::form_label(msg::motion_loop_end.get());
         if (ui::InputFloatRaw("##loopend", &end, 0.1f, 1.0f, "%.2f s")) {
@@ -1339,12 +1340,12 @@ void RenderSession::draw_effects_section(float full) {
         ImGui::BeginChild("##library", ImVec2(0, px(220)));
     }
     for (int i = 0; i < (int)_project.sources.size(); i++) {
-        if (library_list && !filter.empty() && source_name(i).find(filter) == std::string::npos) continue;
+        if (library_list && !filter.empty() && !ImStristr(source_name(i).c_str(), nullptr, filter.c_str(), nullptr)) continue;
         ImGui::PushID(i);
         const int r = rt(i);
         const SourceView* look = r >= 0 ? &_sources[(size_t)r].view : nullptr;
         SourceView loaded;
-        if (streaming()) {
+        if (uses_model_pool()) {
             const auto& model = _project.sources[(size_t)i];
             std::error_code ec;
             const bool missing = r < 0 && !fs::exists(fs::u8path(model.path), ec);
@@ -1363,11 +1364,16 @@ void RenderSession::draw_effects_section(float full) {
                 const bool shown = _solo == i && !_solo_edit;
                 if (ui::Button(shown ? msg::library_back : msg::model_view))
                     solo_model(shown ? -1 : i);
+                const bool no_keys = _project.keys.empty();
+                ui::help_on_hover_disabled(no_keys ? msg::library_needs_key
+                                           : shown ? msg::library_back_help : msg::library_view_help);
                 ImGui::SameLine();
                 const bool editing = _solo == i && _solo_edit;
-                if (ui::Button(editing ? msg::library_back : msg::model_edit)) {
+                if (ui::Button(editing ? msg::library_back : spirula::i18n::msg::gui::settings_appearance)) {
                     solo_model(editing ? -1 : i, !editing);
                 }
+                ui::help_on_hover_disabled(no_keys ? msg::library_needs_key
+                                           : editing ? msg::library_back_help : msg::library_look_help);
                 ImGui::EndDisabled();
                 const Msg& action = occupied ? msg::library_use : msg::library_add;
                 const float width = ImGui::CalcTextSize(action.get()).x + 2 * st.FramePadding.x;
@@ -1382,14 +1388,19 @@ void RenderSession::draw_effects_section(float full) {
                     _preview_mode = PreviewMode::Through;
                 }
                 ImGui::EndDisabled();
-                if (fit && ui::Checkbox(msg::workspace_fit, &_use_workspace)) _preview_key.clear();
+                ui::help_on_hover(occupied ? msg::library_use_help : msg::library_add_help);
+                if (fit) {
+                    if (ui::Checkbox(msg::workspace_fit, &_use_workspace)) _preview_key.clear();
+                    ui::help_on_hover(msg::workspace_fit_help);
+                }
             }
-            if (r < 0) {
+            if (missing) {
                 if (ui::Button(msg::model_relink) && _pick) {
                     _relink = i;
                     _pick(Pick::AddModel, fs::u8path(model.path).parent_path().string(), "");
                 }
-            } else {
+                ui::help_on_hover(msg::model_relink_help);
+            } else if (r >= 0) {
                 ImGui::PushID("viewport");
                 if (ui::IconTextButton(msg::to_edit, Icon::Pencil)) edit = i;
                 ui::help_on_hover(msg::model_edit_help);
@@ -1522,9 +1533,11 @@ void RenderSession::draw_effects_section(float full) {
             ImGui::SetNextItemWidth(w);
             ::gui::form_label(msg::splat_size.get());
             property("##splatSize", y.splat_scale, 100, 400, "%.5g%%", 100);
+            ui::help_on_hover(msg::splat_size_help);
             ImGui::SetNextItemWidth(w);
             ::gui::form_label(msg::splat_opacity.get());
             property("##splatOpacity", y.splat_opacity, 100, 100, "%.5g%%", 100);
+            ui::help_on_hover(msg::splat_opacity_help);
             // What it is rendered as: the viewport's choice unless set here.
             // Automatic unless one is chosen; only that choice is a word, the
             // rest are identifiers.
@@ -1652,7 +1665,7 @@ void RenderSession::draw_effects_section(float full) {
             ImGui::SetNextItemWidth(px(kCompactFieldW));
             ::gui::form_label(msg::shot_transition_time.get());
             if (transition_slider("##dur", s.duration, 0.0, 6.0, "%.3g s", 1, 0,
-                                  std::clamp(end - s.start, 0.0, 3600.0), _project.output.fps)) {
+                                  std::clamp(end - s.start, 0.0, 3600.0), _project.edit_fps())) {
                 project_changed();
             }
             ImGui::PushID("in");
@@ -1688,7 +1701,7 @@ void RenderSession::draw_effects_section(float full) {
                     ImGui::SetNextItemWidth(px(110.0f));
                     ::gui::form_label(msg::shot_transition_time.get());
                     if (transition_slider("##xdur", e.duration, 0.0, 6.0, "%.3g s", 1, 0,
-                                          std::clamp(space, 0.0, 3600.0), _project.output.fps)) {
+                                          std::clamp(space, 0.0, 3600.0), _project.edit_fps())) {
                         project_changed();
                     }
                     ImGui::SameLine();
@@ -1699,7 +1712,7 @@ void RenderSession::draw_effects_section(float full) {
                 ::gui::form_label(msg::shot_exit_offset.get());
                 if (transition_slider("##xoff", e.offset, -6.0f, last ? 0.0f : 6.0f, "%+.3g s", 0,
                                       std::max(-3600.0, s.start - anchor), last ? 0.0 :
-                                      std::min(3600.0, _project.duration() - anchor - length), _project.output.fps)) {
+                                      std::min(3600.0, _project.duration() - anchor - length), _project.edit_fps())) {
                     project_changed();
                 }
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);
@@ -2038,7 +2051,7 @@ void RenderSession::draw_output_section(float full) {
         ImGui::BeginDisabled(_project.keys.empty());
         if (ui::Button(go, ImVec2(full, ImGui::GetFrameHeight() * 1.6f))) start_export();
         ImGui::EndDisabled();
-        const double T = _project.duration() - (_project.keys.empty() ? 0.0 : _project.keys.front().time);
+        const double T = _project.range_end(false) - _project.range_start(false);
         if (o.kind != OutputKind::Photo)
             ui::TextDisabled(msg::out_summary, {seconds(T), (long long)frame_count()});
     } else {

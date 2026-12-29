@@ -2,6 +2,7 @@
 
 #include "app/gui/render/RenderProject.h"
 #include "app/gui/render/Panorama.h"
+#include "app/gui/render/Trajectory.h"
 
 #include "core/AtomicFile.h"
 #include "data/CameraMath.h"
@@ -280,7 +281,76 @@ std::string resolve_primitive(const std::string& want, const std::string& traine
 // Project
 // ===========================================================================
 
-double RenderProject::duration() const {
+double RenderProject::duration() const { return std::max(timeline.length, motion_end()); }
+
+double RenderProject::range_start(bool review) const {
+    const auto* range = review ? timeline.review : timeline.output;
+    return range[1] > range[0] ? std::min(duration(), range[0]) : keys.empty() ? 0 : keys.front().time;
+}
+
+double RenderProject::range_end(bool review) const {
+    const auto* range = review ? timeline.review : timeline.output;
+    return range[1] > range[0] ? std::min(duration(), range[1]) : duration();
+}
+
+double RenderProject::sample_time(int frame) const {
+    return std::min(range_start(false) + frame / std::max(output.fps, 1.0), range_end(false));
+}
+
+bool RenderProject::resize_timeline(double seconds, Resize mode) {
+    if (mode == Resize::Follow) seconds = motion_end();
+    if (!(seconds > 0 && seconds <= 86400)) return false;
+    const double before = duration();
+    if (mode == Resize::Extend) {
+        if (seconds < motion_end()) return false;
+        if (seconds == before) return true;
+        for (const auto& shot : shots) if (shot.start > seconds) return false;
+    } else if (mode == Resize::Retime) {
+        if (before <= 0) return false;
+        const double factor = seconds / before;
+        for (const auto& shot : shots)
+            if (shot.duration * factor > 3600 || (shot.exit.own &&
+                (shot.exit.duration * factor > 3600 || std::abs(shot.exit.offset * factor) > 3600))) return false;
+        for (auto& key : keys) key.time *= factor;
+        for (auto& shot : shots) {
+            shot.start *= factor;
+            shot.duration *= factor;
+            if (shot.exit.own) {
+                shot.exit.duration *= factor;
+                shot.exit.offset *= factor;
+            }
+        }
+        if (end > 0) end *= factor;
+        for (double& t : timeline.review) t *= factor;
+        for (double& t : timeline.output) t *= factor;
+    } else if (mode == Resize::Trim) {
+        if (!keys.empty() && seconds < keys.front().time) return false;
+        if (seconds < motion_end()) {
+            const CameraState cut = Trajectory(*this, false).at(seconds);
+            while (keys.back().time > seconds) keys.pop_back();
+            if (keys.back().time < seconds) {
+                Keyframe key;
+                key.time = seconds;
+                std::copy_n(cut.pos, 3, key.pos);
+                std::copy_n(cut.rot, 4, key.rot);
+                key.lens = cut.lens;
+                key.own_lens = true;
+                keys.push_back(key);
+            }
+            motion.loop = false;
+            end = 0;
+        }
+        while (!shots.empty() && shots.back().start > seconds) shots.pop_back();
+    }
+    for (auto* range : {timeline.review, timeline.output}) {
+        range[1] = std::min(range[1], seconds);
+        if (range[0] >= range[1]) range[0] = range[1] = 0;
+    }
+    timeline.length = mode == Resize::Follow ? 0 : seconds;
+    return true;
+}
+
+double RenderProject::motion_end() const {
     const double t = keys.empty() ? 0.0 : keys.back().time;
     if (!looped()) return t;
     if (end > t + 1e-6) return end;
@@ -301,7 +371,7 @@ Lens RenderProject::lens_at(int i) const {
     // A loop glides back to the first key's lens.
     double tb = 0.0;
     if (b < n) tb = keys[(size_t)b].time;
-    else if (looped()) { b = 0; tb = duration(); }
+    else if (looped()) { b = 0; tb = motion_end(); }
     else return la;
     const Lens& lb = keys[(size_t)b].lens;
     if (lb.projection != la.projection) return la;
@@ -531,6 +601,8 @@ void update_aim(Keyframe& k, const double up[3]) {
 }
 
 void transform_project(RenderProject& p, const spirula::Sim3& s) {
+    for (auto& source : p.sources)
+        if (!source.placement.is_identity()) source.placement = s * source.placement;
     spirula::Sim3 rot;
     for (int i = 0; i < 9; i++) rot.R[i] = s.R[i];
     double rq[4];
@@ -609,6 +681,18 @@ bool RenderProject::enhanced() const {
     return false;
 }
 
+std::vector<bool> RenderProject::used_sources() const {
+    std::vector<bool> used(sources.size());
+    if (shots.empty() && !used.empty()) used[0] = true;
+    for (const auto& shot : shots)
+        if (shot.source >= 0 && shot.source < (int)used.size()) used[(size_t)shot.source] = true;
+    return used;
+}
+
+bool RenderProject::requires_copy(const RenderProject& previous) const {
+    return !previous.library && !previous.timeline.enabled() && (timeline.enabled() || enhanced());
+}
+
 std::string project_to_json(const RenderProject& p) {
     const bool enhanced = p.enhanced();
     if (enhanced && std::any_of(p.sources.begin(), p.sources.end(), [](const Source& s) { return !s.id; })) {
@@ -619,7 +703,15 @@ std::string project_to_json(const RenderProject& p) {
     JsonWriter w;
     w.object();
     w.field("format", kFormat);
-    w.field("version", enhanced ? 2 : kVersion);
+    w.field("version", enhanced || p.timeline.enabled() ? 2 : kVersion);
+    if (p.timeline.enabled()) {
+        w.key("timeline").object();
+        w.key("length").raw(json_number_exact(p.timeline.length));
+        w.key("fps").raw(json_number_exact(p.timeline.fps));
+        write_vec(w, "review", p.timeline.review, 2);
+        write_vec(w, "export", p.timeline.output, 2);
+        w.end();
+    }
     write_vec(w, "up", p.up, 3);
     write_vecf(w, "background", p.background, 3);
     w.field("backdrop", kBackdropNames[std::clamp(p.backdrop, 0, kNumBackdrops - 1)]);
@@ -678,9 +770,12 @@ std::string project_to_json(const RenderProject& p) {
         w.field("path", s.path);
         if (enhanced) w.field("id", s.id);
         if (!s.placement.is_identity()) {
-            double matrix[12];
-            s.placement.to_3x4(matrix);
-            write_vec(w, "workspace_transform", matrix, 12);
+            // Decomposing a scaled matrix changes the last digits on undo.
+            w.key("workspace_transform").object();
+            w.key("scale").raw(json_number_exact(s.placement.s));
+            write_vec(w, "rotation", s.placement.R, 9);
+            write_vec(w, "translation", s.placement.t, 3);
+            w.end();
         }
         w.key("style");
         write_style(w, s.style);
@@ -804,9 +899,25 @@ RenderProject project_from_json(const std::string& text) {
         return v;
     };
     RenderProject p;
-    if (version == 2) {
-        if (root.has("timeline")) throw std::runtime_error("unsupported timeline settings");
-        p.library = true;
+    const bool timed = root.has("timeline");
+    if (version == 1 && timed) throw std::runtime_error("timeline requires version 2");
+    // Earlier v2 timelines used positional references. A library writes IDs.
+    p.library = version == 2 && !timed;
+    if (timed) {
+        const auto* time = root.find("timeline");
+        if (!time || !time->is_object()) throw std::runtime_error("missing timeline");
+        auto& t = p.timeline;
+        // Missing or non-numeric endpoints must not silently become zero.
+        t.review[0] = t.review[1] = t.output[0] = t.output[1] = -1;
+        t.length = get_num(*time, "length", -1);
+        t.fps = get_num(*time, "fps", -1);
+        if (t.length < 0 || t.length > 86400 || (t.fps != 0 && (t.fps < 1 || t.fps > 240)) ||
+            !read_vec(*time, "review", t.review, 2) || !read_vec(*time, "export", t.output, 2))
+            throw std::runtime_error("invalid timeline");
+        for (const auto* range : {t.review, t.output})
+            if (!(range[0] >= 0 && range[1] <= 86400 &&
+                  (range[1] > range[0] || (range[0] == 0 && range[1] == 0))))
+                throw std::runtime_error("invalid time range");
     }
     read_vec(root, "up", p.up, 3);
     read_vecf(root, "background", p.background, 3);
@@ -880,16 +991,37 @@ RenderProject project_from_json(const std::string& text) {
             Source s;
             s.path = get_str(o, "path");
             if (version == 2 && o.has("id")) {
+                p.library = true;
                 const double id = get_num(o, "id", 0);
                 if (id < 1 || id > 2147483647 || id != std::floor(id))
                     throw std::runtime_error("invalid model ID");
                 s.id = (int)id;
             }
             if (version == 2 && o.has("workspace_transform")) {
-                double matrix[12]{};
-                if (!read_vec(o, "workspace_transform", matrix, 12))
-                    throw std::runtime_error("invalid workspace transform");
-                s.placement = spirula::Sim3::from_3x4(matrix);
+                const auto& frame = *o.find("workspace_transform");
+                auto numbers = [](const JsonValue& v) {
+                    return v.is_array() && std::all_of(v.arr.begin(), v.arr.end(), [](const JsonValue& x) {
+                        return x.type == JsonValue::Type::Number && std::isfinite(x.num);
+                    });
+                };
+                if (frame.is_object()) {
+                    auto& pose = s.placement;
+                    pose.s = get_num(frame, "scale", 0);
+                    if (!(pose.s > 0) || !std::isfinite(pose.s) ||
+                        !read_vec(frame, "rotation", pose.R, 9) || !numbers(*frame.find("rotation")) ||
+                        !read_vec(frame, "translation", pose.t, 3) || !numbers(*frame.find("translation")))
+                        throw std::runtime_error("invalid workspace transform");
+                    auto normalized = pose;
+                    normalized.orthonormalize();
+                    for (int i = 0; i < 9; ++i)
+                        if (!(std::abs(normalized.R[i] - pose.R[i]) < 1e-6))
+                            throw std::runtime_error("invalid workspace rotation");
+                } else {
+                    double matrix[12]{};
+                    if (!numbers(frame) || !read_vec(o, "workspace_transform", matrix, 12))
+                        throw std::runtime_error("invalid workspace transform");
+                    s.placement = spirula::Sim3::from_3x4(matrix);
+                }
             }
             if (const JsonValue* st = o.find("style"); st && st->is_object())
                 s.style = read_style(*st);
@@ -989,14 +1121,39 @@ RenderProject project_from_json(const std::string& text) {
     return p;
 }
 
-static bool loses_fields(const JsonValue& input, const JsonValue& saved) {
+// Compare before editing, while array entries still belong to their original objects.
+static bool loses_fields(const JsonValue& input, const JsonValue& saved, const std::string& parent = {}) {
     for (const auto& [name, child] : input.obj) {
         const auto* next = saved.find(name);
-        if (!next || loses_fields(child, *next)) return true;
+        if (!next) {
+            const bool zero = child.type == JsonValue::Type::Number && child.num == 0;
+            const bool flag = child.type == JsonValue::Type::Bool;
+            if (parent.empty()) {
+                if (zero && (name == "end" || name == "background_heading")) continue;
+                if (name == "placement" && child.arr.size() == 12) {
+                    bool identity = true;
+                    for (int i = 0; i < 12; ++i)
+                        identity &= child.arr[i].as_double(-1) == (i % 5 == 0 ? 1 : 0);
+                    if (identity) continue;
+                }
+            }
+            if (parent == "keyframes") {
+                if ((name == "hold" && flag && !child.b) || (name == "roll" && zero)) continue;
+                if (name == "looks" && child.is_array() && child.arr.empty()) continue;
+            }
+            if (child.type == JsonValue::Type::String && child.str.empty() &&
+                ((parent.empty() && name == "background_image") || (parent == "output" && name == "path"))) continue;
+            if (flag && ((parent == "motion" && name == "smooth") ||
+                         (parent == "output" && name == "transparent"))) continue;
+            return true;
+        }
+        if (parent == "sources" && name == "workspace_transform" && child.is_array() &&
+            child.arr.size() == 12 && next->is_object()) continue;
+        if (loses_fields(child, *next, name)) return true;
     }
     if (input.arr.size() > saved.arr.size()) return true;
     for (size_t i = 0; i < input.arr.size(); ++i)
-        if (loses_fields(input.arr[i], saved.arr[i])) return true;
+        if (loses_fields(input.arr[i], saved.arr[i], parent)) return true;
     return false;
 }
 
@@ -1015,12 +1172,12 @@ RenderProject load_project(const std::string& path, bool* needs_copy) {
     return p;
 }
 
-void save_project(const RenderProject& p, const std::string& path) {
+void save_project(const RenderProject& p, const std::string& path, ProjectSave mode) {
     const fs::path target = fs::u8path(path);
-    if (fs::exists(target)) {
+    if (mode != ProjectSave::Replace && fs::exists(target)) {
         bool needs_copy = false;
         const auto previous = load_project(path, &needs_copy);
-        if (p.enhanced() && !previous.library)
+        if (mode == ProjectSave::InPlace && p.requires_copy(previous))
             throw std::runtime_error("enhanced project requires Save As to a new file");
         if (needs_copy)
             throw std::runtime_error("unrecognized fields would be lost. Use Save As with a new name");

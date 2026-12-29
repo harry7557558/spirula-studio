@@ -3,6 +3,7 @@
 
 #include "app/gui/render/RenderSession.h"
 
+#include "i18n/catalog/RenderSources.h"
 #include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/NavCamera.h"
@@ -10,7 +11,6 @@
 #include "app/gui/ViewportPanel.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
-#include "i18n/catalog/RenderSources.h"
 
 #include "imgui.h"
 
@@ -89,8 +89,8 @@ void RenderSession::draw_timeline() {
     if (ui::IconButtonRaw("##end", Icon::SkipForward, ui::Tone::Normal)) jump(T);
     ui::help_on_hover(msg::tl_end);
     ImGui::SameLine();
+    const double fps = std::max(_project.edit_fps(), 1.0);
     char now[64];
-    const double fps = std::max(_project.output.fps, 1.0);
     std::snprintf(now, sizeof now, "%6.2f / %.2f s   #%d", _time, _project.duration(),
                   std::max(1, (int)std::lround((_time - first) * fps) + 1));
     ui::TextRaw(now);
@@ -477,7 +477,7 @@ void RenderSession::draw_preview_pane() {
     dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 255));
     if (_frames.texture())
         dl->AddImage((ImTextureID)(intptr_t)_frames.texture(), a, b, ImVec2(0, 1), ImVec2(1, 0));
-    if (streaming() && _pool.waiting) {
+    if (uses_model_pool() && _pool.waiting) {
         dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 155));
         const char* label = _status_err ? msg::model_unloaded.get() : gmsg::viewer_loading.get();
         const ImVec2 size = ImGui::CalcTextSize(label);
@@ -573,7 +573,7 @@ void RenderSession::steer_preview(bool hovered, bool active) {
 
     int k = _pv_key < (int)_project.keys.size() ? _pv_key : -1;
     if (k < 0) {
-        const double half = 0.5 / std::max(_project.output.fps, 1.0);
+        const double half = 0.5 / std::max(_project.edit_fps(), 1.0);
         const std::vector<double>& visits = trajectory().key_times();
         for (int i = 0; i < (int)visits.size(); i++)
             if (std::fabs(visits[(size_t)i] - _time) < half ||

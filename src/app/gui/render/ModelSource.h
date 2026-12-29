@@ -14,12 +14,12 @@ namespace gui::render {
 // Ready `m`'s view, with `norm_to_world` the file's own frame: no placement.
 SourceView source_view_of(SplatViewer& m);
 
-// Comparison panes own the low slots. The render pair has its own lifetime.
+// Small libraries stay resident. Larger ones need only the current transition pair.
 struct ModelPool {
     struct Entry {
         std::string key;
         std::unique_ptr<SplatViewer> viewer;
-    } entries[2];
+    } entries[4];
     std::mutex* engine = nullptr;
     std::vector<SourceView> base;
     std::vector<int> mapping;

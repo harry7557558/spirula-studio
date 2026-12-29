@@ -15,10 +15,12 @@ namespace gui::render {
 
 int frame_count(const RenderProject& p) {
     if (p.output.kind == OutputKind::Photo || p.keys.empty()) return 1;
-    const double span = std::max(0.0, p.duration() - p.keys.front().time);
+    const double span = std::max(0.0, p.range_end(false) - p.range_start(false));
     const long n = std::lround(span * std::max(p.output.fps, 1.0));
     // A loop's last frame would be its first again.
-    return (int)std::max(1L, p.looped() ? n : n + 1);
+    const bool full_loop = p.looped() && p.range_end(false) == p.motion_end() &&
+                           p.range_start(false) == p.keys.front().time;
+    return (int)std::max(1L, full_loop ? n : n + 1);
 }
 
 bool output_is_mp4(const Output& o) { return o.kind == OutputKind::Video && o.codec != Codec::Gif; }

@@ -6,8 +6,8 @@
 //
 // Poses are in the PRIMARY model's saved coordinates with OpenGL camera axes
 // (x right, y up, looking down -z), so a project re-renders against a model
-// retrained from the same dataset. Unknown JSON keys are ignored and absent
-// ones keep their defaults, which is what lets the format grow.
+// retrained from the same dataset. Missing fields take their defaults.
+// Unrecognized fields require a copy when saving edits.
 
 #include "core/Similarity.h"
 
@@ -257,7 +257,10 @@ struct RenderProject {
     // opened in, as the viewport shows it.
     double up[3] = {0, 0, 1};
     bool library = false;
+    // With no shot track the first source is implicit. A blank shot uses none.
+    std::vector<bool> used_sources() const;
     bool enhanced() const;
+    bool requires_copy(const RenderProject& previous) const;
     void assign_source_ids();
     std::vector<Source> sources;        // [0] is the primary model
     std::vector<Shot> shots;            // empty: the primary model throughout
@@ -268,7 +271,19 @@ struct RenderProject {
     // carried across the difference.
     spirula::Sim3 placement;
 
+    struct Timeline {
+        double length = 0, fps = 0;
+        double review[2]{}, output[2]{};
+        bool enabled() const { return length || fps || review[1] || output[1]; }
+    } timeline;
+    double motion_end() const;
     double duration() const;
+    double edit_fps() const { return timeline.fps > 0 ? timeline.fps : output.fps; }
+    double range_start(bool review) const;
+    double range_end(bool review) const;
+    double sample_time(int frame) const;
+    enum class Resize { Extend, Trim, Retime, Follow };
+    bool resize_timeline(double seconds, Resize mode);
     bool looped() const { return motion.loop && keys.size() >= 2; }
     // The lens at key `i`: its own, or glided in time between the keys
     // around it that have one (held past the last, and across a change of
@@ -311,7 +326,8 @@ std::string project_to_json(const RenderProject& p);
 // Throws std::runtime_error on a file that is not a project.
 RenderProject project_from_json(const std::string& text);
 RenderProject load_project(const std::string& path, bool* needs_copy = nullptr);
-void save_project(const RenderProject& p, const std::string& path);
+enum class ProjectSave { InPlace, Autosave, Replace };
+void save_project(const RenderProject& p, const std::string& path, ProjectSave mode = ProjectSave::InPlace);
 
 // The folder a project for a model is suggested into: `renders/` beside the
 // model when there is one, else in the dataset it was trained from, else a new

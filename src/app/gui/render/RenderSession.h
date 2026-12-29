@@ -175,7 +175,7 @@ private:
                                            const std::string& after) const;
     void project_changed();
     const Trajectory& trajectory();
-    void save_to(const std::string& path);
+    void save_to(const std::string& path, ProjectSave mode = ProjectSave::InPlace);
     std::string base_name() const;
     spirula::Sim3 primary_placement() const;
     // Up in the keys' frame; false when no dataset or editor turn says, and
@@ -382,7 +382,7 @@ private:
 
     // Preview.
     ModelPool _pool;
-    bool streaming() const { return _project.library || _project.sources.size() > 4; }
+    bool uses_model_pool() const { return _project.library || _project.sources.size() > 4; }
     int _relink = -1;
     std::string _library_filter;
     FrameRenderer _frames;

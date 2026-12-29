@@ -113,15 +113,16 @@ void RenderSession::close(bool switching) {
     cancel_export();
     // A camera move is work: one left unsaved goes to autosave.json, never
     // over a project the user named.
-    if (_panel && _have_project && _project.keys.size() >= 2 && dirty() && !_sources.empty()) {
+    if (_panel && dirty() && !_sources.empty()) {
         const std::string dir = default_project_dir(_sources[0].path);
         if (!dir.empty()) {
             try {
                 const std::string path = (fs::u8path(dir) / "autosave.json").string();
                 _project.placement = primary_placement();
-                save_project(_project, path);
+                save_project(_project, path, ProjectSave::Autosave);
                 if (!switching) _log.push_back(format(msg::project_autosaved, {path}));
-            } catch (const std::exception&) {
+            } catch (const std::exception& e) {
+                _log.push_back(format(msg::project_save_failed, {e.what()}));
             }
         }
     }
@@ -139,7 +140,7 @@ void RenderSession::close(bool switching) {
 }
 
 bool RenderSession::animating() const {
-    return (streaming() && _pool.waiting && !_status_err) || _playing || _flying || _job.state != Job::Idle || _frames.busy() || _pick_waiting ||
+    return (uses_model_pool() && _pool.waiting && !_status_err) || _playing || _flying || _job.state != Job::Idle || _frames.busy() || _pick_waiting ||
            (autofocus(_project) && !_track.done());
 }
 
@@ -170,7 +171,7 @@ void RenderSession::set_sources(std::vector<SourceInfo> sources) {
         sig += s.view.key + "|";
     }
     _pool.base = views;
-    if (!_have_project || !streaming()) {
+    if (!_have_project || !uses_model_pool()) {
         if (!_pool.mapping.empty()) _pool.clear(_frames);
         _frames.set_sources(views);
     }
@@ -244,7 +245,7 @@ void RenderSession::reconcile_sources() {
         _src_uid.push_back(s.uid);
         _rt.push_back(j);
     }
-    if (streaming()) {
+    if (uses_model_pool()) {
         _project.assign_source_ids();
         _sync_models = 0;
         _asked_open.clear();
@@ -397,7 +398,10 @@ const Msg* RenderSession::change_label(const std::string& before, const std::str
     const Motion& ma = a.motion;
     const Motion& mb = b.motion;
     if (ma.curve != mb.curve || ma.ease != mb.ease || ma.constant_speed != mb.constant_speed ||
-        ma.loop != mb.loop || ma.tension != mb.tension || a.end != b.end)
+        ma.loop != mb.loop || ma.tension != mb.tension || a.end != b.end ||
+        a.timeline.length != b.timeline.length || a.timeline.fps != b.timeline.fps ||
+        !std::equal(a.timeline.review, a.timeline.review + 2, b.timeline.review) ||
+        !std::equal(a.timeline.output, a.timeline.output + 2, b.timeline.output))
         return &msg::hist_motion;
     for (size_t i = 0; i < a.sources.size(); i++)
         if (a.sources[i].style != b.sources[i].style || a.sources[i].path != b.sources[i].path)
@@ -435,6 +439,7 @@ void RenderSession::goto_step(int i) {
         return;
     }
     _head = i;
+    _time = std::min(_time, _project.duration());
     _src_uid = _hist[(size_t)i].uids;
     // The models open are brought back to the ones this step had.
     _sync_models = 2;
@@ -523,20 +528,19 @@ void RenderSession::ask_save_as() {
                                 : fs::u8path(_project_path).filename().string());
 }
 
-void RenderSession::save_to(const std::string& path) {
+void RenderSession::save_to(const std::string& path, ProjectSave mode) {
     _project.placement = primary_placement();
     try {
-        if (_project.enhanced() && path == _project_path && !path.empty() &&
-            fs::exists(fs::u8path(path)) && !load_project(path).library) {
+        if (mode == ProjectSave::InPlace && !path.empty() && fs::exists(fs::u8path(path)) &&
+            _project.requires_copy(load_project(path))) {
             if (_pick) {
                 const auto old = fs::u8path(path);
                 _pick(Pick::SaveProject, old.parent_path().string(), old.stem().string() + "-v2.json");
             }
-            _status_err = true;
-            _status = msg::project_save_as.get();
+            note(msg::project_upgrade_required.get());
             return;
         }
-        save_project(_project, path);
+        save_project(_project, path, mode);
         _project_path = path;
         _saved_json = project_to_json(_project);
         note(format(msg::project_saved, {path}));
@@ -605,7 +609,8 @@ void RenderSession::picked(Pick kind, const std::string& path) {
             // A name typed without its extension still gets it.
             fs::path p = fs::u8path(path);
             if (p.extension().empty()) p += ".json";
-            save_to(p.string());
+            // Only the exact path returned by the picker was confirmed.
+            save_to(p.string(), p == fs::u8path(path) ? ProjectSave::Replace : ProjectSave::InPlace);
             break;
         }
         case Pick::OpenProject: open_from(path); break;
@@ -704,7 +709,8 @@ void RenderSession::set_playing(bool on) {
     if (on) solo_model(-1);
     _playing = on && !_project.keys.empty();
     if (!_playing) return;
-    if (_time >= _project.duration() - 1e-6) _time = _project.keys.front().time;
+    if (_time >= _project.range_end(true) - 1e-6 || _time < _project.range_start(true))
+        _time = _project.range_start(true);
     _play_from = _time;
     _play_clock = now_s();
 }
@@ -721,7 +727,7 @@ double RenderSession::next_key_time() const {
     int one = single_selected();
     // A playhead on a key counts as that key chosen: two keys at one time
     // would make a gap of no time at all.
-    const double half_frame = 0.5 / std::max(_project.output.fps, 1.0);
+    const double half_frame = 0.5 / std::max(_project.edit_fps(), 1.0);
     for (int i = 0; one < 0 && i < (int)k.size(); i++)
         if (std::fabs(k[(size_t)i].time - _time) < half_frame) one = i;
     if (one >= 0 && one + 1 < (int)k.size())
@@ -737,10 +743,10 @@ double RenderSession::next_key_time() const {
 int RenderSession::add_key(double time, bool select) {
     std::vector<Keyframe>& keys = _project.keys;
     time = std::max(0.0, time);
-    const double frame = 0.5 / std::max(_project.output.fps, 1.0);
+    const double frame = 0.5 / std::max(_project.edit_fps(), 1.0);
     const bool inside = keys.size() >= 2 && time > keys.front().time + frame &&
                         (time < keys.back().time - frame ||
-                         (_project.looped() && time < _project.duration() - frame));
+                         (_project.looped() && time < _project.motion_end() - frame));
     if (!inside) return add_key_from_view(time, select);
     // Where the camera already is at that moment, so nothing else moves.
     const CameraState c = trajectory().at(time);
@@ -756,7 +762,7 @@ int RenderSession::add_key(double time, bool select) {
     if (a.aim && b.aim) {
         // Aimed on both sides: aimed here too, at the point between theirs.
         const double span = std::max(b.time > a.time ? b.time - a.time
-                                                     : _project.duration() - a.time, 1e-9);
+                                                     : _project.motion_end() - a.time, 1e-9);
         const double f = std::clamp((time - a.time) / span, 0.0, 1.0);
         k.aim = true;
         for (int d = 0; d < 3; d++) k.target[d] = a.target[d] + (b.target[d] - a.target[d]) * f;
@@ -975,7 +981,7 @@ void RenderSession::smooth_pass(double strength) {
     bool any = false;
     for (int i = 0; i < n; i++) any = any || selected(i);
     const bool loop = _project.looped();
-    const double period = _project.duration() - k.front().time;
+    const double period = _project.motion_end() - k.front().time;
     const std::vector<Keyframe> was = k;
     auto lerp_at = [&](int i, auto get, int dims, double* out) {
         const int a = i - 1, b = i + 1;
@@ -1985,8 +1991,8 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
         dl->AddImage((ImTextureID)(intptr_t)_frames.texture(), a, b, ImVec2(0, 1), ImVec2(1, 0));
         dl->AddRect(ImVec2(a.x - 2, a.y - 2), ImVec2(b.x + 2, b.y + 2), kHeadCol, 0.0f, 0,
                     px(1.5f));
-        if (_solo >= 0 || (streaming() && _pool.waiting)) {
-            const std::string name = streaming() && _pool.waiting
+        if (_solo >= 0 || (uses_model_pool() && _pool.waiting)) {
+            const std::string name = uses_model_pool() && _pool.waiting
                 ? spirula::i18n::msg::gui::viewer_loading.get() : source_name(_solo);
             const float label = ImGui::GetTextLineHeight() + px(6);
             dl->AddRectFilled(a, ImVec2(b.x, a.y + label), IM_COL32(0, 0, 0, 180));
@@ -2084,7 +2090,7 @@ void RenderSession::draw_hint(const ViewportOverlay& v, bool pip) {
 // ===========================================================================
 
 FrameSpec RenderSession::frame_spec(double t, int W, int H, bool photo) {
-    return render::frame_spec(_project, trajectory(), _frames, streaming() ? _pool.mapping : _rt, _track, t, W, H, photo);
+    return render::frame_spec(_project, trajectory(), _frames, uses_model_pool() ? _pool.mapping : _rt, _track, t, W, H, photo);
 }
 
 
@@ -2139,7 +2145,7 @@ void RenderSession::request_preview() {
     if (!_have_project || _project.keys.empty() || exporting()) return;
     if (_frames.busy() && !_frames.shown()) return;
     if (_solo >= 0 && ((_solo_edit && _time != _solo_time) ||
-                       _solo >= (int)_project.sources.size() || !streaming()))
+                       _solo >= (int)_project.sources.size() || !uses_model_pool()))
         solo_model(-1);
     int W = _preview_w, H = _preview_h;
     if (W <= 0 || H <= 0) preview_size(px(420.0f), px(240.0f), W, H);
@@ -2163,7 +2169,7 @@ void RenderSession::request_preview() {
             solo->sources[(size_t)_solo].placement = _workspace_placement;
     }
     const auto& preview = solo ? *solo : _project;
-    if (streaming()) {
+    if (uses_model_pool()) {
         std::string error;
         if (!_pool.prepare(preview, _time, _frames, _rt, error)) {
             _preview_key.clear();
@@ -2257,17 +2263,16 @@ void RenderSession::poll() {
             (m.x >= r[0] && m.y >= r[1] && m.x < r[0] + r[2] && m.y < r[1] + r[3]))
             _playing = false;
     }
+    // Loading a large source must not consume the shot's screen time.
+    if (_playing && uses_model_pool() && _pool.waiting) {
+        _play_clock = now_s();
+        _play_from = _time;
+        if (_status_err) _playing = false;
+    }
     if (_playing) {
-        const double T = _project.duration();
-        const double first = _project.keys.empty() ? 0.0 : _project.keys.front().time;
-        // Loading a large source must not consume the shot's screen time.
-        if (streaming() && _pool.waiting) {
-            _play_clock = now_s();
-            _play_from = _time;
-            if (_status_err) _playing = false;
-        } else {
-            _time = _play_from + (now_s() - _play_clock);
-        }
+        const double T = _project.range_end(true);
+        const double first = _project.range_start(true);
+        _time = _play_from + (now_s() - _play_clock);
         if (_time >= T) {
             if (_loop && T > first) {
                 _play_from = first;
@@ -2307,7 +2312,7 @@ void RenderSession::poll() {
         }
     }
     if (autofocus(_project) && _track_rev != _revision) {
-        if (streaming()) _track.reset();
+        if (uses_model_pool()) _track.reset();
         _track.plan(_project, trajectory(), _rt);
         _track_rev = _revision;
     }
@@ -2316,7 +2321,7 @@ void RenderSession::poll() {
     else {
         // The views of a blurred preview: a few a window frame.
         _frames.poll(_project.dof.on ? 0.008 : 0.0);
-        if (autofocus(_project) && !_pick_waiting && streaming() && !_track.done()) {
+        if (autofocus(_project) && !_pick_waiting && uses_model_pool() && !_track.done()) {
             std::string error;
             if (!_frames.busy() && _pool.focus(_project, trajectory(), _frames, _rt, _track, error)) {
                 _preview_key.clear();
@@ -2379,7 +2384,7 @@ int RenderSession::frame_count() const { return render::frame_count(_project); }
 void RenderSession::start_export(bool no_builtin, bool confirmed) {
     solo_model(-1);
     if (_job.state != Job::Idle || _project.keys.empty()) return;
-    if (streaming()) {
+    if (uses_model_pool()) {
         std::string issue = library_error(_project);
         if (!issue.empty()) {
             _status = format(msg::render_failed, {issue});
@@ -2396,8 +2401,7 @@ void RenderSession::start_export(bool no_builtin, bool confirmed) {
                          suggested_output_name());
         return;
     }
-    const double T = _project.duration();
-    if (!photo && T <= _project.keys.front().time) {
+    if (!photo && _project.range_end(false) <= _project.range_start(false)) {
         note(msg::need_two_keys.get());
         _status_err = true;
         return;
@@ -2461,7 +2465,7 @@ void RenderSession::poll_export() {
         // Effects that rewrite splats need them read first.
         bool ready = true;
         for (int i = 0; i < _frames.source_count(); i++) ready = _frames.effects_ready(i) && ready;
-        if (autofocus(_project) && streaming()) {
+        if (autofocus(_project) && uses_model_pool()) {
             std::string issue;
             ready = !_frames.busy() && _pool.focus(_project, trajectory(), _frames, _rt, _track, issue) && ready;
             if (!issue.empty()) {
@@ -2484,15 +2488,14 @@ void RenderSession::poll_export() {
         // A slice of each window frame, so the window keeps drawing: the
         // renders and the encoder work on their own threads meanwhile.
         const double budget = now_s() + 0.012;
-        const double first = _project.keys.front().time;
         auto time_of = [&](int frame) {
             return j.photo ? _time
-                           : std::min(first + frame / std::max(o.fps, 1.0), _project.duration());
+                           : _project.sample_time(frame);
         };
         do {
             if (!j.unread) {
                 if (!_frames.busy() && !j.queued) {
-                    if (streaming()) {
+                    if (uses_model_pool()) {
                         std::string issue;
                         if (!_pool.prepare(_project, time_of(j.frame), _frames, _rt, issue)) {
                             if (!issue.empty()) {
@@ -2510,7 +2513,7 @@ void RenderSession::poll_export() {
                 if (!_frames.poll(std::clamp(budget - now_s(), 0.0, 0.004))) continue;
                 // The next one goes to the renderers before this one is read
                 // back and written, and while the window draws: they overlap.
-                if (!streaming() && j.frame + 1 < j.frames) {
+                if (!uses_model_pool() && j.frame + 1 < j.frames) {
                     _frames.request(frame_spec(time_of(j.frame + 1), W, H, j.photo));
                     j.queued = true;
                 }

@@ -97,7 +97,7 @@ void CompareView::take_engine() {
 }
 
 int CompareView::claim_slot() {
-    for (int i = 0; i < kMaxEngineScenes - 3; i++)
+    for (int i = 0; i < kMaxEngineScenes - 5; i++)
         if (!(_slots_used & (1u << i))) {
             _slots_used |= 1u << i;
             return i;
@@ -1342,7 +1342,7 @@ void CompareView::draw_inspection(const std::string& path, ImVec2 avail) {
     if (!_inspection) {
         _inspection = std::make_unique<Model>();
         _inspection->path = path;
-        _inspection->slot = kMaxEngineScenes - 3;
+        _inspection->slot = kMaxEngineScenes - 5;
         _inspection->src.open(path, _inspection->slot, &_engine_mutex);
     }
     auto& m = *_inspection;

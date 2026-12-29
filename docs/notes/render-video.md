@@ -435,6 +435,11 @@ none.
 
 ## Models
 
+The model library keeps up to four models resident in the app. Larger
+libraries load the active shot or transition pair as needed. Search ignores
+letter case. Use Appearance to adjust the look, Replace in shot to change
+the model, and Relink to locate a missing file.
+
 The project lists its models by path and remembers which open pane each one
 is (`_src_uid`); shots and looks name the project's list, the renderers the
 panes that are open (`RenderSession::rt`). So the model shown in the viewport
@@ -517,10 +522,18 @@ A finished render's message is green, as a finished dataset's is.
 folder beside the model when that already has a `renders/` -- with an
 `autosave.json` written when the mode is left with a move nobody saved
 (quietly on a switch to the editor, where the move is still in memory). The
-format is `"format": "spirula-render"`, `"version": 1`; unknown keys are
-ignored and missing ones take their defaults, so it can grow without a
-version bump. Sources are listed by path: opening a project opens the ones
-it names that are not open, and those open besides join it.
+format is `"format": "spirula-render"`. Ordinary projects use version 1.
+Version 2 supports a timeline, a source library, or both. A timeline-only
+file can still reference models by position. Library entries have stable
+positive integer IDs. Shots and keyframe looks use `source_id` in preference
+to the positional `source` when both are present.
+
+Missing fields take their defaults. Known defaults and legacy
+`motion.smooth` and `output.transparent` are safe to resave. Unknown fields
+require a separate copy. Unsupported versions are rejected. Save suggests
+a new name when upgrading a v1 project. Confirming replacement in Save As
+can overwrite an existing file. Autosave can upgrade its own v1 recovery
+file. Make a copy before using combined projects with an older build.
 
 ### Key by key
 
@@ -538,7 +551,8 @@ x right, y up, looking down -z.
 | Key | Default | Meaning |
 |---|---|---|
 | `format` | (required) | `"spirula-render"` |
-| `version` | `1` | |
+| `version` | `1` | `2` supports timeline settings and stable model IDs independently |
+| `timeline` | absent | Optional v2 object with `length`, `fps`, `review` and `export` |
 | `up` | `[0, 0, 1]` | Which way is up for `look_at` keys and the 3D transitions |
 | `background` | `[0, 0, 0]` | RGB, 0..1: the colour backdrop, and what shows behind a model with no sky |
 | `backdrop` | `"sky"` | `"sky"` or `"colour"`. Without it, black is `"sky"` and any other colour `"colour"` |
@@ -552,8 +566,15 @@ x right, y up, looking down -z.
 | `output`, `motion`, `depth_of_field` | | Below |
 | `fade_in`, `fade_out` | none | `{"colour": "none"\|"black"\|"white", "seconds": 1}` |
 
-**`keyframes[]`**, sorted by `time` on load. A video lasts until the last
-key, or until `end` when it loops, and needs at least two keys.
+**Timeline.**
+
+- `length` is a minimum duration in seconds (0 follows motion, maximum 86400).
+- `fps` is the editing grid (1–240, or 0 to use Output FPS).
+- `review` and `export` are independent [start, end] pairs in seconds for
+  playback and rendered output. Full range stores [0, 0] and follows the
+  first key through the project end.
+
+**`keyframes[]`**, sorted by `time` on load. Video needs a positive time span.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -578,12 +599,21 @@ key, or until `end` when it loops, and needs at least two keys.
 
 **`sources[]`**: `{"path": ..., "style": {...}}`. A splat `.ply`, a point
 cloud or a mesh, kind by file. The CLI tries a relative path from the
-current folder, then beside the project. At most 8 models.
+current folder, then beside the project. Only models used by shots are required for export.
+Without a shot track the first model is used. A background-only shot
+needs no model. The CLI keeps the used models resident for up to four
+listed sources and streams the active pair for larger libraries. In v2, an optional
+`workspace_transform` stores a positive `scale`, a row-major nine-number
+`rotation` and a three-number `translation`. The reader also accepts the
+earlier 3×4 matrix. The transform places the model in the project frame.
 
 | `style` key | Default | For |
 |---|---|---|
 | `points` | `circle` | Points: `square`, `circle`, `gaussian`, `sphere` |
 | `point_px` | `3` | Points: pixels at 1080 lines |
+| `subpixel` | `false` | Allow point sizes below one pixel |
+| `splat_scale` | `1` | Splat size multiplier |
+| `splat_opacity` | `1` | Splat opacity multiplier |
 | `sphere_radius` | `0.004` | `sphere` points: share of the scene's size |
 | `cameras` | `false` | A reconstruction's own cameras |
 | `shade`, `flat`, `colour` | `true`, `false`, `true` | Meshes |
