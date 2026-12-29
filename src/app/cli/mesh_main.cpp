@@ -293,6 +293,8 @@ Options parse_args(int argc, char** argv) {
     for (; i < argc; ++i) {
         std::string key = argv[i];
         if (key == "--help" || key == "-h") { print_help(argv[0]); std::exit(0); }
+        if (key.empty() || key[0] != '-')
+            throw std::runtime_error("unexpected argument: " + key + " (see --help)");
         while (!key.empty() && key[0] == '-') key.erase(key.begin());
         for (auto& c : key) if (c == '-') c = '_';
         auto next = [&]() -> const char* {

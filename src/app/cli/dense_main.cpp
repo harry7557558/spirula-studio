@@ -39,6 +39,16 @@ template<class T> void command_value(DenseConfig& config, const char* key, const
     assign_config_field(config, key, value);
 }
 
+bool known_option(std::string option) {
+    for (const char* o : {"--config", "--write-config", "--progress-dir", "--perf-dir", "--source-workflow"})
+        if (option == o) return true;
+    std::replace(option.begin(), option.end(), '-', '_');
+#define SS_DENSE_KNOWN(name, member) if (option == "__" #name) return true;
+    SS_DENSE_CONFIG_FIELDS(SS_DENSE_KNOWN)
+#undef SS_DENSE_KNOWN
+    return false;
+}
+
 bool command_field(DenseConfig& config, std::string key, const std::string& value) {
     std::replace(key.begin(), key.end(), '-', '_');
     if (key == "preset") { config.apply_preset(value); return true; }
@@ -89,10 +99,11 @@ int spirula_dense_main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             const std::string option = argv[i];
             if (option == "--help" || option == "-h") { help(); return 0; }
-            if (option.rfind("--", 0) != 0) {
+            if (option.empty() || option[0] != '-') {
                 if (!dataset.empty()) throw std::runtime_error("dense expects one dataset directory");
                 dataset = option; continue;
             }
+            if (!known_option(option)) throw std::runtime_error("unknown dense option: " + option);
             if (i + 1 == argc) throw std::runtime_error("missing value for " + option);
             const std::string value = argv[++i];
             if (option == "--config") read_config(config, json_parse_file(value));

@@ -680,11 +680,9 @@ struct SfmConfig {
 // Outcome of offering one command-line token to the table.
 enum class FieldResult { Unknown, Ok, Error };
 
-// Try to consume argv[i] (and its value, if the field takes one) as a table
-// field of `cmd`. `arg` is the whole token, leading dashes included; `seen`
-// collects the names that were set, which is what makes an explicit flag beat a
-// preset and what tells `map` whether the command line said anything about
-// cameras. Returns Unknown if no field of this command has that name.
+// Consumes argv[i], and its value, as a field of `cmd`. Unknown for a name the
+// command has no field of, and for a word with no dash (a folder can be called
+// `features`). Names in `seen` were set explicitly, so they beat a preset.
 FieldResult setConfigField(SfmConfig& cfg, uint32_t cmd, const std::string& arg, int argc,
                            char** argv, int& i, std::set<std::string>& seen, std::string& error);
 

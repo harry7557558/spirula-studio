@@ -194,6 +194,8 @@ int cmdBa(int argc, char** argv) {
             else if (a == "--patience") opt.patience = std::stoi(next());
             else if (a == "--solver") {
                 std::string s = next();
+                if (s != "auto" && s != "dense" && s != "cg")
+                    throw std::runtime_error("unknown --solver '" + s + "' (auto, dense or cg)");
                 opt.solver = s == "dense" ? SolverSel::Dense
                            : s == "cg"    ? SolverSel::CG
                                           : SolverSel::Auto;
@@ -202,6 +204,8 @@ int cmdBa(int argc, char** argv) {
             else if (a == "--cg-tol") opt.cg_tol = std::stod(next());
             else if (a == "--cg-fallback") {
                 std::string s = next();
+                if (s != "auto" && s != "on" && s != "off")
+                    throw std::runtime_error("unknown --cg-fallback '" + s + "' (auto, on or off)");
                 opt.cg_fallback = s == "on"  ? CgFallback::On
                                 : s == "off" ? CgFallback::Off
                                              : CgFallback::Auto;

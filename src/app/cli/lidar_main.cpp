@@ -4,6 +4,7 @@
 
 #include "app/LidarDataset.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "data/PointCloudFile.h"
 #include "data/rosbag/BagScan.h"
 #include "i18n/Message.h"
@@ -137,8 +138,16 @@ int spirula_lidar_main(int argc, char** argv) {
             const std::string a = argv[i];
             const bool has_value = i + 1 < argc;
             if (a == "--help" || a == "-h") { usage(); return 0; }
-            if (a == "--info" && has_value) return info(argv[i + 1]);
+            const auto is_option = [](const std::string& v) { return !v.empty() && v[0] == '-'; };
+            if (a == "--info" && has_value) {
+                if (i + 2 < argc) return app::unexpected_argument(argv[i + 2]);
+                return info(argv[i + 1]);
+            }
             if (a == "--extract" && i + 2 < argc) {
+                for (int k = i + 1; k < argc; k++) {
+                    if (is_option(argv[k])) return app::usage_error(format(L::err_unknown_option, {argv[k]}));
+                    if (k > i + 3) return app::unexpected_argument(argv[k]);
+                }
                 const std::string ds = argv[i + 2];
                 const std::string sub = i + 3 < argc
                     ? argv[i + 3] : std::filesystem::path(argv[i + 1]).stem().string();
@@ -154,8 +163,10 @@ int spirula_lidar_main(int argc, char** argv) {
                 std::string ds;
                 for (int k = i + 1; k < argc; k++) {
                     const std::string v = argv[k];
+                    if (is_option(v)) return app::usage_error(format(L::err_unknown_option, {v}));
                     if (spirula::cloud::is_cloud_path(v)) clouds.push_back(v);
-                    else ds = v;
+                    else if (ds.empty()) ds = v;
+                    else return app::unexpected_argument(v);
                 }
                 const int64_t n = app::lidar::render_anchor_views(
                     clouds, !app::lidar::scans_share_frame(clouds),
@@ -206,18 +217,20 @@ int spirula_lidar_main(int argc, char** argv) {
                 const long n = std::strtol(v, &end, 10);
                 if (end == v || *end != '\0' || n < 1 || n > 64) return bad(a, v);
                 opt.track_cap = (int)n;
-            } else if (!a.empty() && a[0] == '-') {
-                std::fprintf(stderr, "%s\n\n", format(L::err_unknown_option, {a}).c_str());
-                usage();
-                return 2;
+            } else if (is_option(a)) {
+                // One of these gets here only for want of its value.
+                for (const char* f : {"--cloud", "--anchors", "--image-dir", "--mask-dir", "--scan-frames",
+                                      "--mode", "--points", "--track-cap", "--info", "--extract",
+                                      "--render-anchors", "--lidar-topic", "--imu-topic", "--from", "--to"})
+                    if (a == f) return app::missing_value(a);
+                return app::usage_error(format(L::err_unknown_option, {a}));
             } else if (spirula::cloud::is_cloud_path(a) || spirula::cloud::is_laz_path(a) ||
                        spirula::rosbag::Bag::probe(a)) {
                 opt.clouds.push_back(a);
             } else if (opt.dataset.empty()) {
                 opt.dataset = a;
             } else {
-                usage();
-                return 2;
+                return app::unexpected_argument(a);
             }
         }
         // No cloud named: the ones a bag's LiDAR left in the dataset.

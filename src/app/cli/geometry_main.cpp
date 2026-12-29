@@ -7,6 +7,7 @@
 // tool that edits a user's dataset description can corrupt it.
 
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 
 #include "app/AppPaths.h"
 #include "app/InferenceWorker.h"
@@ -973,12 +974,11 @@ int spirula_geometry_main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s needs a value\n", a.c_str());
-                std::exit(2);
-            }
+            if (i + 1 >= argc) std::exit(app::missing_value(a));
             return argv[++i];
         };
+        // For a value outside the flag's choices: argv[i] is that value.
+        auto bad_value = [&] { return app::unexpected_argument(a + " " + argv[i]); };
         if (a == "--help" || a == "-h") { usage(); return 0; }
         else if (a == "--check") return self_check();
         else if (a == "--image-dir") o.image_dir = next();
@@ -989,16 +989,23 @@ int spirula_geometry_main(int argc, char** argv) {
         else if (a == "--refine-steps") o.refine_steps = std::max(0, std::atoi(next()));
         else if (a == "--depth") o.want_depth = true;
         else if (a == "--no-normal") o.want_normal = false;
-        else if (a == "--normal-format") o.normal_format = next();
+        else if (a == "--normal-format") {
+            o.normal_format = next();
+            if (o.normal_format != "png" && o.normal_format != "jpg") return bad_value();
+        }
         else if (a == "--jpeg-quality") o.jpeg_quality = std::atoi(next());
-        else if (a == "--depth-units") o.depth_mm = std::string(next()) == "mm";
-        else if (a == "--ray-depth") { if (!tri(next(), o.ray_depth)) { usage(); return 2; } }
-        else if (a == "--split") { if (!tri(next(), o.split)) { usage(); return 2; } }
+        else if (a == "--depth-units") {
+            const std::string v = next();
+            o.depth_mm = v == "mm";
+            if (!o.depth_mm && v != "relative") return bad_value();
+        }
+        else if (a == "--ray-depth") { if (!tri(next(), o.ray_depth)) return bad_value(); }
+        else if (a == "--split") { if (!tri(next(), o.split)) return bad_value(); }
         else if (a == "--face-res") {
             const std::string v = next();
             if (v == "output") o.face_res = app::FaceRes::Output;
             else if (v == "source") o.face_res = app::FaceRes::Source;
-            else { usage(); return 2; }
+            else return bad_value();
         }
         else if (a == "--overwrite") o.overwrite = true;
         else if (a == "--worker") o.worker = true;
@@ -1031,15 +1038,13 @@ int spirula_geometry_main(int argc, char** argv) {
         else if (a == "--image-linear") o.image_is_linear = true;
         else if (a == "--no-image-linear") o.image_is_linear = false;
         else if (a == "--image-exposure") {
-            if (!colorspace::parse_exposure(next(), o.image_exposure)) { usage(); return 2; }
+            if (!colorspace::parse_exposure(next(), o.image_exposure)) return bad_value();
         }
         else if (a == "--device") { device = next(); device_set = true; }
         else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "unknown option '%s'\n\n", a.c_str());
-            usage();
-            return 2;
+            return app::unknown_option(a);
         } else if (o.dataset.empty()) o.dataset = a;
-        else { usage(); return 2; }
+        else return app::unexpected_argument(a);
     }
     if (o.max_size < 0) o.max_size = app::default_geometry_size(o.model);
     if (!o.install.empty()) {

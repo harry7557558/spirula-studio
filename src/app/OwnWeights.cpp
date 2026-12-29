@@ -1,6 +1,7 @@
 #include "app/OwnWeights.h"
 
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "core/ModelWeights.h"
 #include "core/SettingsPath.h"
 #include "i18n/Message.h"
@@ -427,7 +428,8 @@ int weights_main(int argc, char** argv) {
         else if (a == "--help" || a == "-h") {
             usage();
             return 0;
-        } else args.push_back(a);
+        } else if (!a.empty() && a[0] == '-') return unknown_option(a);
+        else args.push_back(a);
     }
     if (args.empty() || (args[0] == "list" && args.size() == 1)) return list();
     if ((args[0] == "set" || args[0] == "check") && args.size() == 3)
@@ -441,6 +443,11 @@ int weights_main(int argc, char** argv) {
         std::printf("%s\n", format(W::forgot, {own_model_name(args[1])}).c_str());
         return 0;
     }
+    // The words each command takes, its own name included.
+    const size_t words = args[0] == "list" ? 1 : args[0] == "forget" ? 2
+                       : args[0] == "set" || args[0] == "check" ? 3 : 0;
+    if (!words) return usage_error(format(spirula::i18n::msg::cli::err_unknown_command, {args[0]}));
+    if (args.size() > words) return unexpected_argument(args[words]);
     usage();
     return 2;
 }
