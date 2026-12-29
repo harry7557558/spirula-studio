@@ -576,7 +576,7 @@ T* load_stbi_file(const std::string& path, int64_t index, const char* modality,
 
     // Keep default stdio buffering to preserve stb's seek ranges: extra read-ahead can hit
     // a locked chunk stb skips. Large IDAT reads already go directly into the decoder.
-    const std::unique_ptr<std::FILE, decltype(&std::fclose)> file(in.file, std::fclose);
+    const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(in.file, std::fclose);
 
     static constexpr stbi_io_callbacks io{PngInput::read, PngInput::skip, PngInput::eof};
     T* img;
