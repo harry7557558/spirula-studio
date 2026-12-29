@@ -2144,23 +2144,17 @@ void RenderSession::solo_model(int index, bool edit) {
 void RenderSession::request_preview() {
     if (!_have_project || _project.keys.empty() || exporting()) return;
     if (_frames.busy() && !_frames.shown()) return;
+    const RenderProject* preview = &_project;
+    int W = _preview_w, H = _preview_h;
+    if (W <= 0 || H <= 0) preview_size(px(420.0f), px(240.0f), W, H);
     if (_solo >= 0 && ((_solo_edit && _time != _solo_time) ||
                        _solo >= (int)_project.sources.size() || !uses_model_pool()))
         solo_model(-1);
-    int W = _preview_w, H = _preview_h;
-    if (W <= 0 || H <= 0) preview_size(px(420.0f), px(240.0f), W, H);
-    // The focus as closely as the picture shows it: a track still being
-    // measured moves it, and the preview only starts over for a change.
-    const CameraState cam = trajectory().at(_time);
-    const double focus = _project.dof.on ? focus_at(_project, cam, _time, _track) : 0.0;
-    char key[128];
-    std::snprintf(key, sizeof key, "%llu|%.6f|%dx%d|%.3g|%d", (unsigned long long)_revision,
-                  _time, W, H, focus, _check_focus ? 1 : 0);
-    if (_solo >= 0 && key == _preview_key) return;
     // Preview only. Keep the timeline, history and export on the real project.
     std::optional<RenderProject> solo;
     if (_solo >= 0 && _solo_edit) {
         solo = _project;
+        preview = &*solo;
         solo->shots.assign(1, Shot{});
         solo->shots.front().source = _solo;
         if (_workspace_ready && _use_workspace && rt(_solo) < 0 &&
@@ -2168,10 +2162,16 @@ void RenderSession::request_preview() {
                          [&](const Shot& sh) { return sh.source == _solo; }))
             solo->sources[(size_t)_solo].placement = _workspace_placement;
     }
-    const auto& preview = solo ? *solo : _project;
+    // The focus as closely as the picture shows it: a track still being
+    // measured moves it, and the preview only starts over for a change.
+    const CameraState cam = trajectory().at(_time);
+    const double focus = _project.dof.on ? focus_at(_project, cam, _time, _track) : 0.0;
+    char key[128];
+    std::snprintf(key, sizeof key, "%llu|%.6f|%dx%d|%.3g|%d", (unsigned long long)_revision,
+                  _time, W, H, focus, _check_focus ? 1 : 0);
     if (uses_model_pool()) {
         std::string error;
-        if (!_pool.prepare(preview, _time, _frames, _rt, error)) {
+        if (!_pool.prepare(*preview, _time, _frames, _rt, error)) {
             _preview_key.clear();
             if (!error.empty()) {
                 _status = format(msg::render_failed, {error});
@@ -2184,7 +2184,7 @@ void RenderSession::request_preview() {
     if (key == _preview_key) return;
     _preview_key = key;
     const bool photo = _project.output.kind == OutputKind::Photo;
-    FrameSpec f = solo ? render::frame_spec(preview, trajectory(), _frames, _pool.mapping,
+    FrameSpec f = solo ? render::frame_spec(*preview, trajectory(), _frames, _pool.mapping,
                                             _track, _time, W, H, photo)
                        : frame_spec(_time, W, H, photo);
     if (_check_focus && !f.views.empty()) {

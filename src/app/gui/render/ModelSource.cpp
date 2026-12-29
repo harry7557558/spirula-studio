@@ -4,6 +4,7 @@
 #include "engine/Engine.h"
 #include "i18n/catalog/Render.h"
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 
 namespace gui::render {
@@ -136,7 +137,12 @@ bool ModelPool::prepare(const RenderProject& project, double time, FrameRenderer
         const auto file = fs::u8path(path);
         const auto stamp = fs::last_write_time(file, ec);
         if (ec) { error = format(msg::project_model_missing, {path}); return false; }
-        keys[i] = path + "|" + std::to_string(stamp.time_since_epoch().count());
+        // libc++ can use 128-bit file times. Keep the subsecond ticks in the cache key.
+        const auto elapsed = stamp.time_since_epoch();
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+        const auto ticks = (elapsed - seconds).count();
+        keys[i] = path + "|" + std::to_string(seconds.count()) + ":" +
+                  std::to_string(static_cast<long long>(ticks));
     }
     for (auto& e : entries) {
         if (!e.viewer || std::find(keys.begin(), keys.end(), e.key) != keys.end()) continue;

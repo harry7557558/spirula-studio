@@ -383,8 +383,6 @@ private:
     // Preview.
     ModelPool _pool;
     bool uses_model_pool() const { return _project.library || _project.sources.size() > 4; }
-    int _relink = -1;
-    std::string _library_filter;
     FrameRenderer _frames;
     PreviewMode _preview_mode = PreviewMode::Corner;
     float _preview_scale = 0.5f;         // of the output size, capped
@@ -397,6 +395,8 @@ private:
     float _pip_pane_w = 0.0f;
     bool over_pip() const;
     std::string _preview_key;
+    int _relink = -1;
+    std::string _library_filter;
     spirula::Sim3 _workspace_placement;
     bool _workspace_ready = false;
     bool _use_workspace = true;
