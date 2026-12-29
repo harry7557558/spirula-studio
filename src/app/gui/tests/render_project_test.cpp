@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <random>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -868,6 +869,68 @@ void test_shot_mix() {
           "then it leaves by its own way, ending at the end less the offset");
     m = shot_mix({only}, 9.5, 10.0);
     check(m.out == 0 && close_to(m.u_out, 1.0), "and stays gone, into its colour, to the end");
+
+    // Whether a transition is said to fit against what plays: every moment of
+    // it on screen. Quarter seconds, so the times are exact.
+    std::mt19937 rng(1);
+    auto quarters = [&](int lo, int hi) { return (lo + (int)(rng() % (unsigned)(hi - lo + 1))) * 0.25; };
+    int wrong = 0, seen[6]{};
+    for (int round = 0; round < 6000; round++) {
+        std::vector<Shot> some((size_t)(1 + round % 4));
+        const int n = (int)some.size();
+        const double end = quarters(0, 32);
+        double start = 0.0;
+        for (int i = 0; i < n; i++, start += quarters(0, 12)) {
+            Shot& s = some[(size_t)i];
+            s.start = start;
+            s.transition = Transition::Rain;
+            s.duration = quarters(1, 10);
+            s.exit.own = rng() % 2 != 0;
+            s.exit.transition = rng() % 4 ? Transition::Dust : Transition::Cut;
+            s.exit.duration = quarters(1, 10);
+            s.exit.offset = quarters(-6, i + 1 < n ? 6 : 0);
+        }
+        for (int i = 0; i < n; i++)
+            for (int out = 0; out < 2; out++) {
+                const Shot& s = some[(size_t)i];
+                if (out && (!s.exit.own || s.exit.transition == Transition::Cut)) continue;
+                const double len = out ? s.exit.duration : s.duration;
+                const double from = !out ? s.start : i + 1 < n ? some[(size_t)i + 1].start + s.exit.offset
+                                                               : end - len + s.exit.offset;
+                bool whole = true;
+                for (double at = 1.0 / 16; at < len; at += 0.125) {
+                    const ShotMix now = shot_mix(some, from + at, end);
+                    whole = whole && from + at >= 0.0 && from + at <= end && (out ? now.out : now.in) == i &&
+                            close_to(out ? now.u_out : now.u_in, at / len);
+                }
+                const TransitionFit fit = transition_fit(some, i, out != 0, end);
+                seen[3 * out + (int)fit]++;
+                wrong += whole != (fit == TransitionFit::Whole);
+            }
+    }
+    check(wrong == 0, "a transition is said to fit exactly when all of it plays");
+    check(*std::min_element(seen, seen + 6) > 100, "with every answer met, both ways");
+    // One key: a later one makes room, whatever else is in the way.
+    Shot rain;
+    rain.transition = Transition::Rain;
+    rain.exit.own = true;
+    check(transition_fit({rain}, 0, false, 0.0) == TransitionFit::NoTime &&
+              transition_fit({rain}, 0, true, 0.0) == TransitionFit::NoTime &&
+              transition_fit({rain}, 0, false, 4.0) == TransitionFit::Whole,
+          "a lone key has no time for a transition until another follows");
+
+    rain.duration = rain.exit.duration = 3;
+    rain.exit.transition = Transition::Dust;
+    check(transition_fit({rain}, 0, false, 4) == TransitionFit::CutOff &&
+              transition_fit({rain}, 0, true, 4) == TransitionFit::Whole,
+          "an overlapping exit cuts the entrance short");
+    Shot second, third;
+    second.start = 2;
+    third.start = 4;
+    rain.exit.duration = 4;
+    check(transition_fit({rain, second}, 0, true, 5) == TransitionFit::NoTime &&
+              transition_fit({rain, second, third}, 0, true, 8) == TransitionFit::CutOff,
+          "an exit can run out of video or be interrupted by a third shot");
 
     // An older file's fades become the first shot's dip in and the last's dip out.
     RenderProject old;

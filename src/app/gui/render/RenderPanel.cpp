@@ -1475,6 +1475,11 @@ void RenderSession::draw_effects_section(float full) {
         return last || k < (int)Transition::Dip ? k + 1 : k;
     };
     const int nshots = (int)_project.shots.size();
+    auto fit_note = [&](int i, bool out) {
+        const TransitionFit fit = transition_fit(_project.shots, i, out, _project.duration());
+        if (fit != TransitionFit::Whole)
+            ui::TextWrapped(fit == TransitionFit::NoTime ? msg::shot_no_time : msg::shot_cut_off);
+    };
     for (int i = 0; i < nshots; i++) {
         Shot& s = _project.shots[(size_t)i];
         ImGui::PushID(1000 + i);
@@ -1529,15 +1534,14 @@ void RenderSession::draw_effects_section(float full) {
         ui::help_on_hover(msg::shot_move_help);
         if (s.transition != Transition::Cut) {
             ImGui::SameLine();
-            const double end = i + 1 < nshots ? _project.shots[(size_t)i + 1].start : _project.duration();
             ImGui::SetNextItemWidth(px(kCompactFieldW));
             ::gui::form_label(msg::shot_transition_time.get());
             if (transition_slider("##dur", s.duration, 0.0, 6.0, "%.3g s", 1, 0,
                                   3600.0, _project.output.fps)) {
                 project_changed();
             }
-            if (s.duration > end - s.start + 1e-6)
-                ui::TextWrapped(msg::shot_too_short);
+            ui::help_on_hover(msg::shot_time_help);
+            fit_note(i, false);
             ImGui::PushID("in");
             draw_transition_settings(s.transition, s.param, s.colour, s.camera, full, false);
             ImGui::PopID();
@@ -1572,7 +1576,7 @@ void RenderSession::draw_effects_section(float full) {
                                           3600.0, _project.output.fps)) {
                         project_changed();
                     }
-                    ImGui::SameLine();
+                    ui::help_on_hover(msg::shot_time_help);
                 }
                 const double length = e.transition == Transition::Cut ? 0 : e.duration;
                 const double anchor = last ? _project.duration() - length : _project.shots[(size_t)i + 1].start;
@@ -1580,14 +1584,12 @@ void RenderSession::draw_effects_section(float full) {
                 ::gui::form_label(msg::shot_exit_offset.get());
                 if (transition_slider("##xoff", e.offset, -6.0f, last ? 0.0f : 6.0f, "%+.3g s", 0,
                                       std::max(-3600.0, s.start - anchor), last ? 0.0 :
-                                      std::min(3600.0, _project.duration() - anchor - length), _project.output.fps)) {
+                                      std::clamp(_project.duration() - anchor - length, 0.0, 3600.0),
+                                      _project.output.fps)) {
                     project_changed();
                 }
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);
-                const double space = last ? _project.duration() + e.offset - s.start
-                                          : _project.duration() - anchor - e.offset;
-                if (length > 0 && length > space + 1e-6)
-                    ui::TextWrapped(msg::shot_too_short);
+                fit_note(i, true);
                 ImGui::PushID("out");
                 draw_transition_settings(e.transition, e.param, e.colour, e.camera, full, true);
                 ImGui::PopID();

@@ -376,6 +376,8 @@ half on its own: before the next arrives (a negative offset leaves the
 background between), overlapping it (a positive one keeps both on screen), or
 exactly with it. `shot_mix` says, for any moment, which shot is arriving and
 which leaving and how far each is; the frame and the timeline both read it.
+A length the shots or the video have no room for is kept and plays cut short;
+`transition_fit` tells the panel so.
 The last shot's own way out ends *offset* after the video does, and may be a
 dip: into its colour, held to the end -- the fade out. The first shot's dip
 comes from its colour, since nothing is before it -- the fade in. So the
