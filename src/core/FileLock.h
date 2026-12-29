@@ -26,12 +26,16 @@ public:
         using std::runtime_error::runtime_error;
     };
 
+    enum class Mode { Create, ExistingReadOnly };
     static constexpr std::uintptr_t no_handle = UINTPTR_MAX;
-    explicit FileLock(const std::filesystem::path& file, std::uintptr_t inherited = no_handle) {
+    explicit FileLock(const std::filesystem::path& file, std::uintptr_t inherited = no_handle,
+                      Mode mode = Mode::Create) {
         if (inherited != no_handle && adopt(file, inherited)) return;
+        const bool existing = mode == Mode::ExistingReadOnly;
 #ifdef _WIN32
-        handle_ = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                              OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        handle_ = CreateFileW(file.c_str(), existing ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE,
+                              0, nullptr, existing ? OPEN_EXISTING : OPEN_ALWAYS,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (handle_ == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION)
             throw Busy("cannot acquire exclusive run lock: " + file.string());
         if (handle_ == INVALID_HANDLE_VALUE)
@@ -43,7 +47,7 @@ public:
             throw std::runtime_error("run lock is inaccessible or redirected: " + file.string());
         }
 #else
-        handle_ = ::open(file.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0666);
+        handle_ = ::open(file.c_str(), (existing ? O_RDONLY : O_CREAT | O_RDWR) | O_CLOEXEC | O_NOFOLLOW, 0666);
         if (handle_ < 0) throw std::runtime_error("cannot open run lock: " + file.string());
         if (flock(handle_, LOCK_EX | LOCK_NB) != 0) {
             const int error = errno;

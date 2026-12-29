@@ -33,9 +33,11 @@ public:
     }
 
     // Lowercase hex, or empty when the file cannot be read. Thread-safe.
-    std::string get(const std::string& file) {
+    std::string get(const std::filesystem::path& file) {
         namespace fs = std::filesystem;
-        const auto path = fs::absolute(file).lexically_normal().string();
+        const auto path = fs::absolute(file).lexically_normal();
+        const auto key = path.u8string();
+        if (key.find_first_of("\r\n") != std::string::npos) return sha256_file(path);
         std::error_code error;
         const uint64_t size = fs::file_size(path, error);
         if (error) return {};
@@ -43,29 +45,31 @@ public:
         if (error) return {};
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            const auto known = entries_.find(path);
+            const auto known = entries_.find(key);
             if (known != entries_.end() && known->second.size == size && known->second.mtime == mtime)
                 return known->second.sha;
         }
         const auto sha = sha256_file(path);
         if (sha.empty()) return {};
         std::lock_guard<std::mutex> lock(mutex_);
-        entries_[path] = {sha, size, mtime};
+        entries_[key] = {sha, size, mtime};
         dirty_ = true;
         return sha;
     }
 
     // For a hash just taken of `file`'s current bytes, such as a verified download.
-    void remember(const std::string& file, const std::string& sha) {
+    void remember(const std::filesystem::path& file, const std::string& sha) {
         namespace fs = std::filesystem;
-        const auto path = fs::absolute(file).lexically_normal().string();
+        const auto path = fs::absolute(file).lexically_normal();
+        const auto key = path.u8string();
+        if (key.find_first_of("\r\n") != std::string::npos) return;
         std::error_code error;
         const uint64_t size = fs::file_size(path, error);
         if (error) return;
         const int64_t mtime = (int64_t)fs::last_write_time(path, error).time_since_epoch().count();
         if (error) return;
         std::lock_guard<std::mutex> lock(mutex_);
-        entries_[path] = {sha, size, mtime};
+        entries_[key] = {sha, size, mtime};
         dirty_ = true;
     }
 

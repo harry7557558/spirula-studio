@@ -81,6 +81,32 @@ inline std::filesystem::path resolve_output_symlink(const std::filesystem::path&
     return path;
 }
 
+// Flush a closed file's bytes before crash-sensitive publication.
+inline void sync_file(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD error = 0;
+    if (file == INVALID_HANDLE_VALUE || !FlushFileBuffers(file)) error = GetLastError();
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (error)
+        throw std::filesystem::filesystem_error("cannot flush", path,
+            std::error_code(static_cast<int>(error), std::system_category()));
+#else
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    int error = 0;
+    // EINVAL and ENOTSUP: a file system with nothing to flush.
+    if (fd < 0 || (::fsync(fd) != 0 && errno != EINVAL && errno != ENOTSUP)) error = errno;
+    if (fd >= 0) ::close(fd);
+    if (error)
+        throw std::filesystem::filesystem_error("cannot flush", path,
+                                                std::error_code(error, std::generic_category()));
+#endif
+}
+
+enum class FileSync { Skip, BeforePublish };
+
 inline void close_checked(BufferedOutputFile& stream, const std::filesystem::path& path) {
     stream.flush();
     stream.close();
@@ -161,9 +187,10 @@ public:
         closed_ = true;
     }
 
-    void commit() {
+    void commit(FileSync sync = FileSync::Skip) {
         if (!closed_ || staging_.path.empty() || stream_.is_open())
             throw std::logic_error("cannot publish output without a successful checked close");
+        if (sync == FileSync::BeforePublish) sync_file(staging_.path);
         replace_file(staging_.path, destination_);
         staging_.path.clear();
     }
@@ -176,13 +203,14 @@ private:
 };
 
 inline bool write_file_atomic(const std::filesystem::path& destination, const void* data, size_t size,
-                              const std::filesystem::path& staging_parent = {}) noexcept {
+                              const std::filesystem::path& staging_parent = {},
+                              FileSync sync = FileSync::Skip) noexcept {
     try {
         if (size > static_cast<size_t>((std::numeric_limits<std::streamsize>::max)())) return false;
         AtomicOutputFile file(destination, 0, staging_parent);
         if (size) file.stream().write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
         file.close_checked();
-        file.commit();
+        file.commit(sync);
         return true;
     } catch (...) {
         return false;

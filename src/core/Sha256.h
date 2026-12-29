@@ -1,20 +1,12 @@
 #pragma once
 
-// SHA-256 (FIPS 180-4), header-only.
-//
-// Here because the repository has no crypto dependency and should not grow one
-// for this. It is used wherever bytes come off the network and go straight
-// into a parser -- the ALIKED / LightGlue checkpoints (src/aliked/model/) and
-// the CJK font faces (src/app/gui/Fonts.cpp) -- so it has to be reachable from
-// both, and neither of those may include the other.
-//
-// Header-only for the same reason src/core/Env.h is: the standalone tool
-// binaries link neither the engine nor each other.
+// SHA-256 (FIPS 180-4). Standalone tools link neither the engine nor each other.
 
 #include "core/BufferedFile.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -220,7 +212,7 @@ struct Sha256 {
 };
 
 // Lowercase hex SHA-256 of a file's contents. Empty when it cannot be read.
-inline std::string sha256_file(const std::string& path) {
+inline std::string sha256_file(const std::filesystem::path& path) {
     std::ifstream fin(path, std::ios::binary);
     if (!fin) return {};
     Sha256 sha;
@@ -231,6 +223,9 @@ inline std::string sha256_file(const std::string& path) {
         if (got > 0)
             sha.update(reinterpret_cast<const uint8_t*>(chunk.data()), (size_t)got);
     }
+    std::error_code error;
+    if (!fin.eof() || fin.bad() || std::filesystem::file_size(path, error) != sha.total || error)
+        return {};
     return sha.hex();
 }
 

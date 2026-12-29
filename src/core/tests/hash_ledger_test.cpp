@@ -66,6 +66,18 @@ int main() {
         check(hashes.get(file.string()) == std::string(64, 'a'),
               "a remembered hash stands for the file's current size and time");
     }
+    const fs::path unicode = root / fs::u8path(u8"街景 01.jpg");
+    write(unicode, "first bytes");
+    {
+        spirula::HashLedger hashes(ledger);
+        check(hashes.get(unicode) == first, "a native Unicode path hashes the original bytes");
+        hashes.save();
+    }
+    const auto original_time = fs::last_write_time(unicode);
+    write(unicode, "other bytes");
+    fs::last_write_time(unicode, original_time);
+    check(spirula::HashLedger(ledger).get(unicode) == first, "Unicode cache keys survive a restart");
+    check(spirula::sha256_file(root).empty(), "a directory is not an empty file");
     write(ledger, "not a ledger\n");
     {
         spirula::HashLedger hashes(ledger);
