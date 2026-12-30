@@ -612,13 +612,16 @@ GridBubble refine_grid_bubble(const GridBubble& pre, const std::vector<BubbleCam
                 ground.levels.size(), (long long)std::count(ground.measured.begin(), ground.measured.end(), 1),
                 ground.tiles * ground.tiles);
             top = ground_top(ground, g.n[0], g.n[1], true);
-            const double reach = std::max(0.1 * ground.eye, 3.0);
+            // The start curves up away from its middle: down again to the ground, measured
+            // or carried on, from no higher than the photos are. What is not open and seen
+            // on the way stays out below.
+            const auto level = ground_top(ground, g.n[0], g.n[1], false);
             for (size_t q = 0; q < top.size(); q++) {
                 top[q] += 1;
                 int k = 0;
                 while (k < nz && !S[q * nz + k]) k++;
-                if (k < nz && k - top[q] < reach)
-                    while (--k > 0 && k + 0.5 >= top[q]) S[q * nz + k] = 1;
+                if (k < nz && k - level[q] < std::max(ground.eye, 3.0))
+                    while (--k > 0 && k - 0.5 >= level[q]) S[q * nz + k] = 1;
             }
         }
     }

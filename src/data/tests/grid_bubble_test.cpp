@@ -214,6 +214,7 @@ int main(int argc, char** argv) {
             check(in && sdf_at(r, 3, 2, 1.5) < 0, "refining keeps the cameras and the middle");
             check(!(sdf_at(r, 6.0, 2, 1.2) < 0) && !(sdf_at(r, 0.7, 0.7, 0.4) < 0), "and stays off the walls and box");
             check(!(sdf_at(r, 3, 2, 0.0) < 0) && sdf_at(r, 3, 2, 0.4) < 0, "it comes down to the floor and stops");
+            check(!(sdf_at(g, 4.2, 2.9, 0.2) < 0) && sdf_at(r, 4.2, 2.9, 0.2) < 0, "at its edges too, where the first one curves up");
             check(dsparse::refine_grid_bubble(g, cams, {}, pts, splats).sdf == g.sdf, "no depths keep the Bubble");
             // A post in the middle, then the same in faint splats, as a jet of water trains.
             auto posted = [&](double opacity) {

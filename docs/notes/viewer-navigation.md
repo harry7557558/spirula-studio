@@ -125,7 +125,9 @@ opacity, and to where 85% of the light has stopped. It stops at:
 - the ground, whether or not it is dense, as paving seen from above often is not.
   Its heights are now those of the splats about the points' layer, and it lies over
   90% of them;
-- elsewhere the first one's edge, smoothed, where most of the open space is seen.
+- elsewhere the first one's edge, smoothed, where most of the open space is seen. As
+  that curves up away from its middle, it is first carried down to the ground, measured
+  or not, in every column where it starts no higher over it than the photos are.
 
 Of that it keeps the spaces a ball of 1.5 cells fits in, and of those the ones
 holding 2% of the photos or more. A run stopped before half its steps saves none.
