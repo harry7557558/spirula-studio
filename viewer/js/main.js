@@ -320,8 +320,10 @@ function volumeSurface(G) {
     const q = [0, 1, 2].map(a => G.origin[a] + (g[a] + 0.5) * G.cell);
     return toStored([0, 1, 2].map(k => G.axes[0][k] * q[0] + G.axes[1][k] * q[1] + G.axes[2][k] * q[2]));
   });
+  let bottom = Infinity, top = -Infinity;
+  for (const g of vg) { bottom = Math.min(bottom, g[2]); top = Math.max(top, g[2]); }
   const tint = (g) => {
-    const t = g[2] / Math.max(m[2], 1);
+    const t = (g[2] - bottom) / Math.max(top - bottom, 1e-6);
     return [77 + 178 * t, 230 - 128 * t, 255 - 178 * t];
   };
   const tri = { pos: [], col: [], dlt: [] }, lines = { pos: [], col: [], dlt: [] };

@@ -92,22 +92,43 @@ scores using the real parser without loading images.
 
 ## Staying in the view volume
 
-The view volume is the grid Bubble (`data/GridBubble.h`): where the photos
-support a view, smoothed, about the photographer's walk between them. With
-`view_volume` on (the default), a training run builds it from the parsed
-cameras and SfM points and saves it once beside the dataset as
-`init_bubble_grid.bin`, reusing one already there; `run.json` names it under
-`init_bubble_grid`. It is cautious: sparse SfM points leave wall and doorway
-hard to tell apart, so separate pieces stay apart.
+The view volume is the grid Bubble (`data/GridBubble.h`). With `view_volume` on
+(the default), a training run builds a first one from the parsed cameras and saves
+it once beside the dataset as `init_bubble_grid.bin`, reusing one already there;
+`run.json` names it under `init_bubble_grid`.
 
-When training ends, it is fitted to the model (`refine_grid_bubble`) and saved
-in the run folder as `bubble_grid.bin`; the dataset's stays as built. Each
-photo's depth is rendered 128 pixels across, to the front of the first steep
-rise in opacity, and its sightlines mark cells free or solid. The volume grows
-from the first one through free cells, a camera spacing clear of solid ones
-and of the floor (the lowest solid with free space over it, column by column),
-and is smoothed again. Photos taken in stations are joined where one station
-is in clear sight of the next. A run stopped before half its steps saves none.
+The first one treats the space as empty: what stands in it is cut out only at the
+fit. A cell is rated by the photos whose frames hold it on a sightline within 20
+degrees of level, faded with distance, in 24 azimuth sectors that each saturate:
+the mean over the sectors, times how evenly they close around the cell. The cutoff
+is the rating the lowest 5% of the photos have. In any column, what lies between
+two parts belongs too, as photos taken at two heights leave a gap.
+
+It stops at the ground (`data/GroundLevels.h`), found from the photos and the
+dataset's points by tiles: the height below the photos most tiles have points at,
+each tile's lowest clear layer near it, then by RANSAC one tilt shared by up to five
+level surfaces, as walks and a basin's floor are. A tile with no ground of its own
+carries on the nearest one, or its own points' level where that is lower.
+`no_ground_plane` turns this off, for the rare scene with none, such as a steep
+slope. The file's `ground` says which it was built with, and one built the other way
+is built again; a file without it is kept.
+
+When training ends, it is fitted to the model (`refine_grid_bubble`) and saved in
+the run folder as `bubble_grid.bin`; the dataset's stays as built. Each photo's depth
+is rendered twice, 128 pixels across: to the front of the first steep rise in
+opacity, and to where 85% of the light has stopped. It stops at:
+
+- dense cells, where more sightlines end than pass, the second depth deciding when
+  it is well behind the first. Cells whose light is stopped by faint splats, with
+  under 12% of it in splats over half opaque, stay open: a fountain's jets train to
+  those, solid things to opaque ones;
+- the ground, whether or not it is dense, as paving seen from above often is not.
+  Its heights are now those of the splats about the points' layer, and it lies over
+  90% of them;
+- elsewhere the first one's edge, smoothed, where most of the open space is seen.
+
+Of that it keeps the spaces a ball of 1.5 cells fits in, and of those the ones
+holding 2% of the photos or more. A run stopped before half its steps saves none.
 
 A model cut after training, in this app or another, gets a new fit from
 `spirula fit-volume <model> [--run <folder>]` or the viewer's File > **Refit
@@ -131,7 +152,7 @@ It refuses, writing nothing, in two cases:
   scaled by 1.2 and 4% turned by 90, against a limit of 35%.
 
 Either file is a line of JSON (format, version, grid shape, origin, axes,
-cell, step, up; dataset frame) then a signed byte of distance to the boundary
+cell, step, up, ground; dataset frame) then a signed byte of distance to the boundary
 per cell, negative inside. The dataset frame is that of the poses and points
 as its files give them, before training centres, turns or scales them. The
 rows of `axes` are the grid's directions, the third up, and `origin` is

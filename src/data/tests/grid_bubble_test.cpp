@@ -4,7 +4,9 @@
 
 #include "data/DatasetParser.h"
 #include "data/GridBubble.h"
+#include "data/GroundLevels.h"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -75,6 +77,35 @@ void thin_wall() {
     check(!dsparse::brake_in_grid(g, at, side, 1.0 / 60), "and leaves a move along the wall alone");
 }
 
+// A tilted ground on two levels, a hedge on it, haze under it.
+void two_levels() {
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    std::vector<std::array<double, 3>> pts, photos;
+    std::vector<dsparse::GroundSplat> splats;
+    auto ground = [](double x, double y) { return 20 + 0.03 * x + (y > 60 ? 1.2 : 0.0); };
+    for (int i = 0; i < 20000; i++) {
+        const double x = 100 * u(rng), y = 100 * u(rng), z = ground(x, y) + 0.1 * (u(rng) - 0.5);
+        pts.push_back({x, y, x > 70 && y > 70 ? z + 4 * u(rng) : z});
+        splats.push_back({{x, y, z - 0.1}, 1.0, 1.0});
+        splats.push_back({{x, y, z - 4 * u(rng)}, 0.3, 1.0});
+    }
+    for (int i = 0; i < 100; i++) photos.push_back({100 * u(rng), 100 * u(rng), 33.0});
+    const std::vector<uint8_t> plan(100 * 100, 1);
+    for (const bool trained : {false, true}) {
+        const auto g = dsparse::find_ground(plan, 100, 100, photos, pts, trained ? &splats : nullptr);
+        check(!g.empty() && g.levels.size() == 2, trained ? "two levels from splats" : "two levels from points");
+        const auto top = dsparse::ground_top(g, 100, 100, true);
+        double worst = 0;
+        for (int i = 5; i < 95; i += 10)
+            for (int j = 5; j < 95; j += 10)
+                if (i < 65 || j < 55) worst = std::max(worst, std::fabs(top[(size_t)i * 100 + j] - ground(i + 0.5, j + 0.5)));
+        std::printf("  farthest off %.2f\n", worst);
+        check(worst < 0.7, "their heights follow the ground");
+    }
+    check(dsparse::find_ground(plan, 100, 100, photos, {}).empty(), "no points, no ground");
+}
+
 int build_dataset(const char* dir, const char* out, char** up_arg) {
     DatasetParserConfig cfg;
     const auto t0 = std::chrono::steady_clock::now();
@@ -121,7 +152,7 @@ int main(int argc, char** argv) {
             for (int j = 0; j < 3; j++)
                 for (int k = 0; k < 8; k++) {
                     dsparse::BubbleCamera c{};
-                    c.c[0] = 1.5 + 0.75 * i, c.c[1] = 1.25 + 0.75 * j, c.c[2] = 1.5;
+                    c.c[0] = 1.5 + 0.75 * i, c.c[1] = 1.25 + 0.75 * j, c.c[2] = k % 2 ? 0.6 : 1.5;
                     const double a = k * 3.14159265358979 / 4;
                     const double f[3] = {std::cos(a), std::sin(a), 0}, d[3] = {0, 0, -1};
                     // Rows right, down, forward; right = down x forward.
@@ -132,7 +163,6 @@ int main(int argc, char** argv) {
                 }
         dsparse::GridBubbleParams p;
         p.cells = 64;
-        p.views = 1500;
         const double up[3] = {0, 0, 2};
         std::vector<std::string> log;
         const auto g = dsparse::build_grid_bubble(cams, pts, up, p, &log);
@@ -142,8 +172,11 @@ int main(int argc, char** argv) {
         bool all_in = true;
         for (const auto& c : cams) all_in &= sdf_at(g, c.c[0], c.c[1], c.c[2]) < 0;
         check(all_in, "every camera is inside");
-        check(!(sdf_at(g, 6.0, 2, 1.2) < 0) && !(sdf_at(g, 3, 0.0, 1.2) < 0), "the walls are not inside");
-        check(!(sdf_at(g, 0.7, 0.7, 0.4) < 0), "the box is not inside");
+        check(!(sdf_at(g, 3, 2, -0.15) < 0), "nothing under the floor is inside");
+        dsparse::GridBubbleParams free = p;
+        free.ground = false;
+        const auto whole = dsparse::build_grid_bubble(cams, pts, up, free);
+        check(*whole.ground == false && *g.ground == true, "a grid says whether a ground was looked for");
         const std::string bin = dsparse::grid_bubble_bin(g);
         check(bin.rfind("{\"format\": \"spirula-bubble-grid\"", 0) == 0 &&
               bin.size() == bin.find('\n') + 1 + g.sdf.size(), "writes bubble_grid.bin");
@@ -154,7 +187,7 @@ int main(int argc, char** argv) {
             std::filesystem::remove(file);
             const double mid[3] = {3, 2, 1.5};
             check(!back.empty() && back.n[0] == g.n[0] && back.n[2] == g.n[2] &&
-                      std::fabs(dsparse::grid_distance(back, mid) - sdf_at(g, 3, 2, 1.5)) < back.cell,
+                      std::fabs(dsparse::grid_distance(back, mid) - std::max(sdf_at(g, 3, 2, 1.5), -127.0 / 16 * g.cell)) < back.cell,
                   "bubble_grid.bin reads back");
             double c[3];
             check(dsparse::grid_center(back, c) && dsparse::grid_distance(back, c) < 0, "its centre is inside");
@@ -168,22 +201,41 @@ int main(int argc, char** argv) {
             check(dsparse::read_grid_bubble("no such file.bin").empty(), "a missing file reads empty");
         }
         {
-            // The room's own points stand in for trained splats; its photos
-            // stand far apart, so a smaller clearance.
-            dsparse::GridRefineParams rp;
-            rp.clearance = 0.3;
+            // The room's own points stand in for trained splats.
             log.clear();
             std::vector<dsparse::BubbleDepth> depths;
             for (const auto& cam : cams) depths.push_back(dsparse::points_depth(cam, pts, 64));
-            const auto r = dsparse::refine_grid_bubble(g, cams, depths, rp, &log);
+            std::vector<dsparse::BubbleSplat> splats;
+            for (size_t i = 0; i + 2 < pts.size(); i += 3) splats.push_back({{pts[i], pts[i + 1], pts[i + 2]}, 0.01, 0.05, 0.9});
+            const auto r = dsparse::refine_grid_bubble(g, cams, depths, pts, splats, {}, &log);
             for (const auto& l : log) std::printf("  %s\n", l.c_str());
-            int64_t before = 0, after = 0;
-            for (size_t c = 0; c < g.sdf.size(); c++) before += g.sdf[c] < 0, after += r.sdf[c] < 0;
             bool in = true;
             for (const auto& c : cams) in &= sdf_at(r, c.c[0], c.c[1], c.c[2]) < 0;
-            check(after >= before && in, "refining keeps the cameras and grows");
+            check(in && sdf_at(r, 3, 2, 1.5) < 0, "refining keeps the cameras and the middle");
             check(!(sdf_at(r, 6.0, 2, 1.2) < 0) && !(sdf_at(r, 0.7, 0.7, 0.4) < 0), "and stays off the walls and box");
-            check(dsparse::refine_grid_bubble(g, cams, {}).sdf == g.sdf, "no depths keep the Bubble");
+            check(!(sdf_at(r, 3, 2, 0.0) < 0) && sdf_at(r, 3, 2, 0.4) < 0, "it comes down to the floor and stops");
+            check(dsparse::refine_grid_bubble(g, cams, {}, pts, splats).sdf == g.sdf, "no depths keep the Bubble");
+            // A post in the middle, then the same in faint splats, as a jet of water trains.
+            auto posted = [&](double opacity) {
+                std::vector<double> with = pts;
+                auto s = splats;
+                std::mt19937 r2(9);
+                for (int i = 0; i < 60000; i++) {
+                    const double a = 6.2832 * u(r2), x[3] = {3 + 0.2 * std::cos(a), 1.6 + 0.2 * std::sin(a), 2.5 * u(r2)};
+                    with.insert(with.end(), x, x + 3);
+                    s.push_back({{x[0], x[1], x[2]}, 0.01, 0.05, opacity});
+                }
+                std::vector<dsparse::BubbleDepth> d;
+                for (const auto& cam : cams) d.push_back(dsparse::points_depth(cam, with, 64));
+                const auto f = dsparse::refine_grid_bubble(g, cams, d, pts, s);
+                int open = 0;
+                for (int i = 0; i < 100; i++)
+                    open += sdf_at(f, 3 + 0.2 * std::cos(0.62832 * i), 1.6 + 0.2 * std::sin(0.62832 * i), 0.7 + 0.01 * i) < 0;
+                std::printf("  post of opacity %.1f: %d%% of it open\n", opacity, open);
+                return open;
+            };
+            check(posted(0.9) < 30, "a post blocks");
+            check(posted(0.2) > 90, "one of faint splats does not");
             // The same room turned a quarter about its middle no longer matches.
             std::vector<double> turned = pts;
             for (size_t i = 0; i + 2 < pts.size(); i += 3)
@@ -197,6 +249,7 @@ int main(int argc, char** argv) {
         }
         check(dsparse::build_grid_bubble({}, pts, up).empty(), "no cameras builds nothing");
         thin_wall();
+        two_levels();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL %s\n", e.what());
         return 1;

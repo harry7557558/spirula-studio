@@ -1455,12 +1455,16 @@ void TrainerSession::build_bubble_grid() {
     fs::path dir = fs::path(cfg.data);
     if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
     const fs::path path = dir / dsparse::kInitGridFile;
-    if (!fs::is_regular_file(path, ec) && ds.points.num() > 0) {
-        const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
-        dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
-                                                                    dsparse::bubble_points(ds), up));
-    }
     auto g = std::make_shared<dsparse::GridBubble>(dsparse::read_grid_bubble(path));
+    const bool other = g->ground && *g->ground == cfg.no_ground_plane;
+    if (other || (!fs::is_regular_file(path, ec) && ds.points.num() > 0)) {
+        const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
+        dsparse::GridBubbleParams p;
+        p.ground = !cfg.no_ground_plane;
+        dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
+                                                                    dsparse::bubble_points(ds), up, p));
+        *g = dsparse::read_grid_bubble(path);
+    }
     if (!g->empty()) view_grid = std::move(g);
 }
 
@@ -1480,66 +1484,101 @@ dsparse::GridBubble TrainerSession::fit_bubble_grid(double* agreement) {
     for (auto& c : cams)
         for (size_t a = 0; a < 3; a++) c.c[a] = (c.c[a] - ds.center[a]) / s + ds.center[a];
 
-    std::vector<dsparse::BubbleDepth> depths(cams.size());
+    std::vector<dsparse::BubbleDepth> depths(cams.size()), fronts;
+    std::vector<dsparse::BubbleSplat> splats;
     {
         std::lock_guard<std::mutex> lk(engine_mutex);
         const int64_t nmax = engine_get_max_num_splats();
-        std::vector<float> trained((size_t)nmax), front((size_t)nmax);
-        engine_copy_splats_to_host({}, {}, {}, BufferView<2>(trained.data(), 4, {nmax, 1}), {}, {});
+        std::vector<float> trained((size_t)nmax), front((size_t)nmax), stop((size_t)nmax);
+        std::vector<float> means((size_t)nmax * 3), scales((size_t)nmax * 3);
+        engine_copy_splats_to_host(BufferView<2>(means.data(), 4, {nmax, 3}), {},
+                                   BufferView<2>(scales.data(), 4, {nmax, 3}),
+                                   BufferView<2>(trained.data(), 4, {nmax, 1}), {}, {});
         // The median depth is then the front of the first steep rise in opacity:
         // splats under 0.25 dropped, the rest strengthened to 1 - (1 - o)^3.
         for (size_t i = 0; i < front.size(); i++) {
             const double o = 1.0 / (1.0 + std::exp(-(double)trained[i]));
             const double f = o < 0.25 ? 0.0 : std::min(1.0 - std::pow(1.0 - o, 3.0), 0.9999);
             front[i] = f > 0 ? (float)std::log(f / (1.0 - f)) : -30.0f;
+            // Thinned so that the median depth is where 85% of the light has stopped.
+            const double thin = std::log(0.5) / std::log(1.0 - 0.85);
+            const double b = 1.0 - std::pow(1.0 - std::min(o, 0.9999), thin);
+            stop[i] = (float)std::log(std::max(b, 1e-9) / (1.0 - b));
+        }
+        splats.resize((size_t)engine_get_cur_num_splats());
+        for (size_t i = 0; i < splats.size(); i++) {
+            double r[3];
+            for (size_t a = 0; a < 3; a++) {
+                splats[i].x[a] = means[3 * i + a] / s + ds.center[a];
+                r[a] = std::exp((double)scales[3 * i + a]) / s;
+            }
+            std::sort(r, r + 3);
+            splats[i].opacity = 1.0 / (1.0 + std::exp(-(double)trained[i]));
+            splats[i].area = 2 * 3.14159265358979323846 * r[1] * r[2] * splats[i].opacity;
+            splats[i].size = r[2];
         }
         struct Restore {
             const std::vector<float>& t;
             ~Restore() { engine_set_opacities_from_host(BufferView<1>(t.data(), 4, {(int64_t)t.size()})); }
         } restore{trained};
-        engine_set_opacities_from_host(BufferView<1>(front.data(), 4, {nmax}));
         std::vector<float> med, Ts;
-        for (size_t i = 0; i < cams.size(); i++) {
-            const dsparse::BubbleCamera& c = cams[i];
-            const double k = 128.0 / std::max({c.width, c.height, 1});
-            const int W = std::max(1, (int)std::lround(c.width * k));
-            const int H = std::max(1, (int)std::lround(c.height * k));
-            float vm[16] = {}, dist[8] = {};
-            for (size_t r = 0; r < 3; r++) {
-                double t = 0;
-                for (size_t a = 0; a < 3; a++) {
-                    vm[r * 4 + a] = (float)c.r[r * 3 + a];
-                    t -= c.r[r * 3 + a] * s * (c.c[a] - ds.center[a]);
+        auto render = [&](const std::vector<float>& opacities) {
+            std::vector<dsparse::BubbleDepth> out(cams.size());
+            engine_set_opacities_from_host(BufferView<1>(opacities.data(), 4, {nmax}));
+            for (size_t i = 0; i < cams.size(); i++) {
+                const dsparse::BubbleCamera& c = cams[i];
+                const double k = 128.0 / std::max({c.width, c.height, 1});
+                const int W = std::max(1, (int)std::lround(c.width * k));
+                const int H = std::max(1, (int)std::lround(c.height * k));
+                float vm[16] = {}, dist[8] = {};
+                for (size_t r = 0; r < 3; r++) {
+                    double t = 0;
+                    for (size_t a = 0; a < 3; a++) {
+                        vm[r * 4 + a] = (float)c.r[r * 3 + a];
+                        t -= c.r[r * 3 + a] * s * (c.c[a] - ds.center[a]);
+                    }
+                    vm[r * 4 + 3] = (float)t;
                 }
-                vm[r * 4 + 3] = (float)t;
+                vm[15] = 1;
+                const float intr[4] = {(float)(c.fx * W / c.width), (float)(c.fy * H / c.height),
+                                       (float)(c.cx * W / c.width), (float)(c.cy * H / c.height)};
+                set_camera_params(W, H, camera_model_to_string((CameraModelType)c.model), "NONE",
+                                  BufferView<3>(vm, 4, {1, 4, 4}), BufferView<2>(intr, 4, {1, 4}),
+                                  BufferView<2>(dist, 4, {1, 8}));
+                forward_3dgs(cfg.primitive, cfg.sh_degree, cfg.packed, true, 0);
+                med.assign((size_t)W * H, 0.0f), Ts.assign((size_t)W * H, 1.0f);
+                engine_copy_render_to_host({}, {}, BufferView<4>(Ts.data(), 4, {1, H, W, 1}), {},
+                                           BufferView<4>(med.data(), 4, {1, H, W, 1}));
+                dsparse::BubbleDepth& d = out[i];
+                d.w = W, d.h = H, d.range.resize((size_t)W * H);
+                for (size_t p = 0; p < d.range.size(); p++)
+                    d.range[p] = Ts[p] <= 0.5f && med[p] > 0 ? (float)(med[p] / s) : INFINITY;
             }
-            vm[15] = 1;
-            const float intr[4] = {(float)(c.fx * W / c.width), (float)(c.fy * H / c.height),
-                                   (float)(c.cx * W / c.width), (float)(c.cy * H / c.height)};
-            set_camera_params(W, H, camera_model_to_string((CameraModelType)c.model), "NONE",
-                              BufferView<3>(vm, 4, {1, 4, 4}), BufferView<2>(intr, 4, {1, 4}),
-                              BufferView<2>(dist, 4, {1, 8}));
-            forward_3dgs(cfg.primitive, cfg.sh_degree, cfg.packed, true, 0);
-            med.assign((size_t)W * H, 0.0f), Ts.assign((size_t)W * H, 1.0f);
-            engine_copy_render_to_host({}, {}, BufferView<4>(Ts.data(), 4, {1, H, W, 1}), {},
-                                       BufferView<4>(med.data(), 4, {1, H, W, 1}));
-            dsparse::BubbleDepth& d = depths[i];
-            d.w = W, d.h = H, d.range.resize((size_t)W * H);
-            for (size_t p = 0; p < d.range.size(); p++)
-                d.range[p] = Ts[p] <= 0.5f && med[p] > 0 ? (float)(med[p] / s) : INFINITY;
-        }
+            return out;
+        };
+        fronts = render(front);
+        depths = render(stop);
     }
+    // A sightline that stops soon after its first surface ends at that surface.
+    for (size_t i = 0; i < depths.size(); i++)
+        for (size_t p = 0; p < depths[i].range.size(); p++) {
+            const float a = fronts[i].range[p];
+            float& b = depths[i].range[p];
+            if (!std::isfinite(a)) b = INFINITY;
+            else if (b <= a + (float)std::max(4 * view_grid->cell, 0.05 * a)) b = a;
+        }
+    std::vector<double> pts = dsparse::bubble_points(ds);
+    for (size_t i = 0; i < pts.size(); i++) pts[i] = (pts[i] - ds.center[i % 3]) / s + ds.center[i % 3];
     if (agreement) {
-        std::vector<double> pts = dsparse::bubble_points(ds);
-        for (size_t i = 0; i < pts.size(); i++)
-            pts[i] = (pts[i] - ds.center[i % 3]) / s + ds.center[i % 3];
         std::vector<dsparse::BubbleDepth> seen(cams.size());
         spirula::parallel_for((int64_t)cams.size(), [&](int64_t lo, int64_t hi) {
             for (int64_t i = lo; i < hi; i++) seen[(size_t)i] = dsparse::points_depth(cams[(size_t)i], pts);
         }, spirula::hardware_threads(), 1);
-        *agreement = dsparse::depth_agreement(depths, seen);
+        *agreement = dsparse::depth_agreement(fronts, seen);
     }
-    return dsparse::refine_grid_bubble(*view_grid, cams, depths);
+    dsparse::GridRefineParams p;
+    p.ground = !cfg.no_ground_plane;
+    return dsparse::refine_grid_bubble(*view_grid, cams, depths, pts, splats, p);
 }
 
 void TrainerSession::load_dataset() {
