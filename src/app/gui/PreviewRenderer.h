@@ -29,6 +29,7 @@ struct PreviewStyle {
     // The cloud: 0 square, 1 circle, 2 gaussian, 3 sphere of `point_radius`
     // (normalized frame); the screen shapes are `point_px` across.
     int point_shape = 0;
+    float camera_opacity = 1.0f;
     float point_px = 2.0f;
     float point_radius = 0.0f;
     // The points from this one on stand out, this many times as large.

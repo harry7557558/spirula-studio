@@ -64,6 +64,7 @@ constexpr int kNumPointStyles = 4;
 // How one model is drawn. Each field means something for one kind only.
 struct SourceStyle {
     PointStyle point_style = PointStyle::Circle;
+    float camera_opacity = 1.0f;
     float camera_scale = 1.0f;         // dataset camera markers, relative to the automatic size
     float point_px = 3.0f;              // screen styles, pixels at 1080 lines
     bool subpixel = false;            // legacy projects keep the one-pixel floor

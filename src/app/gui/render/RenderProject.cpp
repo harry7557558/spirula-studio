@@ -160,6 +160,7 @@ void write_style(JsonWriter& w, const SourceStyle& y) {
     if (y.splat_opacity != 1.0f) w.field("splat_opacity", y.splat_opacity);
     w.field("sphere_radius", y.sphere_radius);
     w.field("cameras", y.cameras);
+    if (y.camera_opacity != 1.0f) w.field("camera_opacity", y.camera_opacity);
     if (y.camera_scale != 1.0f) w.field("camera_scale", y.camera_scale);
     w.field("shade", y.shade);
     w.field("flat", y.flat);
@@ -181,6 +182,7 @@ SourceStyle read_style(const JsonValue& o) {
     y.splat_scale = nonnegative("splat_scale", 1.0);
     y.splat_opacity = nonnegative("splat_opacity", 1.0);
     y.cameras = get_bool(o, "cameras", false);
+    y.camera_opacity = (float)std::clamp(get_num(o, "camera_opacity", 1.0), 0.0, 1.0);
     y.camera_scale = (float)std::clamp(get_num(o, "camera_scale", 1.0), 0.1, 10.0);
     y.shade = get_bool(o, "shade", true);
     y.flat = get_bool(o, "flat", false);
@@ -562,7 +564,7 @@ void settle_shots(RenderProject& p) {
 
 bool SourceStyle::operator==(const SourceStyle& o) const {
     return point_style == o.point_style && point_px == o.point_px &&
-           camera_scale == o.camera_scale &&
+           camera_scale == o.camera_scale && camera_opacity == o.camera_opacity &&
            sphere_radius == o.sphere_radius && cameras == o.cameras && shade == o.shade &&
            flat == o.flat && colour == o.colour && sh_degree == o.sh_degree &&
            subpixel == o.subpixel && splat_scale == o.splat_scale &&
@@ -595,6 +597,7 @@ void RenderProject::look_at(int source, double t, const std::vector<double>& key
     if (!b || t <= ta) { to = from; return; }
     const double w = std::clamp((t - ta) / std::max(tb - ta, 1e-9), 0.0, 1.0);
     // Sizes glide; what can only be one thing or the other is crossfaded.
+    from.camera_opacity = (float)(a->camera_opacity + (b->camera_opacity - a->camera_opacity) * w);
     from.camera_scale = (float)(a->camera_scale + (b->camera_scale - a->camera_scale) * w);
     from.point_px = (float)(a->point_px + (b->point_px - a->point_px) * w);
     from.sphere_radius = (float)(a->sphere_radius + (b->sphere_radius - a->sphere_radius) * w);
@@ -605,6 +608,7 @@ void RenderProject::look_at(int source, double t, const std::vector<double>& key
     to.splat_opacity = from.splat_opacity;
     to.point_px = from.point_px;
     to.sphere_radius = from.sphere_radius;
+    to.camera_opacity = from.camera_opacity;
     to.camera_scale = from.camera_scale;
     if (to == from) return;
     mix = (float)w;
@@ -1217,7 +1221,8 @@ static bool loses_fields(const JsonValue& input, const JsonValue& saved, const s
             }
             // Defaults omitted from both source and keyframe styles.
             if (parent == "style") {
-                if ((name == "camera_scale" || name == "splat_scale" || name == "splat_opacity") &&
+                if ((name == "camera_scale" || name == "camera_opacity" ||
+                     name == "splat_scale" || name == "splat_opacity") &&
                     child.type == JsonValue::Type::Number && child.num == 1.0) continue;
                 if (name == "subpixel" && flag && !child.b) continue;
                 if (name == "primitive" && child.type == JsonValue::Type::String && child.str.empty()) continue;

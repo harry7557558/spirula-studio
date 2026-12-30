@@ -1556,6 +1556,14 @@ void RenderSession::draw_effects_section(float full) {
                         project_changed();
                     }
                     ui::help_on_hover(msg::point_camera_size_help);
+                    ImGui::SetNextItemWidth(w);
+                    ::gui::form_label(msg::point_camera_opacity.get());
+                    double opacity = shortest_decimal(y.camera_opacity * 100.0f);
+                    if (transition_slider("##camera_opacity", opacity, 0, 100, "%.5g%%", 100, 0, 100, 0)) {
+                        y.camera_opacity = (float)(opacity / 100.0);
+                        project_changed();
+                    }
+                    ui::help_on_hover(msg::point_camera_opacity_help);
                 }
             }
         } else if (look->kind == SourceView::Mesh) {

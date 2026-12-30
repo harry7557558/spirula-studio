@@ -892,6 +892,7 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
     lens_intrinsics(c.lens, W, H, intr, s.view.norm_to_world.s);
 
     PreviewStyle ps;
+    ps.camera_opacity = style.camera_opacity;
     ps.transparent = true;
     ps.point_shape = (int)style.point_style;
     ps.point_px = style.point_px * (float)H / 1080.0f * l.grow;
