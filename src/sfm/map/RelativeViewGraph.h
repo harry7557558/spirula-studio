@@ -190,9 +190,8 @@ inline RelativeViewEdge estimateRelativeView(const TwoViewMatches& pair,
         edge.status = RelativeViewStatus::NoPose;
         return edge;
     }
-    edge.pose = g.pose;
-    edge.inliers = (uint32_t)g.num_inliers;
-    edge.match_mask.assign((g.inlier_mask.size() + 63) / 64, 0);
+    std::vector<uint64_t> mask((g.inlier_mask.size() + 63) / 64, 0);
+    uint32_t kept = 0;
     const Mat3 inverse = transpose(g.pose.R);
     const Vec3 centre = mul(inverse, g.pose.t) * -1.0;
     for (size_t k = 0; k < g.inlier_mask.size(); k++) {
@@ -203,8 +202,16 @@ inline RelativeViewEdge estimateRelativeView(const TwoViewMatches& pair,
         if (denominator < 1e-6) continue;
         const double a = ba[k].dot(centre), b = ray.dot(centre);
         if ((a - cosine * b) <= 0 || (cosine * a - b) <= 0) continue;
-        edge.match_mask[k / 64] |= 1ull << (k % 64);
+        mask[k / 64] |= 1ull << (k % 64);
+        kept++;
     }
+    if (kept < (uint32_t)std::max(1, opt.min_num_inliers)) {
+        edge.status = RelativeViewStatus::NoPose;
+        return edge;
+    }
+    edge.pose = g.pose;
+    edge.inliers = kept;
+    edge.match_mask = std::move(mask);
     edge.status = RelativeViewStatus::Accepted;
     return edge;
 }
@@ -221,9 +228,17 @@ inline std::vector<RelativeViewEdge> buildRelativeViewGraph(
     const size_t count = std::max<size_t>(1, std::min(requested, db.pairs.size()));
     std::mutex progress_mutex;
     size_t done = 0;
+    RelativeViewOptions worker_opt = options;
+    if (!worker_opt.geometry.ransac.check_interrupt)
+        worker_opt.geometry.ransac.check_interrupt = cancel::check;
     auto worker = [&] {
         for (size_t i = next.fetch_add(1); i < db.pairs.size() && !cancel::requested(); i = next.fetch_add(1)) {
-            edges[i] = estimateRelativeView(db.pairs[i], features, cameras, options);
+            // Worker threads must unwind locally so cancel::check() rethrows after join.
+            try {
+                edges[i] = estimateRelativeView(db.pairs[i], features, cameras, worker_opt);
+            } catch (const Cancelled&) {
+                break;
+            }
             if (options.progress) {
                 std::lock_guard<std::mutex> lock(progress_mutex);
                 options.progress(++done, db.pairs.size());
