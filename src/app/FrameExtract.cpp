@@ -200,6 +200,8 @@ bool apply_rate(FrameExtractJob& job, const Decoder& d, bool keep_given, std::st
         if (!video::probe_video(job.input, probe, error)) return false;
         source = probe.fps;
     }
+#else
+    (void)error;
 #endif
     job.skip = frame_skip(job.fps, source > 1.0 ? source : 30.0);
     if (!keep_given) job.keep = (int)(0.5 * job.skip + 0.5);
