@@ -12,6 +12,7 @@
 #include "sfm/core/Sequence.h"
 #include "sfm/feature/Pairing.h"
 #include "sfm/map/Mapper.h"
+#include "sfm/map/PathJumps.h"
 #include "sfm/tests/TestMain.h"
 
 using namespace sfm;
@@ -206,6 +207,48 @@ static void testMapperWalk(int device, bool verbose) {
     check(err >= 0 && err < 0.05, "the copy of the room is not folded onto the original");
 }
 
+static void testPathJumps() {
+    // Two lenses down a corridor, unpadded names, a pause in the middle.
+    std::vector<std::string> names;
+    Reconstruction rec;
+    auto place = [&](uint32_t i, double x) { rec.images[i].pose.t = {-x, 0, 0}; };
+    for (int cam = 0; cam < 2; cam++)
+        for (int k = 0; k < 60; k++) {
+            const uint32_t i = (uint32_t)names.size();
+            names.push_back("x6/cam" + std::to_string(cam) + "/" + std::to_string(k * 22));
+            rec.images[i].name = names.back();
+            rec.images[i].registered = true;
+            place(i, k < 30 ? k : k < 35 ? 30 : k - 5);
+        }
+    SequenceDef d;
+    d.members = {"x6/cam0", "x6/cam1"};
+    RigDef r;
+    r.name = "x6";
+    r.members.resize(2);
+    r.members[0].prefix = "x6/cam0";
+    r.members[1].prefix = "x6/cam1";
+    std::vector<std::string> padded = names;
+    for (std::string& n : padded) {
+        const size_t s = n.find_last_of('/') + 1;
+        n = n.substr(0, s) + std::string(6 - (n.size() - s), '0') + n.substr(s);
+    }
+    const SequenceTable seqs = buildSequenceTable(padded, {d}), none = buildSequenceTable(names, {});
+    const RigTable rigs = buildRigTable(names, {r}), no_rigs;
+    check(findPathJumps(rec, seqs, rigs).empty(), "a walk with a pause has no jump");
+    check(findPathJumps(rec, none, rigs).empty(), "nor by the rig, whose names are not zero-padded");
+    for (uint32_t i : {40u, 100u}) rec.images[i].registered = false;
+    check(findPathJumps(rec, seqs, no_rigs).empty(), "a photo left out is not a jump");
+    for (uint32_t i : {20u, 80u}) place(i, 50);  // one instant misplaced, as on a real capture
+    for (int by_rig = 0; by_rig < 2; by_rig++) {
+        const std::vector<PathJump> j = findPathJumps(rec, by_rig ? none : seqs, by_rig ? rigs : no_rigs);
+        check(j.size() == 2 && j[0].from == 19 && j[0].to == 20 && j[1].to == 21 && j[0].steps > 25,
+              "a misplaced instant is a jump there and one back, counted once for both lenses");
+    }
+    place(20, 20);
+    check(findPathJumps(rec, seqs, no_rigs).size() == 2, "one lens misplaced alone is found too");
+    check(findPathJumps(rec, none, no_rigs).empty(), "photos with no known order are not judged");
+}
+
 static int cmdSequenceTest(int argc, char** argv) {
     int device = -1;
     bool verbose = false, gpu = true;
@@ -216,6 +259,7 @@ static int cmdSequenceTest(int argc, char** argv) {
         else if (a == "--no-gpu") gpu = false;
     }
     testTable();
+    testPathJumps();
     if (gpu) testMapperWalk(device, verbose);
     printf("%s\n", fails == 0 ? "PASS" : "FAIL");
     return fails == 0 ? 0 : 1;
