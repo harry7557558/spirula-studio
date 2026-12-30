@@ -27,6 +27,7 @@
 #include "data/CameraMath.h"
 #include "data/ImageProbe.h"
 #include "data/RandomPoints.h"
+#include "data/StereoSeeds.h"
 #include "data/ScenePartition.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
@@ -1536,6 +1537,22 @@ void TrainerSession::load_dataset() {
     }
 
     seed_at_random();
+    if (cfg.stereo_init && cfg.resume.empty() && !random_seeded &&
+        (cfg.init_ply.empty() || cfg.init_ply_add_points)) {
+        const int64_t room = cfg.cap_max > 0
+            ? std::max<int64_t>(0, (int64_t)cfg.cap_max - ds.points.num())
+            : (int64_t)cfg.stereo_init_max_points;
+        StereoSeedConfig sc;
+        sc.max_points = (int)std::min<int64_t>(cfg.stereo_init_max_points, room);
+        sc.max_anchors = cfg.stereo_init_anchors;
+        StereoSeedStats ss;
+        append_stereo_seeds(ds, sc, ds.points, &ss);
+        char secs[32];
+        std::snprintf(secs, sizeof secs, "%.2f", ss.seconds);
+        log(lfmt(lmsg::stereo_init_added,
+                 {(long long)ss.added, (long long)ss.anchors_used,
+                  (long long)ss.eligible_views, std::string(secs)}));
+    }
 
     // POST-split camera bake (identity when no warp flag applies).
     post = bake_post_split(
