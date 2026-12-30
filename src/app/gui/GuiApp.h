@@ -1370,6 +1370,8 @@ private:
     void draw_dense_options();
     void draw_dense_advanced();
     void draw_train_mask_mode(float width);
+    // resolve_train_mask_mode, with `auto` settled by the loaded dataset's masks.
+    ResolvedMaskMode dataset_mask_mode();
     void draw_background_warning();
     // Whether a few of the dataset's masks hold a segment; keyed by what
     // decides it, so a frame redraw does not decode them again.

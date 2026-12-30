@@ -1775,21 +1775,6 @@ SS_MSG(bg_unused_no_masks,
     RU("В наборе нет масок, поэтому подавление прозрачности закрывает весь фон и фон {0} не используется."),
     TR("Bu veri kümesinde maske yok; saydamlık bastırma tüm arka planı kaplar ve {0} arka planı hiç kullanılmaz."));
 
-SS_MSG(bg_unused_mask_mode,
-    EN("With the mask mode “{0}”, nothing is a segment, so transparency suppression covers the whole background and the {1} background is never used."),
-    JA("マスクモード「{0}」ではセグメントがないため、半透明の抑制が背景全体を覆い、{1} の背景は使われません。"),
-    ZH_HANS("蒙版模式为“{0}”时没有分割区域，抑制半透明会覆盖整个背景，{1} 背景不会被使用。"),
-    ZH_HANT("遮罩模式為「{0}」時沒有分割區域，抑制半透明會覆蓋整個背景，{1} 背景不會被使用。"),
-    KO("마스크 모드 “{0}”에서는 분할 영역이 없어 반투명 억제가 배경 전체를 덮으므로 {1} 배경은 쓰이지 않습니다."),
-    DE("Im Maskenmodus „{0}“ gibt es keine Segmente, daher deckt die Transparenzunterdrückung den ganzen Hintergrund ab und {1} wird nie verwendet."),
-    FR("En mode de masque « {0} », rien n'est un segment : la suppression de la transparence couvre tout l'arrière-plan et {1} n'est jamais utilisé."),
-    ES("Con el modo de máscara «{0}» no hay segmentos, así que la supresión de transparencia cubre todo el fondo y {1} nunca se usa."),
-    PT("Com o modo de máscara “{0}” não há segmentos, então a supressão de transparência cobre todo o fundo e {1} nunca é usado."),
-    IT("Con la modalità maschera «{0}» non ci sono segmenti, quindi la soppressione della trasparenza copre tutto lo sfondo e {1} non viene mai usato."),
-    NL("Met maskermodus ‘{0}’ is niets een segment, dus de transparantieonderdrukking dekt de hele achtergrond en {1} wordt nooit gebruikt."),
-    RU("В режиме масок «{0}» сегментов нет, поэтому подавление прозрачности закрывает весь фон и фон {1} не используется."),
-    TR("“{0}” maske kipinde bölüt yoktur; saydamlık bastırma tüm arka planı kaplar ve {1} arka planı hiç kullanılmaz."));
-
 SS_MSG(bg_unused_no_grey,
     EN("The masks checked have no gray (128–250) segment pixels, so the {0} background is never used."),
     JA("確認したマスクに灰色（128–250）のセグメント画素がないため、{0} の背景は使われません。"),
@@ -1834,6 +1819,21 @@ SS_MSG(bg_skybox_untrained,
     NL("De skybox verschijnt op segmenten, maar traint niet zolang ‘{0}’ uit staat."),
     RU("Скайбокс виден на сегментах, но не обучается, пока «{0}» выключено."),
     TR("Gökyüzü kutusu bölütlerde görünür ama “{0}” kapalıyken eğitilmez."));
+
+SS_MSG(bg_color_untrained,
+    EN("With transparency suppression on, the background color only shows on segments and does not affect training."),
+    JA("半透明の抑制がオンの間、背景色はセグメントに表示されるだけで、学習には影響しません。"),
+    ZH_HANS("启用抑制半透明时，背景颜色只显示在分割区域，不影响训练。"),
+    ZH_HANT("啟用抑制半透明時，背景顏色只顯示在分割區域，不影響訓練。"),
+    KO("반투명 억제가 켜져 있으면 배경색은 분할 영역에 표시될 뿐 학습에 영향을 주지 않습니다."),
+    DE("Bei aktiver Transparenzunterdrückung erscheint die Hintergrundfarbe nur auf Segmenten und beeinflusst das Training nicht."),
+    FR("Avec la suppression de la transparence, la couleur d'arrière-plan n'apparaît que sur les segments et n'influe pas sur l'entraînement."),
+    ES("Con la supresión de transparencia, el color de fondo solo se ve en los segmentos y no afecta al entrenamiento."),
+    PT("Com a supressão de transparência, a cor de fundo só aparece nos segmentos e não afeta o treino."),
+    IT("Con la soppressione della trasparenza, il colore di sfondo appare solo sui segmenti e non influisce sull'addestramento."),
+    NL("Met transparantieonderdrukking is de achtergrondkleur alleen op segmenten te zien en beïnvloedt die de training niet."),
+    RU("При подавлении прозрачности цвет фона виден только на сегментах и не влияет на обучение."),
+    TR("Saydamlık bastırma açıkken arka plan rengi yalnızca bölütlerde görünür ve eğitimi etkilemez."));
 
 SS_MSG(opt_mask_mode_help,
     EN("Transparent pixels count as masked. Cut out is the default when only alpha masks are present.\n- Ignore distractors — Skip masked pixels in the loss.\n- Cut out background — Train masked pixels as empty.\n- Segment & ignore — 0-127 ignore, 128-250 empty, 251-255 keep."),

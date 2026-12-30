@@ -285,6 +285,21 @@ static void background_options() {
     cfg.mask_mode = "segment";
     cfg.preserve_background = true;
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
+
+    TrainConfig s;
+    s.background_transparency_suppression = "noise";
+    for (const char* bg : {"black", "color", "skybox"})
+        for (const char* mode : {"auto", "ignore", "off", "segment", "segment_and_ignore"}) {
+            s.background_mode = bg;
+            s.mask_mode = mode;
+            const bool on = std::string(bg) == "black" || std::string(mode).rfind("segment", 0) == 0;
+            check(train_background_suppression(s) == (on ? "noise" : "none"),
+                  "suppression: ignored on a color or skybox without segments");
+        }
+    s.mask_mode = "auto";
+    s.apply_loss_for_mask = true;
+    check(train_background_suppression(s) == "noise", "suppression: auto that cuts out keeps it");
+    check(s.background_transparency_suppression == "noise", "suppression: the setting is kept");
 }
 
 static void speed_options() {

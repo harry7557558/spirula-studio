@@ -2836,6 +2836,22 @@ SS_MSG(bad_sb_lobes,
     NL("sb_lobes moet tussen 0 en {0} liggen"),
     RU("sb_lobes должен быть от 0 до {0}"),
     TR("sb_lobes 0 ile {0} arasında olmalı"));
+// {0} is the background_mode value.
+SS_MSG(warn_suppression_ignored,
+    EN("Warning: --background-transparency-suppression is ignored. With the {0} background it needs a mask mode that cuts out segments."),
+    JA("警告：--background-transparency-suppression は無視されます。背景が {0} の場合は、セグメントを切り抜くマスクモードが必要です。"),
+    ZH_HANS("警告：--background-transparency-suppression 将被忽略。背景为 {0} 时，需要会裁掉分割区域的蒙版模式。"),
+    ZH_HANT("警告：--background-transparency-suppression 將被忽略。背景為 {0} 時，需要會裁掉分割區域的遮罩模式。"),
+    KO("경고: --background-transparency-suppression 옵션은 무시됩니다. {0} 배경에서는 분할 영역을 잘라내는 마스크 모드가 필요합니다."),
+    DE("Warnung: --background-transparency-suppression wird ignoriert. Mit dem Hintergrund {0} ist ein Maskenmodus nötig, der Segmente freistellt."),
+    FR("Avertissement : --background-transparency-suppression est ignoré. Avec le fond {0}, il faut un mode de masque qui détoure des segments."),
+    ES("Aviso: --background-transparency-suppression se ignora. Con el fondo {0} requiere un modo de máscara que recorte segmentos."),
+    PT("Aviso: --background-transparency-suppression é ignorado. Com o fundo {0}, requer um modo de máscara que recorte segmentos."),
+    IT("Avviso: --background-transparency-suppression viene ignorato. Con lo sfondo {0} serve una modalità maschera che ritagli segmenti."),
+    NL("Waarschuwing: --background-transparency-suppression wordt genegeerd. Met achtergrond {0} is een maskermodus nodig die segmenten uitsnijdt."),
+    RU("Предупреждение: --background-transparency-suppression игнорируется. С фоном {0} нужен режим масок, вырезающий сегменты."),
+    TR("Uyarı: --background-transparency-suppression yok sayılıyor. {0} arka planında bölütleri kesip çıkaran bir maske kipi gerekir."));
+
 SS_MSG(warn_init_ply_ignored,
     EN("warning: --resume restores the checkpoint's own splats, so --init-ply "
        "is ignored"),

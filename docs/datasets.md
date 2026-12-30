@@ -279,18 +279,23 @@ datasets may carry a `feature_masks/` that nothing reads.
 A segment is trained as empty space, and what shows through it is the
 background (`background_mode`: `black`, `color` or `skybox`).
 `preserve_background` decides whether its colour is supervised too, which is
-what trains a skybox on the sky. Left unset it is on only with a skybox, and
-for `segment` only under a transparency draw too (where the skybox shows
-nowhere else). `black` and `color` cannot learn, so forcing it on there only
-pulls splats into the segment against its empty target; with it off, masked
-eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
+what trains a skybox on the sky. Left unset it is on only with a skybox, in
+`segment` and `segment_and_ignore` alike. `black` and `color` cannot learn, so
+forcing it on there only pulls splats into the segment against its empty
+target; with it off, masked eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
 and normals are never read on a segment.
 `background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
 a background that changes every step behind everything else -- kept and
 ignored pixels -- so half-transparent splats cost more; a segment keeps
 `background_mode`. `pseudorandom` suppresses harder than `noise`, `random`
-more gently. The viewer has no mask: `rgb` shows the draw as flat grey, or
-`background_mode` when the run trains segments, and `rgb_raw` the step's draw.
+more gently. In `ignore` mode or with masks off nothing is a segment, so the
+draw would hide a `color` or `skybox` everywhere: there the draw is ignored,
+with a warning in the log, and the GUI hides the option. With `black` it always
+applies. Under a draw with segments, `color` and `black` train alike unless
+`preserve_background` is on or images carry alpha, which is composited onto the
+color; a `skybox` still trains on the segments. The viewer has no mask: `rgb`
+shows the draw as flat grey, or `background_mode` when the run trains segments,
+and `rgb_raw` the step's draw.
 
 The decoded mask is a byte of flags per pixel: bit 0 says the colour is
 supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a

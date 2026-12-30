@@ -958,7 +958,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.ppisp.run_before_color_space = c.apply_ppisp_before_color_space;
 
     // ---- background ----------------------------------------------------
-    if (c.background_transparency_suppression != "none") {
+    if (train_background_suppression(c) != "none") {
         float rw = std::min((float)step / std::max(c.background_noise_warmup, 1), 1.0f);
         cfg.background.randomize_weight =
             1.0f - (1.0f - c.background_noise_pre_warmup) * (1.0f - rw);
@@ -1879,9 +1879,6 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
                                   color.splat_linear);
-    engine_init_background_suppression(
-        background_suppression_from_name(cfg.background_transparency_suppression),
-        (int)color.splat_transfer, color.splat_linear);
 
     // Output transfer / wide-gamut color space.
     const bool splat_cs_on = color.splat_on();
@@ -2079,6 +2076,13 @@ void TrainerSession::setup_engine_steps() {
     // appearance channel the checkpoint carries must already exist as a
     // restore target, which is what everything above establishes.
     if (!cfg.resume.empty()) restore_checkpoint();
+
+    // After the resume, which can turn background_mode into a skybox.
+    const std::string suppression = train_background_suppression(cfg);
+    if (suppression != cfg.background_transparency_suppression)
+        log(lfmt(lmsg::warn_suppression_ignored, {cfg.background_mode}));
+    engine_init_background_suppression(background_suppression_from_name(suppression),
+                                       (int)color.splat_transfer, color.splat_linear);
 }
 
 // Where the run's first splats come from: the dataset's point cloud, an
@@ -2987,7 +2991,7 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
                            cfg.normal_distortion_reg != 0.0f;
     const auto color = resolve_color(cfg);
     vc.color_space_on = color.splat_on();
-    vc.background_draw_on = cfg.background_transparency_suppression != "none";
+    vc.background_draw_on = train_background_suppression(cfg) != "none";
     // Segments are where background_mode is trained, so a view shows it there.
     vc.background_base_view = has_mask && train_mask_applies_alpha_loss(cfg);
     vc.centers = dsparse::scene_centers(ds);

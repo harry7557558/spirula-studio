@@ -851,7 +851,7 @@ inline bool train_mask_is_segment_and_ignore(const TrainConfig& c) {
 
 // Whether segmented pixels keep their RGB loss, so the background trains there.
 // Unset, on only for a skybox: a fixed colour can't learn, so splats would fill
-// in. `segment` also needs a draw, under which the skybox shows nowhere else.
+// in where the mask wants empty space.
 inline bool train_mask_preserves_background(const TrainConfig& c) {
     const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
@@ -860,6 +860,19 @@ inline bool train_mask_preserves_background(const TrainConfig& c) {
     case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(skybox);
     default: return false;
     }
+}
+
+// The draw covers every pixel but segments, so with none it would leave a color
+// or skybox unused: the background the user picked wins, and the draw is off.
+inline bool train_suppression_applies(const TrainConfig& c, ResolvedMaskMode m) {
+    return c.background_mode == "black" || m == ResolvedMaskMode::Segment ||
+           m == ResolvedMaskMode::SegmentAndIgnore;
+}
+
+// background_transparency_suppression as the run uses it.
+inline std::string train_background_suppression(const TrainConfig& c) {
+    return train_suppression_applies(c, resolve_train_mask_mode(c))
+        ? c.background_transparency_suppression : "none";
 }
 
 // What validation scores, by metrics.json's prefix. Unset, colour correction

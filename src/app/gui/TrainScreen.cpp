@@ -482,10 +482,27 @@ void GuiApp::draw_train_mask_mode(float width) {
     ui::help_on_hover_disabled(msg::opt_mask_mode_help);
 }
 
+ResolvedMaskMode GuiApp::dataset_mask_mode() {
+    const ResolvedMaskMode m = resolve_train_mask_mode(_cfg);
+    if (_cfg.mask_mode != "auto" || !_cfg.load_masks || _cfg.apply_loss_for_mask.has_value())
+        return m;
+    const TrainRunner::Phase ph = _runner.phase();
+    auto* s = _runner.session();
+    if (!s || ph == TrainRunner::Phase::Loading || ph == TrainRunner::Phase::LoadError ||
+        s->cfg.data != _cfg.data)
+        return m;
+    // As TrainerCore resolves auto: cut out when the only masks are alpha.
+    return s->ds.mask_filenames.empty() &&
+                   std::count(s->alpha_images.begin(), s->alpha_images.end(), 1) > 0
+               ? ResolvedMaskMode::Segment : ResolvedMaskMode::Ignore;
+}
+
 // Under a transparency draw, background_mode shows on segments only: say so
-// when the dataset and the mask mode leave none. Decodes at most three masks.
+// when the dataset has none, or when what shows there trains nothing.
 void GuiApp::draw_background_warning() {
-    if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none")
+    const ResolvedMaskMode m = dataset_mask_mode();
+    if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none" ||
+        !train_suppression_applies(_cfg, m))
         return;
     const TrainRunner::Phase ph = _runner.phase();
     auto* s = _runner.session();
@@ -499,16 +516,6 @@ void GuiApp::draw_background_warning() {
     const std::string& bg = _cfg.background_mode;
     if (files.empty() && !alpha) {
         ui::TextColoredWrapped(kWarn, msg::bg_unused_no_masks, {bg});
-        return;
-    }
-    // As TrainerCore resolves auto: cut out when the only masks are alpha.
-    ResolvedMaskMode m = resolve_train_mask_mode(_cfg);
-    if (_cfg.mask_mode == "auto" && _cfg.load_masks && !_cfg.apply_loss_for_mask.has_value())
-        m = alpha && files.empty() ? ResolvedMaskMode::Segment : ResolvedMaskMode::Ignore;
-    if (m == ResolvedMaskMode::Off || m == ResolvedMaskMode::Ignore) {
-        const Msg& mode = m == ResolvedMaskMode::Off ? msg::opt_mask_mode_off
-                                                     : msg::opt_mask_mode_exclude;
-        ui::TextColoredWrapped(kWarn, msg::bg_unused_mask_mode, {mode.get(), bg});
         return;
     }
     const bool seg_ign = m == ResolvedMaskMode::SegmentAndIgnore;
@@ -542,6 +549,9 @@ void GuiApp::draw_background_warning() {
     // As train_mask_preserves_background: unset is on for a skybox here.
     if (bg == "skybox" && !_cfg.preserve_background.value_or(true))
         ui::TextColoredWrapped(kWarn, msg::bg_skybox_untrained, {fld::preserve_background.get()});
+    // Alpha images are composited onto the color, so there it does train.
+    if (bg == "color" && !alpha && !_cfg.preserve_background.value_or(false))
+        ui::TextColoredWrapped(kWarn, msg::bg_color_untrained);
 }
 
 // Masks, depths and normals, each offered only once the parse has found it.
@@ -807,11 +817,12 @@ void GuiApp::draw_basic_options() {
         ui::help_on_hover_disabled(fld::background_color_help);
         ImGui::Unindent();
     }
-    macro_option("background_transparency_suppression",
-                 _cfg.background_transparency_suppression,
-                 fld::background_transparency_suppression,
-                 fld::background_transparency_suppression_help,
-                 {"none", "noise", "pseudorandom", "random"});
+    if (train_suppression_applies(_cfg, dataset_mask_mode()))
+        macro_option("background_transparency_suppression",
+                     _cfg.background_transparency_suppression,
+                     fld::background_transparency_suppression,
+                     fld::background_transparency_suppression_help,
+                     {"none", "noise", "pseudorandom", "random"});
     draw_background_warning();
 
     draw_dataset_aux(w);
