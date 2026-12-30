@@ -13,11 +13,12 @@
 using namespace sfm;
 
 static int testGlobalMapper(int argc, char** argv) {
-    bool gpu_ba = false, rig = false, unknown_focal = false;
+    bool gpu_ba = false, rig = false, unknown_focal = false, gravity = false;
     for (int i = 1; i < argc; i++) {
         gpu_ba = gpu_ba || std::string(argv[i]) == "--vulkan";
         rig = rig || std::string(argv[i]) == "--rig";
         unknown_focal = unknown_focal || std::string(argv[i]) == "--unknown-focal";
+        gravity = gravity || std::string(argv[i]) == "--gravity";
     }
     constexpr uint32_t nimages = 6, npoints = 160;
     MatchesDatabase db;
@@ -38,12 +39,14 @@ static int testGlobalMapper(int argc, char** argv) {
         rigs.index(nimages);
     }
     std::vector<Pose> poses(nimages);
+    const Mat3 global_tilt = gravity ? angleAxisToRotation({0.42, -0.28, 0.15}) : mat3Identity();
     for (uint32_t i = 0; i < nimages; i++) {
         db.images[i] = {"global_" + std::to_string(i) + ".jpg", npoints};
         features[i].width = 1280;
         features[i].height = 960;
         const uint32_t frame = rig ? i / 2 : i;
-        const Mat3 R = angleAxisToRotation({0.01 * frame, 0.025 * frame, -0.005 * frame});
+        const Mat3 R = mul(angleAxisToRotation({0.01 * frame, 0.025 * frame, -0.005 * frame}),
+                           global_tilt);
         const Pose frame_pose{R, mul(R, centres[rig ? 2 * frame : frame]) * -1.0};
         poses[i] = rig ? composePose(rigs.rigs[0].members[i % 2].ext, frame_pose) : frame_pose;
     }
@@ -86,7 +89,24 @@ static int testGlobalMapper(int argc, char** argv) {
     cfg.manager.do_reseed = false;
     cfg.manager.do_audit = false;
     cfg.assemble.reseed_trials = 0;
-    Mapper mapper(db, features, cfg.mapper, std::vector<uint32_t>(nimages, 1), rig ? &rigs : nullptr);
+    struct DeclaredUpSource : PriorSource {
+        std::vector<Vec3> ups;
+        bool has(uint32_t i) const override { return i < ups.size(); }
+        bool relativeRotation(uint32_t, uint32_t, Mat3&, double&) const override { return false; }
+        std::vector<uint32_t> neighbours(uint32_t) const override { return {}; }
+        bool declaredUp(uint32_t i, Vec3& u) const override {
+            if (i >= ups.size()) return false;
+            u = ups[i];
+            return true;
+        }
+        PosePriors factors(const std::vector<PosedImage>&) override { return {}; }
+    } up_source;
+    const Vec3 up_w{0, 0, 1};
+    if (gravity) {
+        for (uint32_t i = 0; i < nimages; i++) up_source.ups.push_back(mul(poses[i].R, up_w));
+    }
+    Mapper mapper(db, features, cfg.mapper, std::vector<uint32_t>(nimages, 1), rig ? &rigs : nullptr,
+                  nullptr, gravity ? &up_source : nullptr);
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto path = std::filesystem::temp_directory_path() /
                       ("spirula_global_mapper_test_" + std::to_string(nonce));
@@ -131,9 +151,20 @@ static int testGlobalMapper(int argc, char** argv) {
         const Vec3 cb = mul(transpose(b.R), b.t) * -1.0;
         ok = ok && std::abs((cb - ca).norm() - (centres[4] - centres[0]).norm()) < 0.1;
     }
-    std::printf("global mapping, BA and export%s: %s (%zu points, %zu observations, %.3f px)\n",
-                rig ? " with rig" : "",
+    double max_tilt_deg = 0.0;
+    if (gravity) {
+        for (uint32_t i = 0; i < nimages; i++) {
+            const Vec3 wu = mul(transpose(loaded.images.at(i).pose.R), up_source.ups[i]);
+            const double ang = std::acos(std::clamp(wu.dot(up_w), -1.0, 1.0)) * 180.0 / M_PI;
+            max_tilt_deg = std::max(max_tilt_deg, ang);
+        }
+        ok = ok && max_tilt_deg < 0.5;
+    }
+    std::printf("global mapping, BA and export%s%s: %s (%zu points, %zu observations, %.3f px",
+                rig ? " with rig" : "", gravity ? " with gravity" : "",
                 ok ? "PASS" : "FAIL", models[0].points3D.size(), observations, mean);
+    if (gravity) std::printf(", max tilt %.3f deg", max_tilt_deg);
+    std::printf(")\n");
     return ok ? 0 : 1;
 }
 
