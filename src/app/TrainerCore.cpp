@@ -690,6 +690,8 @@ build_loss_weights(const TrainConfig& c, int step) {
         warmup_ramp(step, c.median_warmup, c.median_warmup_schedule);
     const float alpha_reg_factor =
         warmup_ramp(step, c.alpha_reg_warmup, c.alpha_reg_warmup_schedule);
+    const float alpha_loss_factor =
+        warmup_ramp(step, c.alpha_loss_warmup, c.alpha_loss_warmup_schedule);
     float mask = train_mask_applies_alpha_loss(c) ? 1.0f : 0.0f;
 
     float w_rgb_l1 = std::max(0.0f, c.l1_weight);
@@ -710,7 +712,7 @@ build_loss_weights(const TrainConfig& c, int step) {
     w[(int)LossWeightIndex::VSupL2]        = w_v_l2 * scale;
     w[(int)LossWeightIndex::DepthSup]      = c.depth_supervision_weight;
     w[(int)LossWeightIndex::NormalSup]     = c.normal_supervision_weight;
-    w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight;
+    w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight * alpha_loss_factor;
     w[(int)LossWeightIndex::AlphaSupUnder] = mask * c.alpha_loss_weight_under;
     w[(int)LossWeightIndex::NormalReg]     = c.normal_reg_weight * dist_factor;
     w[(int)LossWeightIndex::AlphaReg]      = c.alpha_reg_weight * alpha_reg_factor;
@@ -966,7 +968,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.ppisp.run_before_color_space = c.apply_ppisp_before_color_space;
 
     // ---- background ----------------------------------------------------
-    if (c.background_transparency_suppression != "none") {
+    if (train_background_suppression(c) != "none") {
         float rw = std::min((float)step / std::max(c.background_noise_warmup, 1), 1.0f);
         cfg.background.randomize_weight =
             1.0f - (1.0f - c.background_noise_pre_warmup) * (1.0f - rw);
@@ -1415,7 +1417,7 @@ void TrainerSession::adopt_checkpoint_background() {
 
 // Decodes training masks only until one marks a segment.
 bool TrainerSession::masks_mark_segments() const {
-    if (!alpha_images.empty()) return true;
+    if (std::count(alpha_images.begin(), alpha_images.end(), 1) > 0) return true;
     const bool both = train_mask_is_segment_and_ignore(cfg);
     std::atomic<bool> found{false};
     std::atomic<size_t> next{0};
@@ -1432,11 +1434,10 @@ bool TrainerSession::masks_mark_segments() const {
 }
 
 void TrainerSession::settle_background() {
-    if (cfg.background_mode != "skybox" || cfg.background_transparency_suppression == "none") return;
-    const std::string draw = cfg.background_transparency_suppression;
-    const bool trains = has_mask && train_mask_preserves_background(cfg);
-    if (train_settle_background(cfg, trains && masks_mark_segments()))
-        log(lfmt(trains ? lmsg::sky_suppression_off_empty : lmsg::sky_suppression_off, {draw}));
+    const std::string draw = train_background_suppression(cfg);
+    if (cfg.background_mode != "skybox" || draw == "none" || masks_mark_segments()) return;
+    cfg.background_transparency_suppression = "none";
+    log(lfmt(lmsg::sky_suppression_off_empty, {draw}));
 }
 
 bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
@@ -2024,9 +2025,6 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
                                   color.splat_linear);
-    engine_init_background_suppression(
-        background_suppression_from_name(cfg.background_transparency_suppression),
-        (int)color.splat_transfer, color.splat_linear);
 
     // Output transfer / wide-gamut color space.
     const bool splat_cs_on = color.splat_on();
@@ -2224,6 +2222,13 @@ void TrainerSession::setup_engine_steps() {
     // appearance channel the checkpoint carries must already exist as a
     // restore target, which is what everything above establishes.
     if (!cfg.resume.empty()) restore_checkpoint();
+
+    // After the resume, which can turn background_mode into a skybox.
+    const std::string suppression = train_background_suppression(cfg);
+    if (suppression != cfg.background_transparency_suppression)
+        log(lfmt(lmsg::warn_suppression_ignored, {cfg.background_mode}));
+    engine_init_background_suppression(background_suppression_from_name(suppression),
+                                       (int)color.splat_transfer, color.splat_linear);
 }
 
 // Where the run's first splats come from: the dataset's point cloud, an
@@ -3122,7 +3127,7 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
                            cfg.normal_distortion_reg != 0.0f;
     const auto color = resolve_color(cfg);
     vc.color_space_on = color.splat_on();
-    vc.background_draw_on = cfg.background_transparency_suppression != "none";
+    vc.background_draw_on = train_background_suppression(cfg) != "none";
     // Segments are where background_mode is trained, so a view shows it there.
     vc.background_base_view = has_mask && train_mask_applies_alpha_loss(cfg);
     vc.centers = dsparse::scene_centers(ds);

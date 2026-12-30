@@ -296,6 +296,7 @@ as GPU image caching. It runs without a GPU on either backend.
 | a `spirula sfm` detector, matcher or pair-selection option, or a quality preset value | `sfm_options_test` — every such row needs an owner the dataset panel draws, and the panel's boxes read their defaults from the same table |
 | what a dataset run reuses or redoes | `dataset_plan_test` ([dataset reruns](notes/dataset-rerun.md)) |
 | a batch row's shape or training overrides | `batch_process_test` |
+| a command, an option of one, or how `spirula` dispatches (`app/Main.cpp`, `app/cli/`) | `cli_arguments_test` (CPU, not Windows): what the real binary does not know is named in an error, never ignored and never opens the window |
 | what a typed-in command line becomes, or what a message may carry into it | `command_argv_test` — the message stays one argument and stays JSON-safe |
 | the home screen's recent list, or how `gui.conf` stores it | `recent_list_test` |
 | a per-cell optimizer launcher (Vulkan) | `SS_OPTIM_SLICE_CELLS=2048` on `optim_parity` / `optimgeo_parity`, which forces the multi-slice path only an SH buffer past ~24M splats would otherwise take ([SH layouts](notes/sh-quant-layout.md)) |
@@ -306,6 +307,7 @@ as GPU image caching. It runs without a GPU on either backend.
 | what a crash report names its frames (`app/CrashLog.cpp`) | `crash_log_test` (CPU, not Windows): a child dies three known ways and the parent reads its report |
 | `run_process`, `ProcessPipe`, `ProcessReader` or `ProcessDuplex` | `subprocess_lifecycle_test` (CPU): cancellation and owner death stop nested children too |
 | the web viewer's `HttpServer` | `http_server_test` (CPU, not Windows): a connection that never sends stalls neither other requests nor `stop()` |
+| how a laser scan's depth and normal maps are drawn (`app/ScanDepth.h`, `scandepth/`) | `scan_depth_test` (CPU); `scan_depth_gpu_test` holds the device to the host for every lens model, on each vendor's GPU at hand (`SS_VK_DEVICE`) |
 | how masking or depth/normal work is split across GPUs | `inference_worker_test`, `inference_worker_devices_test`, `mask_worker_manifest_test`, `geometry_model_budget_test` (CPU); `mask_worker_parity_test` with a cached model on one GPU, then two |
 | anything | one short training run per backend on a public scene |
 

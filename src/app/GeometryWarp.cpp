@@ -718,6 +718,19 @@ uint64_t GeometryWarp::bytes() const {
     return bytes;
 }
 
+bool GeometryWarp::gathersAsCopy() const {
+    return native_ && faces_.size() == 1 && axes_.empty() && faces_[0].w == out_w_ &&
+           faces_[0].h == out_h_ && sw_ == out_w_ && sh_ == out_h_;
+}
+
+void GeometryWarp::blackUnreached(uint8_t* rgb) const {
+    nn::parallel_for(out_h_, [&](int64_t y0, int64_t y1) {
+        for (size_t i = (size_t)y0 * out_w_; i < (size_t)y1 * out_w_; ++i)
+            if (contrib_off_[i + 1] == contrib_off_[i])
+                rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = 0;
+    }, /*min_chunk=*/64);
+}
+
 void GeometryWarp::sampleFace(int k, const float* src, std::vector<float>& dst) const {
     const Face& f = faces_[(size_t)k];
     dst.assign((size_t)f.w * f.h * 3, 0.5f);

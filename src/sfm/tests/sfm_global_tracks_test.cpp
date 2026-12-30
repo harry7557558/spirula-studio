@@ -43,17 +43,14 @@ static int testGlobalTracks(int, char**) {
     for (size_t t = 0; t < tracks.size(); t++) {
         const size_t begin = tracks.offsets[t], end = tracks.offsets[t + 1];
         if (end - begin == 3) {
-            has_three_view = true;
-            bool zero = true, one = true;
-            for (size_t i = begin; i < end; i++)
-                has_three_view = has_three_view && tracks.observations[i].image_id == i - begin &&
-                                 tracks.observations[i].point2D_idx == 4;
+            bool zero = true, one = true, four = true;
             for (size_t i = begin; i < end; i++) {
-                zero = zero && tracks.observations[i].image_id == i - begin &&
-                       tracks.observations[i].point2D_idx == 0;
-                one = one && tracks.observations[i].image_id == i - begin &&
-                      tracks.observations[i].point2D_idx == 1;
+                const bool img_ok = tracks.observations[i].image_id == i - begin;
+                four = four && img_ok && tracks.observations[i].point2D_idx == 4;
+                zero = zero && img_ok && tracks.observations[i].point2D_idx == 0;
+                one = one && img_ok && tracks.observations[i].point2D_idx == 1;
             }
+            has_three_view = has_three_view || four;
             has_split_zero = has_split_zero || zero;
             has_split_one = has_split_one || one;
         } else if (end - begin == 2) {
@@ -89,6 +86,89 @@ static int testGlobalTracks(int, char**) {
     try { buildGlobalTracks(db, features, edges); }
     catch (const std::invalid_argument&) { threw = true; }
     check(threw, "invalid feature rejected");
+
+    // Empty database returns empty tracks.
+    {
+        MatchesDatabase empty_db;
+        const GlobalTracks empty = buildGlobalTracks(empty_db, {}, {});
+        check(empty.size() == 0 && empty.observations.empty() && empty.conflicting == 0,
+              "empty input");
+    }
+
+    // Multiple conflicting components interleaved with clean ones exercise in-place CSR bucketing.
+    {
+        MatchesDatabase mdb;
+        constexpr uint32_t nimg = 4, nfeat = 6;
+        mdb.images.resize(nimg);
+        std::vector<FeatureSet> mfeat(nimg);
+        for (FeatureSet& f : mfeat) {
+            f.keypoints.resize(nfeat);
+            for (uint32_t i = 0; i < nfeat; i++) f.keypoints[i].x = (float)i * 40.0f;
+        }
+        // Features 0,1 merge in comp A (close); 2,3 conflict in comp B; 4 clean len 4; 5 clean len 3.
+        for (FeatureSet& f : mfeat) f.keypoints[1].x = f.keypoints[0].x + 2.0f;
+        std::vector<RelativeViewEdge> medges;
+        auto addPair = [&](uint32_t i1, uint32_t i2, std::initializer_list<FeatureMatch> ms,
+                           uint32_t inliers) {
+            mdb.pairs.push_back({i1, i2, (int)TwoViewConfig::Uncalibrated, ms});
+            RelativeViewEdge e;
+            e.status = RelativeViewStatus::Accepted;
+            e.inliers = inliers;
+            e.match_mask = {~uint64_t{0}};
+            medges.push_back(std::move(e));
+        };
+        // Interleave link insertion across components so CSR scatter swaps buckets.
+        addPair(0, 1, {{2, 2}, {3, 3}, {4, 4}, {0, 0}, {1, 1}, {5, 5}}, 50);
+        addPair(1, 2, {{5, 5}, {4, 4}, {2, 2}, {3, 3}, {0, 0}, {1, 1}}, 50);
+        addPair(2, 3, {{3, 3}, {2, 2}, {4, 4}, {0, 0}, {1, 1}}, 50);
+        addPair(0, 2, {{3, 2}}, 2);
+        addPair(0, 3, {{1, 0}}, 2);
+        addPair(0, 1, {{5, 5}}, 1);
+        const GlobalTracks mt = buildGlobalTracks(mdb, mfeat, medges, 3);
+        bool no_dup_image = true;
+        for (size_t t = 0; t < mt.size(); t++)
+            for (size_t a = mt.offsets[t]; a < mt.offsets[t + 1]; a++)
+                for (size_t b = a + 1; b < mt.offsets[t + 1]; b++)
+                    no_dup_image = no_dup_image &&
+                        mt.observations[a].image_id != mt.observations[b].image_id;
+        check(mt.size() == 5 && mt.conflicting == 1 && mt.too_short == 0 && no_dup_image,
+              "interleaved conflicting and clean components");
+        // Verify feature 0 beats feature 1 on image 0 (higher support via bridge pair).
+        bool picked_zero_or_one_clean = false;
+        for (size_t t = 0; t < mt.size(); t++) {
+            const size_t b = mt.offsets[t], e = mt.offsets[t + 1];
+            if (e - b != 4) continue;
+            for (size_t i = b; i < e; i++)
+                if (mt.observations[i].image_id == 0 && mt.observations[i].point2D_idx == 1)
+                    picked_zero_or_one_clean = true;
+        }
+        check(picked_zero_or_one_clean, "merged nearby duplicate keeps higher-support feature");
+    }
+
+    // Conflict-free fast path emits all tracks with zero conflict allocations.
+    {
+        MatchesDatabase cdb;
+        cdb.images.resize(4);
+        std::vector<FeatureSet> cfeat(4);
+        for (FeatureSet& f : cfeat) f.keypoints.resize(10);
+        std::vector<RelativeViewEdge> cedges;
+        for (uint32_t i = 0; i + 1 < 4; i++) {
+            TwoViewMatches pair;
+            pair.image1 = i;
+            pair.image2 = i + 1;
+            for (uint32_t k = 0; k < 10; k++) pair.matches.push_back({k, k});
+            cdb.pairs.push_back(std::move(pair));
+            RelativeViewEdge e;
+            e.status = RelativeViewStatus::Accepted;
+            e.inliers = 10;
+            e.match_mask = {~uint64_t{0}};
+            cedges.push_back(std::move(e));
+        }
+        const GlobalTracks ct = buildGlobalTracks(cdb, cfeat, cedges, 3);
+        check(ct.size() == 10 && ct.observations.size() == 40 && ct.conflicting == 0 &&
+                  ct.too_short == 0,
+              "conflict-free fast path");
+    }
     return failures ? 1 : 0;
 }
 

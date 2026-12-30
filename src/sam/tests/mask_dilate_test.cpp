@@ -129,9 +129,8 @@ void test_scale_awareness() {
 
 void test_resolution_invariance() {
     std::printf("\nResolution invariance\n");
-    // Masks are computed at `max_size`, so an object measured there is the
-    // source object divided by the downscale factor. The margin has to be the
-    // same fraction of the object either way, or it lands wrong in the file.
+    // The same object in a frame of another size must get the same fraction of
+    // itself as margin, or a capture's masks change with its resolution.
     const int full = sam::dilate_radius_px({0, 0, 399, 399}, 0.15f);
     const int quarter = sam::dilate_radius_px({0, 0, 99, 99}, 0.15f);
     check(full > 0 && quarter > 0, "both resolutions ask for a margin");

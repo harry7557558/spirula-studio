@@ -111,13 +111,13 @@ trainer's Basic Options shows **Use dataset depth maps** (off by default; on
 sets `depth_supervision_weight` to the preset's value, or 0.05) and **Use
 dataset normal maps** (on by default); unticking zeroes the weight.
 
-Which network makes them is `--model`: Spirula geometry (the default, ~0.2 s
-an image, a 156 MB download; it reads fisheye and distorted frames as they are,
-where the others see undistorted or split faces), MoGe-2 (~0.4 s), Metric3D v2,
-or Marigold v2, whose detail is the finest by a margin and which takes seconds an
-image and an 11 GB install built from 45 GB streamed once (`spirula geometry
---install marigold-v2`, or the GUI's download button). `src/marigold/README.md`
-and `src/ssnet/README.md` have their numbers.
+Which network makes them is `--model`: Spirula geometry (the default, base,
+~0.2 s an image and a 156 MB download, or small, 46 MB; it reads fisheye and
+distorted frames as they are, where the others see undistorted or split faces),
+MoGe-2 (~0.4 s), Metric3D v2, or Marigold v2, whose detail is the finest by a
+margin and which takes seconds an image and an 11 GB install built from 45 GB
+streamed once (`spirula geometry --install marigold-v2`, or the GUI's download
+button). `src/marigold/README.md` and `src/ssnet/README.md` have their numbers.
 
 ### Primary GPU and Additional GPUs
 
@@ -264,8 +264,9 @@ for its alpha.
 
 A dataset the GUI built writes `masks/` in the `segment_and_ignore`
 convention: 0 for what the mask prompt matched, 128 for what its "Hide from
-the reconstruction only" prompt matched (the 360-camera preset's `sky;
-cloud`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
+the reconstruction only" prompt matched (the sky, in the 360-camera preset,
+whose Spirula mask base model also removes what lies outside the lens), 255
+elsewhere. SfM, COLMAP (through a binary copy) and dense
 matching drop the 128 band whatever else they keep; `spirula sfm
 --mask-segment-only` drops nothing else. Training reads 128 as keep, and so
 still learns the sky, unless `--mask-mode segment_and_ignore` trains it as
@@ -278,21 +279,24 @@ datasets may carry a `feature_masks/` that nothing reads.
 A segment is trained as empty space, and what shows through it is the
 background (`background_mode`: `black`, `color` or `skybox`).
 `preserve_background` decides whether its colour is supervised too, which is
-what trains a skybox on the sky. Left unset it is on only with a skybox.
-`black` and `color` cannot learn, so forcing it on there only
-pulls splats into the segment against its empty target; with it off, masked
-eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
+what trains a skybox on the sky. Left unset it is on only with a skybox, in
+`segment` and `segment_and_ignore` alike. `black` and `color` cannot learn, so
+forcing it on there only pulls splats into the segment against its empty
+target; with it off, masked eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
 and normals are never read on a segment.
 `background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
 a background that changes every step behind everything else -- kept and
 ignored pixels -- so half-transparent splats cost more; a segment keeps
-`background_mode`. A skybox therefore needs segments that train it
-(`preserve_background`) to be used with a draw; without them the draw is turned
-off, whatever the preset or the setting says, since it would hide the skybox.
-The same goes for masks that mark no segment anywhere. The log says when and why.
-`pseudorandom` suppresses harder than `noise`, `random` more gently. The viewer
-has no mask: `rgb` shows the draw as flat grey, or `background_mode` when the
-run trains segments, and `rgb_raw` the step's draw.
+`background_mode`. `pseudorandom` suppresses harder than `noise`, `random`
+more gently. In `ignore` mode or with masks off nothing is a segment, so the
+draw would hide a `color` or `skybox` everywhere: there the draw is ignored,
+with a warning in the log, and the GUI hides the option. With `black` it always
+applies. A `skybox` also turns the draw off, with a line in the log, when no
+mask marks a segment anywhere. Under a draw with segments, `color` and `black` train alike unless
+`preserve_background` is on or images carry alpha, which is composited onto the
+color; a `skybox` still trains on the segments. The viewer has no mask: `rgb`
+shows the draw as flat grey, or `background_mode` when the run trains segments,
+and `rgb_raw` the step's draw.
 
 The decoded mask is a byte of flags per pixel: bit 0 says the colour is
 supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a
@@ -311,8 +315,11 @@ The CLI flag is `--seed-pointcloud lidar.ply`. Left empty, it picks the
 dataset's newest dense cloud (any point-cloud PLY under `dense/`, [dense.md](dense.md)) when
 there is one; `sparse` always keeps the format's own cloud. In the GUI, Basic
 Options shows a **Starting points** choice only when the dataset has a dense
-cloud or a seed is already set: **Dense cloud**, **Sparse points** or **Other
-PLY file** with a file picker. Otherwise the flag is under All Options. Switching built-in training presets preserves
+cloud, was aligned to a laser scan, or a seed is already set: **Dense cloud**,
+**Sparse points** or **Other PLY file** with a file picker. A dataset aligned
+to a scan shows **LiDAR points** (the scan's, which its model holds) and
+**SfM points** (the reconstruction's own, kept as `lidar/sfm_points.ply`)
+instead of Sparse points. Otherwise the flag is under All Options. Switching built-in training presets preserves
 this selection, and the GUI warns when resume, a Gaussian PLY or random
 initialization bypasses it.
 
@@ -1193,21 +1200,51 @@ The CLI waits for the command and returns the reconstruction's exit status.
 One frame every `skip` source frames, the sharpest of a window of `keep`
 around each (`app/FrameExtract.h`). Both decoders use the same selection
 windows and source-frame naming; CPU and GPU sharpness scores can choose
-different near ties. The GUI's rate is **per input**: `PrepInput::fps`
-overrides the job's rate for that video.
+different near ties.
 
-The rate is a column of the input list rather than a field in the settings, so
-it sits beside the video it describes. The first video's box holds the
-dataset-wide rate -- that is what a preset carries and what every item of a
-batch starts from, and it is why the box is there even for a lone video; every
-row below it shows `^`, the convention the lens column already uses, so a dozen
-clips off one camera stay one decision. Typing the rate above back into a `^`
-row returns it to following (`normalize_source_fps`).
-The rows on one rate are also one **budget** when the rate is adaptive: they
-are measured together and spaced against one view-change-per-frame, so of two
-clips at "2 fps" the one that walks briskly gets the denser frames and the one
-shot from a bench gets fewer. Each still keeps its own rate bounds. Rows
-measured by different models are NOT one budget -- see below.
+**Each video says how its own frames are chosen**, by a rate (optionally adapted
+to its motion) or by SLAM. In the GUI that is the **Frames to keep** table under
+Settings, a row per video:
+
+| column | |
+|---|---|
+| Choose by | Frame rate, or SLAM ("Tracking the camera" below) |
+| FPS | frames per second of video; 0 keeps every frame |
+| Adapt to motion | Off, On its own, or a group: the videos of one group share their frames ("Adaptive spacing" below) |
+| SLAM overlap | the view each kept frame shares with the next, as 0.8 or 80 |
+
+A row below the first may follow the one above, shown as `^`, so the first row is
+the dataset-wide setting and a dozen clips off one camera stay one decision. It
+is also what a preset carries and what every item of a batch starts from. Each
+column follows the last row above that *uses* it: a rate typed into a row that
+is on SLAM now reaches nobody. "Same for all videos" clears every row back to
+`^`. The videos of a synchronized rig have to agree on all of it, which the
+rig's own warning offers to do.
+
+`video_sampling()` (`app/gui/DatasetPrep.h`) is the one answer to what a row
+comes to; the first video's values are `PrepJob`'s, the others' are on
+`PrepInput`.
+
+On the command line, options before the first `--for` are for every video and
+those after a `--for` for the videos it names:
+
+```sh
+spirula sam extract walk.mp4 pan.mp4 drone.mp4 -o data/images \
+    --fps 2 --adaptive --for drone.mp4 --slam --for pan.mp4 --fps 1
+spirula sfm auto --manifest data/manifest.yaml -o data
+```
+
+`walk` and `pan` share one adaptive budget at 2 and 1 fps and `drone` is followed
+by SLAM. Each video's frames go to `data/images/<video>/`, its track to
+`data/tracks/<video>.track`, and `data/manifest.yaml` states the tracks, the
+files that carry sensors and the rigs of `--sync` videos for the reconstruction;
+a manifest already there keeps everything else it says. `--for`
+takes several names, and `*` and `?`. In one, `--fps`, `--skip` or `--adaptive`
+takes its videos off a `--slam` given for all. A ROS bag is extracted in a run
+of its own.
+
+On a multi-video rerun, successful extraction replaces the numbered frame
+images for each video in its output folder and any `camN` subfolders.
 
 A workspace records what its frames were extracted with
 (`.spirula-dataset.json`, docs/notes/dataset-rerun.md). A re-run whose answer
@@ -1325,7 +1362,7 @@ than inferred from BT.709/BT.2020 tags. See docs/notes/log-luts.md.
 
 ### Tracking the camera
 
-`--slam` (the GUI: "Track the camera (SLAM)") goes further than spacing by
+`--slam` (the GUI: "SLAM" in the Frames to keep table) goes further than spacing by
 motion: it follows the camera through the whole video first and keeps frames
 by **overlap**, one number between 0 and 1 (`--slam-overlap`, 0.8): the share
 of its view each kept frame has in common with the next. A frame is kept once
@@ -1373,10 +1410,11 @@ the "Camera track" view, under either decoder.
 
 ### Adaptive spacing
 
-`--adaptive` (the GUI: "Adapt the rate to the motion") spaces the kept frames
+`--adaptive` (the GUI: "Adapt to motion") spaces the kept frames
 by how much the **view** changed instead of by how much time passed. The rate
 asked for becomes the average; the realized rate stays within `--adaptive-range`
-either side of it, and the frame count comes out the same.
+(the GUI: "Motion spread") either side of it, and the frame count comes out the
+same.
 
 `app/FrameMotion.h` measures it. A grid of about 500 points is tracked between
 small grey frames by pyramidal Lucas-Kanade, one global model is fitted to the
@@ -1437,6 +1475,16 @@ The price is that a flat clip shot from a bench can no longer hand its frames
 to a 360 that is walking. Nothing makes those two numbers comparable: turning
 is free on a sphere and is most of the cost on a flat frame, so there is no
 scale factor between them to find.
+
+Within one scale, the videos of a **group** are measured together and spaced
+against one view-change-per-frame, so of two clips at 2 fps the one that walks
+briskly gets the denser frames and the one shot from a bench fewer. Their rates
+need not agree. The budget is the frames all of them asked for, and a rate is a
+video's weight in it: for the same motion, 4 fps keeps twice the frames of 2 fps
+(`MotionPlanInput::rate`). Each still keeps its own bounds. A group is a letter
+in the GUI, like a rig's, and `--adaptive-group` on the command line; a dataset
+from when typing a rate made the group reads as those groups
+(`group_motion_by_rate`).
 
 What does NOT change the cost is the source resolution. Every source is reduced
 to the same grey frame before anything is tracked (`motion_frame_size`), which
@@ -1533,8 +1581,8 @@ EXIF.
 `--skipped-dir <dir>` writes the frames left out there instead of dropping them,
 and `--report <csv>` lists every chosen frame with its width, blur and verdict.
 
-In the GUI, "Skip blurry frames" sits under "Adapt the rate to the motion" and,
-while it is on, shows its settings whatever Advanced says: the threshold in
+In the GUI, "Skip blurry frames" sits under the Frames to keep table and, while
+it is on, shows its settings whatever Advanced says: the threshold in
 pixels, the neighbour rule, the similarity threshold (part of the same switch),
 whether to keep the skipped frames, and "Set by hand", which pauses the run
 once the frames are out so the threshold is set in the **Sharpness** view while
@@ -1573,7 +1621,12 @@ does.
 | `--sensor-dir D` | where the sensor logs and manifest go |
 | `--topic-model T=M,...` | a camera's lens model by topic or folder (`pano=equirectangular`), for its track and the manifest |
 
-LiDAR topics are listed and not used yet. Masking during extraction is not
+A bag's raw LiDAR is followed into `lidar/<bag>.ply` and its track
+(`--lidar-topic`, `--lidar-imu-topic`; `none` leaves it out), and with `--slam`
+the camera is posed by it; a bag with a LiDAR and no camera is a scan of its
+own, and several such bags with no pictures are merged into one cloud,
+`lidar/merged.ply` ([notes/lidar-slam.md](notes/lidar-slam.md)). `--start` and
+`--end` keep the same part of the LiDAR as of the cameras. Masking during extraction is not
 offered for a bag; mask the extracted frames. The timing rules, the rig test
 and the calibration conversion are in docs/notes/rosbag.md.
 
@@ -1679,6 +1732,17 @@ filled from four or more neighbours on one surface (a straight edge has three,
 so a silhouette does not creep into the sky). Normals are taken from that depth
 with the engine's own stencil (`points_to_normal`), in the camera's OpenCV
 frame, facing it.
+
+`MapRenderer` draws them on the inference layer's device
+(`scandepth/ScanDepthGpu.h`, Vulkan) when the build has that layer
+(`SS_BUILD_SAM`) and 12 bytes a drawn point, 24 a map pixel and 512 MB to spare
+fit its free memory: under 600 MB for the points and maps of a full 40M-point
+draw. Otherwise, or once the device fails, they are drawn on the CPU; the log
+says which, and `SS_SCAN_CPU=1` forces the latter. The two agree but for points
+that single precision puts in the pixel beside: on four real scans at most
+0.04% of pixels are drawn by one alone and 0.09% are over 1 mm apart.
+`scan_depth_gpu_test` holds them together for every lens model. Timings are in
+[the alignment notes](notes/lidar-alignment.md#speed-of-the-maps).
 
 The maps are 1600 px on the long side, so every face of one camera shares a
 size and batches without the trainer resampling across the holes. Depth is

@@ -93,6 +93,16 @@ above). `data/SkyFirst.cpp` then does three things:
   the error was 18 of 255 on a blue sky and 7 on an overcast one, against 41 and
   11 for the average colour.
 
+The sky's lower edge then comes down by half its height above the horizon
+(`Params::lower`). Buildings and trees are smeared into the map above their
+true tops, since near cameras see them higher than far ones, and where splats
+are thin training paints that ghost back in. The edge is the lowest sky per
+degree of bearing, smoothed (a 15 degree median, then a Gaussian of 8); sky and
+the rest are averaged apart and meet over 3 degrees. In a street between tall
+buildings (2093 photos, 7k steps) this cut the splats in open sky from 357 to
+191 and the area they cover from 1.25 to 0.40 steradians. Around a wide fountain
+square it changed little, distant roofs included.
+
 Each parameter group has its own Adam rate: `background_sv_color_lr`,
 `background_sv_site_lr`, `background_sv_sharpness_lr` (defaults 1e-3, 2e-3,
 6e-3, constant; the paper's are 8e-4 / 2e-3 / 6e-3 with a cosine decay of

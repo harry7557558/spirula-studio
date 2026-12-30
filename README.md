@@ -27,33 +27,17 @@ Spirula Studio trains 3D Gaussian Splatting models &ndash; from raw photo/video 
 
 ## Features
 
-- Cross vendor support via Vulkan compute &ndash; Runs on **NVIDIA, AMD, Intel, and Apple** GPUs
+- **End-to-end workflow.** Extract sharp frames from video, estimate camera poses with built-in SfM, and generate masks and normal/depth maps. Or open an existing COLMAP dataset.
 
-- One strategy combining advantages of **MCMC/IGS+/MRNF** &ndash; Sharper results, fewer floaters, from objects to large scenes
+- **Work with fisheye and 360° captures.** Align and train directly on fisheye and equirectangular images. Use telemetry from supported cameras to recover real-world scale and orientation.
 
-- Extreme **VRAM efficiency** with quantized training &ndash; Up to 10 million SH3 Gaussians in 8GB VRAM
+- **Train splats with limited VRAM.** Use quantized training to fit larger scenes on your GPU, and correct exposure and white-balance differences between images.
 
-- Native **360° camera** and **equirectangular** support &ndash; Load a dataset and train, no undistortion needed
+- **Inspect and edit your scene.** Compare splats, meshes, and point clouds side by side with linked cameras. Edit splats, sparse reconstructions, meshes, and masks in the desktop app.
 
-- Modified **Bilateral grid** and **PPISP** for exposure/WB correction &ndash; Improving quality without unwanted color shift or darkening
+- **Export models, stills, and video.** Save splats as PLY, SPZ, SOG, or GLB, and create textured meshes. Keyframe a camera path and render a fly-through.
 
-- Built-in **lightning-fast SfM**, **AI masking**, frame extraction from videos &ndash; No need to wait for COLMAP or run separate scripts
-
-- Depth/normal, meshing, skybox, linear color... And more.
-
-<!-- ## News
-
-# TODO: keep it up to date
-
-- **September 23, 2026: Editing and rendering features** &ndash; Editing features for 3DGS models, sparse reconstructions, meshes, and masks have been added, along with support for exporting image and video renders.
-
-- **September 10, 2026: Metric scale** &ndash; The dataset creation module now uses telemetry metadata in common video and image formats to recover metric scale and orientation, addressing the popular report that reconstruction results are too large/small or tilted.
-
-- **September 3, 2026: LoMa feature support** &ndash; The SfM module now supports [LoMa](https://github.com/davnords/LoMa) for feature detection and matching on difficult datasets.
-
-- **August 14, 2026: macOS support** &ndash; Support for training on macOS/Apple Silicon has been validated. The app can now be downloaded from [Releases page](https://github.com/harry7557558/spirula-studio/releases/).
-
-- **August 8, 2026: Multilingual support** &ndash; Multilingual support has been added, available to both GUI and CLI. Supported languages: English, 日本語, 简体中文, 繁體中文, 한국어, Deutsch, Français, Español, Português, Italiano, Nederlands, Русский, Türkçe. -->
+- **Batch processing and setting reuse.** Save presets for reconstruction, training, and meshing, then queue all three stages in the desktop app. Runs on NVIDIA, AMD, Intel, and Apple GPUs.
 
 
 ## Download
@@ -130,7 +114,7 @@ macOS has only the one backend, so it builds into `build/` rather than into a pe
 
 ### Notes regarding third-party licensing
 
-`-DSS_ENABLE_PATENTED=ON` enables decoding video on the GPU instead of shelling out to ffmpeg (about 15x faster frame extraction, and without need to install ffmpeg). However, AVC/HEVC bitstream parsers carry third-party patent exposure. If you turn this on, you are responsible for ensuring compliance with local patent laws regarding AVC/HEVC playback.
+`-DSS_ENABLE_PATENTED=ON` enables decoding video on the GPU instead of shelling out to FFmpeg (about 15x faster frame extraction, and without need to install FFmpeg). However, AVC/HEVC bitstream parsers carry third-party patent exposure. If you turn this on, you are responsible for ensuring compliance with local patent laws regarding AVC/HEVC playback.
 
 Since mid-December 2026, some third-party model weights are not fetched by default. For these models, you are responsible for bringing your own weights and ensuring that a file's license allows your use of it.
 
@@ -168,16 +152,14 @@ If a compiler warning stops the build, pass `-DSS_WARNINGS_AS_ERRORS=OFF` to the
 
 ## Gallery
 
-You can find some professional-quality splats trained by Spirula Studio from [Megascapes Library](https://library.getmegascapes.com/) and their [SuperSplat page](https://superspl.at/user/megascapes).
+A collection of splats created by Spirula Studio users can be found on [SuperSplat](https://superspl.at/explore/software/spirula-studio).
 
-Collection of splats created by the users of Spirula Studio can also be found on [SuperSplat page](https://superspl.at/explore/software/spirula-studio).
-
-Some splats created by the author of Spirula Studio can also be found on my [SuperSplat page](https://superspl.at/user?id=harry7557558).
+Some professional-quality splats trained by Spirula Studio can additionally be found on [Megascapes Library](https://library.getmegascapes.com/).
 
 ## Trivia
 
 Spirula Studio (formerly spirulae-splat) is named after the now-inactive project [spirulae](https://github.com/harry7557558/spirulae), which was named after the [deep-ocean cephalopod mollusk](https://en.wikipedia.org/wiki/Spirula).
 
-Spirula Studio is maintained almost entirely by one person. Issues and PRs welcome &ndash; I sometimes respond late, but rest assured that I do review them all.
+Spirula Studio was initially developed almost entirely by one person, but recently sees a lot of community contributions. Issues and PRs welcome &ndash; I sometimes respond late, but rest assured that I do review them all.
 
 <!-- If you want to sponsor Spirula Studio, you may use [GitHub sponsor](https://github.com/sponsors/harry7557558) for voluntary donation. For custom arrangements, please reach out to me. -->

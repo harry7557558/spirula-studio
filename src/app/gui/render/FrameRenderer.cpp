@@ -728,8 +728,14 @@ void FrameRenderer::submit(Pass& p) {
                                     _spec.height);
     q.sh_degree = style.sh_degree;
 
-    const bool effect = l.grow != 1.0f || l.fade_in < 1.0f || l.clip != 0 || l.fx.kind != 0;
-    if (effect && effects_ready(l.source) && s.host) {
+    const float scale = l.grow * style.splat_scale;
+    const float opacity = scale > 0 ? l.fade_in * style.splat_opacity : 0.0f;
+    const bool effect = scale != 1.0f || opacity != 1.0f || l.clip != 0 || l.fx.kind != 0;
+    const bool styled = style.splat_scale != 1.0f || style.splat_opacity != 1.0f;
+    const bool ready = effect && effects_ready(l.source);
+    if (styled && !ready) return;  // collect() retries once the model is read.
+    if (styled && !s.host) _error = "could not read splat attributes for size and opacity";
+    if (ready && s.host) {
         std::shared_ptr<SplatHost> h = s.host;
         const int slot = s.view.cfg.scene_slot;
         std::shared_ptr<const std::vector<uint8_t>> alive = s.view.alive;
@@ -739,8 +745,8 @@ void FrameRenderer::submit(Pass& p) {
             plane_in(s.view.norm_to_world * s.view.file_to_norm, l.clip_n, l.level, n, d);
             if (l.clip == 2) { for (double& v : n) v = -v; d = -d; }
         }
-        const float log_grow = std::log(std::max(l.grow, 1e-4f));
-        const float fade = std::clamp(l.fade_in, 0.0f, 1.0f);
+        const float log_grow = std::log(std::max(scale, 1e-4f));
+        const float fade = std::max(opacity, 0.0f);
         const int clip = l.clip;
         const double band = std::max((double)l.glow, 1e-9);
         const LayerFx fx = l.fx;
@@ -777,7 +783,7 @@ void FrameRenderer::submit(Pass& p) {
                 }
                 h->op[(size_t)i] = dead || keep <= 0.0f
                                        ? kDeadOpacity
-                                       : (keep >= 1.0f ? o : logit(sigmoid(o) * keep));
+                                       : (keep == 1.0f ? o : logit(sigmoid(o) * keep));
                 for (int k = 0; k < 3; k++)
                     h->sc[(size_t)i * 3 + k] = h->scales[(size_t)i * 3 + k] + grow;
             }
@@ -889,7 +895,11 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
     ps.transparent = true;
     ps.point_shape = (int)style.point_style;
     ps.point_px = style.point_px * (float)H / 1080.0f * l.grow;
+    if (!style.subpixel || style.point_style == PointStyle::Sphere)
+        ps.point_px = std::max(ps.point_px, 1.0f);
     ps.point_radius = style.sphere_radius * l.grow;
+    if (style.point_style == PointStyle::Sphere && style.sphere_radius == 0.0f)
+        ps.point_px = 0.0f;
     const int proj = std::clamp((int)c.lens.projection, 0, kNumProjections - 1);
     ps.tier = proj >= 3 ? 0 : std::clamp(c.lens.tier, 0, 2);
     for (int k = 0; k < 8; k++) ps.dist[k] = ps.tier ? c.lens.dist[k] : 0.0f;
@@ -919,7 +929,7 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
     return s.gl->render(W, H, view, (PreviewProjection)proj,
                         intr[0] / (0.5f * W), intr[1] / (0.5f * H),
                         std::max(2.0f, dist), std::max(dist, 0.05f), target,
-                        style.cameras, 1.0f, false, &ps);
+                        style.cameras, style.camera_scale, false, &ps);
 }
 
 unsigned FrameRenderer::target(int index) {

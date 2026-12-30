@@ -132,6 +132,31 @@ int main() {
         expect(b <= 600 / 3 + 1, "shared: the moving clip keeps its fastest rate");
     }
 
+    // Two rates in one budget: the same motion at twice the rate keeps twice
+    // the frames, the sum is what both asked for, and equal rates change nothing.
+    {
+        std::vector<app::MotionPlanInput> in(2);
+        for (int k = 0; k < 2; k++) {
+            in[k].cost.assign(1200, 0.02f);
+            in[k].ends = indices(1200);
+            in[k].frames = 1200;
+            in[k].skip = k == 0 ? 20 : 10;
+            in[k].window = 3;
+            in[k].rate = k == 0 ? 1.5 : 3.0;
+        }
+        const std::vector<std::vector<int64_t>> got = app::plan_by_motion(in, 4.0f);
+        const double slow = (double)got[0].size(), fast = (double)got[1].size();
+        expect(slow + fast <= 180 && slow + fast >= 165,
+               "rates: " + std::to_string(got[0].size() + got[1].size()) + " frames for a budget of 180");
+        expect(fast / slow > 1.8 && fast / slow < 2.2,
+               "rates: twice the rate keeps " + std::to_string(fast / slow) + " times the frames");
+        in[1].skip = in[0].skip;
+        in[0].rate = in[1].rate = 0;
+        const auto unstated = app::plan_by_motion(in, 4.0f);
+        in[0].rate = in[1].rate = 2.997;
+        expect(app::plan_by_motion(in, 4.0f) == unstated, "rates: equal ones plan as none stated");
+    }
+
     // One wrist that wobbles and one that pans, step for step the same amount
     // of frame turning over. Composed, the wobbler changes nothing and takes
     // the slowest rate; summed, it used to buy the average one.

@@ -4,17 +4,25 @@
 
 #include "app/LidarDataset.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "data/PointCloudFile.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/Lidar.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <string>
+#include <system_error>
+
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 
 namespace {
 
@@ -63,12 +71,45 @@ void usage() {
     help_row("--scanner-poses", L::opt_scanner_poses.get());
     help_row("--render-anchors", L::opt_render.get());
     help_row("--info <file>", L::opt_info.get());
+#ifdef SS_TOOL_SFM
+    help_row("--cloud <bag>", L::opt_slam.get());
+    help_row("--lidar-topic <name>", L::opt_lidar_topic.get());
+    help_row("--imu-topic <name>|none", L::opt_imu_topic.get());
+    help_row("--from <s>, --to <s>", L::opt_span.get());
+#endif
 }
 
 void say(const std::string& line) {
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
 }
+
+#ifdef SS_TOOL_SFM
+// A bag's LiDAR followed into <dataset>/lidar/<bag's name>.ply; "" on failure.
+std::string follow_bag(const std::string& path, const std::string& dataset,
+                       const app::BagLidarOptions& bo, bool overwrite) {
+    app::BagLidarSinks sinks;
+    sinks.log = say;
+    int said[3] = {-1, -1, -1};
+    sinks.progress = [&](int pass, double done) {
+        const int tenth = (int)(done * 10.0);
+        if (tenth <= said[pass]) return;
+        said[pass] = tenth;
+        say(format(pass == 0 ? L::slam_progress_follow
+                             : pass == 1 ? L::slam_progress_cloud : L::slam_progress_start,
+                   {(long long)tenth * 10}));
+    };
+    std::string cloud, error;
+    bool reused = false;
+    const std::string dir = (std::filesystem::path(dataset) / "lidar").string();
+    if (!app::follow_bag_cloud(path, dir, bo, sinks, overwrite, cloud, reused, error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return "";
+    }
+    say(format(reused ? L::slam_reused : L::slam_wrote, {cloud}));
+    return cloud;
+}
+#endif
 
 int info(const std::string& path) {
     spirula::cloud::Reader r(path);
@@ -84,6 +125,9 @@ int info(const std::string& path) {
 int spirula_lidar_main(int argc, char** argv) {
     app::set_program_name(argc > 0 ? argv[0] : nullptr, "spirula lidar");
     app::lidar::DatasetOptions opt;
+#ifdef SS_TOOL_SFM
+    app::BagLidarOptions bag;
+#endif
     const char* error_word = spirula::i18n::msg::data::word_error.get();
     auto bad = [&](const std::string& flag, const std::string& v) {
         std::fprintf(stderr, "%s\n", format(L::err_bad_value, {flag, v}).c_str());
@@ -94,8 +138,16 @@ int spirula_lidar_main(int argc, char** argv) {
             const std::string a = argv[i];
             const bool has_value = i + 1 < argc;
             if (a == "--help" || a == "-h") { usage(); return 0; }
-            if (a == "--info" && has_value) return info(argv[i + 1]);
+            const auto is_option = [](const std::string& v) { return !v.empty() && v[0] == '-'; };
+            if (a == "--info" && has_value) {
+                if (i + 2 < argc) return app::unexpected_argument(argv[i + 2]);
+                return info(argv[i + 1]);
+            }
             if (a == "--extract" && i + 2 < argc) {
+                for (int k = i + 1; k < argc; k++) {
+                    if (is_option(argv[k])) return app::usage_error(format(L::err_unknown_option, {argv[k]}));
+                    if (k > i + 3) return app::unexpected_argument(argv[k]);
+                }
                 const std::string ds = argv[i + 2];
                 const std::string sub = i + 3 < argc
                     ? argv[i + 3] : std::filesystem::path(argv[i + 1]).stem().string();
@@ -111,8 +163,10 @@ int spirula_lidar_main(int argc, char** argv) {
                 std::string ds;
                 for (int k = i + 1; k < argc; k++) {
                     const std::string v = argv[k];
+                    if (is_option(v)) return app::usage_error(format(L::err_unknown_option, {v}));
                     if (spirula::cloud::is_cloud_path(v)) clouds.push_back(v);
-                    else ds = v;
+                    else if (ds.empty()) ds = v;
+                    else return app::unexpected_argument(v);
                 }
                 const int64_t n = app::lidar::render_anchor_views(
                     clouds, !app::lidar::scans_share_frame(clouds),
@@ -132,6 +186,12 @@ int spirula_lidar_main(int argc, char** argv) {
                 else if (v == "separate") opt.frames = app::lidar::ScanFrameMode::Separate;
                 else return bad(a, v);
             }
+#ifdef SS_TOOL_SFM
+            else if (a == "--lidar-topic" && has_value) bag.lidar_topic = argv[++i];
+            else if (a == "--imu-topic" && has_value) bag.imu_topic = argv[++i];
+            else if (a == "--from" && has_value) bag.begin_s = std::atof(argv[++i]);
+            else if (a == "--to" && has_value) bag.end_s = std::atof(argv[++i]);
+#endif
             else if (a == "--no-depth") opt.depth_maps = false;
             else if (a == "--no-gap-points") opt.sfm_points_in_gaps = false;
             else if (a == "--flip-masks") opt.flip_masks = true;
@@ -157,22 +217,69 @@ int spirula_lidar_main(int argc, char** argv) {
                 const long n = std::strtol(v, &end, 10);
                 if (end == v || *end != '\0' || n < 1 || n > 64) return bad(a, v);
                 opt.track_cap = (int)n;
-            } else if (!a.empty() && a[0] == '-') {
-                std::fprintf(stderr, "%s\n\n", format(L::err_unknown_option, {a}).c_str());
-                usage();
-                return 2;
-            } else if (spirula::cloud::is_cloud_path(a) || spirula::cloud::is_laz_path(a)) {
+            } else if (is_option(a)) {
+                // One of these gets here only for want of its value.
+                for (const char* f : {"--cloud", "--anchors", "--image-dir", "--mask-dir", "--scan-frames",
+                                      "--mode", "--points", "--track-cap", "--info", "--extract",
+                                      "--render-anchors", "--lidar-topic", "--imu-topic", "--from", "--to"})
+                    if (a == f) return app::missing_value(a);
+                return app::usage_error(format(L::err_unknown_option, {a}));
+            } else if (spirula::cloud::is_cloud_path(a) || spirula::cloud::is_laz_path(a) ||
+                       spirula::rosbag::Bag::probe(a)) {
                 opt.clouds.push_back(a);
             } else if (opt.dataset.empty()) {
                 opt.dataset = a;
             } else {
-                usage();
-                return 2;
+                return app::unexpected_argument(a);
             }
+        }
+        // No cloud named: the ones a bag's LiDAR left in the dataset.
+        if (!opt.dataset.empty() && opt.clouds.empty()) {
+            std::error_code ec;
+            const std::filesystem::path dir = std::filesystem::path(opt.dataset) / "lidar";
+            for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+                std::filesystem::path poses = it->path();
+                poses.replace_extension(".poses.txt");
+                if (it->path().extension() == ".ply" && std::filesystem::exists(poses, ec))
+                    opt.clouds.push_back(it->path().string());
+            }
+            std::sort(opt.clouds.begin(), opt.clouds.end());
         }
         if (opt.dataset.empty() || opt.clouds.empty()) {
             std::fprintf(stderr, "%s\n", format(L::err_no_input, {app::program_name()}).c_str());
             return 2;
+        }
+        // A bag among the clouds is followed first and stands as its cloud.
+        bool followed_bag = false;
+        for (std::string& c : opt.clouds) {
+            if (spirula::cloud::is_cloud_path(c) || !spirula::rosbag::Bag::probe(c)) {
+                if (!std::filesystem::exists(c)) {
+                    const auto missing = std::make_error_code(std::errc::no_such_file_or_directory);
+                    std::fprintf(stderr, "%s\n", format(L::scan_unreadable, {c, missing.message()}).c_str());
+                    return 1;
+                }
+                continue;
+            }
+#ifdef SS_TOOL_SFM
+            c = follow_bag(c, opt.dataset, bag, opt.overwrite);
+            if (c.empty()) return 1;
+            followed_bag = true;
+#else
+            std::fprintf(stderr, "%s\n", L::slam_not_built.get());
+            return 1;
+#endif
+        }
+        std::error_code ec;
+        const bool has_sparse = std::filesystem::exists(std::filesystem::path(opt.dataset) / "sparse", ec);
+        if (followed_bag && opt.clouds.size() == 1 && !has_sparse) return 0;
+        if (!has_sparse && opt.clouds.size() > 1) {
+            // Scans and no reconstruction: they are put together as one cloud.
+            app::lidar::MergeOptions mo;
+            mo.clouds = opt.clouds;
+            mo.out = (std::filesystem::path(opt.dataset) / app::lidar::kMergedCloud).string();
+            mo.frames = opt.frames;
+            mo.overwrite = opt.overwrite;
+            return app::lidar::merge_scans(mo, say).cancelled ? 1 : 0;
         }
         const app::lidar::DatasetResult r = app::lidar::write_lidar_dataset(opt, say);
         if (r.cancelled) return 1;

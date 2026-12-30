@@ -104,13 +104,55 @@ Files that are not are placed through their images, before the fit:
    frame, and the run goes on as for one scan. `lidar_alignment.json`'s
    `scans` records where each cloud went.
 
+**Without a shared picture.** A bag's raw LiDAR followed on its own
+(lidar-slam.md) leaves a cloud with a track beside it (`<name>.poses.txt`)
+and, where a camera rode with it, the anchors of that camera's pictures
+(`<name>.anchors.json`). Photographs or a video taken apart from it share no
+picture with the scan, so nothing anchors their model. Then:
+
+- A model with no anchor is placed by its shape (`fit_by_shape`,
+  `sfm/lidar/ShapeFit.h`): its points with three views or more against the
+  scan's surface, both levelled, over yaw and scale, then the ICP above.
+  `gauge.txt` narrows the scale to 15% either way when the model is metric.
+  A placement stands only when one is clearly ahead; otherwise the model is
+  dropped as before.
+- A followed cloud none of whose pictures is in any model is a frame of its
+  own. It is placed through a model both it and the first frame took (the
+  model's own fit to each), else cloud against cloud at scale 1, and then
+  settled rigidly on the first frame's surface (`settleRigid`).
+
 `sparse/0/gauge.txt` says `oriented 1`, `metric 1`.
+
+## Watching it
+
+The placing is recorded as it goes: `app/AlignRecorder.h` takes a sample of
+each scan (300k points in all) and of each model (120k), and every step into
+`app/AlignLive.h` -- the best placement at each scale the shape sweep tries,
+each candidate it settles (every 4th iteration), the anchor fit, each ICP iteration, a scan
+placed against another -- with every sampled point's distance to the scan's
+surface in a byte, 1 mm to 10 m on a log scale. The fits only report through a
+callback, so a run is bit-identical whether it is watched or not.
+
+The run pane's "Alignment" tab (`app/gui/AlignView.h`) draws it: the scan
+dimmed, the cameras' points larger and coloured by that distance, a histogram
+of it as the legend, and its median per step as a curve over the slider. An
+anchored fit is over in under a second, so the tab plays the steps at a pace of
+its own (8 a second, 12 s at most) and the pane stays on it until they are
+through, while the depth maps already render. The distance is point to plane
+beside a scan point and to the nearest point elsewhere, so what the scan does
+not cover reads as far: a good placement still has a red tail.
+
+`lidar/alignment.steps` keeps the steps of the alignment `sparse/0` is, by its
+signature, for a dataset opened again; an alignment that failed is only in the
+run that made it.
 
 **Files.** The result is built in `sparse.lidar_tmp/` and only swapped in once
 complete, so a run killed or cancelled half way
 leaves the dataset as it found it. Then the numbered models it started from
 are moved to `sparse_unaligned/` (never deleted; a rerun reads them there),
-and the result becomes `sparse/0`. A model written flat into `sparse/` (an
+and the result becomes `sparse/0`. The reconstruction's own points, in the
+scan's frame, are kept as `lidar/sfm_points.ply`: the trainer's Starting
+points offers them beside the scan's. A model written flat into `sparse/` (an
 export's) is read where it is and never touched; `sparse/0` goes beside it,
 and the parser prefers it. A model it cannot read (COLMAP text) is refused and
 left alone. `sparse/0/lidar_alignment.json` holds the transforms, a signature
@@ -185,6 +227,32 @@ to 0.15 deg / 2.2 cm (measured 2026-09-28), and the photo-anchored and
 LAS-anchored routes agree with each other as above. Overlays of the scan's
 colours on insv frames line up (AC unit, pipe, brick courses).
 
+## Speed of the maps
+
+Ryzen 7 7800X3D (8 cores) and RTX 5070, 2026-12-27; the whole of `spirula lidar`
+or `spirula e57`, or its map stage alone. "Before" is the renderer the CPU
+column still matches bit for bit.
+
+| Scan | Views | Before | CPU | GPU |
+|---|---|---|---|---|
+| ROS bag, 7M points, two fisheyes, whole run | 438 | 81 s | 33 s | 20 s |
+| XGRIDS LAS, 83M points (40M drawn), map stage | 2138 | 534 s* | 185 s* | 44 s |
+| FJD E57, panoramas, whole run | 51 | 9.7 s | 6.5 s | 5.3 s |
+| Matterport E57, pinhole, whole run | 54 | 13.9 s | 9.3 s | 8.4 s |
+
+\* projected from the first 174 and 291 views.
+
+One view of the first two takes 1.4 and 1.9 ms on the RTX 5070, 19 and 32 ms on
+that CPU's integrated GPU, and 196 and 356 ms on one core (692 and 1322 before).
+On a GPU the PNGs are then most of the time, so they are written with the Sub
+filter at deflate level 1: 87 ms for a pair where Paeth at the default level took
+281, and 4% fewer bytes over the ROS bag's maps.
+
+On the CPU the gain comes from drawing cells near to far, so that most points
+lose to a nearer one before the lens's fold test; from culling cells by the
+lens's own field of view; and from unprojecting the pixels once a camera instead
+of once a view.
+
 ## What was tried
 
 - **Centres-only Umeyama** on the anchors: 1.9 deg off the anchors' own
@@ -224,21 +292,19 @@ colours on insv frames line up (AC unit, pipe, brick courses).
 
 ## Not done yet
 
-- **A model with no anchor is lost**, however good. On NavVis the views at
-  the PLY's one camera registered only into the second model; the largest
-  (1046 images, 99% of it held by one similarity to the truth) was dropped.
-  A trajectory beside the cloud (`<name>.trajectory.ply`) gives views along
-  the walk; ICP from nothing does not converge (below). The check against
-  the scan also keeps 47 of NavVis's misplaced images: a chunk whose points
-  land on a surface, only the wrong one.
+- **A model with no anchor** is now placed by its shape (above), which needs
+  walls or other upright structure seen by both and fails in a place that
+  looks the same turned or shifted. On NavVis the views at the PLY's one
+  camera registered only into the second model; the largest (1046 images, 99%
+  of it held by one similarity to the truth) was dropped, and has not been
+  tried again. The check against the scan also keeps 47 of NavVis's misplaced
+  images: a chunk whose points land on a surface, only the wrong one.
 
-- **Registering clouds to each other.** A scan in a frame of its own is
-  placed only through its images in the reconstruction, to their accuracy
-  (the row above); one whose images the reconstruction did not place is left
-  out. Cloud-to-cloud ICP would refine the first and place the second:
-  `place_frames` is where its placements would come from, and the frames'
-  moves are applied in one place in `write_lidar_dataset`. The model's own
-  ICP afterwards moves the model, not the frames placed through it.
+- **Registering clouds to each other** is done for followed bag clouds only
+  (above). A static scan in a frame of its own is still placed only through
+  its images in the reconstruction, to their accuracy; one whose images the
+  reconstruction did not place is left out. The model's own ICP afterwards
+  moves the model, not the frames placed through it.
 
 - **Refinement from the scanner's poses as priors** (the popular request):
   `anchors.json` is already the per-image pose file it needs. It would be a

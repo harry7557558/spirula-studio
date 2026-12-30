@@ -68,6 +68,11 @@ float3 reducedProduct(uint i, float4 ds, float4 rw, float3 diff) {
     if (i != 0 || u4 != 0) diff -= ds.xyz * (wss * dot(ds.xyz, diff) / scaleDiagonal(ds, rw));
     return wss * diff;
 }
+float3 scaleSchurSub(uint i, float4 ds, float4 rw) {
+    if (i == 0 && u4 == 0) return float3(0, 0, 0);
+    float wss = rw.w * ds.w * ds.w;
+    return (wss * wss / scaleDiagonal(ds, rw)) * (ds.xyz * ds.xyz);
+}
 float3 priorResidual(uint i, float3 c) {
     float4 x = prior[4 * i], y = prior[4 * i + 1], z = prior[4 * i + 2];
     return float3(dot(x.xyz, c) - x.w, dot(y.xyz, c) - y.w, dot(z.xyz, c) - z.w);
@@ -112,7 +117,7 @@ void gp_nodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (mode == 1 && cg_state[1].x > 0.5) return;
     uint node = groupIndex(gid);
     if (node >= nc) return;
-    float3 acc = float3(0, 0, 0), diagonal = float3(0, 0, 0);
+    float3 acc = float3(0, 0, 0), diagonal = float3(0, 0, 0), schur_sub = float3(0, 0, 0);
     for (uint j = ranges[node] + lid.x; j < ranges[node + 1]; j += 64) {
         uint i = adjacency[j];
         uint2 o = obs[i];
@@ -121,6 +126,7 @@ void gp_nodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         if (mode == 0) {
             acc += -ws * rw.xyz + scaleRhsCorrection(i, ds, rw);
             diagonal += ws * ds.w;
+            schur_sub += scaleSchurSub(i, ds, rw);
         } else {
             float3 c = vec3(5, 3 * o.x);
             float3 p = vec3(5, 3 * (nc + o.y));
@@ -141,11 +147,14 @@ void gp_nodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     }
     float3 reduced = reduce64(float4(acc, 0), lid.x).xyz;
     float3 reduced_diagonal = mode == 0 ? reduce64(float4(diagonal, 0), lid.x).xyz : float3(0, 0, 0);
+    float3 reduced_schur_sub = mode == 0 ? reduce64(float4(schur_sub, 0), lid.x).xyz : float3(0, 0, 0);
     if (lid.x != 0) return;
     uint base = 3 * node;
     if (mode == 0) {
+        float3 schur = max(reduced_diagonal - reduced_schur_sub, float3(0, 0, 0));
         put3(0, base, node == 0 && u6 == 0 ? float3(0, 0, 0) : reduced);
         put3(1, base, node == 0 && u6 == 0 ? float3(1, 1, 1) : reduced_diagonal);
+        put3(8, base, node == 0 && u6 == 0 ? float3(1, 1, 1) : schur);
     } else {
         float3 diag = vec3(1, base);
         float3 x = vec3(5, base);
@@ -162,6 +171,7 @@ void gp_points(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (point >= np) return;
     uint node = nc + point;
     float4 acc = float4(0, 0, 0, 0);
+    float3 schur_sub = float3(0, 0, 0);
     for (uint j = ranges[node]; j < ranges[node + 1]; j++) {
         uint i = adjacency[j];
         uint2 o = obs[i];
@@ -170,6 +180,7 @@ void gp_points(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         if (mode == 0) {
             acc.xyz += ws * rw.xyz - scaleRhsCorrection(i, ds, rw);
             acc.w += ws * ds.w;
+            schur_sub += scaleSchurSub(i, ds, rw);
         } else {
             float3 c = vec3(5, 3 * o.x);
             float3 p = vec3(5, 3 * node);
@@ -180,6 +191,7 @@ void gp_points(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (mode == 0) {
         put3(0, base, acc.xyz);
         put3(1, base, float3(acc.w, acc.w, acc.w));
+        put3(8, base, max(float3(acc.w, acc.w, acc.w) - schur_sub, float3(0, 0, 0)));
     } else {
         float3 diag = vec3(1, base);
         put3(6, base, acc.xyz + f0 * max(diag, 1e-8) * vec3(5, base));
@@ -210,9 +222,10 @@ void gp_vector(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     uint i = groupIndex(gid) * 64 + lid.x;
     if (i >= dim()) return;
     float d = vec[offset(1, i)];
+    float m = max(vec[offset(8, i)] + f0 * max(d, 1e-8), 1e-12);
     if (mode == 0) {
         float r = vec[offset(0, i)];
-        float z = r / (d + f0 * max(d, 1e-8));
+        float z = r / m;
         vec[offset(2, i)] = 0; vec[offset(3, i)] = r;
         vec[offset(4, i)] = z; vec[offset(5, i)] = z;
     } else if (mode == 1) {
@@ -220,7 +233,7 @@ void gp_vector(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
         float r = vec[offset(3, i)] - alpha * vec[offset(6, i)];
         vec[offset(2, i)] += alpha * vec[offset(5, i)];
         vec[offset(3, i)] = r;
-        vec[offset(4, i)] = r / (d + f0 * max(d, 1e-8));
+        vec[offset(4, i)] = r / m;
     } else if (mode == 2) {
         vec[offset(5, i)] = vec[offset(4, i)] + cg_state[0].z * vec[offset(5, i)];
     } else if (mode == 3) {

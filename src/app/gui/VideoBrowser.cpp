@@ -6,6 +6,7 @@
 #include "app/gui/Layout.h"
 #include "app/gui/Ui.h"
 #include "i18n/catalog/Dataset.h"
+#include "i18n/catalog/Log.h"
 #include "i18n/catalog/SourcePreview.h"
 
 #ifdef SS_HAVE_VIDEO
@@ -178,13 +179,19 @@ std::string count_text(long long v) {
     return out;
 }
 
+std::string unreadable(const std::exception& e) {
+    return std::string(dmsg::preview_frame_unreadable.get()) + "\n" +
+           spirula::i18n::format(spirula::i18n::msg::log::ffmpeg_details, {e.what()});
+}
+
 void probe_video_summary(const PreviewSource& src, VideoSummary& f,
                          const std::atomic<bool>& cancel) {
+    std::string builtin_error;
 #ifdef SS_HAVE_VIDEO
     {
         video::VideoProbe p;
-        std::string err;
-        if (video::probe_video(src.input, p, err) && p.tracks > 0 && p.fps > 0.0) {
+        if (video::probe_video(src.input, p, builtin_error) && p.tracks > 0 && p.fps > 0.0) {
+            std::string err;
             f.fps = p.fps;
             f.frames = p.frame_count;
             f.seconds = (double)p.frame_count / p.fps;
@@ -204,7 +211,9 @@ void probe_video_summary(const PreviewSource& src, VideoSummary& f,
         f.seconds = vf.duration;
         f.sizes = vf.tracks;
     } else {
-        f.error = spirula::i18n::format(pmsg::video_unreadable, {src.ffmpeg_exe});
+        f.error = app::ffmpeg_failure_text(src.ffmpeg_exe, vf.error,
+                                           app::FfmpegPathAt::Settings, cancel, builtin_error);
+        if (f.error.empty()) f.error = dmsg::preview_frame_unreadable.get();
     }
     f.done = true;
 }
@@ -287,6 +296,22 @@ void VideoBrowser::abort(bool on) {
 
 void VideoBrowser::drop_decoder() { _gpu->close(); }
 
+void VideoBrowser::set_fallback(bool have_ffmpeg, const std::string& ffmpeg_exe) {
+    const bool had = _have_ffmpeg.exchange(have_ffmpeg);
+    if (_src.ffmpeg_exe == ffmpeg_exe && (had || !have_ffmpeg)) return;
+    // The worker took a copy of the path: the next tick() starts another.
+    stop();
+    _src.ffmpeg_exe = ffmpeg_exe;
+    if (_src.reader) return;
+    std::lock_guard<std::mutex> lk(_mu);
+    if (!_facts.error.empty()) _facts = VideoSummary{};
+    for (int& state : _thumb_state)
+        if (state == 1 || state == 3) state = 0;
+    if (_error_index >= 0) _done = Want{};
+    _frame_error.clear();
+    _error_index = -1;
+}
+
 void VideoBrowser::set(const std::string& key, const PreviewSource& src,
                        const app::Pano360Layout& pano, const app::Pano360Options& orient,
                        double playhead) {
@@ -318,6 +343,7 @@ void VideoBrowser::set(const std::string& key, const PreviewSource& src,
         }
     }
     _gpu_failed = false;
+    _gpu_error.clear();
     _gpu_lost = false;
 }
 
@@ -384,9 +410,18 @@ VideoSummary VideoBrowser::facts() const {
 }
 
 long long VideoBrowser::index_at(double seconds) const {
+    if (_src.reader && !_src.reader->frame_times.empty()) {
+        const auto& times = _src.reader->frame_times;
+        return std::max(0LL, (long long)(std::upper_bound(times.begin(), times.end(), seconds) - times.begin()) - 1);
+    }
     if (!(_ui_facts.fps > 0.0)) return 0;
     const long long last = std::max(0LL, _ui_facts.frames - 1);
     return std::clamp((long long)std::floor(seconds * _ui_facts.fps + 1e-6), 0LL, last);
+}
+
+double VideoBrowser::frame_time(double seconds) const {
+    if (!_src.reader || _src.reader->frame_times.empty()) return seconds;
+    return _src.reader->frame_times[(size_t)index_at(seconds)];
 }
 
 std::vector<float> VideoBrowser::picture_aspects(int n) const {
@@ -414,6 +449,11 @@ void VideoBrowser::set_playhead(double seconds) {
     }
     _settle_at = 0.0;
     _jumped = true;
+}
+
+bool VideoBrowser::waits_for_gpu() const {
+    return _src.builtin_decode && !_gate->allowed.load() && !_have_ffmpeg.load() &&
+           !_gpu_failed.load();
 }
 
 bool VideoBrowser::can_play() const {
@@ -554,11 +594,17 @@ VideoBrowser::Decoded VideoBrowser::decode(const PreviewSource& base, const Want
         if (how != Decoded::Unsupported) return how;
         // This device cannot read this file: ffmpeg from here on.
         _gpu_failed = true;
-        error.clear();
+        _gpu_error = std::exchange(error, std::string());
     }
 #endif
     if (hold.owns_lock()) hold.unlock();
-    if (!_have_ffmpeg.load()) return Decoded::NeedsGpu;
+    if (!_have_ffmpeg.load()) {
+        // The device is only held back for now: it will be asked again.
+        if (base.builtin_decode && !s.builtin_decode && !_gpu_failed.load())
+            return Decoded::NeedsGpu;
+        error = app::ffmpeg_missing_text(s.ffmpeg_exe, app::FfmpegPathAt::Settings, _gpu_error);
+        return Decoded::Failed;
+    }
     // ffmpeg seeks by time and keeps the first frame at or after it.
     const double fps = std::max(_facts.fps, 1.0);
     const double at = keyframe ? (double)w.index / fps
@@ -573,9 +619,12 @@ VideoBrowser::Decoded VideoBrowser::decode(const PreviewSource& base, const Want
         if (pic_long > 0) side = (int)((long long)side * frame_long / pic_long);
     }
     std::vector<PreviewPixels> px;
-    if (!load_ffmpeg_stills(s, at, folders, keyframe, side, px, _cancel)) {
+    std::string said;
+    if (!load_ffmpeg_stills(s, at, folders, keyframe, side, px, _cancel, &said)) {
         if (_cancel.load()) return Decoded::Aborted;
-        error = dmsg::preview_frame_unreadable.get();
+        error = app::ffmpeg_failure_text(s.ffmpeg_exe, said, app::FfmpegPathAt::Settings,
+                                         _cancel, _gpu_error);
+        if (error.empty()) error = dmsg::preview_frame_unreadable.get();
         return Decoded::Failed;
     }
     out.index = w.index;
@@ -605,8 +654,8 @@ void VideoBrowser::work() {
     } else {
         try {
             probe_video_summary(src, f, _cancel);
-        } catch (const std::exception&) {
-            f.error = dmsg::preview_frame_unreadable.get();
+        } catch (const std::exception& e) {
+            f.error = unreadable(e);
             f.done = true;
         }
     }
@@ -710,8 +759,8 @@ void VideoBrowser::work() {
         Decoded how = Decoded::Failed;
         try {
             how = decode(look_for(w), w, thumb, got, error);
-        } catch (const std::exception&) {
-            error = dmsg::preview_frame_unreadable.get();
+        } catch (const std::exception& e) {
+            error = unreadable(e);
         }
         lk.lock();
         _decoding = false;
@@ -830,7 +879,7 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
         return r;
     }
     if (!f.error.empty()) {
-        ui::TextColoredWrappedRaw(kErr, f.error);
+        ui::TextColoredWrappedRaw(app::is_ffmpeg_missing_text(f.error) ? kWarn : kErr, f.error);
         return r;
     }
     if (_src.builtin_decode && _gpu_lost.load()) {
@@ -863,7 +912,7 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
         else
             ui::TextDisabled(pmsg::lenses_side_by_side, {(long long)f.pictures.size()});
     }
-    if (!_gate->allowed.load() && !_have_ffmpeg.load() && _src.builtin_decode) {
+    if (waits_for_gpu()) {
         ui::TextColoredWrapped(kWarn, pmsg::video_needs_gpu);
         if (ui::Button(pmsg::decode_on_gpu)) r.want_gpu = true;
         ui::help_on_hover(pmsg::decode_on_gpu_help);
@@ -894,17 +943,26 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
         };
         if (ImGui::Shortcut(ImGuiKey_Space, route) && can_play())
             play(!_playing, clip_start, clip_end);
-        if (ImGui::Shortcut(ImGuiKey_LeftArrow, rep)) step(-frame);
-        if (ImGui::Shortcut(ImGuiKey_RightArrow, rep)) step(frame);
+        auto step_frame = [&](int by) {
+            if (_src.reader && !_src.reader->frame_times.empty()) {
+                const auto& times = _src.reader->frame_times;
+                const auto k = std::clamp(index_at(_playhead) + by, 0LL, (long long)times.size() - 1);
+                _playing = false;
+                set_playhead(times[(size_t)k]);
+            } else step(by * frame);
+        };
+        if (ImGui::Shortcut(ImGuiKey_LeftArrow, rep)) step_frame(-1);
+        if (ImGui::Shortcut(ImGuiKey_RightArrow, rep)) step_frame(1);
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_LeftArrow, rep)) step(-1.0);
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_RightArrow, rep)) step(1.0);
         if (!locked && ImGui::Shortcut(ImGuiKey_I, route)) {
-            clip_start = _playhead;
+            clip_start = frame_time(_playhead);
             if (clip_end > 0.0 && clip_end <= clip_start) clip_end = 0.0;
             r.clip_changed = true;
         }
         if (!locked && ImGui::Shortcut(ImGuiKey_O, route)) {
-            clip_end = _playhead > clip_start ? _playhead : 0.0;
+            const double at = frame_time(_playhead);
+            clip_end = at > clip_start ? at : 0.0;
             r.clip_changed = true;
         }
     }
@@ -971,14 +1029,15 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     ImGui::SameLine();
     ImGui::BeginDisabled(locked);
     if (ui::Button(pmsg::clip_start_here)) {
-        clip_start = _playhead;
+        clip_start = frame_time(_playhead);
         if (clip_end > 0.0 && clip_end <= clip_start) clip_end = 0.0;
         r.clip_changed = true;
     }
     ui::help_on_hover(pmsg::clip_start_here_help);
     ImGui::SameLine();
     if (ui::Button(pmsg::clip_end_here)) {
-        clip_end = _playhead > clip_start ? _playhead : 0.0;
+        const double at = frame_time(_playhead);
+        clip_end = at > clip_start ? at : 0.0;
         r.clip_changed = true;
     }
     ui::help_on_hover(pmsg::clip_end_here_help);
@@ -1058,7 +1117,7 @@ void VideoBrowser::draw_frame(const ImVec2& box, const int* active_lens) {
         busy = (_decoding && !_decoding_thumb) || (_want.index >= 0 && _done.index != _want.index);
     }
     // Waiting for a decoder is not decoding; the line above the frame says why.
-    if (!_gate->allowed.load() && !_have_ffmpeg.load() && _src.builtin_decode) busy = false;
+    if (waits_for_gpu()) busy = false;
 
     // The pictures to draw: the frame in hand, or, where ffmpeg is slow to
     // bring the exact one, the strip's nearest picture when that is nearer.
@@ -1162,7 +1221,11 @@ void VideoBrowser::draw_frame(const ImVec2& box, const int* active_lens) {
         const ImVec2 save = ImGui::GetCursorScreenPos();
         ImGui::SetCursorScreenPos(ImVec2(at.x + px(10.0f), at.y + px(34.0f)));
         ImGui::PushTextWrapPos(at.x + box.x - px(10.0f) - ImGui::GetWindowPos().x);
-        ui::TextColoredRaw(ImVec4(0.95f, 0.55f, 0.45f, 1.0f), error);
+        // Fixed colours: the frame behind is dark on every theme.
+        ui::TextColoredRaw(app::is_ffmpeg_missing_text(error)
+                               ? ImVec4(0.961f, 0.722f, 0.239f, 1.0f)
+                               : ImVec4(0.95f, 0.55f, 0.45f, 1.0f),
+                           error);
         ImGui::PopTextWrapPos();
         ImGui::SetCursorScreenPos(save);
     }
@@ -1197,7 +1260,7 @@ bool VideoBrowser::draw_timeline(float width, double& clip_start, double& clip_e
         if (_drag == 1) {
             _playhead = t;
         } else if (_drag == 2) {
-            const double v = std::clamp(t, 0.0, end_t - min_gap);
+            const double v = frame_time(std::clamp(t, 0.0, std::max(0.0, end_t - min_gap)));
             changed = v != clip_start;
             clip_start = v < 0.5 * min_gap ? 0.0 : v;
             _playhead = clip_start;

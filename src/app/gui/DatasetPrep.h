@@ -56,6 +56,16 @@ struct MaskClick {
     std::string camera;
 };
 
+// How the frame a click was drawn on is found among the files a run masks:
+// one of their ids, the same share of the way through its camera's, or the
+// frame number their names end with.
+enum class ClickMatch { Id, Position, FrameNumber };
+// The id that seeds a click, among its own camera's files (`cameras` per file;
+// all of them when it has none). `numbers` per file, for FrameNumber.
+int64_t click_seed_id(const MaskClick& c, const std::vector<std::string>& cameras,
+                      const std::vector<int64_t>& ids, const std::vector<int64_t>& numbers,
+                      ClickMatch match);
+
 // Whether a lens model name the panel offers is a fisheye, as the camera
 // track's stated lens needs to know it.
 inline bool stated_fisheye(const std::string& camera_model) {
@@ -113,8 +123,17 @@ struct StencilFollow {
 };
 
 // PrepInput::fps for "every frame" -- a 0 there already means "^", the rate
-// and adaptive group of the row above. Everywhere else, a rate of 0 is every frame.
+// of the row above. Everywhere else, a rate of 0 is every frame.
 inline constexpr float kFpsEveryFrame = -1.0f;
+
+// PrepInput::motion: "^", the rate as it is, the rate spread by the video's
+// own motion, or one of the letters (rig_letter), whose videos share a budget.
+inline constexpr int kMotionAbove = 0, kMotionOff = -1, kMotionOwn = 1, kMotionFirstShared = 2;
+
+// Where a tracked video could not be followed, its frames are kept at this rate.
+inline constexpr float kTrackFallbackFps = 2.0f;
+// The overlaps a tracked video's row and the preset take.
+inline constexpr float kTrackOverlapLow = 0.5f, kTrackOverlapHigh = 0.95f;
 
 // PrepInput::lut for "no LUT", where empty would find one (input_lut).
 inline constexpr const char* kLutNone = "none";
@@ -155,10 +174,12 @@ struct PrepInput {
     // camera, so the reconstruction starts from their known relative rotation.
     // Any row of the rig saying so is enough. A video's file says it itself.
     bool rig_dual_fisheye = false;
-    // Kept frames per second for THIS video; 0 takes the job's. A capture shot
-    // as several clips is rarely shot at one pace, and a clip walked through
-    // slowly wants fewer frames than the one that ran past the same wall.
-    float fps = 0.0f;
+    // How this video's frames are chosen (video_sampling). Each is "^" at 0,
+    // the nearest video above that uses it; the first video's are PrepJob's.
+    int track = 0;                   // 1 by the camera track, -1 at a rate
+    float fps = 0.0f;                // kept a second, or kFpsEveryFrame
+    float track_overlap = 0.0f;
+    int motion = kMotionAbove;
     // The part of this video extracted, seconds into it; `clip_end` 0 is the
     // end.
     double clip_start = 0.0, clip_end = 0.0;
@@ -345,6 +366,7 @@ struct PrepCapture {
     bool lockstep = false;
     // Seconds stem 0 stands for; legacy resampling starts at the clip's start.
     double time_offset = 0;
+    std::string lidar_file{}, lidar_stamp{};  // cloud produced alongside these frames, under lidar/
     bool source_indices() const { return fps == 0.0 && time_offset == 0.0; }
 };
 
@@ -395,15 +417,17 @@ struct PrepJob {
     // otherwise (input_pano); size 0 leaves each input its own (input_pano_size).
     app::Pano360Options pano;
 
-    // Kept frames per second, 0 = every frame; PrepInput::fps overrides it
-    // per video.
+    // How the first video's frames are chosen; a later one follows it unless
+    // its PrepInput says otherwise (video_sampling).
+    // Kept frames per second, 0 = every frame.
     float video_fps = 2.0f;
     // Space them by view change rather than by time (app/FrameMotion.h): the
     // rate above becomes the average and stays within `adaptive_range` of it.
     bool  adaptive_fps = false;
-    float adaptive_range = 4.0f;
-    // Follow the camera through each video first (app/FrameTrack.h): frames
-    // are kept by view overlap, the rates above unread, and the track is left
+    int   adaptive_group = kMotionFirstShared;   // kMotionOwn or a letter
+    float adaptive_range = 4.0f;                 // every video's
+    // Follow the camera through the video first (app/FrameTrack.h): frames
+    // are kept by view overlap, the rate above unread, and the track is left
     // in <workspace>/tracks/ for the reconstruction to start from.
     bool  track_camera = false;
     float track_overlap = 0.8f;
@@ -466,7 +490,6 @@ struct PrepJob {
     // the mask is written, so the PNGs on disk carry it. SIGNED as
     // sam::MaskOptions::dilate_ratio is: negative trims inward.
     float mask_dilate_ratio = 0.05f;
-    int  mask_max_image_size = 1600;
     float mask_threshold = 0.5f;     // detection score a match must reach
     // Box IoU above which the weaker of two detections of one phrase is
     // dropped. Low values thin out a crowd: two people who overlap by a fifth
@@ -504,27 +527,31 @@ std::string frame_source_identity(const PrepJob& job, const PrepInput& in,
                                   const std::atomic<bool>* cancel = nullptr);
 bool snapshot_frame_sources(PrepJob& job, std::string& error);
 
-// The rate a row is actually extracted at (0 = every frame). A row's 0 means
-// "the same as the row above", as the lens column spells a decision made once
-// for a run of clips; the first row falls back to the dataset's own rate.
-inline float input_fps(const std::vector<PrepInput>& inputs, float dataset_fps,
-                       size_t at) {
-    for (size_t k = std::min(at, inputs.size() - (inputs.empty() ? 0 : 1)) + 1;
-         k-- > 0;)
-        if (k < inputs.size() && inputs[k].fps != 0.0f)
-            return std::max(inputs[k].fps, 0.0f);
-    return std::max(dataset_fps, 0.0f);
-}
-
-// Rows extracted at one rate, named by the one that states it -- so an adaptive
-// plan can spend one budget over all of them and give the clip that moves more
-// the denser frames. A row that states its own rate starts a group of its own.
-inline size_t fps_group(const std::vector<PrepInput>& inputs, size_t at) {
-    size_t g = 0;
-    for (size_t k = 1; k <= at && k < inputs.size(); k++)
-        if (inputs[k].fps != 0.0f) g = k;
-    return g;
-}
+// How a row's frames are chosen, every "^" followed. A setting its own mode
+// does not use holds what a row below would take from it.
+struct VideoSampling {
+    bool track = false;
+    float fps = 2.0f;                // 0 = every frame
+    float overlap = 0.8f;
+    int motion = kMotionOff;
+    bool every_frame() const { return !track && !(fps > 0.0f); }
+    bool at_rate() const { return !track && fps > 0.0f; }
+    bool adaptive() const { return at_rate() && motion != kMotionOff; }
+    // Frames a second, the untracked stretches' for a tracked one.
+    float rate() const { return track ? kTrackFallbackFps : fps; }
+};
+VideoSampling video_sampling(const std::vector<PrepInput>& inputs, const PrepJob& job, size_t at);
+// The first video of the budget row `at` spends: `at` itself, unless it shares
+// a letter. A bag spaces its own cameras, so it never does.
+size_t motion_group(const std::vector<PrepInput>& inputs, const PrepJob& job, size_t at);
+// Whether any video is kept by the camera track.
+bool tracks_any(const std::vector<PrepInput>& inputs, const PrepJob& job);
+// Makes every video's sampling `want`, one per row, keeping what already says
+// so and following the row above where that does.
+void set_video_samplings(std::vector<PrepInput>& inputs, PrepJob& job,
+                         const std::vector<VideoSampling>& want);
+// The first video's own choices become the job's, which a preset saves.
+void normalize_video_sampling(std::vector<PrepInput>& inputs, PrepJob& job);
 
 // The row `in` is. Called with an input of `job`, so pointer identity answers.
 inline size_t input_index(const PrepJob& job, const PrepInput& in) {
@@ -533,8 +560,11 @@ inline size_t input_index(const PrepJob& job, const PrepInput& in) {
     return 0;
 }
 
+inline VideoSampling video_sampling(const PrepJob& job, const PrepInput& in) {
+    return video_sampling(job.inputs, job, input_index(job, in));
+}
 inline float input_fps(const PrepJob& job, const PrepInput& in) {
-    return input_fps(job.inputs, job.video_fps, input_index(job, in));
+    return video_sampling(job, in).rate();
 }
 
 // The LUT a row's frames go through, "" for none. Automatic is the file's own
@@ -577,21 +607,8 @@ inline std::string blur_rule_text(const PrepJob& job) {
 }
 
 // No selection happens at all: no sharpness window, no motion plan.
-// Tracked, the rate is not read: frames are kept by overlap whatever it says.
 inline bool every_frame(const PrepJob& job, const PrepInput& in) {
-    return in.is_video && !job.track_camera && !(input_fps(job, in) > 0.0f);
-}
-
-// Nothing left for adaptive spacing to decide, which the panel warns about.
-inline bool all_videos_every_frame(const std::vector<PrepInput>& inputs,
-                                   float dataset_fps) {
-    bool any = false;
-    for (size_t i = 0; i < inputs.size(); i++) {
-        if (!inputs[i].is_video) continue;
-        if (input_fps(inputs, dataset_fps, i) > 0.0f) return false;
-        any = true;
-    }
-    return any;
+    return in.is_video && video_sampling(job, in).every_frame();
 }
 
 // Images read where they are instead of gathered into the dataset's own
@@ -671,6 +688,8 @@ struct Backends {
     std::string video_note;
     bool builtin_masking = false;
     std::string masking_reason;
+    bool builtin_tracking = false;   // follows a video's camera (app/FrameTrack.h)
+    std::string tracking_reason;
 };
 // What this binary was built with. Creates no device, so it is safe on the UI
 // thread and before a GPU choice exists.
@@ -806,12 +825,13 @@ bool ffmpeg_extract_frame(const std::string& ffmpeg_exe, const std::string& vide
                           const std::atomic<bool>& cancel,
                           const FfmpegStillOpts& opts = {});
 // Track `tracks[i]` to `out_paths[i]` from ONE run, so a rig's streams cost one
-// seek. `opts.track` is unused; a 360 canvas fills `out_paths[0]` alone.
+// seek. `opts.track` is unused; a 360 canvas fills `out_paths[0]` alone. `said`
+// is the first thing ffmpeg complained of when it fails.
 bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& video,
                            double seconds, const std::vector<int>& tracks,
                            const std::vector<std::string>& out_paths,
                            const std::atomic<bool>& cancel,
-                           const FfmpegStillOpts& opts = {});
+                           const FfmpegStillOpts& opts = {}, std::string* said = nullptr);
 
 // The 360 packing a video carries (app/Pano360Probe.h). `builtin` lets its
 // frames be decoded in process where a MAX 2's tags fit both packings.
@@ -835,8 +855,8 @@ inline std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& i
 // Per-file frame picking across separate videos on one rig breaks stem pairing.
 struct SharedRigVideoSync {
     bool per_file_selection = false;
-    bool mismatched_fps = false;
-    bool any() const { return per_file_selection || mismatched_fps; }
+    bool mismatched = false;   // their frames are asked for in different ways
+    bool any() const { return per_file_selection || mismatched; }
 };
 SharedRigVideoSync shared_rig_video_sync(const std::vector<PrepInput>& inputs,
                                          const PrepJob& settings, int rig_id);
@@ -964,6 +984,7 @@ struct WorkspaceState {
     // sparse/0 aligned to laser scans by `spirula lidar`, and with what.
     bool aligned = false;
     std::vector<std::string> aligned_clouds;
+    std::string aligned_bag_settings;
     bool aligned_kept_frame = false;
     // blur_rule_text of the rule the frames are sorted by; "" for none.
     std::string sorted_rule;

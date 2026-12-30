@@ -255,29 +255,16 @@ static void background_options() {
               "a saved background_mode from before the split still loads");
     }
 
-    for (const char* mode : {"black", "color", "skybox"}) {
-        TrainConfig c;
-        c.background_mode = mode;
-        c.background_transparency_suppression = "random";
-        const bool off = train_settle_background(c, false);
-        check(off == (c.background_mode == "skybox"), "turning the draw off is reported");
-        check((c.background_transparency_suppression == "none") == (c.background_mode == "skybox"),
-              "without masks a skybox, and only a skybox, turns the transparency draw off");
-    }
-    const struct { const char* mask_mode; bool masks, preserve, kept; } draws[] = {
-        {"segment", true, true, true},   {"segment_and_ignore", true, true, true},
-        {"segment", false, true, false}, {"segment", true, false, false},
-        {"ignore", true, true, false},   {"off", true, true, false}};
-    for (const auto& d : draws) {
-        TrainConfig c;
-        c.background_mode = "skybox";
-        c.background_transparency_suppression = "noise";
-        c.mask_mode = d.mask_mode;
-        if (!d.preserve) c.preserve_background = false;
-        train_settle_background(c, d.masks);
-        check((c.background_transparency_suppression == "noise") == d.kept,
-              "a skybox keeps the transparency draw only with segments that train it");
-    }
+    for (const char* mode : {"black", "color", "skybox"})
+        for (const char* mask : {"off", "ignore", "segment", "segment_and_ignore"}) {
+            TrainConfig c;
+            c.background_mode = mode;
+            c.background_transparency_suppression = "random";
+            c.mask_mode = mask;
+            const bool kept = c.background_mode == "black" || train_mask_applies_alpha_loss(c);
+            check((train_background_suppression(c) == "random") == kept,
+                  "a color or skybox drops the transparency draw unless masks cut out segments");
+        }
 
     cfg.mask_mode = "ignore";
     cfg.preserve_background = true;
@@ -309,6 +296,21 @@ static void background_options() {
     cfg.mask_mode = "segment";
     cfg.preserve_background = true;
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
+
+    TrainConfig s;
+    s.background_transparency_suppression = "noise";
+    for (const char* bg : {"black", "color", "skybox"})
+        for (const char* mode : {"auto", "ignore", "off", "segment", "segment_and_ignore"}) {
+            s.background_mode = bg;
+            s.mask_mode = mode;
+            const bool on = std::string(bg) == "black" || std::string(mode).rfind("segment", 0) == 0;
+            check(train_background_suppression(s) == (on ? "noise" : "none"),
+                  "suppression: ignored on a color or skybox without segments");
+        }
+    s.mask_mode = "auto";
+    s.apply_loss_for_mask = true;
+    check(train_background_suppression(s) == "noise", "suppression: auto that cuts out keeps it");
+    check(s.background_transparency_suppression == "noise", "suppression: the setting is kept");
 }
 
 static void speed_options() {

@@ -192,6 +192,118 @@ static bool checkGpuReduction() {
     return ok;
 }
 
+static bool checkGpuNormalization() {
+    auto runCase = [](const Vec3& shift, double scale, const char* label) {
+        const std::vector<Vec3> truth = {{0, 0, 0}, {1, 0.2, 0.1}, {0.1, 1.0, 0.15}, {0.9, 0.85, 0.25}};
+        GlobalPositionProblem p;
+        p.metric_scale = true;
+        std::mt19937 rng(211);
+        std::uniform_real_distribution<double> xy(-1.5, 1.5), depth(4, 7);
+        for (size_t i = 0; i < truth.size(); i++)
+            p.cameras.push_back(shift + (truth[i] + (i ? Vec3{0.02, -0.015, 0.01} : Vec3{})) * scale);
+        for (uint32_t j = 0; j < 40; j++) {
+            const Vec3 pt = {xy(rng), xy(rng), depth(rng)};
+            p.points.push_back(shift + (pt + Vec3{-0.01, 0.02, -0.015}) * scale);
+            for (uint32_t i = 0; i < truth.size(); i++) {
+                const Vec3 world_pt = shift + pt * scale;
+                const Vec3 world_cam = shift + truth[i] * scale;
+                p.observations.push_back({i, j, (world_pt - world_cam).normalized(), 1});
+                p.log_scales.push_back(-std::log((p.points[j] - p.cameras[i]).norm()));
+            }
+        }
+        for (uint32_t i = 0; i < truth.size(); i++)
+            p.position_priors.push_back({i, {}, mat3Identity(), shift + truth[i] * scale,
+                                         {0.02 * scale, 0.02 * scale, 0.02 * scale}, 3.0});
+        GlobalPositionOptions opt;
+        opt.max_iterations = 80;
+        opt.cg_iterations = 120;
+        const auto res = solveGlobalPositionGpu(p, opt);
+        double rel_err = 0.0;
+        for (size_t i = 0; i < truth.size(); i++)
+            rel_err = std::max(rel_err, (p.cameras[i] - (shift + truth[i] * scale)).norm() / scale);
+        const bool ok = std::isfinite(res.final_cost) && res.accepted > 0 && rel_err < 1e-4;
+        std::printf("GPU normalization (%s): cost %.4g, rel err %.3g %s\n",
+                    label, res.final_cost, rel_err, ok ? "PASS" : "FAIL");
+        return ok;
+    };
+    return runCase({1e6, -5e5, 2e5}, 1.0, "large offset") &&
+           runCase({0, 0, 0}, 1e-4, "tiny scale") &&
+           runCase({1e5, 0, -1e5}, 1e4, "huge scale");
+}
+
+// The mapper solves a metric rig from its rays, then again from there with GPS priors.
+static bool checkSolveAgainWithPriors() {
+    const double size = 100;
+    const std::vector<Vec3> truth = {{0, 0, 0}, {1, 0.2, 0.1}, {0.1, 1.0, 0.15}, {0.9, 0.85, 0.25}};
+    const Vec3 offsets[2] = {{0, 0, 0}, {0.3, 0, 0}};
+    GlobalPositionProblem p;
+    p.metric_scale = true;
+    std::mt19937 rng(317);
+    std::uniform_real_distribution<double> xy(-1.5, 1.5), depth(4, 7);
+    for (const Vec3& c : truth) p.cameras.push_back(c * size);
+    for (uint32_t j = 0; j < 40; j++) {
+        const Vec3 pt = Vec3{xy(rng), xy(rng), depth(rng)} * size;
+        p.points.push_back(pt + Vec3{-0.01, 0.02, -0.015} * size);
+        for (uint32_t i = 0; i < truth.size(); i++)
+            for (const Vec3& offset : offsets) {
+                // A ray pointing away from its point drives that scale to the lower bound.
+                const bool wrong = p.observations.size() % 37 == 5;
+                const Vec3 ray = (pt - p.cameras[i] - offset).normalized() * (wrong ? -1.0 : 1.0);
+                p.observations.push_back({i, j, ray, 1, offset});
+                p.log_scales.push_back(-std::log((p.points[j] - p.cameras[i] - offset).norm()));
+            }
+    }
+    GlobalPositionOptions opt;
+    opt.max_iterations = 60;
+    opt.cg_iterations = 120;
+    const auto first = solveGlobalPositionGpu(p, opt);
+    const auto [lo, hi] = std::minmax_element(p.log_scales.begin(), p.log_scales.end());
+    const double lowest = *lo;
+    bool ok = first.accepted > 0 && lowest < -19.99 && lowest >= -20 && *hi <= 20;
+    for (uint32_t i = 0; i < truth.size(); i++)
+        p.position_priors.push_back({i, {}, mat3Identity(), truth[i] * size, {1, 1, 1}, 3.0});
+    try {
+        const auto second = solveGlobalPositionGpu(p, opt);
+        ok = ok && second.accepted > 0 && std::isfinite(second.final_cost);
+    } catch (const std::invalid_argument& e) {
+        std::printf("second solve refused the first one's result: %s\n", e.what());
+        ok = false;
+    }
+    std::printf("GPU solve again with priors: lowest log scale %.4g %s\n", lowest, ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+static bool checkNarrowParallaxSchur() {
+    GlobalPositionProblem p;
+    const uint32_t nc = 16, np = 40;
+    std::vector<Vec3> truth;
+    for (uint32_t i = 0; i < nc; i++) truth.push_back({0.0, 0.0, 0.3 * i});
+    std::mt19937 rng(313);
+    std::uniform_real_distribution<double> xy(-1.0, 1.0), z(20.0, 35.0);
+    for (uint32_t i = 0; i < nc; i++)
+        p.cameras.push_back(truth[i] + (i ? Vec3{0.005, -0.004, 0.02} : Vec3{}));
+    for (uint32_t j = 0; j < np; j++) {
+        const Vec3 pt{xy(rng), xy(rng), z(rng)};
+        p.points.push_back(pt + Vec3{-0.02, 0.03, 0.1});
+        for (uint32_t i = 0; i < nc; i++) {
+            p.observations.push_back({i, j, (pt - truth[i]).normalized(), 1});
+            p.log_scales.push_back(-std::log((p.points[j] - p.cameras[i]).norm()));
+        }
+    }
+    GlobalPositionProblem cpu = p, gpu = p;
+    GlobalPositionOptions opt;
+    opt.max_iterations = 40;
+    opt.cg_iterations = 150;
+    const auto ref = solveGlobalPosition(cpu, opt);
+    const auto actual = solveGlobalPositionGpu(gpu, opt);
+    const bool ok = std::isfinite(actual.final_cost) && actual.accepted > 0 &&
+                    actual.final_cost < actual.initial_cost * 0.1 &&
+                    actual.final_cost < std::max(1e-7, ref.final_cost * 5.0);
+    std::printf("narrow parallax Schur preconditioner CPU %.4g, GPU %.4g: %s\n",
+                ref.final_cost, actual.final_cost, ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 static int testGlobalPositionGpu(int, char**) {
     const std::vector<Vec3> truth = {{0, 0, 0}, {1, 0.1, 0.05}, {0.1, 1, 0.1},
                                      {0.8, 0.9, 0.2}, {0.4, -0.3, 0.3}};
@@ -281,7 +393,8 @@ static int testGlobalPositionGpu(int, char**) {
     std::printf("long tracks CPU %.6g, GPU %.6g: %s\n", long_ref.final_cost,
                 long_actual.final_cost, long_ok ? "PASS" : "FAIL");
     return checkSingleStep(false) && checkSingleStep(true) && checkRigPositioning() &&
-           checkPositionPriorsGpu() && checkGpuReduction() && ok && long_ok ? 0 : 1;
+           checkPositionPriorsGpu() && checkGpuReduction() && checkGpuNormalization() &&
+           checkSolveAgainWithPriors() && checkNarrowParallaxSchur() && ok && long_ok ? 0 : 1;
 }
 
 int main(int argc, char** argv) { return sfmTestMain(argc, argv, testGlobalPositionGpu); }

@@ -18,10 +18,13 @@
 #include "sfm/geometry/TwoView.h"
 #include "sfm/map/ImuExtrinsic.h"
 #include "sfm/slam/ChunkBundle.h"
+#include "sfm/slam/ImuBridge.h"
 #include "sfm/slam/InertialAlign.h"
+#include "sfm/slam/MotionPrior.h"
 #include "sfm/slam/Klt.h"
 #include "sfm/slam/LensSearch.h"
 #include "sfm/slam/LocalBundle.h"
+#include "sfm/slam/RecentViews.h"
 
 #include <algorithm>
 #include <chrono>
@@ -123,7 +126,15 @@ struct Tracker::Impl {
     Trajectory traj;
     TrackerStats stats;
     std::vector<std::vector<Vec3>> chunk_points;
-    std::vector<std::vector<uint32_t>> chunk_point_ids;   // ... and which of the map's each was
+    std::vector<std::vector<uint32_t>> chunk_point_ids;   // ... which of the map's each was,
+    std::vector<std::vector<uint32_t>> chunk_point_slots; // ... and the slot it was made at
+    size_t map_base = 0;              // points the chunks before this one made
+    KeySource keys;
+    std::vector<TrackPlace> places;
+    double place_every = 1;           // times the options' spacing
+    RecentViews recent;
+    std::vector<FrameKeys> before_keys;   // the keypoints of slot `before_at`
+    size_t before_at = 0;
 
     std::vector<Pyramid> prev_pyr, cur_pyr;
     double prev_t = 0;
@@ -207,6 +218,11 @@ struct Tracker::Impl {
     int dbg_trace = spirula::env("SLAM_TRACE") ? std::atoi(spirula::env("SLAM_TRACE")) : 0;
     Mat3 X = mat3Identity();
     double gyro_sign = 1.0, imu_dt = 0, gyro_sigma = 0.3 * kDeg;
+    // The accelerometer's metres, up and biases over the last seconds.
+    static constexpr double kMotionSpan = 25.0;
+    MotionFit motion_fit;
+    int motion_kf = 0, motion_next = 0, motion_piece = -1;
+    const bool use_motion = spirula::env("SLAM_MOTION") != nullptr;
     int calib_wide = 0;               // searches of a cut video's whole log so far
     double thin_parallax = 0;         // radians a thinning view must have moved for a keyframe
     bool reuse_points = false;        // old points are looked for at each keyframe (images alone)
@@ -246,8 +262,16 @@ struct Tracker::Impl {
                 taken.push_back(f.px);
                 have++;
             }
+        if (before_at == slot() && !before_keys.empty()) {
+            // Too fast for windows: first what can be known by its look.
+            before_keys[lens].spaced(taken, spacing[lens], opt.max_features - have, fresh);
+            taken.insert(taken.end(), fresh.begin(), fresh.end());
+            have += (int)fresh.size();
+        }
+        std::vector<Pt> corners;
         detectCorners(cur_pyr[lens], l.mask.empty() ? nullptr : l.mask.data(), taken, spacing[lens],
-                      opt.max_features - have, fresh);
+                      opt.max_features - have, corners);
+        fresh.insert(fresh.end(), corners.begin(), corners.end());
         for (const Pt& p : fresh) {
             Feature f;
             f.px = p;
@@ -263,6 +287,7 @@ struct Tracker::Impl {
 
     void startChunk() {
         feats.clear();
+        map_base += points.size();
         points.clear();
         kfs.clear();
         past.clear();
@@ -277,6 +302,7 @@ struct Tracker::Impl {
         piece_start.assign(1, PieceStart());
         piece_run.assign(1, PieceRun());
         views.clear();
+        recent.clear();
         recent_depth.clear();
         turn_misses = 0;
         good.valid = false;
@@ -996,15 +1022,18 @@ struct Tracker::Impl {
         }
         chunk_points.resize(posed.size());
         chunk_point_ids.resize(posed.size());
+        chunk_point_slots.resize(posed.size());
         for (size_t c = 0; c < posed.size(); c++)
             if (to[c] >= 0 && (size_t)to[c] != c) {
                 traj.chunks[(size_t)to[c]] = traj.chunks[c];
                 chunk_points[(size_t)to[c]] = std::move(chunk_points[c]);
                 chunk_point_ids[(size_t)to[c]] = std::move(chunk_point_ids[c]);
+                chunk_point_slots[(size_t)to[c]] = std::move(chunk_point_slots[c]);
             }
         traj.chunks.resize((size_t)kept);
         chunk_points.resize((size_t)kept);
         chunk_point_ids.resize((size_t)kept);
+        chunk_point_slots.resize((size_t)kept);
         stats.chunks = kept;
         tell(TrackEvent::Rewrite);
     }
@@ -1060,9 +1089,11 @@ struct Tracker::Impl {
         const TrackedChunk whole = traj.chunks.back();
         const std::vector<Vec3> cloud = std::move(chunk_points.back());
         const std::vector<uint32_t> ids = std::move(chunk_point_ids.back());
+        const std::vector<uint32_t> made = std::move(chunk_point_slots.back());
         traj.chunks.pop_back();
         chunk_points.pop_back();
         chunk_point_ids.pop_back();
+        chunk_point_slots.pop_back();
         std::vector<int> piece_chunk((size_t)pieces + 1, -1), piece_as((size_t)pieces + 1, -1);
         size_t s = chunk_first;
         for (const Kept& g : kept) {
@@ -1090,17 +1121,19 @@ struct Tracker::Impl {
             traj.chunks.push_back(tc);
             chunk_points.emplace_back();
             chunk_point_ids.emplace_back();
+            chunk_point_slots.emplace_back();
         }
         for (; s <= upto && s < traj.frames.size(); s++) dropFrame(id, s);
         for (size_t k = 0; k < runs.size(); k++)
             if (to_chunk[k] >= 0) piece_chunk[(size_t)runs[k].piece] = to_chunk[k];
             else if (piece_chunk[(size_t)runs[k].piece] < id) piece_chunk[(size_t)runs[k].piece] = -1;
         for (size_t i = 0; i < cloud.size(); i++) {
-            const MapPoint& mp = points[ids[i]];
+            const MapPoint& mp = points[ids[i] - map_base];
             const int c = mp.piece >= 0 && mp.piece <= pieces ? piece_chunk[(size_t)mp.piece] : -1;
             if (c < id) continue;
             chunk_points[(size_t)c].push_back(cloud[i]);
             chunk_point_ids[(size_t)c].push_back(ids[i]);
+            chunk_point_slots[(size_t)c].push_back(made[i]);
         }
         stats.chunks += (int64_t)kept.size() - 1;
         tell(TrackEvent::Rewrite);
@@ -1142,18 +1175,21 @@ struct Tracker::Impl {
                              again_tried, again_found);
             again_tried = again_found = 0;
             std::vector<Vec3> cloud;
-            std::vector<uint32_t> ids;
+            std::vector<uint32_t> ids, made;
             for (size_t i = 0; i < points.size(); i++)
                 if (points[i].alive) {
                     cloud.push_back(points[i].X);
-                    ids.push_back((uint32_t)i);
+                    ids.push_back((uint32_t)(map_base + i));
+                    made.push_back((uint32_t)kfs[(size_t)points[i].born].slot);
                 }
             chunk_points.resize(traj.chunks.size());
             chunk_points.back() = std::move(cloud);
             chunk_point_ids.resize(traj.chunks.size());
             chunk_point_ids.back() = std::move(ids);
+            chunk_point_slots.resize(traj.chunks.size());
+            chunk_point_slots.back() = std::move(made);
             stats.chunks++;
-            if (gyro_ok && imu) {
+            if (gyro_ok && imu && !spirula::env("SLAM_NO_ACCEL")) {
                 const InertialAlignResult ar = inertialAlign(traj, c.first, c.last, id,
                                                              chunk_points.back(), *imu, X,
                                                              gyro_sign, imu_dt);
@@ -1220,6 +1256,7 @@ struct Tracker::Impl {
         for (size_t i = 0; i < feats.size(); i++)
             if (keep[i]) flow.push_back(moved[i]);
         if (flow.size() >= 8) frame().flow = (float)medianOf(flow);
+        if (keys && feats.size() >= 40 && flow.size() * 2 < feats.size()) followByKeys(delta, keep);
         size_t out = 0;
         for (size_t i = 0; i < feats.size(); i++)
             if (keep[i]) {
@@ -1227,6 +1264,53 @@ struct Tracker::Impl {
                 out++;
             }
         feats.resize(out);
+    }
+
+    // The picture moved further than windows can be followed: those lost are
+    // followed again, each from where the keypoints around it went.
+    void followByKeys(const Mat3& delta, std::vector<uint8_t>& keep) {
+        std::vector<FrameKeys> now;
+        if (before_at + 1 != slot() || before_keys.empty()) {
+            prev_pyr.swap(cur_pyr);
+            const bool ok = readKeys(before_keys);
+            prev_pyr.swap(cur_pyr);
+            if (!ok) return;
+        }
+        if (!readKeys(now)) return;
+        std::vector<std::vector<KeyShift>> shifts(rig.lens.size());
+        size_t matched = 0;
+        for (size_t l = 0; l < rig.lens.size(); l++) {
+            shifts[l] = matchFrames(rig.lens[l], before_keys[l], now[l], delta, 160);
+            matched += shifts[l].size();
+        }
+        const KltOptions ko;
+        std::vector<uint8_t> again(feats.size(), 0);
+        bacpu::Pool::get().run(((int)feats.size() + kTrackGrain - 1) / kTrackGrain, [&](int task, int) {
+            const size_t lo = (size_t)task * kTrackGrain, hi = std::min(feats.size(), lo + kTrackGrain);
+            for (size_t i = lo; i < hi; i++) {
+                Feature& f = feats[i];
+                const TrackLens& l = rig.lens[f.lens];
+                Pt by;
+                bool exact = false;
+                if (keep[i] || !shiftAt(shifts[f.lens], f.px, by, exact)) continue;
+                Pt to{f.px.x + by.x, f.px.y + by.y};
+                if (!trackPoint(prev_pyr[f.lens], cur_pyr[f.lens], f.px, to, ko) && !exact) continue;
+                const int x = (int)std::lround(to.x), y = (int)std::lround(to.y);
+                if (x < 0 || y < 0 || x >= l.cam.width || y >= l.cam.height) continue;
+                if (!l.mask.empty() && !l.mask[(size_t)y * l.cam.width + x]) continue;
+                f.px = to;
+                f.b = l.bearing(to);
+                keep[i] = again[i] = 1;
+            }
+        });
+        before_keys = std::move(now);
+        before_at = slot();
+        if (dbg_trace) {
+            size_t left = 0, more = 0;
+            for (size_t i = 0; i < keep.size(); i++) left += keep[i], more += again[i];
+            std::fprintf(stderr, "[slam] frame %lld: %zu of %zu features followed, %zu more by %zu keypoints\n",
+                         (long long)frame().index, left - more, keep.size(), more, matched);
+        }
     }
 
     // ---- starting a map, and starting it again ------------------------------
@@ -1808,6 +1892,14 @@ struct Tracker::Impl {
             std::fprintf(stderr, "[slam] lost at frame %lld: %zu features, %d with points, %zu kfs\n",
                          (long long)frame().index, feats.size(), with, kfs.size());
         }
+        {
+            BundleFrame bf;
+            int inliers = 0;
+            if (findByKeys(have_gyro, R_pred, bf, inliers)) {
+                foundAgain(bf, inliers, "its keypoints");
+                return;
+            }
+        }
         if (have_gyro && bridged + dt <= opt.max_bridge) {
             bridged += dt;
             last_delta = mul(R_pred, transpose(pose.R));
@@ -1867,7 +1959,18 @@ struct Tracker::Impl {
                     piece = v->piece;
                 }
         }
+        if (!found && slot() % 2 == 0 && findByKeys(false, pose.R, bf, inliers)) {
+            found = true;
+            how = "its keypoints";
+            piece = kfs[(size_t)recent.newest()].piece;
+        }
         if (!found) return false;
+        foundAgain(bf, inliers, how);
+        return true;
+    }
+
+    // The map has this frame again: the frames since are laid between the two poses.
+    void foundAgain(const BundleFrame& bf, int inliers, const char* how) {
         if (dbg_trace)
             std::fprintf(stderr, "[slam] frame %lld: the map found again by %s, %d points, %lld frames after\n",
                          (long long)frame().index, how, inliers,
@@ -1885,6 +1988,77 @@ struct Tracker::Impl {
         }
         tell(TrackEvent::Rewrite);
         makeKeyframe(inliers);
+    }
+
+    // This frame posed by the keypoints of the last keyframes, where the
+    // features followed are lost. Those it finds are followed from here.
+    bool findByKeys(bool have_gyro, const Mat3& R_pred, BundleFrame& bf, int& inliers) {
+        if (!keys || recent.empty()) return false;
+        const std::vector<RecentViews::Point>& known =
+            recent.points(rig, keys, sigma, [&](int kf) { return kfs[(size_t)kf].pose; });
+        KeyPoseOptions po;
+        po.min_hits = std::max(25, 2 * opt.min_inliers);
+        if ((int)known.size() < po.min_hits) return false;
+        std::vector<FrameKeys> now;
+        if (!readKeys(now)) return false;
+        std::vector<KnownPoint> pts;
+        for (const RecentViews::Point& p : known) pts.push_back(p.at);
+        po.sigma = sigma * slack;
+        po.seed = (unsigned)frame().index;
+        po.guided = have_gyro;
+        po.R = R_pred;
+        po.c = pose.c;
+        po.reach = 120;
+        const KeyPose kp = poseOnPoints(rig, pts, now, po);
+        const double depth = traj.frames[last_posed].depth;
+        const bool ok = kp.ok && kp.support() >= 0.1 && (kp.c - pose.c).norm() <= 1.5 * depth &&
+                        so3Log(mul(kp.R, transpose(R_pred))).norm() <= (have_gyro ? 5 : 40) * kDeg;
+        if (dbg_trace)
+            std::fprintf(stderr, "[slam] frame %lld: %zu points of the last views looked for, %d matched, %zu agree "
+                         "(%.0f %% of those due)%s\n", (long long)frame().index, pts.size(), kp.offered,
+                         kp.hits.size(), 100 * kp.support(), ok ? "" : " -- not taken");
+        if (!ok) return false;
+        bf.R = kp.R;
+        bf.c = kp.c;
+        // What was followed stays where this pose agrees with it.
+        inliers = 0;
+        std::vector<Feature> kept;
+        for (Feature& f : feats) {
+            if (f.point >= 0) {
+                const Vec3 d = mul(bf.R, points[(size_t)f.point].X - bf.c);
+                if (!points[(size_t)f.point].alive || angleBetween(d, f.b) > errRad()) continue;
+                f.inlier = true;
+                f.strikes = 0;
+                inliers++;
+            }
+            kept.push_back(std::move(f));
+        }
+        const size_t followed = kept.size();
+        for (const KeyHit& h : kp.hits) {
+            const Pt px = now[(size_t)h.lens].at[(size_t)h.key];
+            bool taken = false;
+            for (size_t i = 0; i < followed && !taken; i++)
+                taken = kept[i].lens == h.lens && kept[i].point >= 0 &&
+                        std::hypot(kept[i].px.x - px.x, kept[i].px.y - px.y) < 3;
+            if (taken) continue;
+            const RecentViews::Point& p = known[(size_t)h.point];
+            MapPoint mp;
+            mp.X = p.at.X;
+            mp.piece = kfs[(size_t)p.a.kf].piece;
+            mp.born = p.a.kf;
+            for (const RecentViews::Sight* s : {&p.b, &p.a})
+                mp.obs.push_back({s->kf, rig.lens[(size_t)s->lens].bearing(s->px), s->px});
+            Feature f;
+            f.px = f.px_kf = px;
+            f.lens = (uint8_t)h.lens;
+            f.b = f.b_kf = rig.lens[(size_t)h.lens].bearing(px);
+            f.id = next_track++;
+            f.point = (int)points.size();
+            points.push_back(std::move(mp));
+            kept.push_back(std::move(f));
+            inliers++;
+        }
+        feats.swap(kept);
         return true;
     }
 
@@ -2073,6 +2247,10 @@ struct Tracker::Impl {
         kf_inliers = std::max(kf_inliers, inliers);
         frames_since_kf = 0;
         stats.keyframes++;
+        if (keys) {
+            if (!recent.empty() && kfs[(size_t)recent.newest()].piece != kfs.back().piece) recent.clear();
+            recent.keep((int)kfs.size() - 1, cur_pyr, kfs.back().pose, frame().depth, rig.full_sphere);
+        }
         if (!gyro_ok && imu && imu->hasRotation()) collectGyroPairs();
         tell(TrackEvent::Keyframe);
     }
@@ -2109,6 +2287,48 @@ struct Tracker::Impl {
         f.point = (int)points.size();
         f.inlier = true;
         points.push_back(std::move(p));
+    }
+
+    // The accelerometer's word on every three keyframes of the window, once the
+    // last seconds of this map have said what a metre is in it.
+    std::vector<BundleMotionPrior> motionPriors(int k0, int k1) {
+        std::vector<BundleMotionPrior> out;
+        if (!gyro_ok || !imu || !imu->canPreintegrate() || !use_motion) return out;
+        auto at = [&](const Keyframe& k) {
+            SensorFrame f;
+            f.t = k.t + imu_dt;
+            f.R = k.pose.R;
+            f.c = k.pose.c;
+            return f;
+        };
+        if (k1 >= motion_next || k1 < motion_kf) {
+            motion_kf = k1;
+            motion_next = k1 + 5;
+            motion_piece = piece;
+            std::vector<SensorFrame> fr;
+            for (int k = k1; k >= 0; k--) {
+                const Keyframe& kf = kfs[(size_t)k];
+                if (kf.piece != piece || kfs[(size_t)k1].t - kf.t > kMotionSpan) break;
+                if (!fr.empty() && fr.back().t - kf.t - imu_dt < 0.18) continue;
+                fr.push_back(at(kf));
+                fr.back().up = imu->upAt(fr.back().t);
+            }
+            std::reverse(fr.begin(), fr.end());
+            motion_fit = fitMotion(fr, *imu, X, gyro_sign);
+        }
+        if (!motion_fit.ok || motion_piece != piece) return out;
+        for (int step : {1, 4})
+            for (int k = k0; k + 2 * step <= k1; k++) {
+                const Keyframe &a = kfs[(size_t)k], &b = kfs[(size_t)(k + step)], &c = kfs[(size_t)(k + 2 * step)];
+                BundleMotionPrior p;
+                if (a.piece != piece || c.t - a.t > 2.0) continue;
+                if (!motionPrior(motion_fit, *imu, X, gyro_sign, at(a), at(b), at(c), p)) continue;
+                p.i = k - k0;
+                p.j = p.i + step;
+                p.k = p.j + step;
+                out.push_back(p);
+            }
+        return out;
     }
 
     void bundle() {
@@ -2203,6 +2423,8 @@ struct Tracker::Impl {
         LocalBundleOptions bo;
         bo.huber = 1.5;
         bo.held = &stays;
+        const std::vector<BundleMotionPrior> motion = motionPriors(k0, k1);
+        bo.motion = &motion;
         const LocalBundleResult res = solveLocalBundle(frames, X, obs, priors, bo);
         if (!res.ok) return;
         if (lens_fit.active && lens_fit.settled) {
@@ -2750,6 +2972,83 @@ struct Tracker::Impl {
         }
     }
 
+    // ---- places, and the loops between them ----------------------------------
+
+    bool readKeys(std::vector<FrameKeys>& out) {
+        const double t0 = nowMs();
+        out.resize(rig.lens.size());
+        bool ok = true;
+        for (size_t l = 0; l < rig.lens.size() && ok; l++) ok = keys(cur_pyr[l].level[0].data(), rig.lens[l], out[l]);
+        if (!ok) {
+            // A device that failed once is not asked again.
+            keys = nullptr;
+            out.clear();
+        }
+        stats.ms_keys += nowMs() - t0;
+        return ok;
+    }
+
+    // Keeps this frame as a place once the view is another than the last one's.
+    void notePlace() {
+        const TrackedFrame& f = frame();
+        if (!keys || state != State::Tracking || f.status != FrameStatus::Tracked || !(f.depth > 0)) return;
+        if (!places.empty()) {
+            const TrackedFrame& was = traj.frames[places.back().slot];
+            const double turn = rig.full_sphere ? 0 : so3Log(mul(f.R, transpose(was.R))).norm();
+            if (was.chunk == f.chunk && was.piece == f.piece &&
+                (f.c - was.c).norm() < place_every * opt.place_move * f.depth &&
+                turn < place_every * opt.place_turn_deg * kDeg)
+                return;
+        }
+        TrackPlace p;
+        p.slot = slot();
+        if (!readKeys(p.keys)) return;
+        for (FrameKeys& k : p.keys) k = k.thinned(opt.place_keys);
+        places.push_back(std::move(p));
+        if ((int)places.size() <= opt.max_places) return;
+        size_t kept = 0;
+        for (size_t i = 0; i < places.size(); i += 2) {
+            if (kept != i) places[kept] = std::move(places[i]);
+            kept++;
+        }
+        places.resize(kept);
+        place_every *= 2;
+    }
+
+    // Stretches the picture went dark between, joined by the IMU.
+    void bridgeGaps() {
+        if (!gyro_ok || !imu || traj.chunks.size() < 2 || spirula::env("SLAM_NO_BRIDGE")) return;
+        ImuBridgeOptions bo;
+        bo.verbose = dbg_trace;
+        const int64_t before = (int64_t)traj.chunks.size();
+        const ImuBridgeStats st = bridgeChunks(traj, {chunk_points, chunk_point_slots, chunk_point_ids}, *imu, X,
+                                               gyro_sign, imu_dt, bo);
+        if (st.joined == 0) return;
+        stats.chunks += (int64_t)traj.chunks.size() - before;
+        stats.bridged = 0;
+        for (const TrackedFrame& f : traj.frames) stats.bridged += f.status == FrameStatus::Bridged ? 1 : 0;
+        tell(TrackEvent::Loops);
+    }
+
+    void closeLoops() {
+        if (places.empty() || spirula::env("SLAM_NO_LOOPS")) return;
+        places.erase(std::remove_if(places.begin(), places.end(), [&](const TrackPlace& p) {
+                         return traj.frames[p.slot].chunk < 0;
+                     }), places.end());
+        TrackLoopOptions lo;
+        lo.sigma = sigma;
+        lo.verbose = dbg_trace;
+        stats.loops = closeTrackLoops(traj, chunk_points, chunk_point_slots, chunk_point_ids, rig, places, lo);
+        const TrackLoopStats& st = stats.loops;
+        stats.chunks -= st.joined;
+        if (dbg_trace)
+            std::fprintf(stderr, "[loop] %d places, %d pairs tried, %d fit in %d runs: %d closed, %d chunk(s) joined; "
+                         "refused %d short, %d with a rival, %d too far, %d contradicted; moved up to %.2f depths, %.0f ms\n",
+                         st.places, st.tried, st.found, st.runs, st.closed, st.joined, st.thin, st.rivalled,
+                         st.too_far, st.contradicted, st.moved, st.ms);
+        if (st.closed + st.joined > 0) tell(TrackEvent::Loops);
+    }
+
     // ---- the frame loop -------------------------------------------------
 
     void push(int64_t index, double t, const std::vector<const uint8_t*>& grey) {
@@ -2786,6 +3085,7 @@ struct Tracker::Impl {
                 stepTrack(have_gyro, delta, t - prev_t);
             }
         }
+        notePlace();
         dumpFrame(grey);
         prev_pyr.swap(cur_pyr);
         prev_t = t;
@@ -2866,15 +3166,20 @@ Tracker::Tracker(TrackRig rig, const TrackerOptions& options, const SensorTimeli
 
 Tracker::~Tracker() = default;
 
+void Tracker::setKeys(KeySource keys) { impl_->keys = std::move(keys); }
+
 void Tracker::push(int64_t index, double t, const std::vector<const uint8_t*>& grey) {
     impl_->push(index, t, grey);
 }
 
 void Tracker::finish() {
     if (!impl_->traj.frames.empty()) impl_->endChunk(impl_->traj.frames.size() - 1);
+    impl_->bridgeGaps();
     impl_->dropShortChunks();
     impl_->chunk_points.resize(impl_->traj.chunks.size());
     impl_->chunk_point_ids.resize(impl_->traj.chunks.size());
+    impl_->chunk_point_slots.resize(impl_->traj.chunks.size());
+    impl_->closeLoops();
     // A lens the search never settled is nobody's starting point.
     if (!impl_->lens_guessed || !impl_->lens_settled) impl_->traj.lens_cameras.clear();
 }
@@ -2888,6 +3193,7 @@ const std::vector<std::vector<uint32_t>>& Tracker::chunkPointIds() const { retur
 void Tracker::watch(std::function<void(TrackEvent)> on_event) { impl_->on_event = std::move(on_event); }
 
 size_t Tracker::mapSize() const { return impl_->points.size(); }
+size_t Tracker::mapBase() const { return impl_->map_base; }
 void Tracker::followedPoints(std::vector<size_t>& out) const {
     out.clear();
     for (const Feature& f : impl_->feats)

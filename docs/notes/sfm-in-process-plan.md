@@ -1,7 +1,7 @@
-# Running structure-from-motion inside the GUI
+# Structure-from-motion library and GUI worker
 
-Plan for making `src/sfm/` a library the GUI drives directly, instead of a CLI
-the GUI runs as a child process and watches through the file system.
+This plan began with in-process reconstruction. The GUI now uses the shared
+pipeline through an owned CLI worker. Section 6 describes that boundary.
 
 Status: **§8 steps 1–5, 7 and 9 landed, and both §10 fixes.** Steps 6, 8 and
 10 are still plan. It supersedes
@@ -210,38 +210,23 @@ impossible one without them.
 
 ## 6. What the CLI keeps, and the process boundary that stays
 
-Three properties are worth more than the I/O they cost:
+The GUI always launches its own executable as `spirula sfm auto`. The worker
+inherits the GUI's workspace lock and runs extraction, matching and mapping.
+Stop terminates the worker, and a fatal worker fault leaves the desktop
+running. CPU bundle adjustment can avoid failures during the solve, while
+feature extraction and matching can still use the GPU.
 
-- **Every stage still reads and writes the same files.** Any one stage can be
-  replaced by COLMAP's equivalent to bisect a failure (`sfm_main.cpp`'s header
-  says so, and it is the reason the stage graph is the CLI's shape). In-process
-  only means the reader may skip the round trip.
-- **The CLI stays the reference driver.** argv exists in `sfm_main.cpp` and
-  nowhere else; the GUI never builds a command line for the built-in path.
-- **`ColmapRunner` stays.** It is the CUDA GUI's dataset path — `SS_BUILD_SFM`
-  is off there — and the fallback elsewhere.
-
-The child process stays available as an escape hatch, for the reasons
-`SfmRunner.h` gives that survive phase 3: global BA on a large model and a live
-trainer must not share a VRAM budget, and a driver that resets under a long
-solve takes down only the child. What goes is the parsing. **Landed:**
-`--progress-dir` writes `status.bin` from the same typed event stream, so the
-GUI has one reader and two producers, and `note_progress` and the exit-code
-semantics are gone. `child_line_is_gpu_failure` stays — it is advice about
-which flag to try next, not a fact about the model.
-
-That path keeps one fidelity gap: a live *view* of a pair's matches comes from
-a file rather than from the producer's heap (§10) -- which is what step 8 would
-close, and only for the in-process transport. Acceptable for an escape hatch.
-Reconsider dropping it once the in-process path has run the large-dataset
-stress corpus.
+The worker writes `status.bin` and the live preview snapshots under
+`--progress-dir`. The GUI polls those files and streams the worker's log.
+The CLI and GUI use the same parser and write the same reconstruction files.
+`ColmapRunner` remains available for builds without the built-in SfM engine.
 
 ---
 
 ## 7. Vulkan devices
 
-In-process SfM adds `sfm::VkContext` to a GUI process that already creates and
-destroys `nn::vk::Context` for SAM and MoGe.
+This section describes the earlier in-process design. The SfM worker now
+owns its device contexts for the lifetime of the reconstruction.
 
 Enough to ship: bracket the SfM context with the job — created at the first
 stage, destroyed when the run ends. That is the pattern `nn::vk::Context`
@@ -276,16 +261,9 @@ Both front ends work at the end of every step.
    prerequisite for LiDAR/IMU and GoPro telemetry reaching the mapper: a new
    sensor becomes a new key rather than a new flag.
 6. **Header → translation-unit split** (`sfm-port-plan.md` phase 3 item 4).
-   Still plan, and now worth *less* than when this was written: step 7 landed
-   without it, so the justification is build time alone. `Pipeline.cpp` is 27 s
-   to compile; the GUI keeps that header out of its own translation units
-   (`SfmRunner.cpp` stays at 3 s) by going through `app/gui/SfmInProcess.h`,
-   whose interface names no SfM type.
-7. **`SfmRunner::run` calls `run_auto`** — **landed.** `parse_auto_args` moved
-   the settings list into the library, so both front ends read it with one
-   parser and the GUI needs no second mapping; `cmdAuto` is ten lines. The
-   child stays as the escape hatch, on a checkbox and on SS_SFM_SUBPROCESS=1,
-   and both transports feed one `apply_status`.
+   This remains a build-time improvement.
+7. **Shared reconstruction driver** — **landed.** The GUI launches
+   `spirula sfm auto`, which parses the settings and calls `run_auto`.
 8. **Snapshot accessors**; `FeatureWatcher` and `PairPreview` rewritten against
    the session. Still plan — §10 already gave both of them live data through
    files, so what is left is skipping that round trip. It needs the same

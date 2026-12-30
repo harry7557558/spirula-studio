@@ -4,6 +4,7 @@
 
 #include "app/E57Dataset.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/E57.h"
@@ -88,7 +89,8 @@ int spirula_e57_main(int argc, char** argv) {
         else if (a == "--no-depth") opt.depth_maps = false;
         else if (a == "--overwrite") opt.overwrite = true;
         else if (a == "--info") list_only = true;
-        else if (a == "--points" && i + 1 < argc) {
+        else if (a == "--points") {
+            if (i + 1 >= argc) return app::missing_value(a);
             const char* v = argv[++i];
             if (std::strcmp(v, "all") == 0) {
                 opt.all_points = true;
@@ -102,12 +104,10 @@ int spirula_e57_main(int argc, char** argv) {
             }
             opt.seed_points = n;
         } else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "%s\n\n", format(E::err_unknown_option, {a}).c_str());
-            usage();
-            return 2;
+            return app::usage_error(format(E::err_unknown_option, {a}));
         } else if (opt.input.empty()) opt.input = a;
         else if (opt.output.empty()) opt.output = a;
-        else { usage(); return 2; }
+        else return app::unexpected_argument(a);
     }
     if (opt.input.empty()) {
         std::fprintf(stderr, "%s\n", format(E::err_no_input, {app::program_name()}).c_str());

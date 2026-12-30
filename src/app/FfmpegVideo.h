@@ -41,10 +41,32 @@ struct VideoFacts {
     // Per track, the clockwise turn in degrees its display matrix asks for:
     // what ffmpeg applies by itself unless told -noautorotate.
     std::vector<int> turns;
-    std::string error;   // why ffmpeg itself could not be started, if it could not
+    std::string error;   // what ffmpeg said first, when it could not read the file
 };
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,
                         VideoFacts& out, const std::atomic<bool>& cancel);
+
+// Where a message says to name an ffmpeg that is installed but not found: the
+// GUI's Tool locations, or the --ffmpeg flag.
+enum class FfmpegPathAt { Settings, Flag };
+
+// No ffmpeg at `exe`: what it is for, how to install it here, and where to name
+// one. `why`, when known, is what kept the built-in decoder from the file.
+std::string ffmpeg_missing_text(const std::string& exe, FfmpegPathAt at,
+                                const std::string& why = "");
+
+// Whether `text` is ffmpeg_missing_text(), in whatever language it was made: a
+// panel shows it as something to do rather than as an error.
+bool is_ffmpeg_missing_text(const std::string& text);
+
+// Why `exe` could not read a file: missing, not starting, or `said`, its own
+// words. Empty when it runs and said nothing. Starts ffmpeg to find out.
+std::string ffmpeg_failure_text(const std::string& exe, const std::string& said,
+                                FfmpegPathAt at, const std::atomic<bool>& cancel,
+                                const std::string& why = "");
+
+// A line ffmpeg logged, without the "[mov @ 0x5581...]" in front of it.
+std::string ffmpeg_message(const std::string& line);
 
 enum class FfmpegFrameFormat { Gray8, Rgb8, Rgb48Be };
 

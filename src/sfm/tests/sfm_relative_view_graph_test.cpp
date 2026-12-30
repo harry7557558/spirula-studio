@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -77,7 +78,15 @@ static int testRelativeViewGraph(int, char**) {
         std::printf("%s: %s\n", name, ok ? "PASS" : "FAIL");
         failures += !ok;
     };
-    check(edges[0].status == RelativeViewStatus::Accepted && edges[0].inliers >= 140,
+    auto popcountMask = [](const RelativeViewEdge& e) {
+        size_t total = 0;
+        for (uint64_t word : e.match_mask) {
+            while (word) { word &= word - 1; total++; }
+        }
+        return total;
+    };
+    check(edges[0].status == RelativeViewStatus::Accepted && edges[0].inliers >= 140 &&
+              edges[0].inliers == popcountMask(edges[0]),
           "non-planar pair");
     const double rotation_error = rotationToAngleAxis(mul(edges[0].pose.R, transpose(R))).norm();
     check(rotation_error < 0.02 && edges[0].pose.t.normalized().dot(t.normalized()) > 0.99,
@@ -220,6 +229,27 @@ static int testRelativeViewGraph(int, char**) {
     try { buildRelativeViewGraph(db, features, std::vector<Camera>{}, opt); }
     catch (const std::invalid_argument&) { threw = true; }
     check(threw, "mismatched input sizes");
+
+    // A pure-rotation pair mis-tagged Uncalibrated has zero triangulatable parallax.
+    TwoViewMatches zero_parallax = panoramic;
+    zero_parallax.config = (int)TwoViewConfig::Uncalibrated;
+    const RelativeViewEdge no_parallax_edge =
+        estimateRelativeView(zero_parallax, rotation_features,
+                             std::vector<Camera>{cameras[0], cameras[1]}, opt);
+    check(no_parallax_edge.status == RelativeViewStatus::NoPose &&
+              no_parallax_edge.inliers == 0 && no_parallax_edge.match_mask.empty(),
+          "zero-parallax uncalibrated edge rejected");
+
+    // Pre-cancelled parallel graph build must unwind worker threads cleanly.
+    std::atomic<bool> stop{true};
+    struct ResetCancel {
+        ~ResetCancel() { cancel::set_token(nullptr); }
+    } reset_cancel;
+    cancel::set_token(&stop);
+    bool cancelled = false;
+    try { buildRelativeViewGraph(db, features, cameras, opt); }
+    catch (const Cancelled&) { cancelled = true; }
+    check(cancelled, "cancelled relative view graph unwinds cleanly");
     return failures ? 1 : 0;
 }
 

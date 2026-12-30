@@ -491,12 +491,25 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
         set(al, Act::Run);
         al.lock = Lock::Nothing;
     } else if (ws.aligned_clouds == job.lidar_clouds &&
+               ws.aligned_bag_settings == job.lidar_bag_settings &&
                ws.aligned_kept_frame == job.lidar_in_frame) {
         set(al, Act::Reuse);
     } else {
         set(al, Act::Redo, Why::Settings);
     }
     choose(ModelPart::Align, al);
+}
+
+// Older rows at one stated rate shared a motion budget.
+void group_motion_by_rate(std::vector<PrepInput>& rows) {
+    int letter = kMotionFirstShared;
+    bool first = true;
+    for (PrepInput& in : rows) {
+        if (!in.is_video) continue;
+        if (!first && in.fps != 0.0f && letter + 1 < kMotionFirstShared + kRigShared)
+            in.motion = ++letter;
+        first = false;
+    }
 }
 
 float to_float(const std::string& s) { return (float)std::strtod(s.c_str(), nullptr); }
@@ -508,6 +521,7 @@ bool apply_legacy_frames(const std::vector<std::string>& a, const PrepJob& now,
                          PrepJob& j) {
     if (a.empty()) return false;
     j.force_external_decode = a[0] == "ffmpeg";
+    j.adaptive_group = kMotionFirstShared;
     j.inputs.clear();
     for (size_t k = 1; k + 1 < a.size(); k++) {
         const std::string& flag = a[k];
@@ -520,6 +534,9 @@ bool apply_legacy_frames(const std::vector<std::string>& a, const PrepJob& now,
             if (in.video_tracks == 0) in.is_video = is_video_path(in.path);
             in.subdir = a[k + 2];
             in.fps = to_float(a[k + 3]);
+            in.track = 0;
+            in.track_overlap = 0.0f;
+            in.motion = kMotionAbove;
             j.inputs.push_back(in);
             k += 3;
             continue;
@@ -541,6 +558,7 @@ bool apply_legacy_frames(const std::vector<std::string>& a, const PrepJob& now,
         else if (flag == "--360-orient")
             std::sscanf(v.c_str(), "%f,%f,%f", &j.pano.yaw, &j.pano.pitch, &j.pano.roll);
     }
+    if (j.adaptive_fps) group_motion_by_rate(j.inputs);
     return true;
 }
 
@@ -764,6 +782,11 @@ StepFields frames_fields(const PrepJob& job) {
         const int size = input_pano_size(job.pano, in);
         if (size != pano_size) add(f, "pano_size", scope, num(size));
     };
+    const bool tracks = tracks_any(job.inputs, job);
+    bool adapts = false, at_rate = false;
+    std::optional<float> overlap;       // the first tracked video's
+    std::vector<std::string> steady;    // scopes at a rate kept as it is
+    size_t before = SIZE_MAX;           // the untracked video before this one
     for (const PrepInput& in : job.inputs) {
         if (input_in_dataset(job, in)) continue;
         const std::string scope = scope_of(in.subdir);
@@ -786,34 +809,54 @@ StepFields frames_fields(const PrepJob& job) {
         }
         if (!in.is_video) continue;
         video = true;
-        const bool every = every_frame(job, in);
+        const VideoSampling sampling = video_sampling(job, in);
+        const bool every = sampling.every_frame();
         rate = rate || !every;
-        add(f, "fps", scope, every ? "every" : num(input_fps(job, in)));
-        // Listed only for a row repeating the rate above as its own choice,
-        // so a record from before that could be said compares equal.
-        if (job.adaptive_fps && !every && index > 0 && fps_group(job.inputs, index) == index &&
-            input_fps(job.inputs, job.video_fps, index - 1) == input_fps(job, in))
-            add(f, "own_motion_budget", scope, "on");
+        if (!sampling.track) add(f, "fps", scope, every ? "every" : num(sampling.fps));
+        if (sampling.track && !overlap) overlap = sampling.overlap;
+        else if (sampling.track && sampling.overlap != *overlap)
+            add(f, "track_overlap", scope, num(sampling.overlap));
+        if (!sampling.track && tracks) add(f, "track_camera", scope, "off");
+        if (sampling.at_rate()) {
+            at_rate = true;
+            adapts = adapts || sampling.adaptive();
+            if (!sampling.adaptive()) steady.push_back(scope);
+        }
+        // The videos sharing a motion budget. A run of one rate did before it
+        // could be said, and is not listed: such a record compares equal.
+        if (sampling.adaptive() && !in.is_bag) {
+            const size_t lead = motion_group(job.inputs, job, index);
+            const bool same_rate =
+                before != SIZE_MAX && input_fps(job, job.inputs[before]) == sampling.fps;
+            const bool joined =
+                before != SIZE_MAX && motion_group(job.inputs, job, before) == lead;
+            if (lead == index) {
+                if (same_rate) add(f, "own_motion_budget", scope, "on");
+            } else if (!joined || !same_rate) {
+                add(f, "motion_group", scope, scope_of(job.inputs[lead].subdir));
+            }
+        }
+        if (!sampling.track && !in.is_bag) before = index;
         // A lens given by hand is what the camera is followed through; listed
         // only when it is, so a record from before that compares equal.
         const std::string lens = input_lens(job, in);
-        if (job.track_camera && !every && in.focal_factor > 0)
+        if (sampling.track && in.focal_factor > 0)
             add(f, "track_lens", scope,
                 num(in.focal_factor) + (stated_fisheye(lens) ? " fisheye" : "") +
                     (in.lens_exact ? " exact" : ""));
-        else if (job.track_camera && !every && in.track_focal_px > 0)
+        else if (sampling.track && in.track_focal_px > 0)
             add(f, "track_lens", scope,
                 num(in.track_focal_px) + " px" + (stated_fisheye(lens) ? " fisheye" : "") +
                     (in.track_focal_exact ? " exact" : ""));
-        else if (job.track_camera && !every && lens == "equirectangular" && !in.pano360.valid())
+        else if (sampling.track && lens == "equirectangular" && !in.pano360.valid())
             add(f, "track_lens", scope, "equirectangular");
         // Any other lens model is another track; listed off the default only,
         // so a record from before that kept it compares equal.
-        if (job.track_camera && !every && !in.pano360.valid() && lens != "opencv" && lens != "equirectangular")
+        if (sampling.track && !in.pano360.valid() && lens != "opencv" && lens != "equirectangular")
             add(f, "track_model", scope, lens);
-        if (job.track_camera && !every && !in.track_factory) add(f, "track_factory", scope, "off");
+        if (sampling.track && !in.track_factory) add(f, "track_factory", scope, "off");
         // A bag's later groups are followed through their first camera, in its own model.
-        if (job.track_camera && !every && in.is_bag) {
+        if (sampling.track && in.is_bag) {
             std::set<std::string> member;
             for (const std::vector<std::string>& g : bag_rigs(in)) member.insert(g.begin() + 1, g.end());
             const std::vector<std::string> folders = bag_folders(in);
@@ -824,7 +867,7 @@ StepFields frames_fields(const PrepJob& job) {
             }
         }
         // So are the areas drawn as never scene, which it is not followed through.
-        if (job.track_camera && !every && !in.pano360.valid()) {
+        if (sampling.track && !in.pano360.valid()) {
             std::string drawn;
             auto one = [&](const std::string& cam, const app::CameraStencil& c) {
                 if (c.mask.empty()) return;
@@ -844,8 +887,13 @@ StepFields frames_fields(const PrepJob& job) {
             for (const std::string& t : in.bag.topics) topics += (topics.empty() ? "" : ",") + t;
             add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
             add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
+            if (in.bag.lidar != "auto" || in.bag.lidar_imu != "auto" ||
+                (in.bag_scan && spirula::rosbag::default_lidar(*in.bag_scan) >= 0)) {
+                const bool nested_anchors = in.bag.lidar != "none" && !in.subdir.empty();
+                add(f, "bag_lidar", scope, in.bag.lidar + " " + in.bag.lidar_imu + (nested_anchors ? " v3" : " v2"));
+            }
             if (!in.bag.rig) add(f, "bag_rig", scope, "off");
-            const float fps = input_fps(job, in);
+            const float fps = sampling.rate();
             spirula::rosbag::Choice c;
             std::string error;
             if (fps > 0 && in.bag_scan &&
@@ -903,12 +951,16 @@ StepFields frames_fields(const PrepJob& job) {
     if (rate) {
         add(f, "sharp_window", "", num(job.sharp_window));
         // Listed only when on, so a record from before tracking compares equal.
-        if (job.track_camera) {
+        if (tracks) {
             add(f, "track_camera", "", "on");
-            add(f, "track_overlap", "", num(job.track_overlap));
-        } else {
-            add(f, "adaptive_fps", "", onoff(job.adaptive_fps));
-            if (job.adaptive_fps) add(f, "adaptive_range", "", num(job.adaptive_range));
+            add(f, "track_overlap", "", num(*overlap));
+        }
+        if (at_rate) {
+            add(f, "adaptive_fps", "", onoff(adapts));
+            if (adapts) {
+                add(f, "adaptive_range", "", num(job.adaptive_range));
+                for (const std::string& s : steady) add(f, "adaptive_fps", s, "off");
+            }
         }
     }
     rule();
@@ -973,7 +1025,6 @@ StepFields masks_fields(const PrepJob& job) {
         if (in.color || !color.gamut.empty() || color.linear)
             add_source_color(f, scope_of(in.subdir), color);
     }
-    add(f, "mask_max_size", "", num(job.mask_max_image_size));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
     add(f, "mask_threshold", "", num(job.mask_threshold));
     add(f, "mask_nms", "", num(job.mask_nms));
@@ -1054,7 +1105,7 @@ StepFields model_fields(const SfmJob& job) {
     add(f, "metric_gps", "", sfm_pick(kSfmMetricGps, job.metric_gps));
     add(f, "sensor_gauge", "", sfm_pick(kSfmSensorGauge, job.sensor_gauge, 2));
     add(f, "exif_attitude", "", sfm_pick(kSfmExifAttitude, job.exif_attitude, 2));
-    if (job.prep.track_camera) add(f, "track_use", "", sfm_pick(kSfmTrackUse, job.track_use, 3));
+    if (tracks_any(job.prep.inputs, job.prep)) add(f, "track_use", "", sfm_pick(kSfmTrackUse, job.track_use, 3));
     if (!job.image_gamut.empty()) add(f, "image_gamut", "", job.image_gamut);
     if (job.image_is_linear) add(f, "image_linear", "", onoff(*job.image_is_linear));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
@@ -1200,6 +1251,7 @@ PlanJob plan_job(const SfmJob& job) {
     if (job.lidar.enabled()) p.geometry.enable = false;
     p.staged = true;
     p.lidar_clouds = job.lidar.clouds;
+    p.lidar_bag_settings = job.lidar.bag_settings;
     p.lidar_in_frame = job.lidar.in_frame;
     p.dense = job.dense;
     p.dense.config.image_colors = source_colors(p.prep);
@@ -1239,6 +1291,11 @@ DatasetRecord read_plan_record(const std::string& workspace, const PrepJob& job)
                                     return f.key == "max_frames" && f.value == retired_cap;
                                 }),
                  frames.end());
+    // The retired mask size cap: masks made under it are still the frame's size.
+    StepFields& masks = rec.steps[(int)Step::Masks].fields;
+    masks.erase(std::remove_if(masks.begin(), masks.end(),
+                               [](const StepField& f) { return f.key == "mask_max_size"; }),
+                masks.end());
     migrate_model_fields(rec.steps[(int)Step::Model].fields);
     return rec;
 }
@@ -1299,9 +1356,20 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
     } else {
         // Older records also carry a SHA-256 of the source bytes, which is no
         // longer taken; the inventory beside it identifies the source.
+        // They list a tracked video's rate too, which never spaced its frames.
         StepFields recorded = rf.fields;
+        std::set<std::string> at_rate;
+        bool tracked = false;
+        for (const StepField& f : recorded) {
+            if (f.key != "track_camera") continue;
+            if (f.value == "off") at_rate.insert(f.scope);
+            else tracked = true;
+        }
         recorded.erase(std::remove_if(recorded.begin(), recorded.end(),
-            [](const StepField& f) { return f.key == "source_content"; }), recorded.end());
+            [&](const StepField& f) {
+                return f.key == "source_content" ||
+                       (f.key == "fps" && tracked && !at_rate.count(f.scope));
+            }), recorded.end());
         compare(fr, rf, diff(recorded, frames_fields(job.prep)));
         // A rule no looser than the one the frames were made with keeps only
         // frames the dataset already has, each with its camera. It is applied
@@ -1518,8 +1586,8 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
         const JsonValue& v = rec.step_inputs[(int)s];
         return decode_record_inputs(v.is_object() ? v : rec.inputs, job.workspace);
     };
-    const RecordInputs lenses = made_by(Step::Model), rates = made_by(Step::Frames);
-    RecordInputs masks = made_by(Step::Masks);
+    const RecordInputs lenses = made_by(Step::Model);
+    RecordInputs rates = made_by(Step::Frames), masks = made_by(Step::Masks);
     std::vector<PrepInput>& rows = job.inputs;
     auto same_rows = [&](const RecordInputs& was) {
         bool same = !was.rows.empty() && was.rows.size() == rows.size();
@@ -1575,9 +1643,13 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 for (const SubCamera& o : r.subcameras)
                     if (o.rel == sc.rel) sc = o;
         }
-        if (same_rows(rates))
+        if (same_rows(rates)) {
+            if (!rates.has_motion && job.adaptive_fps) group_motion_by_rate(rates.rows);
             for (size_t i = 0; i < rows.size(); i++) {
+                rows[i].track = rates.rows[i].track;
                 rows[i].fps = rates.rows[i].fps;
+                rows[i].track_overlap = rates.rows[i].track_overlap;
+                rows[i].motion = rates.rows[i].motion;
                 rows[i].lut = rates.rows[i].lut;
                 rows[i].clip_start = rates.rows[i].clip_start;
                 rows[i].clip_end = rates.rows[i].clip_end;
@@ -1590,6 +1662,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 if (rates.rows[i].is_bag) rows[i].bag = rates.rows[i].bag;
                 if (rows[i].pano360_fit.any()) rows[i].pano360 = input_layout(job.pano, rows[i]);
             }
+        }
         if (same_mask_rows) {
             job.mask_clicks = std::move(masks.clicks);
             for (MaskClick& c : job.mask_clicks) {

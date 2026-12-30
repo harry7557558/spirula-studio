@@ -140,6 +140,8 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/E57Dataset.cpp
      ${SS_SRC}/app/LidarAlign.cpp
      ${SS_SRC}/app/LidarDataset.cpp
+     ${SS_SRC}/app/AlignLive.cpp
+     ${SS_SRC}/app/AlignRecorder.cpp
      ${SS_SRC}/app/ScanDepth.cpp
      ${SS_SRC}/app/DepthPng.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
@@ -163,6 +165,8 @@ if(SS_BUILD_SFM)
     list(APPEND SS_TOOL_SOURCES
          ${SS_SRC}/app/cli/sfm_main.cpp
          ${SS_SRC}/app/cli/sfm_ba.cpp
+         ${SS_SRC}/app/BagLidar.cpp
+         ${SS_SRC}/app/BagRig.cpp
          ${SS_SRC}/app/TrackFile.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SFM=1)
     list(APPEND SS_TOOL_LIBS ss_sfm)
@@ -195,11 +199,11 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp
          ${SS_SRC}/app/Pano360Probe.cpp)
-    list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1)
+    list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1 SS_HAVE_SCAN_GPU=1)
     if(SS_BUILD_SFM)
         list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
     endif()
-    list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
+    list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur ss_scandepth)
     # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.
     list(REMOVE_ITEM SS_TOOL_SOURCES ${SS_SRC}/app/DepthPng.cpp)
     if(SS_ENABLE_PATENTED)
@@ -500,6 +504,10 @@ add_test(NAME security_ply_header COMMAND security_ply_header)
 set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 add_test(NAME security_scene_bounds COMMAND security_scene_bounds)
 set_tests_properties(security_scene_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME splat_formats_test COMMAND splat_formats_test)
+set_tests_properties(splat_formats_test PROPERTIES LABELS "cpu;headless" TIMEOUT 300)
+add_test(NAME mesh_format_roundtrip COMMAND mesh_format_roundtrip)
+set_tests_properties(mesh_format_roundtrip PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
@@ -781,6 +789,8 @@ ss_configure_app(scan_depth_test)
 add_executable(lidar_align_test
     ${SS_SRC}/app/tests/lidar_align_test.cpp
     ${SS_SRC}/app/LidarAlign.cpp
+    ${SS_SRC}/app/AlignLive.cpp
+    ${SS_SRC}/app/AlignRecorder.cpp
     ${SS_SRC}/app/E57Dataset.cpp
     ${SS_SRC}/app/ScanDepth.cpp
     ${SS_SRC}/app/DepthPng.cpp)
@@ -846,7 +856,6 @@ if(SS_BUILD_GUI)
         # The option table as the dataset panel reads it, against the real one.
         add_executable(sfm_options_test
             ${SS_SRC}/app/gui/tests/sfm_options_test.cpp
-            ${SS_SRC}/app/gui/SfmInProcess.cpp
             ${SS_SRC}/app/gui/SfmOptions.cpp)
         ss_configure_app(sfm_options_test)
         target_link_libraries(sfm_options_test PRIVATE ss_sfm)
@@ -910,6 +919,18 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/render/ThinLens.cpp
         ${SS_SRC}/app/gui/render/Trajectory.cpp)
     ss_configure_app(render_project_test)
+    add_test(NAME render_project_test COMMAND render_project_test)
+    set_tests_properties(render_project_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+
+    add_executable(mesh_save_test
+        ${SS_SRC}/app/gui/tests/mesh_save_test.cpp
+        ${SS_SRC}/app/gui/edit/EditDoc.cpp
+        ${SS_SRC}/app/gui/edit/MeshDoc.cpp
+        ${SS_SRC}/app/gui/edit/SelectShape.cpp
+        ${SS_SRC}/app/gui/edit/Selection.cpp)
+    ss_configure_app(mesh_save_test)
+    add_test(NAME mesh_save_test COMMAND mesh_save_test)
+    set_tests_properties(mesh_save_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     add_executable(preset_roundtrip_test
         ${SS_SRC}/app/gui/tests/preset_roundtrip_test.cpp
@@ -937,6 +958,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp
+        ${SS_SRC}/app/FfmpegVideo.cpp
         ${SS_SRC}/app/gui/HeifPhoto.cpp)
     ss_configure_app(match_matrix_editor_test)
     target_link_libraries(match_matrix_editor_test PRIVATE imgui_glfw OpenGL::GL)
@@ -1023,6 +1045,7 @@ if(SS_BUILD_GUI)
     add_library(stored_views_core OBJECT
         ${SS_SRC}/app/gui/StoredViews.cpp
         ${SS_SRC}/app/gui/SfmProgress.cpp
+        ${SS_SRC}/app/AlignLive.cpp
         ${SS_SRC}/app/TrackFile.cpp
         ${SS_SRC}/sfm/core/Progress.cpp
         ${SS_SRC}/sfm/slam/Trajectory.cpp)
@@ -1050,7 +1073,9 @@ if(SS_BUILD_GUI)
             ${SS_SRC}/app/AppPaths.cpp
             ${SS_SRC}/app/FrameExtract.cpp
             ${SS_SRC}/app/BagDecode.cpp
-            ${SS_SRC}/app/FrameDecodeFfmpeg.cpp)
+            ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
+            ${SS_SRC}/app/gui/BagFrames.cpp
+            ${SS_SRC}/app/gui/PreviewFrames.cpp)
         ss_configure_app(dataset_prep_streaming_test)
         target_compile_definitions(dataset_prep_streaming_test PRIVATE
             SS_BUILD_SAM=1 SS_HAVE_BLUR_GPU=1)
@@ -1095,6 +1120,8 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/Pano360.cpp
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_plan_test)
+    add_test(NAME dataset_plan_test COMMAND dataset_plan_test)
+    set_tests_properties(dataset_plan_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     get_target_property(SS_BATCH_TEST_SOURCES dataset_plan_test SOURCES)
     list(REMOVE_ITEM SS_BATCH_TEST_SOURCES
@@ -1127,6 +1154,16 @@ if(SS_BUILD_SAM)
     target_compile_options(licenses_cli_test PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endif()
+
+# Unknown commands and options through the real binary, in every build.
+add_executable(cli_arguments_test ${SS_SRC}/app/tests/cli_arguments_test.cpp)
+add_dependencies(cli_arguments_test spirula)
+target_compile_definitions(cli_arguments_test PRIVATE
+    SS_SPIRULA_EXE="$<TARGET_FILE:spirula>"
+    SS_EXPECT_GUI=$<BOOL:${SS_BUILD_GUI}>)
+set_property(TARGET cli_arguments_test PROPERTY CXX_STANDARD 17)
+target_compile_options(cli_arguments_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME cli_arguments_test COMMAND cli_arguments_test)
 
 # ---------------------------------------------------------------------------
 # One copy of each source per executable: a file also archived in a static

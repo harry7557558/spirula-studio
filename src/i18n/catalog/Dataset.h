@@ -266,6 +266,12 @@ SS_MSG(gamut_dcip3,
     DE("DCI-P3"), FR("DCI-P3"), ES("DCI-P3"), PT("DCI-P3"), IT("DCI-P3"),
     NL("DCI-P3"), RU("DCI-P3"), TR("DCI-P3"));
 
+SS_MSG(build_point_cloud,
+    EN("Build Point Cloud"), JA("点群を作成"), ZH_HANS("生成点云"), ZH_HANT("建立點雲"),
+    KO("점군 만들기"), DE("Punktwolke erstellen"), FR("Créer un nuage de points"),
+    ES("Crear nube de puntos"), PT("Criar nuvem de pontos"), IT("Crea nuvola di punti"),
+    NL("Puntenwolk maken"), RU("Создать облако точек"), TR("Nokta bulutu oluştur"));
+
 SS_MSG(create_dataset,
     EN("Create Dataset"), JA("データセットを作成"), ZH_HANS("创建数据集"),
     ZH_HANT("建立資料集"), KO("데이터셋 만들기"), DE("Datensatz erstellen"),
@@ -1620,6 +1626,36 @@ SS_MSG(done_at,
     PT("Pronto: {0}"),   IT("Fatto: {0}"),   NL("Klaar: {0}"),   RU("Готово: {0}"),
     TR("Bitti: {0}"));
 
+SS_MSG(cloud_partial_at,
+    EN("Point cloud saved with {1} of {2} scans: {0}"),
+    JA("{2} 件中 {1} 件のスキャンを含む点群を保存: {0}"),
+    ZH_HANS("点云已保存，包含 {2} 份扫描中的 {1} 份：{0}"),
+    ZH_HANT("點雲已儲存，共 {2} 份掃描，納入 {1} 份：{0}"),
+    KO("스캔 {2}개 중 {1}개로 점군 저장: {0}"),
+    DE("Punktwolke mit {1} von {2} Scans gespeichert: {0}"),
+    FR("Nuage enregistré avec {1} scan(s) sur {2} : {0}"),
+    ES("Nube guardada con {1} de {2} escaneos: {0}"),
+    PT("Nuvem guardada com {1} de {2} digitalizações: {0}"),
+    IT("Nuvola salvata con {1} scansioni su {2}: {0}"),
+    NL("Puntenwolk opgeslagen met {1} van {2} scans: {0}"),
+    RU("Облако сохранено, сканов {1} из {2}: {0}"),
+    TR("Nokta bulutu {2} taramanın {1} tanesiyle kaydedildi: {0}"));
+
+SS_MSG(cloud_done_at,
+    EN("Point cloud ready: {0}"),
+    JA("点群ができました: {0}"),
+    ZH_HANS("点云已就绪：{0}"),
+    ZH_HANT("點雲已就緒：{0}"),
+    KO("점군 준비됨: {0}"),
+    DE("Punktwolke fertig: {0}"),
+    FR("Nuage de points prêt : {0}"),
+    ES("Nube de puntos lista: {0}"),
+    PT("Nuvem de pontos pronta: {0}"),
+    IT("Nuvola di punti pronta: {0}"),
+    NL("Puntenwolk klaar: {0}"),
+    RU("Облако точек готово: {0}"),
+    TR("Nokta bulutu hazır: {0}"));
+
 SS_MSG(failed,
     EN("Failed: {0}"),   JA("失敗: {0}"),     ZH_HANS("失败：{0}"), ZH_HANT("失敗：{0}"),
     KO("실패: {0}"),      DE("Fehlgeschlagen: {0}"), FR("Échec : {0}"),
@@ -2397,35 +2433,380 @@ SS_MSG(loop_closure_help_builtin,
     TR("Dizide uzak ama benzer kareleri de eşleştirir. Daha önce çekilen yere dönünce yararlıdır. Ek iş "
        "gerektirir."));
 
-SS_MSG(frames_per_second_help,
-    EN("How many frames to keep per second of video.\n- 1-3 is right for a slow walkthrough; more only helps if the camera moved fast.\n- A video with a rate of its own uses that instead. 0 keeps every frame."),
-    JA("動画1秒あたり何フレーム残すかです。\n- ゆっくり歩いて撮ったなら 1〜3 が適切で、それ以上が効くのはカメラが速く動いたときだけです。\n- 個別の値を入れた動画はそちらに従います。 0 にするとすべてのフレームを残します。"),
-    ZH_HANS("每秒视频保留多少帧。慢慢走着拍的话 1-3 就合适；更高只有在相机移动很快时才有用。单独设了帧率的视频按各自的来。设为 0 则保留每一帧。"),
-    ZH_HANT("每秒影片保留多少影格。慢慢走著拍的話 1-3 就合適；更高只有在相機移動很快時才有用。單獨設了影格率的影片按各自的來。設為 0 則保留每一影格。"),
-    KO("초당 남길 프레임 수입니다. 느린 보행 촬영은 1~3, 빠른 이동은 더 높게 설정하세요. 동영상별 설정이 우선합니다. 0은 모든 프레임을 남깁니다."),
-    DE("Wie viele Bilder je Sekunde Video behalten werden.\n- 1-3 passt für einen langsamen Rundgang; mehr hilft nur, wenn die Kamera schnell bewegt wurde.\n- Ein Video mit eigener Rate nimmt seine eigene. 0 behält jedes Bild."),
-    FR("Combien d'images conserver par seconde de vidéo.\n- 1 à 3 convient à une déambulation lente ; davantage n'aide que si la caméra bougeait vite.\n- Une vidéo ayant son propre débit garde le sien. 0 conserve toutes les images."),
-    ES("Cuántos fotogramas conservar por segundo de vídeo.\n- De 1 a 3 va bien para un recorrido lento; más solo ayuda si la cámara se movía rápido.\n- Un vídeo con su propia tasa usa la suya. 0 conserva todos los fotogramas."),
-    PT("Quantos quadros manter por segundo de vídeo.\n- De 1 a 3 serve para um percurso lento; mais só ajuda se a câmera se moveu rápido.\n- Um vídeo com taxa própria usa a dele. 0 mantém todos os quadros."),
-    IT("Quanti fotogrammi tenere per ogni secondo di video.\n- Da 1 a 3 va bene per una camminata lenta; di più serve solo se la fotocamera si muoveva in fretta.\n- Un video con una frequenza propria usa la sua. 0 tiene tutti i fotogrammi."),
-    NL("Hoeveel beelden per seconde video bewaard blijven.\n- 1-3 past bij een rustige rondgang; meer helpt alleen als de camera snel bewoog.\n- Een video met een eigen tempo houdt dat van zichzelf. 0 bewaart elk beeld."),
-    RU("Сколько кадров оставлять на секунду видео.\n- 1-3 подходит для неторопливого обхода; больше помогает, только если камера двигалась быстро.\n- Видео со своей частотой берёт свою. 0 оставляет все кадры."),
-    TR("Videonun her saniyesinden kaç karenin tutulacağı.\n- Yavaş bir gezinti için 1-3 uygundur; daha fazlası yalnızca kamera hızlı hareket ettiyse işe yarar.\n- Kendi hızı olan video kendininkini kullanır. 0 her kareyi tutar."));
+SS_MSG(frames_table,
+    EN("Frames to keep"),
+    JA("残すフレーム"),
+    ZH_HANS("保留的帧"),
+    ZH_HANT("保留的影格"),
+    KO("남길 프레임"),
+    DE("Zu behaltende Bilder"),
+    FR("Images à conserver"),
+    ES("Fotogramas a conservar"),
+    PT("Quadros a manter"),
+    IT("Fotogrammi da tenere"),
+    NL("Te bewaren beelden"),
+    RU("Какие кадры оставить"),
+    TR("Tutulacak kareler"));
 
-SS_MSG(frames_per_second_help_adaptive,
-    EN("Average frames per second, spaced by view changes. Per-video rates override this. 0 keeps every frame and disables motion spacing."),
-    JA("視点の変化に応じて配置する平均フレーム数です。動画ごとの値を優先します。0は全フレームを残し、動きによる間隔調整を無効にします。"),
-    ZH_HANS("按视图变化分配的平均每秒帧数。各视频的帧率优先。0 保留所有帧，不再按运动调整间隔。"),
-    ZH_HANT("按視圖變化分配的平均每秒影格數。各影片的影格率優先。0 保留所有影格，不再按運動調整間隔。"),
-    KO("시점 변화에 따라 배치하는 초당 평균 프레임 수입니다. 동영상별 설정이 우선합니다. 0은 모두 남겨 움직임 간격 조정을 끕니다."),
-    DE("Mittlere Bilder pro Sekunde, nach Ansichtsänderung verteilt. Videowerte gehen vor. 0 behält alle Bilder und deaktiviert Bewegungsabstände."),
-    FR("Images par seconde en moyenne, espacées selon les changements de vue. Les valeurs par vidéo priment. 0 garde tout, sans espacement par mouvement."),
-    ES("Fotogramas por segundo de media, según cambios de vista. La tasa por vídeo tiene prioridad. 0 conserva todos, sin espaciado por movimiento."),
-    PT("Fotogramas por segundo em média, conforme mudanças de vista. A taxa por vídeo tem prioridade. 0 guarda todos, sem espaçamento por movimento."),
-    IT("Fotogrammi medi al secondo, distribuiti per variazione di vista. Prevale il valore per video. 0 tiene tutto, senza spaziatura per movimento."),
-    NL("Gemiddelde beelden per seconde, verdeeld naar beeldverandering. Videowaarden gaan voor. 0 bewaart alles zonder spreiding op beweging."),
-    RU("Среднее число кадров в секунду с учётом смены вида. Значение для видео приоритетнее. 0 сохраняет все кадры без интервалов по движению."),
-    TR("Görüş değişimine göre aralıklı, saniyelik ortalama kare sayısı. Video ayarları önceliklidir. 0 hepsini tutar ve hareket aralığını kapatır."));
+SS_MSG(frames_table_help,
+    EN("How each video's frames are chosen. \"^\" follows the video above, so the first row sets every video that has no choice of its own."),
+    JA("各動画のフレームの選び方です。「^」は上の動画に従うため、1 行目は個別の設定がない動画すべてに反映されます。"),
+    ZH_HANS("每个视频如何选帧。“^”沿用上方的视频，因此第一行决定所有没有单独设置的视频。"),
+    ZH_HANT("每部影片如何選影格。「^」沿用上方的影片，因此第一列決定所有沒有單獨設定的影片。"),
+    KO("각 동영상의 프레임을 고르는 방식입니다. \"^\"는 위 동영상을 따르므로, 첫 행은 따로 설정하지 않은 모든 동영상에 적용됩니다."),
+    DE("Wie die Bilder jedes Videos gewählt werden. \"^\" folgt dem Video darüber: Die erste Zeile gilt für alle Videos ohne eigene Angabe."),
+    FR("Comment les images de chaque vidéo sont choisies. \"^\" suit la vidéo au-dessus : la première ligne vaut pour toutes celles sans choix propre."),
+    ES("Cómo se eligen los fotogramas de cada vídeo. \"^\" sigue al de arriba: la primera fila vale para todos los que no tienen ajuste propio."),
+    PT("Como os quadros de cada vídeo são escolhidos. \"^\" segue o de cima: a primeira linha vale para todos os que não têm ajuste próprio."),
+    IT("Come si scelgono i fotogrammi di ogni video. \"^\" segue il video sopra: la prima riga vale per tutti quelli senza una scelta propria."),
+    NL("Hoe de beelden van elke video worden gekozen. \"^\" volgt de video erboven: de eerste rij geldt voor alle video's zonder eigen keuze."),
+    RU("Как выбираются кадры каждого видео. \"^\" повторяет видео выше: первая строка действует на все видео без своих настроек."),
+    TR("Her videonun karelerinin nasıl seçildiği. \"^\" üstteki videoyu izler: ilk satır, kendi ayarı olmayan tüm videolar için geçerlidir."));
+
+SS_MSG(frames_col_video,
+    EN("Video"),
+    JA("動画"),
+    ZH_HANS("视频"),
+    ZH_HANT("影片"),
+    KO("동영상"),
+    DE("Video"),
+    FR("Vidéo"),
+    ES("Vídeo"),
+    PT("Vídeo"),
+    IT("Video"),
+    NL("Video"),
+    RU("Видео"),
+    TR("Video"));
+
+SS_MSG(frames_by,
+    EN("Choose by"),
+    JA("選び方"),
+    ZH_HANS("选帧方式"),
+    ZH_HANT("選取方式"),
+    KO("선택 기준"),
+    DE("Auswahl nach"),
+    FR("Choisir par"),
+    ES("Elegir por"),
+    PT("Escolher por"),
+    IT("Scegli per"),
+    NL("Kiezen op"),
+    RU("Выбор по"),
+    TR("Seçim ölçütü"));
+
+SS_MSG(frames_by_help,
+    EN("Frame rate keeps a set number of frames a second. SLAM follows the camera first and keeps frames by how far the view moved."),
+    JA("フレームレートは 1 秒あたり一定数を残します。SLAM は先にカメラを追跡し、視野が動いた量でフレームを残します。"),
+    ZH_HANS("帧率：每秒保留固定数量的帧。SLAM：先跟踪相机，再按视野移动了多少来保留帧。"),
+    ZH_HANT("影格率：每秒保留固定數量的影格。SLAM：先追蹤相機，再按視野移動了多少來保留影格。"),
+    KO("프레임 속도는 초당 정해진 수를 남깁니다. SLAM은 먼저 카메라를 추적하고 시야가 움직인 만큼 프레임을 남깁니다."),
+    DE("Bildrate behält eine feste Zahl Bilder je Sekunde. SLAM verfolgt zuerst die Kamera und wählt danach, wie weit sich die Ansicht bewegt hat."),
+    FR("La cadence garde un nombre fixe d’images par seconde. SLAM suit d’abord la caméra et garde les images selon le déplacement de la vue."),
+    ES("La tasa conserva un número fijo de fotogramas por segundo. SLAM sigue antes la cámara y los elige según cuánto se movió la vista."),
+    PT("A taxa mantém um número fixo de quadros por segundo. O SLAM segue antes a câmera e os escolhe conforme a vista se moveu."),
+    IT("La frequenza tiene un numero fisso di fotogrammi al secondo. SLAM segue prima la camera e li sceglie da quanto si è mossa la vista."),
+    NL("Beeldsnelheid bewaart een vast aantal beelden per seconde. SLAM volgt eerst de camera en kiest naar hoever het zicht bewoog."),
+    RU("Частота оставляет заданное число кадров в секунду. SLAM сначала отслеживает камеру и выбирает кадры по тому, насколько сместился вид."),
+    TR("Kare hızı saniyede belirli sayıda kare tutar. SLAM önce kamerayı izler ve kareleri görünümün ne kadar kaydığına göre seçer."));
+
+SS_MSG(frames_by_rate,
+    EN("Frame rate"),
+    JA("フレームレート"),
+    ZH_HANS("帧率"),
+    ZH_HANT("影格率"),
+    KO("프레임 속도"),
+    DE("Bildrate"),
+    FR("Cadence"),
+    ES("Tasa"),
+    PT("Taxa"),
+    IT("Frequenza"),
+    NL("Beeldsnelheid"),
+    RU("Частота"),
+    TR("Kare hızı"));
+
+SS_MSG(frames_by_rate_help,
+    EN("Keeps a set number of frames a second, evenly or adapted to the motion. The quickest choice, and enough for most captures."),
+    JA("1 秒あたり一定数のフレームを、等間隔または動きに合わせて残します。最も速く、ほとんどの撮影に十分です。"),
+    ZH_HANS("每秒保留固定数量的帧，可均匀分布或随运动调整。速度最快，多数拍摄已足够。"),
+    ZH_HANT("每秒保留固定數量的影格，可均勻分布或隨運動調整。速度最快，多數拍攝已足夠。"),
+    KO("초당 정해진 수의 프레임을 고르게 또는 움직임에 맞춰 남깁니다. 가장 빠르며 대부분의 촬영에 충분합니다."),
+    DE("Behält eine feste Zahl Bilder je Sekunde, gleichmäßig oder an die Bewegung angepasst. Am schnellsten und für die meisten Aufnahmen genug."),
+    FR("Garde un nombre fixe d’images par seconde, réparties également ou selon le mouvement. Le plus rapide, et suffisant pour la plupart des prises."),
+    ES("Conserva un número fijo de fotogramas por segundo, repartidos por igual o según el movimiento. Lo más rápido, y basta para la mayoría."),
+    PT("Mantém um número fixo de quadros por segundo, por igual ou conforme o movimento. O mais rápido, e basta para a maioria das capturas."),
+    IT("Tiene un numero fisso di fotogrammi al secondo, in modo uniforme o secondo il movimento. Il più rapido, e basta per la maggior parte delle riprese."),
+    NL("Bewaart een vast aantal beelden per seconde, gelijkmatig of aangepast aan de beweging. Het snelst, en genoeg voor de meeste opnamen."),
+    RU("Оставляет заданное число кадров в секунду, равномерно или с учётом движения. Самый быстрый вариант, его хватает для большинства съёмок."),
+    TR("Saniyede belirli sayıda kareyi eşit aralıkla veya harekete göre tutar. En hızlı seçenektir ve çoğu çekim için yeterlidir."));
+
+SS_MSG(frames_by_slam,
+    EN("SLAM"),
+    JA("SLAM"),
+    ZH_HANS("SLAM"),
+    ZH_HANT("SLAM"),
+    KO("SLAM"),
+    DE("SLAM"),
+    FR("SLAM"),
+    ES("SLAM"),
+    PT("SLAM"),
+    IT("SLAM"),
+    NL("SLAM"),
+    RU("SLAM"),
+    TR("SLAM"));
+
+SS_MSG(frames_col_fps,
+    EN("FPS"),
+    JA("FPS"),
+    ZH_HANS("FPS"),
+    ZH_HANT("FPS"),
+    KO("FPS"),
+    DE("FPS"),
+    FR("FPS"),
+    ES("FPS"),
+    PT("FPS"),
+    IT("FPS"),
+    NL("FPS"),
+    RU("FPS"),
+    TR("FPS"));
+
+SS_MSG(frames_follows,
+    EN("\"^\" follows the video above: {0} now."),
+    JA("「^」は上の動画に従います。現在は {0} です。"),
+    ZH_HANS("“^”沿用上方的视频：目前为 {0}。"),
+    ZH_HANT("「^」沿用上方的影片：目前為 {0}。"),
+    KO("\"^\"는 위 동영상을 따릅니다. 현재 {0}입니다."),
+    DE("\"^\" folgt dem Video darüber: zurzeit {0}."),
+    FR("\"^\" suit la vidéo au-dessus : {0} actuellement."),
+    ES("\"^\" sigue al vídeo de arriba: ahora {0}."),
+    PT("\"^\" segue o vídeo acima: agora {0}."),
+    IT("\"^\" segue il video sopra: ora {0}."),
+    NL("\"^\" volgt de video erboven: nu {0}."),
+    RU("\"^\" повторяет видео выше: сейчас {0}."),
+    TR("\"^\" üstteki videoyu izler: şu an {0}."));
+
+SS_MSG(frames_na_slam_help,
+    EN("SLAM keeps this video's frames by overlap, not at a rate."),
+    JA("この動画は SLAM により、レートではなく重なりでフレームを残します。"),
+    ZH_HANS("SLAM 按重叠度而非帧率保留此视频的帧。"),
+    ZH_HANT("SLAM 按重疊度而非影格率保留此影片的影格。"),
+    KO("이 동영상은 SLAM으로 속도가 아니라 겹침에 따라 프레임을 남깁니다."),
+    DE("SLAM behält die Bilder dieses Videos nach Überlappung, nicht nach Rate."),
+    FR("SLAM garde les images de cette vidéo par recouvrement, pas selon une cadence."),
+    ES("SLAM conserva los fotogramas de este vídeo por solape, no por tasa."),
+    PT("O SLAM mantém os quadros deste vídeo por sobreposição, não por taxa."),
+    IT("SLAM tiene i fotogrammi di questo video per sovrapposizione, non per frequenza."),
+    NL("SLAM bewaart de beelden van deze video op overlap, niet op snelheid."),
+    RU("SLAM оставляет кадры этого видео по перекрытию, а не по частоте."),
+    TR("SLAM bu videonun karelerini hıza göre değil örtüşmeye göre tutar."));
+
+SS_MSG(frames_na_rate_help,
+    EN("Used only when the video's frames are chosen by SLAM."),
+    JA("フレームを SLAM で選ぶ動画でのみ使われます。"),
+    ZH_HANS("仅在用 SLAM 选帧的视频中使用。"),
+    ZH_HANT("僅在用 SLAM 選影格的影片中使用。"),
+    KO("SLAM으로 프레임을 고르는 동영상에만 쓰입니다."),
+    DE("Nur für Videos, deren Bilder SLAM auswählt."),
+    FR("Utilisé seulement si SLAM choisit les images de la vidéo."),
+    ES("Solo se usa si SLAM elige los fotogramas del vídeo."),
+    PT("Só é usado quando o SLAM escolhe os quadros do vídeo."),
+    IT("Usato solo se è SLAM a scegliere i fotogrammi del video."),
+    NL("Alleen gebruikt als SLAM de beelden van de video kiest."),
+    RU("Используется, только если кадры видео выбирает SLAM."),
+    TR("Yalnızca videonun karelerini SLAM seçtiğinde kullanılır."));
+
+SS_MSG(frames_na_every_help,
+    EN("Every frame of this video is kept (0 FPS), so there is nothing to adapt."),
+    JA("この動画は全フレームを残す (0 FPS) ため、調整するものがありません。"),
+    ZH_HANS("此视频保留每一帧（0 FPS），没有可调整的。"),
+    ZH_HANT("此影片保留每個影格（0 FPS），沒有可調整的。"),
+    KO("이 동영상은 모든 프레임을 남기므로(0 FPS) 조절할 것이 없습니다."),
+    DE("Dieses Video behält jedes Bild (0 FPS), also gibt es nichts anzupassen."),
+    FR("Cette vidéo garde toutes ses images (0 FPS) : rien à adapter."),
+    ES("Este vídeo conserva todos los fotogramas (0 FPS): no hay nada que adaptar."),
+    PT("Este vídeo mantém todos os quadros (0 FPS): não há nada a adaptar."),
+    IT("Questo video tiene tutti i fotogrammi (0 FPS): non c’è nulla da adattare."),
+    NL("Deze video bewaart elk beeld (0 FPS), dus er valt niets aan te passen."),
+    RU("Это видео сохраняет все кадры (0 FPS): подстраивать нечего."),
+    TR("Bu video her kareyi tutar (0 FPS), uyarlanacak bir şey yok."));
+
+SS_MSG(frames_reset,
+    EN("Same for all videos"),
+    JA("すべての動画で同じにする"),
+    ZH_HANS("所有视频相同"),
+    ZH_HANT("所有影片相同"),
+    KO("모든 동영상 동일하게"),
+    DE("Für alle Videos gleich"),
+    FR("Identique pour toutes"),
+    ES("Igual para todos"),
+    PT("Igual para todos"),
+    IT("Uguale per tutti"),
+    NL("Zelfde voor alle video's"),
+    RU("Одинаково для всех"),
+    TR("Tüm videolar için aynı"));
+
+SS_MSG(frames_reset_help,
+    EN("Clears every video's own choices, so they all follow the first row again."),
+    JA("各動画の個別設定を消し、すべてを再び 1 行目に従わせます。"),
+    ZH_HANS("清除每个视频的单独设置，全部重新沿用第一行。"),
+    ZH_HANT("清除每部影片的單獨設定，全部重新沿用第一列。"),
+    KO("각 동영상의 개별 설정을 지워 모두 다시 첫 행을 따르게 합니다."),
+    DE("Löscht die eigenen Angaben aller Videos, sodass alle wieder der ersten Zeile folgen."),
+    FR("Efface les choix propres à chaque vidéo : toutes suivent de nouveau la première ligne."),
+    ES("Borra los ajustes propios de cada vídeo: todos vuelven a seguir la primera fila."),
+    PT("Apaga os ajustes próprios de cada vídeo: todos voltam a seguir a primeira linha."),
+    IT("Cancella le scelte dei singoli video: tutti seguono di nuovo la prima riga."),
+    NL("Wist de eigen keuzes van elke video: alle volgen weer de eerste rij."),
+    RU("Сбрасывает настройки отдельных видео: все снова повторяют первую строку."),
+    TR("Her videonun kendi ayarını siler; hepsi yeniden ilk satırı izler."));
+
+SS_MSG(adaptive_off,
+    EN("Off"),
+    JA("オフ"),
+    ZH_HANS("关闭"),
+    ZH_HANT("關閉"),
+    KO("끔"),
+    DE("Aus"),
+    FR("Non"),
+    ES("No"),
+    PT("Não"),
+    IT("No"),
+    NL("Uit"),
+    RU("Нет"),
+    TR("Kapalı"));
+
+SS_MSG(adaptive_off_help,
+    EN("Frames are evenly spaced at the video's rate. Skips the extra pass over the video."),
+    JA("動画のレートで等間隔にフレームを残します。追加の読み込みは不要です。"),
+    ZH_HANS("按视频的帧率均匀取帧，无需额外扫描视频。"),
+    ZH_HANT("按影片的影格率均勻取影格，無需額外掃描影片。"),
+    KO("동영상의 속도로 고르게 프레임을 남깁니다. 추가 처리 과정이 없습니다."),
+    DE("Bilder in gleichem Abstand nach der Rate des Videos. Spart den zusätzlichen Durchlauf."),
+    FR("Images espacées régulièrement à la cadence de la vidéo. Évite la passe supplémentaire."),
+    ES("Fotogramas a intervalos iguales según la tasa del vídeo. Evita la pasada adicional."),
+    PT("Quadros em intervalos iguais, na taxa do vídeo. Evita a passagem extra."),
+    IT("Fotogrammi a intervalli uguali secondo la frequenza del video. Evita il passaggio in più."),
+    NL("Beelden op gelijke afstand volgens de snelheid van de video. Bespaart de extra doorgang."),
+    RU("Кадры через равные промежутки с частотой видео. Без дополнительного прохода."),
+    TR("Kareler videonun hızında eşit aralıklıdır. Ek geçişi atlar."));
+
+SS_MSG(adaptive_on,
+    EN("On"),
+    JA("オン"),
+    ZH_HANS("开启"),
+    ZH_HANT("開啟"),
+    KO("켬"),
+    DE("Ein"),
+    FR("Oui"),
+    ES("Sí"),
+    PT("Sim"),
+    IT("Sì"),
+    NL("Aan"),
+    RU("Да"),
+    TR("Açık"));
+
+SS_MSG(adaptive_own,
+    EN("On its own"),
+    JA("単独"),
+    ZH_HANS("单独"),
+    ZH_HANT("單獨"),
+    KO("단독"),
+    DE("Für sich"),
+    FR("Seule"),
+    ES("Por su cuenta"),
+    PT("Sozinho"),
+    IT("Da solo"),
+    NL("Apart"),
+    RU("Отдельно"),
+    TR("Tek başına"));
+
+SS_MSG(adaptive_own_help,
+    EN("Adapts within this video only. It keeps its average rate whatever the other videos show."),
+    JA("この動画の中だけで調整します。他の動画の内容に関わらず平均レートを保ちます。"),
+    ZH_HANS("仅在此视频内部调整，平均帧率不受其他视频影响。"),
+    ZH_HANT("僅在此影片內部調整，平均影格率不受其他影片影響。"),
+    KO("이 동영상 안에서만 조절합니다. 다른 동영상과 상관없이 평균 속도를 유지합니다."),
+    DE("Passt sich nur innerhalb dieses Videos an. Die mittlere Rate bleibt, was auch immer die anderen zeigen."),
+    FR("S’adapte dans cette vidéo seulement. Sa cadence moyenne ne dépend pas des autres."),
+    ES("Se adapta solo dentro de este vídeo. Mantiene su tasa media sin importar los demás."),
+    PT("Adapta-se só dentro deste vídeo. Mantém a taxa média, sejam quais forem os outros."),
+    IT("Si adatta solo all’interno di questo video. La frequenza media non dipende dagli altri."),
+    NL("Past zich alleen binnen deze video aan. De gemiddelde snelheid hangt niet van de andere af."),
+    RU("Подстраивается только внутри этого видео. Средняя частота не зависит от остальных."),
+    TR("Yalnızca bu video içinde uyarlanır. Ortalama hızı diğer videolardan etkilenmez."));
+
+SS_MSG(adaptive_group,
+    EN("Group {0}"),
+    JA("グループ {0}"),
+    ZH_HANS("组 {0}"),
+    ZH_HANT("群組 {0}"),
+    KO("그룹 {0}"),
+    DE("Gruppe {0}"),
+    FR("Groupe {0}"),
+    ES("Grupo {0}"),
+    PT("Grupo {0}"),
+    IT("Gruppo {0}"),
+    NL("Groep {0}"),
+    RU("Группа {0}"),
+    TR("Grup {0}"));
+
+SS_MSG(adaptive_group_help,
+    EN("Videos in a group trade frames, toward those that move more. Twice the FPS counts double. 360 and flat videos never trade."),
+    JA("同じグループの動画はフレームを融通し合い、動きの多い動画に多く回します。FPS が 2 倍なら重みも 2 倍。360 動画と通常の動画の間では融通しません。"),
+    ZH_HANS("同组视频互相调配帧数，移动更多的得到更多。FPS 翻倍，权重也翻倍。360 视频与普通视频之间不调配。"),
+    ZH_HANT("同組影片互相調配影格數，移動較多的得到較多。FPS 加倍，權重也加倍。360 影片與一般影片之間不調配。"),
+    KO("그룹의 동영상은 프레임을 주고받아 많이 움직이는 쪽이 더 받습니다. FPS가 2배면 비중도 2배입니다. 360과 일반 동영상끼리는 주고받지 않습니다."),
+    DE("Videos einer Gruppe tauschen Bilder zugunsten derer mit mehr Bewegung. Doppelte FPS zählen doppelt. 360- und flache Videos tauschen nie."),
+    FR("Les vidéos d’un groupe s’échangent des images, au profit de celles qui bougent plus. Deux fois les FPS compte double. Jamais entre 360 et classiques."),
+    ES("Los vídeos de un grupo se ceden fotogramas, a favor de los que más se mueven. El doble de FPS cuenta doble. Nunca entre 360 y planos."),
+    PT("Os vídeos de um grupo cedem quadros entre si, a favor dos que mais se movem. O dobro de FPS conta em dobro. Nunca entre 360 e planos."),
+    IT("I video di un gruppo si scambiano fotogrammi, a favore di chi si muove di più. FPS doppi contano doppio. Mai tra 360 e piatti."),
+    NL("Video's in een groep ruilen beelden, ten gunste van wie meer beweegt. Dubbele FPS telt dubbel. Nooit tussen 360 en vlak."),
+    RU("Видео группы делятся кадрами в пользу тех, где больше движения. Вдвое больший FPS весит вдвое. Видео 360 и обычные не делятся."),
+    TR("Gruptaki videolar kare değiş tokuş eder; çok hareket eden daha çok alır. İki kat FPS iki kat sayılır. 360 ve düz videolar arasında olmaz."));
+
+SS_MSG(adaptive_group_members,
+    EN("Group {0}: {1}"),
+    JA("グループ {0}: {1}"),
+    ZH_HANS("组 {0}：{1}"),
+    ZH_HANT("群組 {0}：{1}"),
+    KO("그룹 {0}: {1}"),
+    DE("Gruppe {0}: {1}"),
+    FR("Groupe {0} : {1}"),
+    ES("Grupo {0}: {1}"),
+    PT("Grupo {0}: {1}"),
+    IT("Gruppo {0}: {1}"),
+    NL("Groep {0}: {1}"),
+    RU("Группа {0}: {1}"),
+    TR("Grup {0}: {1}"));
+
+SS_MSG(frames_col_overlap,
+    EN("SLAM overlap"),
+    JA("SLAM の重なり"),
+    ZH_HANS("SLAM 重叠度"),
+    ZH_HANT("SLAM 重疊度"),
+    KO("SLAM 겹침"),
+    DE("SLAM-Überlappung"),
+    FR("Recouvrement SLAM"),
+    ES("Solape SLAM"),
+    PT("Sobreposição SLAM"),
+    IT("Sovrapposizione SLAM"),
+    NL("SLAM-overlap"),
+    RU("Перекрытие SLAM"),
+    TR("SLAM örtüşmesi"));
+
+SS_MSG(frames_per_second_help,
+    EN("Frames to keep per second of video; 0 keeps every frame. 1-3 suits a slow walkthrough; more only helps if the camera moved fast."),
+    JA("動画 1 秒あたりに残すフレーム数。0 はすべて残します。ゆっくり歩いた撮影なら 1〜3、増やして効くのはカメラが速く動いたときだけです。"),
+    ZH_HANS("每秒视频保留的帧数；0 保留每一帧。慢走拍摄用 1-3 即可，更高只在相机移动很快时有用。"),
+    ZH_HANT("每秒影片保留的影格數；0 保留每個影格。慢走拍攝用 1-3 即可，更高只在相機移動很快時有用。"),
+    KO("동영상 1초당 남길 프레임 수. 0은 모두 남깁니다. 천천히 걸은 촬영은 1~3이 알맞고, 더 높은 값은 카메라가 빠르게 움직였을 때만 도움이 됩니다."),
+    DE("Behaltene Bilder je Sekunde Video; 0 behält jedes. 1-3 passt für einen langsamen Rundgang; mehr hilft nur bei schneller Kamerabewegung."),
+    FR("Images à garder par seconde de vidéo ; 0 les garde toutes. 1 à 3 convient à une marche lente ; plus n’aide que si la caméra bougeait vite."),
+    ES("Fotogramas por segundo de vídeo; 0 los conserva todos. De 1 a 3 va bien para un recorrido lento; más solo ayuda si la cámara se movía rápido."),
+    PT("Quadros por segundo de vídeo; 0 mantém todos. De 1 a 3 serve para um percurso lento; mais só ajuda se a câmera se moveu rápido."),
+    IT("Fotogrammi da tenere per secondo di video; 0 li tiene tutti. 1-3 va bene per un giro lento; di più serve solo se la camera si muoveva in fretta."),
+    NL("Beelden per seconde video; 0 bewaart ze allemaal. 1-3 past bij een rustige rondgang; meer helpt alleen als de camera snel bewoog."),
+    RU("Сколько кадров оставить на секунду видео; 0 оставляет все. 1-3 подходит для медленного обхода; больше помогает, только если камера двигалась быстро."),
+    TR("Videonun saniyesi başına tutulacak kare; 0 hepsini tutar. Yavaş bir gezinti için 1-3 uygundur; fazlası yalnızca kamera hızlı hareket ettiyse yarar."));
 
 SS_MSG(video_lut_none,
     EN("No LUT"), JA("LUT なし"), ZH_HANS("无 LUT"), ZH_HANT("無 LUT"),
@@ -2499,35 +2880,20 @@ SS_MSG(video_lut_help,
     RU("Применяет 3D LUT log→Rec.709 к извлечённым кадрам.\nВстроенные приближения или файл .cube. Сейчас: {0}"),
     TR("Çıkarılan karelere log→Rec.709 3D LUT uygular.\nYerleşik yaklaşımlar veya .cube dosyası. Şimdi: {0}"));
 
-SS_MSG(video_fps_this_one_help,
-    EN("Frames per second for this video; 0 keeps every frame. \"^\" follows the video above and shares its adaptive budget; a number gives it its own."),
-    JA("この動画の毎秒フレーム数です。0 は全フレームを残します。「^」は上の動画に従い、動きに合わせた配分も共有します。数値を入れると独自の配分になります。"),
-    ZH_HANS("这个视频的每秒帧数，0 保留每一帧。「^」跟随上面的视频并共用按运动分配的帧数；填入数字则单独分配。"),
-    ZH_HANT("這個影片的每秒影格數，0 保留每一影格。「^」跟隨上面的影片並共用依運動分配的影格數；填入數字則單獨分配。"),
-    KO("이 동영상의 초당 프레임 수이며 0은 모든 프레임을 남깁니다. \"^\"는 위 동영상을 따르고 움직임 배분도 함께 씁니다. 숫자를 넣으면 따로 배분합니다."),
-    DE("Bilder pro Sekunde für dieses Video; 0 behält jedes Bild. „^“ folgt dem Video darüber und teilt dessen Budget; eine Zahl gibt ihm ein eigenes."),
-    FR("Images par seconde de cette vidéo ; 0 garde tout. « ^ » suit la vidéo du dessus et partage son budget adaptatif ; un nombre lui donne le sien."),
-    ES("Fotogramas por segundo de este vídeo; 0 los conserva todos. «^» sigue al vídeo de arriba y comparte su presupuesto; un número le da uno propio."),
-    PT("Quadros por segundo deste vídeo; 0 mantém todos. “^” segue o vídeo acima e partilha o orçamento adaptativo; um número dá-lhe um próprio."),
-    IT("Fotogrammi al secondo di questo video; 0 li tiene tutti. «^» segue il video sopra e ne condivide il budget; un numero gliene dà uno proprio."),
-    NL("Beelden per seconde voor deze video; 0 houdt elk beeld. ‘^’ volgt de video erboven en deelt diens budget; een getal geeft een eigen budget."),
-    RU("Кадров в секунду для этого видео; 0 оставляет все. «^» следует видео выше и делит его бюджет; число даёт этому видео собственный."),
-    TR("Bu videonun saniyedeki kare sayısı; 0 hepsini tutar. “^” üstteki videoyu izler ve bütçesini paylaşır; bir sayı kendi bütçesini verir."));
-
 SS_MSG(adaptive_fps,
-    EN("Adapt the rate to the motion"),
-    JA("動きに合わせてレートを変える"),
-    ZH_HANS("按运动调整帧率"),
-    ZH_HANT("依運動調整影格率"),
-    KO("움직임에 맞춰 속도 조절"),
-    DE("Rate an die Bewegung anpassen"),
-    FR("Adapter le débit au mouvement"),
-    ES("Adaptar la tasa al movimiento"),
-    PT("Adaptar a taxa ao movimento"),
-    IT("Adatta la frequenza al movimento"),
-    NL("Tempo aanpassen aan de beweging"),
-    RU("Подстраивать частоту под движение"),
-    TR("Hızı harekete göre ayarla"));
+    EN("Adapt to motion"),
+    JA("動きに合わせる"),
+    ZH_HANS("随运动调整"),
+    ZH_HANT("隨運動調整"),
+    KO("움직임에 맞춤"),
+    DE("Nach Bewegung"),
+    FR("Adapter au mouvement"),
+    ES("Adaptar al movimiento"),
+    PT("Adaptar ao movimento"),
+    IT("Adatta al movimento"),
+    NL("Aan beweging aanpassen"),
+    RU("По движению"),
+    TR("Harekete uyarla"));
 
 SS_MSG(adaptive_fps_help,
     EN("Keeps more frames for fast or close motion, fewer for rotation or distant views. The rate becomes an average. Adds one video pass."),
@@ -2543,32 +2909,6 @@ SS_MSG(adaptive_fps_help,
     NL("Meer beelden bij snelle of nabije beweging, minder bij draaien of verre uitzichten. De snelheid wordt gemiddeld. Eén extra videodoorgang."),
     RU("Больше кадров при быстром движении или вблизи, меньше при поворотах или вдали. Частота становится средней. Добавляет проход по видео."),
     TR("Hızlı veya yakın harekette daha çok, dönüş veya uzak sahnelerde daha az kare tutar. Hız ortalama olur. Bir video geçişi ekler."));
-
-SS_MSG(adaptive_fps_every_frame,
-    EN("Every video keeps every frame (0 fps), so adapting the rate to the "
-       "motion has no effect."),
-    JA("どの動画もすべてのフレームを残す設定（0 fps）なので、動きに合わせた"
-       "レート調整は効きません。"),
-    ZH_HANS("所有视频都保留每一帧（0 fps），按运动调整帧率不会起作用。"),
-    ZH_HANT("所有影片都保留每一影格（0 fps），依運動調整影格率不會起作用。"),
-    KO("모든 동영상이 모든 프레임을 남기므로(0 fps) 움직임에 맞춘 속도 조절은 "
-       "효과가 없습니다."),
-    DE("Jedes Video behält jedes Bild (0 fps), die Anpassung an die Bewegung "
-       "wirkt daher nicht."),
-    FR("Chaque vidéo conserve toutes ses images (0 fps) : adapter le débit au "
-       "mouvement n'a donc aucun effet."),
-    ES("Todos los vídeos conservan todos sus fotogramas (0 fps), así que "
-       "adaptar la tasa al movimiento no tiene efecto."),
-    PT("Todos os vídeos mantêm todos os quadros (0 fps), então adaptar a taxa "
-       "ao movimento não tem efeito."),
-    IT("Ogni video tiene tutti i fotogrammi (0 fps), quindi adattare la "
-       "frequenza al movimento non ha effetto."),
-    NL("Elke video bewaart elk beeld (0 fps), dus het tempo aanpassen aan de "
-       "beweging doet niets."),
-    RU("Каждое видео оставляет все кадры (0 fps), поэтому подстройка частоты "
-       "под движение ни на что не влияет."),
-    TR("Her video her kareyi tutuyor (0 fps), bu yüzden hızı harekete göre "
-       "ayarlamanın etkisi yok."));
 
 SS_MSG(track_camera,
     EN("Track the camera (SLAM)"),
@@ -2615,6 +2955,66 @@ SS_MSG(view_track,
     RU("Траектория"),
     TR("Kamera izi"));
 
+SS_MSG(view_cloud,
+    EN("Point cloud"),
+    JA("点群"),
+    ZH_HANS("点云"),
+    ZH_HANT("點雲"),
+    KO("점군"),
+    DE("Punktwolke"),
+    FR("Nuage de points"),
+    ES("Nube de puntos"),
+    PT("Nuvem de pontos"),
+    IT("Nuvola di punti"),
+    NL("Puntenwolk"),
+    RU("Облако точек"),
+    TR("Nokta bulutu"));
+
+SS_MSG(cloud_merged,
+    EN("Scans merged"),
+    JA("結合したスキャン"),
+    ZH_HANS("合并后的扫描"),
+    ZH_HANT("合併後的掃描"),
+    KO("병합한 스캔"),
+    DE("Scans zusammengeführt"),
+    FR("Scans fusionnés"),
+    ES("Escaneos fusionados"),
+    PT("Scans unidos"),
+    IT("Scansioni unite"),
+    NL("Scans samengevoegd"),
+    RU("Объединённые сканы"),
+    TR("Birleştirilen taramalar"));
+
+SS_MSG(cloud_aligned,
+    EN("Cameras in the scan"),
+    JA("スキャン内のカメラ"),
+    ZH_HANS("扫描中的相机"),
+    ZH_HANT("掃描中的相機"),
+    KO("스캔 속 카메라"),
+    DE("Kameras im Scan"),
+    FR("Caméras dans le scan"),
+    ES("Cámaras en el escaneo"),
+    PT("Câmaras no scan"),
+    IT("Camere nella scansione"),
+    NL("Camera's in de scan"),
+    RU("Камеры в скане"),
+    TR("Taramadaki kameralar"));
+
+SS_MSG(view_lidar_track,
+    EN("LiDAR track"),
+    JA("LiDAR 軌跡"),
+    ZH_HANS("LiDAR 轨迹"),
+    ZH_HANT("LiDAR 軌跡"),
+    KO("LiDAR 궤적"),
+    DE("LiDAR-Bahn"),
+    FR("Trajectoire LiDAR"),
+    ES("Trayectoria LiDAR"),
+    PT("Trajetória LiDAR"),
+    IT("Traiettoria LiDAR"),
+    NL("LiDAR-baan"),
+    RU("Траектория LiDAR"),
+    TR("LiDAR izi"));
+
 SS_MSG(track_live_line,
     EN("{0}: frame {1} of {2}, {3} frames a second, {4} keyframes, chunk {5}"),
     JA("{0}: {2} フレーム中 {1}、毎秒 {3} フレーム、キーフレーム {4}、区間 {5}"),
@@ -2659,6 +3059,111 @@ SS_MSG(track_live_metric,
     NL("In meters en rechtop: wordt opnieuw aan de versnellingsmeter aangepast terwijl het stuk groeit."),
     RU("В метрах и по вертикали: подгоняется к акселерометру по мере роста участка."),
     TR("Metre cinsinden ve dik: parça büyüdükçe ivmeölçere yeniden uydurulur."));
+
+SS_MSG(track_lidar_line,
+    EN("{0}: sweep {1} of {2}, {3} sweeps a second"),
+    JA("{0}: {2} スイープ中 {1}、毎秒 {3} スイープ"),
+    ZH_HANS("{0}：第 {1} / {2} 帧扫描，每秒 {3} 帧"),
+    ZH_HANT("{0}：第 {1} / {2} 幀掃描，每秒 {3} 幀"),
+    KO("{0}: {2}개 중 {1}번째 스윕, 초당 {3}스윕"),
+    DE("{0}: Sweep {1} von {2}, {3} Sweeps pro Sekunde"),
+    FR("{0} : balayage {1} sur {2}, {3} balayages par seconde"),
+    ES("{0}: barrido {1} de {2}, {3} barridos por segundo"),
+    PT("{0}: passada {1} de {2}, {3} passadas por segundo"),
+    IT("{0}: spazzata {1} di {2}, {3} spazzate al secondo"),
+    NL("{0}: sweep {1} van {2}, {3} sweeps per seconde"),
+    RU("{0}: развёртка {1} из {2}, {3} развёрток в секунду"),
+    TR("{0}: {2} süpürmeden {1}., saniyede {3} süpürme"));
+
+SS_MSG(track_cloud_line,
+    EN("{0}: building the cloud, sweep {1} of {2}"),
+    JA("{0}: 点群を構築中、{2} スイープ中 {1}"),
+    ZH_HANS("{0}：正在构建点云，第 {1} / {2} 帧扫描"),
+    ZH_HANT("{0}：正在建立點雲，第 {1} / {2} 幀掃描"),
+    KO("{0}: 점군 생성 중, {2}개 중 {1}번째 스윕"),
+    DE("{0}: Punktwolke wird aufgebaut, Sweep {1} von {2}"),
+    FR("{0} : construction du nuage, balayage {1} sur {2}"),
+    ES("{0}: creando la nube, barrido {1} de {2}"),
+    PT("{0}: a construir a nuvem, passada {1} de {2}"),
+    IT("{0}: costruzione della nuvola, spazzata {1} di {2}"),
+    NL("{0}: wolk wordt opgebouwd, sweep {1} van {2}"),
+    RU("{0}: построение облака, развёртка {1} из {2}"),
+    TR("{0}: bulut oluşturuluyor, {2} süpürmeden {1}."));
+
+SS_MSG(track_rig_line,
+    EN("{0}: frame {1} of {2}, {3} frames a second, followed with the LiDAR"),
+    JA("{0}: {2} フレーム中 {1}、毎秒 {3} フレーム、LiDAR と一緒に追跡"),
+    ZH_HANS("{0}：第 {1} / {2} 帧，每秒 {3} 帧，与 LiDAR 一起跟踪"),
+    ZH_HANT("{0}：第 {1} / {2} 個影格，每秒 {3} 個，與 LiDAR 一起追蹤"),
+    KO("{0}: {2}개 중 {1}번째 프레임, 초당 {3}프레임, LiDAR와 함께 추적"),
+    DE("{0}: Bild {1} von {2}, {3} Bilder pro Sekunde, gemeinsam mit dem LiDAR verfolgt"),
+    FR("{0} : image {1} sur {2}, {3} images par seconde, suivie avec le LiDAR"),
+    ES("{0}: fotograma {1} de {2}, {3} fotogramas por segundo, seguido con el LiDAR"),
+    PT("{0}: quadro {1} de {2}, {3} quadros por segundo, seguido com o LiDAR"),
+    IT("{0}: fotogramma {1} di {2}, {3} fotogrammi al secondo, seguito con il LiDAR"),
+    NL("{0}: beeld {1} van {2}, {3} beelden per seconde, samen met de LiDAR gevolgd"),
+    RU("{0}: кадр {1} из {2}, {3} кадров в секунду, отслеживание вместе с LiDAR"),
+    TR("{0}: {2} kareden {1}., saniyede {3} kare, LiDAR ile birlikte izleniyor"));
+
+SS_MSG(track_lidar_done,
+    EN("{0}: {1} of {2} sweeps followed"),
+    JA("{0}: {2} スイープ中 {1} スイープを追跡しました"),
+    ZH_HANS("{0}：{2} 帧扫描中已跟踪 {1} 帧"),
+    ZH_HANT("{0}：{2} 幀掃描中已追蹤 {1} 幀"),
+    KO("{0}: {2}개 스윕 중 {1}개를 추적했습니다"),
+    DE("{0}: {1} von {2} Sweeps verfolgt"),
+    FR("{0} : {1} balayages suivis sur {2}"),
+    ES("{0}: {1} de {2} barridos seguidos"),
+    PT("{0}: {1} de {2} passadas seguidas"),
+    IT("{0}: {1} spazzate seguite su {2}"),
+    NL("{0}: {1} van {2} sweeps gevolgd"),
+    RU("{0}: отслежено развёрток: {1} из {2}"),
+    TR("{0}: {2} süpürmeden {1} tanesi izlendi"));
+
+SS_MSG(track_rig_done,
+    EN("{0}: {1} of {2} frames posed with the LiDAR"),
+    JA("{0}: {2} フレーム中 {1} フレームの姿勢を LiDAR と一緒に求めました"),
+    ZH_HANS("{0}：{2} 帧中有 {1} 帧与 LiDAR 一起得到位姿"),
+    ZH_HANT("{0}：{2} 個影格中有 {1} 個與 LiDAR 一起得到位姿"),
+    KO("{0}: {2}개 프레임 중 {1}개의 자세를 LiDAR와 함께 구했습니다"),
+    DE("{0}: {1} von {2} Bildern gemeinsam mit dem LiDAR verortet"),
+    FR("{0} : {1} images sur {2} positionnées avec le LiDAR"),
+    ES("{0}: {1} de {2} fotogramas con pose junto con el LiDAR"),
+    PT("{0}: {1} de {2} quadros com pose junto com o LiDAR"),
+    IT("{0}: {1} fotogrammi su {2} con posa insieme al LiDAR"),
+    NL("{0}: {1} van {2} beelden geplaatst samen met de LiDAR"),
+    RU("{0}: позы для {1} из {2} кадров получены вместе с LiDAR"),
+    TR("{0}: {2} kareden {1} tanesi LiDAR ile birlikte konumlandı"));
+
+SS_MSG(track_lidar_metric,
+    EN("In metres and upright: the LiDAR measures distance and its IMU finds up."),
+    JA("メートル単位・鉛直合わせ済み: LiDAR が距離を測り、その IMU が鉛直を求めます。"),
+    ZH_HANS("以米为单位并已扶正：LiDAR 测量距离，其 IMU 确定竖直方向。"),
+    ZH_HANT("以公尺為單位並已扶正：LiDAR 測量距離，其 IMU 確定垂直方向。"),
+    KO("미터 단위이며 수직 정렬됨: LiDAR가 거리를 재고 IMU가 수직을 찾습니다."),
+    DE("In Metern und aufrecht: Das LiDAR misst die Entfernung, seine IMU bestimmt die Senkrechte."),
+    FR("En mètres et à la verticale : le LiDAR mesure les distances et son IMU trouve la verticale."),
+    ES("En metros y vertical: el LiDAR mide la distancia y su IMU halla la vertical."),
+    PT("Em metros e na vertical: o LiDAR mede a distância e sua IMU encontra a vertical."),
+    IT("In metri e in verticale: il LiDAR misura la distanza e la sua IMU trova la verticale."),
+    NL("In meters en rechtop: de LiDAR meet de afstand en zijn IMU bepaalt wat boven is."),
+    RU("В метрах и по вертикали: LiDAR измеряет расстояния, а его IMU определяет вертикаль."),
+    TR("Metre cinsinden ve dik: LiDAR mesafeyi ölçer, IMU’su dikeyi bulur."));
+
+SS_MSG(track_lidar_no_imu,
+    EN("In metres, by the LiDAR's ranges. No IMU: up is the LiDAR's own axis."),
+    JA("LiDAR の測距によるメートル単位。IMU なし: 上方向は LiDAR 自身の軸です。"),
+    ZH_HANS("以米为单位，来自 LiDAR 测距。没有 IMU：竖直方向取 LiDAR 自身的轴。"),
+    ZH_HANT("以公尺為單位，來自 LiDAR 測距。沒有 IMU：垂直方向取 LiDAR 自身的軸。"),
+    KO("LiDAR 거리 측정에 따른 미터 단위. IMU 없음: 위쪽은 LiDAR 자체의 축입니다."),
+    DE("In Metern, nach den Entfernungen des LiDAR. Keine IMU: Oben ist die Achse des LiDAR."),
+    FR("En mètres, d’après les distances du LiDAR. Pas d’IMU : le haut est l’axe du LiDAR."),
+    ES("En metros, según las distancias del LiDAR. Sin IMU: arriba es el eje del propio LiDAR."),
+    PT("Em metros, pelas distâncias do LiDAR. Sem IMU: para cima é o eixo do próprio LiDAR."),
+    IT("In metri, dalle distanze del LiDAR. Nessuna IMU: l’alto è l’asse del LiDAR."),
+    NL("In meters, volgens de afstanden van de LiDAR. Geen IMU: boven is de as van de LiDAR zelf."),
+    RU("В метрах, по дальностям LiDAR. IMU нет: верх — собственная ось LiDAR."),
+    TR("Metre cinsinden, LiDAR mesafelerine göre. IMU yok: yukarı, LiDAR’ın kendi eksenidir."));
 
 SS_MSG(track_live_raw,
     EN("In the tracker's own unit, which drifts, until the accelerometer fits."),
@@ -2734,21 +3239,6 @@ SS_MSG(track_live_bar,
     NL("{0} m"),
     RU("{0} м"),
     TR("{0} m"));
-
-SS_MSG(adaptive_off_tracked,
-    EN("Not used while the camera is tracked: frames are then spaced by how far the view moved."),
-    JA("カメラ追跡中は使いません。フレームは視野の動いた量で間隔が決まります。"),
-    ZH_HANS("跟踪相机时不使用：此时按视野移动的多少来间隔帧。"),
-    ZH_HANT("追蹤相機時不使用：此時按視野移動的多少來間隔影格。"),
-    KO("카메라를 추적할 때는 쓰지 않습니다. 프레임 간격은 시야가 움직인 정도로 정해집니다."),
-    DE("Ohne Wirkung, solange die Kamera verfolgt wird: Die Bilder werden dann danach verteilt, wie weit sich die Ansicht bewegt hat."),
-    FR("Sans effet quand la caméra est suivie : les images sont alors espacées selon le déplacement de la vue."),
-    ES("No se usa mientras se sigue la cámara: los fotogramas se espacian según cuánto se movió la vista."),
-    PT("Não é usado enquanto a câmera é rastreada: os quadros são espaçados pelo quanto a vista se moveu."),
-    IT("Non usato mentre la camera è tracciata: i fotogrammi sono distanziati in base a quanto si è spostata la vista."),
-    NL("Niet gebruikt terwijl de camera wordt gevolgd: beelden worden dan verdeeld naar hoe ver het beeld bewoog."),
-    RU("Не используется при отслеживании камеры: кадры расставляются по тому, насколько сместился вид."),
-    TR("Kamera izlenirken kullanılmaz: kareler görünümün ne kadar kaydığına göre aralanır."));
 
 SS_MSG(track_blur_note,
     EN("A frame skipped as blurry leaves a wider gap: its neighbours then share less of their view."),
@@ -3020,36 +3510,6 @@ SS_MSG(track_picture_size,
     RU("Картинка — {0} ширины"),
     TR("Görüntü genişliğin {0}"));
 
-SS_MSG(fps_na,
-    EN("N/A fps"),
-    JA("N/A fps"),
-    ZH_HANS("N/A fps"),
-    ZH_HANT("N/A fps"),
-    KO("N/A fps"),
-    DE("N/A fps"),
-    FR("N/A fps"),
-    ES("N/A fps"),
-    PT("N/A fps"),
-    IT("N/A fps"),
-    NL("N/A fps"),
-    RU("N/A fps"),
-    TR("N/A fps"));
-
-SS_MSG(fps_na_help,
-    EN("Tracking keeps frames by overlap, not at a rate: adjust Overlap below. The rate comes back when tracking is off."),
-    JA("追跡中はレートではなく重なりでフレームを残します。下の「重なり」を調整してください。追跡を切るとレートが戻ります。"),
-    ZH_HANS("跟踪时按重叠而非帧率保留帧：请调整下方的“重叠”。关闭跟踪后帧率恢复。"),
-    ZH_HANT("追蹤時按重疊而非影格率保留影格：請調整下方的「重疊」。關閉追蹤後影格率恢復。"),
-    KO("추적 중에는 속도가 아니라 겹침으로 프레임을 남깁니다. 아래 겹침을 조정하세요. 추적을 끄면 속도가 돌아옵니다."),
-    DE("Beim Verfolgen zählt die Überlappung, nicht die Rate: unten Überlappung anpassen. Ohne Verfolgen gilt die Rate wieder."),
-    FR("Le suivi garde les images par recouvrement, pas à une cadence : réglez Recouvrement ci-dessous. La cadence revient sans suivi."),
-    ES("El seguimiento conserva fotogramas por solape, no por frecuencia: ajuste Solape abajo. La frecuencia vuelve sin seguimiento."),
-    PT("O rastreio mantém quadros por sobreposição, não por taxa: ajuste Sobreposição abaixo. A taxa volta sem rastreio."),
-    IT("Il tracciamento tiene i fotogrammi per sovrapposizione, non a frequenza: regola Sovrapposizione sotto. Senza tracciamento torna la frequenza."),
-    NL("Volgen bewaart beelden op overlap, niet op tempo: pas hieronder Overlap aan. Zonder volgen geldt het tempo weer."),
-    RU("При отслеживании кадры отбираются по перекрытию, а не по частоте: настройте «Перекрытие» ниже. Без отслеживания частота вернётся."),
-    TR("İzlerken kareler hıza göre değil örtüşmeye göre tutulur: aşağıdan Örtüşme’yi ayarlayın. İzleme kapanınca hız geri gelir."));
-
 SS_MSG(track_overlap,
     EN("Overlap"),
     JA("重なり"),
@@ -3081,19 +3541,19 @@ SS_MSG(track_overlap_help,
     TR("Tutulan her karenin bir sonrakiyle paylaştığı görünüm oranı. Yükseldikçe daha çok kare tutulur: daha sağlam, daha yavaş ve büyük. Çoğu çekim için 0.8 uygundur."));
 
 SS_MSG(track_use,
-    EN("Use in mapping"),
-    JA("マッピングでの利用"),
-    ZH_HANS("用于建图"),
-    ZH_HANT("用於建圖"),
-    KO("매핑에 사용"),
-    DE("Im Mapping nutzen"),
-    FR("Usage au mappage"),
-    ES("Uso en el mapeo"),
-    PT("Uso no mapeamento"),
-    IT("Uso nella mappatura"),
-    NL("Gebruik bij mappen"),
-    RU("Учёт при построении"),
-    TR("Haritalamada kullan"));
+    EN("Use SLAM tracks"),
+    JA("SLAM の軌跡の利用"),
+    ZH_HANS("使用 SLAM 轨迹"),
+    ZH_HANT("使用 SLAM 軌跡"),
+    KO("SLAM 경로 사용"),
+    DE("SLAM-Wege nutzen"),
+    FR("Usage des trajets SLAM"),
+    ES("Uso de recorridos SLAM"),
+    PT("Uso dos percursos SLAM"),
+    IT("Uso dei percorsi SLAM"),
+    NL("SLAM-paden gebruiken"),
+    RU("Пути SLAM"),
+    TR("SLAM yollarının kullanımı"));
 
 SS_MSG(track_use_help,
     EN("Which tracked chunks the reconstruction starts from and checks pairs against. Frames are chosen by the track either way."),
@@ -3231,19 +3691,19 @@ SS_MSG(track_use_all_help,
     TR("Ölçeği nasıl bulunmuş olursa olsun izlenen her parça."));
 
 SS_MSG(adaptive_range,
-    EN("Spread"),
-    JA("振れ幅"),
-    ZH_HANS("浮动范围"),
-    ZH_HANT("浮動範圍"),
-    KO("변동 폭"),
-    DE("Spanne"),
-    FR("Amplitude"),
-    ES("Margen"),
-    PT("Margem"),
-    IT("Escursione"),
-    NL("Spreiding"),
-    RU("Разброс"),
-    TR("Aralık"));
+    EN("Motion spread"),
+    JA("動きによる振れ幅"),
+    ZH_HANS("随运动的浮动范围"),
+    ZH_HANT("隨運動的浮動範圍"),
+    KO("움직임에 따른 변동 폭"),
+    DE("Spanne bei Bewegung"),
+    FR("Amplitude selon le mouvement"),
+    ES("Margen por movimiento"),
+    PT("Margem por movimento"),
+    IT("Escursione per movimento"),
+    NL("Spreiding bij beweging"),
+    RU("Разброс по движению"),
+    TR("Harekete göre aralık"));
 
 SS_MSG(adaptive_range_help,
     EN("How far the rate may stray from the average, either way. 4 lets it "
@@ -4771,36 +5231,6 @@ SS_MSG(mask_dilate_help,
     NL("Vergroot uitgesloten objecten met een percentage van hun grootte om kleurrandjes te verwijderen. 0% behoudt de oorspronkelijke omtrek."),
     RU("Расширяет исключаемые объекты на процент от их размера, убирая цветную кайму. 0% сохраняет исходный контур."),
     TR("Renk saçaklarını gidermek için dışlanan nesneleri boyutlarının yüzdesi kadar genişletir. %0 özgün sınırı korur."));
-
-SS_MSG(mask_max_size,
-    EN("Mask size limit"),
-    JA("マスクのサイズ上限"),
-    ZH_HANS("蒙版尺寸上限"),
-    ZH_HANT("遮罩尺寸上限"),
-    KO("마스크 크기 제한"),
-    DE("Maximale Maskengröße"),
-    FR("Taille maximale du masque"),
-    ES("Tamaño máximo de la máscara"),
-    PT("Tamanho máximo da máscara"),
-    IT("Dimensione massima della maschera"),
-    NL("Maximale maskergrootte"),
-    RU("Максимальный размер маски"),
-    TR("Maske boyutu sınırı"));
-
-SS_MSG(mask_max_size_help,
-    EN("Caps the working mask’s longest side. Smaller is faster with coarser edges. Output keeps source resolution. 0 disables the cap."),
-    JA("処理用マスクの長辺を制限します。小さいほど速くなり、輪郭は粗くなります。出力は元の解像度です。0 で無制限。"),
-    ZH_HANS("限制处理时蒙版的最长边。越小越快，边缘也越粗。输出保留原分辨率。0 表示不限。"),
-    ZH_HANT("限制處理時遮罩的最長邊。越小越快，邊緣也越粗。輸出保留原解析度。0 表示不限。"),
-    KO("처리용 마스크의 긴 변을 제한합니다. 작을수록 빠르고 가장자리가 거칩니다. 출력은 원본 해상도입니다. 0이면 제한 없음."),
-    DE("Längste Seite der Arbeitsmaske. Kleiner ist schneller und gröber. Ausgabe in Originalauflösung. 0 = kein Limit."),
-    FR("Côté long du masque de travail. Plus petit est plus rapide et moins précis. Sortie en résolution d’origine. 0 = sans limite."),
-    ES("Lado largo de la máscara de trabajo. Menor es más rápido y da bordes toscos. Salida a resolución original. 0 = sin límite."),
-    PT("Limita o lado maior da máscara de trabalho. Menor é mais rápido e dá bordas mais grosseiras. Saída na resolução original. 0 desativa o limite."),
-    IT("Lato lungo della maschera di lavoro. Più piccolo è più veloce e meno preciso. Uscita a risoluzione originale. 0 = senza limite."),
-    NL("Begrenst de lange zijde van het werkmasker. Kleiner is sneller met grovere randen. Uitvoer op bronresolutie. 0 schakelt de limiet uit."),
-    RU("Предел длинной стороны рабочей маски. Меньше — быстрее, края грубее. Выход в исходном разрешении. 0 снимает ограничение."),
-    TR("İşleme maskesinin uzun kenarını sınırlar. Küçük değer hızlandırır, kenarları kabalaştırır. Çıktı kaynak çözünürlüğündedir. 0 sınırı kaldırır."));
 
 SS_MSG(mask_memory,
     EN("Track objects named in text"),
@@ -7388,24 +7818,6 @@ SS_MSG(preview_try_it,
     PT("Testar"),        IT("Prova"),        NL("Uitproberen"),  RU("Проверить"),
     TR("Dene"));
 
-// Shown in the preview when this machine has no in-process video decoding, so
-// the frame has to come from ffmpeg, and ffmpeg is not there either.
-// {0} the command that was looked for.
-SS_MSG(preview_needs_ffmpeg,
-    EN("This video can only be read here with ffmpeg, which was not found ('{0}').\nInstall it, or set its path under Tool locations."),
-    JA("この動画をここで読むには ffmpeg が必要ですが、見つかりませんでした（{0}）。\nffmpeg を入れるか、「外部ツールの場所」でパスを指定してください。"),
-    ZH_HANS("这里只能用 ffmpeg 读取该视频，但没有找到它（{0}）。\n请安装 ffmpeg，或在“工具位置”中指定它的路径。"),
-    ZH_HANT("這裡只能用 ffmpeg 讀取該影片，但沒有找到它（{0}）。\n請安裝 ffmpeg，或在「工具位置」中指定它的路徑。"),
-    KO("이 동영상은 여기서 ffmpeg으로만 읽을 수 있는데 ffmpeg을 찾지 못했습니다({0}). ffmpeg을 설치하거나 '도구 위치'에서 경로를 지정하세요."),
-    DE("Dieses Video lässt sich hier nur mit ffmpeg lesen, und ffmpeg wurde nicht gefunden ('{0}').\nInstallieren Sie es, oder tragen Sie seinen Pfad unter \"Speicherorte der Werkzeuge\" ein."),
-    FR("Cette vidéo ne peut être lue ici qu'avec ffmpeg, qui est introuvable (« {0} »).\nInstallez-le, ou indiquez son chemin sous « Emplacement des outils »."),
-    ES("Aquí este vídeo solo se puede leer con ffmpeg, que no se ha encontrado («{0}»).\nInstálelo, o indique su ruta en «Ubicación de las herramientas»."),
-    PT("Aqui este vídeo só pode ser lido com o ffmpeg, que não foi encontrado (\"{0}\").\nInstale-o, ou informe o caminho dele em \"Local das ferramentas\"."),
-    IT("Qui questo video si può leggere solo con ffmpeg, che non è stato trovato (\"{0}\").\nLo installi, oppure indichi il suo percorso in \"Percorsi degli strumenti\"."),
-    NL("Deze video kan hier alleen met ffmpeg worden gelezen, en ffmpeg is niet gevonden ('{0}').\nInstalleer het, of geef het pad op onder \"Locatie van hulpprogramma's\"."),
-    RU("Здесь это видео читается только через ffmpeg, а он не найден («{0}»).\nУстановите его или укажите путь в разделе «Расположение инструментов»."),
-    TR("Bu video burada yalnızca ffmpeg ile okunabilir, ffmpeg ise bulunamadı ('{0}').\nKurun ya da yolunu \"Araç konumları\" altında belirtin."));
-
 // Neither the built-in decoder nor ffmpeg produced a picture.
 SS_MSG(preview_frame_unreadable,
     EN("No frame could be read from this video."),
@@ -7479,6 +7891,75 @@ SS_MSG(preview_kept_fraction,
     NL("{0}% van het beeld blijft over"),
     RU("остаётся {0}% кадра"),
     TR("karenin %{0}'i tutuluyor"));
+
+// "Try the mask" on a frame without the thing to remove, which is no error:
+// nothing else is masked, only fixed areas are, or only features-only areas.
+SS_MSG(preview_nothing_to_remove,
+    EN("Nothing to remove was found on this frame."),
+    JA("このフレームには取り除く対象が見つかりませんでした。"),
+    ZH_HANS("这一帧上没有找到要移除的内容。"),
+    ZH_HANT("這一影格上沒有找到要移除的內容。"),
+    KO("이 프레임에서 제거할 것을 찾지 못했습니다."),
+    DE("Auf diesem Bild wurde nichts zu Entfernendes gefunden."),
+    FR("Rien à retirer n'a été trouvé sur cette image."),
+    ES("No se encontró nada que quitar en este fotograma."),
+    PT("Nada a remover foi encontrado neste quadro."),
+    IT("In questo fotogramma non è stato trovato nulla da rimuovere."),
+    NL("Op dit beeld is niets gevonden om te verwijderen."),
+    RU("На этом кадре не найдено ничего, что нужно убрать."),
+    TR("Bu karede kaldırılacak bir şey bulunamadı."));
+
+SS_MSG(preview_only_fixed_areas,
+    EN("Only the fixed areas are removed; nothing else to remove was found on "
+       "this frame."),
+    JA("固定領域だけが取り除かれます。このフレームには他に取り除く対象が"
+       "見つかりませんでした。"),
+    ZH_HANS("只移除了固定区域；这一帧上没有找到其他要移除的内容。"),
+    ZH_HANT("只移除了固定區域；這一影格上沒有找到其他要移除的內容。"),
+    KO("고정 영역만 제거됩니다. 이 프레임에서 그 밖에 제거할 것은 찾지 "
+       "못했습니다."),
+    DE("Nur die festen Bereiche werden entfernt; sonst wurde auf diesem Bild "
+       "nichts zu Entfernendes gefunden."),
+    FR("Seules les zones fixes sont retirées ; rien d'autre à retirer n'a été "
+       "trouvé sur cette image."),
+    ES("Solo se quitan las zonas fijas; no se encontró nada más que quitar en "
+       "este fotograma."),
+    PT("Só as áreas fixas são removidas; nada mais a remover foi encontrado "
+       "neste quadro."),
+    IT("Vengono rimosse solo le zone fisse; in questo fotogramma non è stato "
+       "trovato altro da rimuovere."),
+    NL("Alleen de vaste gebieden worden verwijderd; verder is op dit beeld "
+       "niets gevonden om te verwijderen."),
+    RU("Убраны только постоянные участки; ничего другого, что нужно убрать, "
+       "на этом кадре не найдено."),
+    TR("Yalnızca sabit alanlar kaldırılıyor; bu karede kaldırılacak başka bir "
+       "şey bulunamadı."));
+
+SS_MSG(preview_only_features_found,
+    EN("Nothing to remove was found on this frame, only areas hidden from the "
+       "reconstruction (hatched amber)."),
+    JA("このフレームには取り除く対象が見つからず、再構成から隠す部分（琥珀色の"
+       "斜線）だけが見つかりました。"),
+    ZH_HANS("这一帧上没有找到要移除的内容，只找到重建时避开的区域（琥珀色斜线）。"),
+    ZH_HANT("這一影格上沒有找到要移除的內容，只找到重建時避開的區域（琥珀色斜線）。"),
+    KO("이 프레임에서 제거할 것은 찾지 못했고, 재구성에서 빼는 부분(호박색 "
+       "빗금)만 찾았습니다."),
+    DE("Auf diesem Bild wurde nichts zu Entfernendes gefunden, nur Bereiche, die "
+       "vor der Rekonstruktion verborgen werden (bernsteinfarben schraffiert)."),
+    FR("Rien à retirer n'a été trouvé sur cette image, seulement des zones "
+       "cachées à la reconstruction (hachurées d'ambre)."),
+    ES("No se encontró nada que quitar en este fotograma, solo zonas que se "
+       "ocultan a la reconstrucción (rayadas en ámbar)."),
+    PT("Nada a remover foi encontrado neste quadro, só áreas escondidas da "
+       "reconstrução (hachuradas em âmbar)."),
+    IT("In questo fotogramma non è stato trovato nulla da rimuovere, solo aree "
+       "nascoste alla ricostruzione (tratteggio ambra)."),
+    NL("Op dit beeld is niets gevonden om te verwijderen, alleen gebieden die "
+       "voor de reconstructie verborgen zijn (amberkleurig gearceerd)."),
+    RU("На этом кадре не найдено ничего, что нужно убрать, — только области, "
+       "скрытые от реконструкции (янтарная штриховка)."),
+    TR("Bu karede kaldırılacak bir şey bulunamadı, yalnızca yeniden kurmadan "
+       "gizlenen alanlar var (kehribar tarama)."));
 
 SS_MSG(preview_features_only_help,
     EN("What the reconstruction takes no feature point from, though training "
@@ -9677,36 +10158,6 @@ SS_MSG(fallbacks_section_caption,
     RU("Попробуйте эти параметры при сбое декодирования или реконструкции."),
     TR("Kod çözme veya yeniden oluşturma başarısız olursa bu seçenekleri deneyin."));
 
-SS_MSG(sfm_subprocess,
-    EN("Reconstruct in a separate process"),
-    JA("再構成を別プロセスで行う"),
-    ZH_HANS("在单独的进程中重建"),
-    ZH_HANT("在另一個行程中重建"),
-    KO("재구성을 별도 프로세스에서"),
-    DE("Rekonstruktion in einem eigenen Prozess"),
-    FR("Reconstruire dans un processus séparé"),
-    ES("Reconstruir en un proceso aparte"),
-    PT("Reconstruir num processo separado"),
-    IT("Ricostruire in un processo separato"),
-    NL("Reconstructie in een apart proces"),
-    RU("Реконструкция в отдельном процессе"),
-    TR("Yeniden yapılandırmayı ayrı bir süreçte yap"));
-
-SS_MSG(sfm_subprocess_help,
-    EN("Runs reconstruction in a child process to contain driver crashes and release its memory on exit. Progress updates are slower."),
-    JA("再構成を子プロセスで実行し、ドライバーの異常終了の影響を抑え、終了時にメモリを解放します。進捗更新は遅くなります。"),
-    ZH_HANS("在子进程中运行重建，隔离驱动崩溃并在结束时释放内存。进度更新较慢。"),
-    ZH_HANT("在子程序中執行重建，隔離驅動程式崩潰並在結束時釋放記憶體。進度更新較慢。"),
-    KO("재구성을 자식 프로세스로 실행해 드라이버 충돌의 영향을 줄이고 종료 시 메모리를 반환합니다. 진행 상황 갱신은 느려집니다."),
-    DE("Führt die Rekonstruktion als Kindprozess aus: begrenzt Treiberabstürze und gibt danach den Speicher frei. Fortschrittsmeldungen sind langsamer."),
-    FR("Exécute la reconstruction dans un processus enfant pour isoler les plantages du pilote et libérer sa mémoire à la fin. Le suivi est plus lent."),
-    ES("Ejecuta la reconstrucción en un proceso hijo para aislar fallos del controlador y liberar su memoria al terminar. El progreso se actualiza más lento."),
-    PT("Executa a reconstrução num processo filho para isolar falhas do driver e libertar a memória ao terminar. O progresso atualiza mais devagar."),
-    IT("Esegue la ricostruzione in un processo figlio per isolare i crash del driver e liberare la memoria al termine. Aggiornamenti meno rapidi."),
-    NL("Voert reconstructie in een kindproces uit om drivercrashes te isoleren en daarna geheugen vrij te geven. Voortgang wordt trager bijgewerkt."),
-    RU("Запускает реконструкцию в дочернем процессе: изолирует сбои драйвера и освобождает память при выходе. Прогресс обновляется реже."),
-    TR("Yeniden oluşturmayı alt süreçte çalıştırarak sürücü çökmelerini yalıtır ve bitince belleği bırakır. İlerleme güncellemeleri daha yavaştır."));
-
 SS_MSG(sfm_ba_cpu,
     EN("Bundle adjustment on the CPU"),
     JA("バンドル調整を CPU で行う"),
@@ -9738,68 +10189,68 @@ SS_MSG(sfm_ba_cpu_help,
     TR("En büyük adımı CPU üzerinde çözer. Daha yavaştır, ancak GPU sürücü sıfırlaması ve kaynak çekişmesini önler. GPU hataları da otomatik geçiş başlatır."));
 
 SS_MSG(use_ffmpeg,
-    EN("Extract frames with ffmpeg"),
-    JA("フレームの切り出しに ffmpeg を使う"),
-    ZH_HANS("用 ffmpeg 抽取帧"),
-    ZH_HANT("用 ffmpeg 抽取影格"),
-    KO("ffmpeg으로 프레임 추출"),
-    DE("Bilder mit ffmpeg extrahieren"),
-    FR("Extraire les images avec ffmpeg"),
-    ES("Extraer los fotogramas con ffmpeg"),
-    PT("Extrair os quadros com ffmpeg"),
-    IT("Estrarre i fotogrammi con ffmpeg"),
-    NL("Beelden met ffmpeg uithalen"),
-    RU("Извлекать кадры через ffmpeg"),
-    TR("Kareleri ffmpeg ile çıkar"));
+    EN("Extract frames with FFmpeg"),
+    JA("フレームの切り出しに FFmpeg を使う"),
+    ZH_HANS("用 FFmpeg 抽取帧"),
+    ZH_HANT("用 FFmpeg 抽取影格"),
+    KO("FFmpeg으로 프레임 추출"),
+    DE("Bilder mit FFmpeg extrahieren"),
+    FR("Extraire les images avec FFmpeg"),
+    ES("Extraer los fotogramas con FFmpeg"),
+    PT("Extrair os quadros com FFmpeg"),
+    IT("Estrarre i fotogrammi con FFmpeg"),
+    NL("Beelden met FFmpeg uithalen"),
+    RU("Извлекать кадры через FFmpeg"),
+    TR("Kareleri FFmpeg ile çıkar"));
 
 SS_MSG(use_ffmpeg_help,
-    EN("Use an external ffmpeg instead of decoding on the GPU. Worth trying "
+    EN("Use an external FFmpeg instead of decoding on the GPU. Worth trying "
        "for a codec or colour transfer the driver mishandles."),
-    JA("GPU でデコードする代わりに外部の ffmpeg を使います。ドライバの扱いが"
+    JA("GPU でデコードする代わりに外部の FFmpeg を使います。ドライバの扱いが"
        "おかしいコーデックや色変換特性のときに試す価値があります。"),
-    ZH_HANS("改用外部 ffmpeg，而不在 GPU 上解码。遇到驱动处理不当的编解码器或"
+    ZH_HANS("改用外部 FFmpeg，而不在 GPU 上解码。遇到驱动处理不当的编解码器或"
             "色彩传递特性时值得一试。"),
-    ZH_HANT("改用外部 ffmpeg，而不在 GPU 上解碼。遇到驅動處理不當的編解碼器或"
+    ZH_HANT("改用外部 FFmpeg，而不在 GPU 上解碼。遇到驅動處理不當的編解碼器或"
             "色彩傳遞特性時值得一試。"),
-    KO("GPU에서 디코딩하는 대신 외부 ffmpeg을 씁니다. 드라이버가 잘못 다루는 "
+    KO("GPU에서 디코딩하는 대신 외부 FFmpeg을 씁니다. 드라이버가 잘못 다루는 "
        "코덱이나 색 전달 특성일 때 시도해 볼 만합니다."),
-    DE("Ein externes ffmpeg statt der GPU-Dekodierung benutzen. Einen Versuch "
+    DE("Ein externes FFmpeg statt der GPU-Dekodierung benutzen. Einen Versuch "
        "wert bei einem Codec oder einer Farbübertragung, mit denen der Treiber "
        "nicht zurechtkommt."),
-    FR("Utiliser un ffmpeg externe plutôt que le décodage sur le GPU. À "
+    FR("Utiliser un FFmpeg externe plutôt que le décodage sur le GPU. À "
        "essayer pour un codec ou une fonction de transfert que le pilote gère "
        "mal."),
-    ES("Usar un ffmpeg externo en lugar de decodificar en la GPU. Vale la pena "
+    ES("Usar un FFmpeg externo en lugar de decodificar en la GPU. Vale la pena "
        "probarlo con un códec o una transferencia de color que el controlador "
        "maneje mal."),
-    PT("Usar um ffmpeg externo em vez de decodificar na GPU. Vale tentar com "
+    PT("Usar um FFmpeg externo em vez de decodificar na GPU. Vale tentar com "
        "um codec ou uma transferência de cor que o driver trate mal."),
-    IT("Usare un ffmpeg esterno invece della decodifica su GPU. Vale la pena "
+    IT("Usare un FFmpeg esterno invece della decodifica su GPU. Vale la pena "
        "provarlo per un codec o una funzione di trasferimento che il driver "
        "gestisce male."),
-    NL("Een externe ffmpeg gebruiken in plaats van decoderen op de GPU. Het "
+    NL("Een externe FFmpeg gebruiken in plaats van decoderen op de GPU. Het "
        "proberen waard bij een codec of kleuroverdracht die het "
        "stuurprogramma verkeerd aanpakt."),
-    RU("Использовать внешний ffmpeg вместо декодирования на GPU. Стоит "
+    RU("Использовать внешний FFmpeg вместо декодирования на GPU. Стоит "
        "попробовать при кодеке или передаточной функции цвета, с которыми "
        "драйвер справляется плохо."),
-    TR("GPU'da çözmek yerine harici bir ffmpeg kullanın. Sürücünün yanlış "
+    TR("GPU'da çözmek yerine harici bir FFmpeg kullanın. Sürücünün yanlış "
        "işlediği bir kodek veya renk aktarımı için denemeye değer."));
 
 SS_MSG(use_ffmpeg_always,
-    EN("This build always uses ffmpeg for video."),
-    JA("このビルドは動画に常に ffmpeg を使います。"),
-    ZH_HANS("这个版本处理视频时始终使用 ffmpeg。"),
-    ZH_HANT("這個版本處理影片時始終使用 ffmpeg。"),
-    KO("이 빌드는 동영상에 항상 ffmpeg을 씁니다."),
-    DE("Dieser Build benutzt für Video immer ffmpeg."),
-    FR("Cette version utilise toujours ffmpeg pour la vidéo."),
-    ES("Esta compilación siempre usa ffmpeg para el vídeo."),
-    PT("Esta compilação sempre usa ffmpeg para vídeo."),
-    IT("Questa build usa sempre ffmpeg per il video."),
-    NL("Deze build gebruikt voor video altijd ffmpeg."),
-    RU("Эта сборка всегда использует ffmpeg для видео."),
-    TR("Bu sürüm video için her zaman ffmpeg kullanır."));
+    EN("This build always uses FFmpeg for video."),
+    JA("このビルドは動画に常に FFmpeg を使います。"),
+    ZH_HANS("这个版本处理视频时始终使用 FFmpeg。"),
+    ZH_HANT("這個版本處理影片時始終使用 FFmpeg。"),
+    KO("이 빌드는 동영상에 항상 FFmpeg을 씁니다."),
+    DE("Dieser Build benutzt für Video immer FFmpeg."),
+    FR("Cette version utilise toujours FFmpeg pour la vidéo."),
+    ES("Esta compilación siempre usa FFmpeg para el vídeo."),
+    PT("Esta compilação sempre usa FFmpeg para vídeo."),
+    IT("Questa build usa sempre FFmpeg per il video."),
+    NL("Deze build gebruikt voor video altijd FFmpeg."),
+    RU("Эта сборка всегда использует FFmpeg для видео."),
+    TR("Bu sürüm video için her zaman FFmpeg kullanır."));
 
 // ===========================================================================
 // Advanced: external COLMAP
@@ -10650,35 +11101,35 @@ SS_MSG(colmap_executable,
     TR("colmap çalıştırılabiliri"));
 
 SS_MSG(ffmpeg_executable,
-    EN("ffmpeg executable"),
-    JA("ffmpeg の実行ファイル"),
-    ZH_HANS("ffmpeg 可执行文件"),
-    ZH_HANT("ffmpeg 執行檔"),
-    KO("ffmpeg 실행 파일"),
-    DE("ffmpeg-Programmdatei"),
-    FR("exécutable ffmpeg"),
-    ES("ejecutable de ffmpeg"),
-    PT("executável do ffmpeg"),
-    IT("eseguibile ffmpeg"),
-    NL("ffmpeg-programma"),
-    RU("исполняемый файл ffmpeg"),
-    TR("ffmpeg çalıştırılabiliri"));
+    EN("FFmpeg executable"),
+    JA("FFmpeg の実行ファイル"),
+    ZH_HANS("FFmpeg 可执行文件"),
+    ZH_HANT("FFmpeg 執行檔"),
+    KO("FFmpeg 실행 파일"),
+    DE("FFmpeg-Programmdatei"),
+    FR("exécutable FFmpeg"),
+    ES("ejecutable de FFmpeg"),
+    PT("executável do FFmpeg"),
+    IT("eseguibile FFmpeg"),
+    NL("FFmpeg-programma"),
+    RU("исполняемый файл FFmpeg"),
+    TR("FFmpeg çalıştırılabiliri"));
 
 SS_MSG(ffmpeg_executable_help_fallback,
-    EN("Only used when frame extraction falls back to ffmpeg."),
-    JA("フレームの切り出しが ffmpeg にフォールバックしたときだけ使われます。"),
-    ZH_HANS("只有当抽帧回退到 ffmpeg 时才会用到。"),
-    ZH_HANT("只有當抽格回退到 ffmpeg 時才會用到。"),
-    KO("프레임 추출이 ffmpeg으로 넘어갈 때만 쓰입니다."),
-    DE("Wird nur benutzt, wenn die Bildextraktion auf ffmpeg zurückfällt."),
-    FR("Utilisé seulement quand l'extraction des images retombe sur ffmpeg."),
-    ES("Solo se usa cuando la extracción de fotogramas recurre a ffmpeg."),
-    PT("Só é usado quando a extração de quadros recorre ao ffmpeg."),
-    IT("Usato solo quando l'estrazione dei fotogrammi ripiega su ffmpeg."),
+    EN("Only used when frame extraction falls back to FFmpeg."),
+    JA("フレームの切り出しが FFmpeg にフォールバックしたときだけ使われます。"),
+    ZH_HANS("只有当抽帧回退到 FFmpeg 时才会用到。"),
+    ZH_HANT("只有當抽格回退到 FFmpeg 時才會用到。"),
+    KO("프레임 추출이 FFmpeg으로 넘어갈 때만 쓰입니다."),
+    DE("Wird nur benutzt, wenn die Bildextraktion auf FFmpeg zurückfällt."),
+    FR("Utilisé seulement quand l'extraction des images retombe sur FFmpeg."),
+    ES("Solo se usa cuando la extracción de fotogramas recurre a FFmpeg."),
+    PT("Só é usado quando a extração de quadros recorre ao FFmpeg."),
+    IT("Usato solo quando l'estrazione dei fotogrammi ripiega su FFmpeg."),
     NL("Wordt alleen gebruikt als het uithalen van beelden terugvalt op "
-       "ffmpeg."),
-    RU("Используется, только если извлечение кадров переходит на ffmpeg."),
-    TR("Yalnızca kare çıkarma ffmpeg'e düştüğünde kullanılır."));
+       "FFmpeg."),
+    RU("Используется, только если извлечение кадров переходит на FFmpeg."),
+    TR("Yalnızca kare çıkarma FFmpeg'e düştüğünde kullanılır."));
 
 SS_MSG(ffmpeg_executable_help_always,
     EN("Used to extract frames from video."),
@@ -12020,6 +12471,129 @@ SS_MSG(geom_model_spirula_b_blurb,
     TR("156 MB, görüntü başına yaklaşık 0,2 sn. Varsayılan: balık gözü ve bozuk "
        "kareleri olduğu gibi okur; metrik derinlik, gökyüzü referanssız."));
 
+SS_MSG(geom_model_spirula_s,
+    EN("Spirula small"),
+    JA("Spirula スモール"), ZH_HANS("Spirula 小"), ZH_HANT("Spirula 小"),
+    KO("Spirula 스몰"),     DE("Spirula klein"),
+    FR("Spirula petit"),    ES("Spirula pequeño"),
+    PT("Spirula pequeno"),  IT("Spirula piccolo"),
+    NL("Spirula klein"),    RU("Spirula малая"),
+    TR("Spirula küçük"));
+
+SS_MSG(geom_model_spirula_s_blurb,
+    EN("46 MB, about a fifth faster than base. Reads fisheye and distorted frames "
+       "as they are; metric depth, and the sky as no ground truth."),
+    JA("46 MB。ベースより約 2 割速くなります。魚眼や歪んだフレームをそのまま読みます。"
+       "深度は実寸で、空は「正解なし」になります。"),
+    ZH_HANS("46 MB，比中号约快两成。直接读取鱼眼和畸变画面；深度为真实尺度，"
+            "天空写成“无真值”。"),
+    ZH_HANT("46 MB，比中號約快兩成。直接讀取魚眼和畸變畫面；深度為真實尺度，"
+            "天空寫成「無真值」。"),
+    KO("46 MB, 베이스보다 약 20% 빠릅니다. 어안과 왜곡된 프레임을 그대로 읽습니다. "
+       "깊이는 실측 단위이고 하늘은 정답 없음입니다."),
+    DE("46 MB, etwa ein Fünftel schneller als mittel. Liest Fischaugen- und "
+       "verzeichnete Bilder direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
+    FR("46 Mo, environ un cinquième plus rapide que moyen. Lit les images fisheye et "
+       "déformées telles quelles ; profondeur métrique, ciel sans vérité."),
+    ES("46 MB, un quinto más rápido que medio. Lee cuadros de ojo de pez y "
+       "distorsionados tal cual; profundidad métrica y el cielo sin verdad."),
+    PT("46 MB, cerca de um quinto mais rápido que médio. Lê quadros olho-de-peixe e "
+       "distorcidos como estão; profundidade métrica e o céu sem verdade."),
+    IT("46 MB, circa un quinto più veloce del medio. Legge fotogrammi fisheye e "
+       "distorti così come sono; profondità metrica, il cielo senza verità."),
+    NL("46 MB, ongeveer een vijfde sneller dan middel. Leest fisheye- en vervormde "
+       "beelden zoals ze zijn; metrische diepte, de lucht zonder referentie."),
+    RU("46 МБ, примерно на пятую часть быстрее средней. Берёт «рыбий глаз» и "
+       "искажённые кадры как есть; метрическая глубина, небо без эталона."),
+    TR("46 MB, ortadan yaklaşık beşte bir hızlı. Balık gözü ve bozuk kareleri olduğu "
+       "gibi okur; metrik derinlik, gökyüzü referanssız."));
+
+SS_MSG(geom_model_spirula_b_fast,
+    EN("Spirula base, fast"),
+    JA("Spirula ベース・高速"),
+    ZH_HANS("Spirula 中（快速）"),
+    ZH_HANT("Spirula 中（快速）"),
+    KO("Spirula 베이스, 빠름"),
+    DE("Spirula mittel, schnell"),
+    FR("Spirula moyen, rapide"),
+    ES("Spirula medio, rápido"),
+    PT("Spirula médio, rápido"),
+    IT("Spirula medio, veloce"),
+    NL("Spirula middel, snel"),
+    RU("Spirula средняя, быстрая"),
+    TR("Spirula orta, hızlı"));
+
+SS_MSG(geom_model_spirula_b_fast_blurb,
+    EN("Spirula base at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula base too."),
+    JA("Spirula ベース を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula ベース もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 中，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 中。"),
+    ZH_HANT("以半解析度執行 Spirula 中，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 中。"),
+    KO("Spirula 베이스를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 베이스도 내려받습니다."),
+    DE("Spirula mittel in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula mittel mit."),
+    FR("Spirula moyen à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula moyen."),
+    ES("Spirula medio a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula medio."),
+    PT("Spirula médio a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula médio."),
+    IT("Spirula medio a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula medio."),
+    NL("Spirula middel op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula middel."),
+    RU("Spirula средняя в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula средняя."),
+    TR("Yarı çözünürlükte Spirula orta, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula orta da indirilir."));
+
+SS_MSG(geom_model_spirula_s_fast,
+    EN("Spirula small, fast"),
+    JA("Spirula スモール・高速"),
+    ZH_HANS("Spirula 小（快速）"),
+    ZH_HANT("Spirula 小（快速）"),
+    KO("Spirula 스몰, 빠름"),
+    DE("Spirula klein, schnell"),
+    FR("Spirula petit, rapide"),
+    ES("Spirula pequeño, rápido"),
+    PT("Spirula pequeno, rápido"),
+    IT("Spirula piccolo, veloce"),
+    NL("Spirula klein, snel"),
+    RU("Spirula малая, быстрая"),
+    TR("Spirula küçük, hızlı"));
+
+SS_MSG(geom_model_spirula_s_fast_blurb,
+    EN("Spirula small at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula small too."),
+    JA("Spirula スモール を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula スモール もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 小，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 小。"),
+    ZH_HANT("以半解析度執行 Spirula 小，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 小。"),
+    KO("Spirula 스몰를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 스몰도 내려받습니다."),
+    DE("Spirula klein in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula klein mit."),
+    FR("Spirula petit à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula petit."),
+    ES("Spirula pequeño a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula pequeño."),
+    PT("Spirula pequeno a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula pequeno."),
+    IT("Spirula piccolo a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula piccolo."),
+    NL("Spirula klein op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula klein."),
+    RU("Spirula малая в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula малая."),
+    TR("Yarı çözünürlükte Spirula küçük, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula küçük da indirilir."));
+
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
     JA("MoGe-2 ベース"), ZH_HANS("MoGe-2 中"), ZH_HANT("MoGe-2 中"),
@@ -12317,6 +12891,34 @@ SS_MSG(geom_model_first,
     NL("het geometriemodel is nog niet gedownload"),
     RU("модель геометрии ещё не скачана"),
     TR("geometri modeli henüz indirilmedi"));
+
+SS_MSG(geom_file_first,
+    EN("the geometry model file was not found"),
+    JA("ジオメトリのモデルのファイルが見つかりません"),
+    ZH_HANS("找不到几何模型文件"), ZH_HANT("找不到幾何模型檔案"),
+    KO("기하 모델 파일을 찾을 수 없습니다"),
+    DE("die Datei des Geometriemodells wurde nicht gefunden"),
+    FR("le fichier du modèle de géométrie est introuvable"),
+    ES("no se encuentra el archivo del modelo de geometría"),
+    PT("o arquivo do modelo de geometria não foi encontrado"),
+    IT("il file del modello di geometria non è stato trovato"),
+    NL("het bestand van het geometriemodel is niet gevonden"),
+    RU("файл модели геометрии не найден"),
+    TR("geometri modeli dosyası bulunamadı"));
+
+SS_MSG(geom_file_missing,
+    EN("Model file not found: {0}"),
+    JA("モデルのファイルが見つかりません: {0}"),
+    ZH_HANS("找不到模型文件：{0}"), ZH_HANT("找不到模型檔案：{0}"),
+    KO("모델 파일을 찾을 수 없습니다: {0}"),
+    DE("Modelldatei nicht gefunden: {0}"),
+    FR("Fichier du modèle introuvable : {0}"),
+    ES("No se encuentra el archivo del modelo: {0}"),
+    PT("Arquivo do modelo não encontrado: {0}"),
+    IT("File del modello non trovato: {0}"),
+    NL("Modelbestand niet gevonden: {0}"),
+    RU("Файл модели не найден: {0}"),
+    TR("Model dosyası bulunamadı: {0}"));
 
 SS_MSG(geom_write_normals,
     EN("Normal maps"),
@@ -12709,19 +13311,19 @@ SS_MSG(preset_ds_360,
     TR("360 kamera"));
 
 SS_MSG(preset_ds_360_help,
-    EN("For consumer 360° cameras: fisheye lenses, or panorama for 2:1 frames. Masks out people and bags, including the camera operator."),
-    JA("一般向け360度カメラ用です。魚眼、または2:1画像ならパノラマを使い、撮影者を含む人物やバッグをマスクします。"),
-    ZH_HANS("适用于消费级 360° 相机：鱼眼镜头，2:1 帧则用全景模型。排除人物、包袋及拍摄者。"),
-    ZH_HANT("適用於消費級 360° 相機：魚眼鏡頭，2:1 影格則用全景模型。排除人物、包袋及拍攝者。"),
-    KO("일반 360° 카메라용입니다. 어안 또는 2:1 프레임에 파노라마를 사용하고 촬영자를 포함한 사람과 가방을 마스킹합니다."),
-    DE("Für Consumer-360°-Kameras: Fischauge oder Panorama bei 2:1-Bildern. Maskiert Menschen und Taschen einschließlich des Kameraträgers."),
-    FR("Pour caméras 360° grand public : fisheye ou panorama pour les images 2:1. Masque personnes et sacs, y compris l’opérateur."),
-    ES("Para cámaras 360° de consumo: ojo de pez o panorama para fotogramas 2:1. Enmascara personas y bolsas, incluido quien lleva la cámara."),
-    PT("Para câmaras 360° de consumo: olho de peixe ou panorama para fotogramas 2:1. Mascara pessoas e sacos, incluindo quem leva a câmara."),
-    IT("Per camere 360° consumer: fisheye o panorama per fotogrammi 2:1. Maschera persone e borse, incluso l’operatore."),
-    NL("Voor consumenten-360°-camera’s: fisheye of panorama bij 2:1-beelden. Maskeert mensen en tassen, inclusief de cameradrager."),
-    RU("Для бытовых камер 360°: рыбий глаз или панорама для кадров 2:1. Маскирует людей и сумки, включая оператора."),
-    TR("Tüketici 360° kameraları için: balıkgözü, 2:1 karelerde panorama. Kamerayı taşıyan dâhil insanları ve çantaları maskeler."));
+    EN("For consumer 360° cameras: fisheye lenses, or panorama for 2:1 frames. Masks out people, the camera operator included, and the lens border."),
+    JA("一般向け360度カメラ用です。魚眼、または2:1画像ならパノラマを使い、撮影者を含む人物とレンズの外をマスクします。"),
+    ZH_HANS("适用于消费级 360° 相机：鱼眼镜头，2:1 帧则用全景模型。排除人物（含拍摄者）和镜头以外。"),
+    ZH_HANT("適用於消費級 360° 相機：魚眼鏡頭，2:1 影格則用全景模型。排除人物（含拍攝者）和鏡頭以外。"),
+    KO("일반 360° 카메라용입니다. 어안 또는 2:1 프레임에 파노라마를 사용하고 촬영자를 포함한 사람과 렌즈 바깥을 마스킹합니다."),
+    DE("Für Consumer-360°-Kameras: Fischauge oder Panorama bei 2:1-Bildern. Maskiert Menschen einschließlich des Kameraträgers und den Linsenrand."),
+    FR("Pour caméras 360° grand public : fisheye ou panorama pour les images 2:1. Masque les personnes, y compris l’opérateur, et le hors-objectif."),
+    ES("Para cámaras 360° de consumo: ojo de pez o panorama para fotogramas 2:1. Enmascara personas, incluido quien lleva la cámara, y el borde de la lente."),
+    PT("Para câmaras 360° de consumo: olho de peixe ou panorama para fotogramas 2:1. Mascara pessoas, incluindo quem leva a câmara, e a borda da lente."),
+    IT("Per camere 360° consumer: fisheye o panorama per fotogrammi 2:1. Maschera le persone, incluso l’operatore, e il bordo dell’obiettivo."),
+    NL("Voor consumenten-360°-camera’s: fisheye of panorama bij 2:1-beelden. Maskeert mensen, inclusief de cameradrager, en de lensrand."),
+    RU("Для бытовых камер 360°: рыбий глаз или панорама для кадров 2:1. Маскирует людей, включая оператора, и край объектива."),
+    TR("Tüketici 360° kameraları için: balıkgözü, 2:1 karelerde panorama. Kamerayı taşıyan dâhil insanları ve lens kenarını maskeler."));
 
 SS_MSG(preset_ds_internet,
     EN("Photos from everywhere"),
@@ -12934,48 +13536,184 @@ SS_MSG(model_birefnet_lite_blurb,
     TR("Küçük BiRefNet: iki kat hızlı, kenarları biraz daha az kesin. 178 MB, "
        "MIT."));
 
+SS_MSG(model_spirula_masks_base_label,
+    EN("Spirula mask base"),
+    JA("Spirula マスク ベース"),
+    ZH_HANS("Spirula 蒙版 中"),
+    ZH_HANT("Spirula 遮罩 中"),
+    KO("Spirula 마스크 베이스"),
+    DE("Spirula-Maske mittel"),
+    FR("Spirula masque moyen"),
+    ES("Spirula máscara media"),
+    PT("Spirula máscara média"),
+    IT("Spirula maschera media"),
+    NL("Spirula-masker middel"),
+    RU("Spirula маска средняя"),
+    TR("Spirula maske orta"));
+
+SS_MSG(model_spirula_masks_base_blurb,
+    EN("156 MB, what the 360 camera preset uses. Masks people, vehicles, animals, sky, "
+       "water, glass, mirrors, screens and what is outside the lens; no clicks."),
+    JA("156 MB。360 度カメラのプリセットが使います。人、乗り物、動物、空、水、ガラス、"
+       "鏡、画面、レンズの外をマスクします。クリックは使いません。"),
+    ZH_HANS("156 MB，360 相机预设使用它。遮出人、车辆、动物、天空、水、玻璃、镜子、"
+            "屏幕和镜头以外；不用点击。"),
+    ZH_HANT("156 MB，360 相機預設使用它。遮出人、車輛、動物、天空、水、玻璃、鏡子、"
+            "螢幕和鏡頭以外；不用點擊。"),
+    KO("156 MB, 360 카메라 프리셋이 씁니다. 사람, 차량, 동물, 하늘, 물, 유리, 거울, "
+       "화면, 렌즈 바깥을 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("156 MB, von der Vorgabe 360-Kamera genutzt. Maskiert Menschen, Fahrzeuge, Tiere, "
+       "Himmel, Wasser, Glas, Spiegel, Bildschirme und das außerhalb der Linse; ohne Klicks."),
+    FR("156 Mo, utilisé par le préréglage Caméra 360. Masque personnes, véhicules, "
+       "animaux, ciel, eau, verre, miroirs, écrans et le hors-objectif ; sans clics."),
+    ES("156 MB, lo usa el preajuste Cámara 360. Enmascara personas, vehículos, "
+       "animales, cielo, agua, cristal, espejos, pantallas y el exterior de la lente; "
+       "sin clics."),
+    PT("156 MB, o que a predefinição Câmara 360 usa. Mascara pessoas, veículos, animais, "
+       "céu, água, vidro, espelhos, ecrãs e o que fica fora da lente; sem cliques."),
+    IT("156 MB, usato dal preset Fotocamera 360. Maschera persone, veicoli, animali, "
+       "cielo, acqua, vetro, specchi, schermi e ciò che è fuori dall’obiettivo; senza clic."),
+    NL("156 MB, gebruikt door de voorinstelling 360-camera. Maskeert mensen, voertuigen, "
+       "dieren, lucht, water, glas, spiegels, schermen en wat buiten de lens valt; "
+       "zonder klikken."),
+    RU("156 МБ, её берёт пресет «Камера 360». Маскирует людей, транспорт, животных, "
+       "небо, воду, стекло, зеркала, экраны и то, что за краем объектива; без кликов."),
+    TR("156 MB, 360 kamera ön ayarının kullandığı. İnsanları, araçları, hayvanları, "
+       "gökyüzünü, suyu, camı, aynaları, ekranları ve lensin dışını maskeler; tıklama yok."));
+
+SS_MSG(model_spirula_masks_base_fast_label,
+    EN("Spirula mask base, fast"),
+    JA("Spirula マスク ベース・高速"),
+    ZH_HANS("Spirula 蒙版 中（快速）"),
+    ZH_HANT("Spirula 遮罩 中（快速）"),
+    KO("Spirula 마스크 베이스, 빠름"),
+    DE("Spirula-Maske mittel, schnell"),
+    FR("Spirula masque moyen, rapide"),
+    ES("Spirula máscara media, rápida"),
+    PT("Spirula máscara média, rápida"),
+    IT("Spirula maschera media, veloce"),
+    NL("Spirula-masker middel, snel"),
+    RU("Spirula маска средняя, быстрая"),
+    TR("Spirula maske orta, hızlı"));
+
+SS_MSG(model_spirula_masks_base_fast_blurb,
+    EN("Spirula mask base at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula mask base too."),
+    JA("Spirula マスク ベース を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula マスク ベース もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 蒙版 中，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 蒙版 中。"),
+    ZH_HANT("以半解析度執行 Spirula 遮罩 中，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 遮罩 中。"),
+    KO("Spirula 마스크 베이스를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 마스크 베이스도 내려받습니다."),
+    DE("Spirula-Maske mittel in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula-Maske mittel mit."),
+    FR("Spirula masque moyen à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula masque moyen."),
+    ES("Spirula máscara media a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula máscara media."),
+    PT("Spirula máscara média a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula máscara média."),
+    IT("Spirula maschera media a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula maschera media."),
+    NL("Spirula-masker middel op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula-masker middel."),
+    RU("Spirula маска средняя в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula маска средняя."),
+    TR("Yarı çözünürlükte Spirula maske orta, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula maske orta da indirilir."));
+
+SS_MSG(model_spirula_masks_fast_label,
+    EN("Spirula mask small, fast"),
+    JA("Spirula マスク スモール・高速"),
+    ZH_HANS("Spirula 蒙版 小（快速）"),
+    ZH_HANT("Spirula 遮罩 小（快速）"),
+    KO("Spirula 마스크 스몰, 빠름"),
+    DE("Spirula-Maske klein, schnell"),
+    FR("Spirula masque petit, rapide"),
+    ES("Spirula máscara pequeña, rápida"),
+    PT("Spirula máscara pequena, rápida"),
+    IT("Spirula maschera piccola, veloce"),
+    NL("Spirula-masker klein, snel"),
+    RU("Spirula маска малая, быстрая"),
+    TR("Spirula maske küçük, hızlı"));
+
+SS_MSG(model_spirula_masks_fast_blurb,
+    EN("Spirula mask small at half size, then a small refiner: about 2.5x faster, "
+       "with softer fine detail. Downloads Spirula mask small too."),
+    JA("Spirula マスク スモール を半分の解像度で動かし、小さな補正で戻します。約 2.5 倍速く、"
+       "細部はやや甘くなります。Spirula マスク スモール もダウンロードします。"),
+    ZH_HANS("以半分辨率运行 Spirula 蒙版 小，再用小型细化网络还原：约快 2.5 倍，"
+            "细节稍软。会一并下载 Spirula 蒙版 小。"),
+    ZH_HANT("以半解析度執行 Spirula 遮罩 小，再用小型細化網路還原：約快 2.5 倍，"
+            "細節稍軟。會一併下載 Spirula 遮罩 小。"),
+    KO("Spirula 마스크 스몰를 절반 해상도로 돌리고 작은 보정망으로 되돌립니다. 약 2.5배 빠르고 "
+       "세부는 조금 흐립니다. Spirula 마스크 스몰도 내려받습니다."),
+    DE("Spirula-Maske klein in halber Auflösung, dann ein kleiner Verfeinerer: etwa 2,5-mal "
+       "schneller, feine Details weicher. Lädt Spirula-Maske klein mit."),
+    FR("Spirula masque petit à mi-résolution, puis un petit affineur : environ 2,5 fois plus "
+       "rapide, détails fins plus doux. Télécharge aussi Spirula masque petit."),
+    ES("Spirula máscara pequeña a media resolución y luego un pequeño refinador: unas 2,5 veces "
+       "más rápido, detalle fino más suave. También descarga Spirula máscara pequeña."),
+    PT("Spirula máscara pequena a meia resolução e depois um pequeno refinador: cerca de 2,5 vezes "
+       "mais rápido, detalhe fino mais suave. Também baixa Spirula máscara pequena."),
+    IT("Spirula maschera piccola a metà risoluzione, poi un piccolo raffinatore: circa 2,5 volte "
+       "più veloce, dettagli fini più morbidi. Scarica anche Spirula maschera piccola."),
+    NL("Spirula-masker klein op halve resolutie, daarna een kleine verfijner: ongeveer 2,5 keer "
+       "sneller, fijne details zachter. Downloadt ook Spirula-masker klein."),
+    RU("Spirula маска малая в половинном разрешении, затем малый уточнитель: примерно в 2,5 раза "
+       "быстрее, мелкие детали мягче. Загружает и Spirula маска малая."),
+    TR("Yarı çözünürlükte Spirula maske küçük, ardından küçük bir iyileştirici: yaklaşık 2,5 kat "
+       "hızlı, ince ayrıntılar daha yumuşak. Spirula maske küçük da indirilir."));
+
 SS_MSG(model_spirula_masks_label,
-    EN("Spirula masks (fixed classes)"),
-    JA("Spirula マスク（固定クラス）"),
-    ZH_HANS("Spirula 蒙版（固定类别）"),
-    ZH_HANT("Spirula 遮罩（固定類別）"),
-    KO("Spirula 마스크(고정 클래스)"),
-    DE("Spirula-Masken (feste Klassen)"),
-    FR("Masques Spirula (classes fixes)"),
-    ES("Máscaras Spirula (clases fijas)"),
-    PT("Máscaras Spirula (classes fixas)"),
-    IT("Maschere Spirula (classi fisse)"),
-    NL("Spirula-maskers (vaste klassen)"),
-    RU("Маски Spirula (фиксированные классы)"),
-    TR("Spirula maskeleri (sabit sınıflar)"));
+    EN("Spirula mask small"),
+    JA("Spirula マスク スモール"),
+    ZH_HANS("Spirula 蒙版 小"),
+    ZH_HANT("Spirula 遮罩 小"),
+    KO("Spirula 마스크 스몰"),
+    DE("Spirula-Maske klein"),
+    FR("Spirula masque petit"),
+    ES("Spirula máscara pequeña"),
+    PT("Spirula máscara pequena"),
+    IT("Spirula maschera piccola"),
+    NL("Spirula-masker klein"),
+    RU("Spirula маска малая"),
+    TR("Spirula maske küçük"));
 
 SS_MSG(model_spirula_masks_blurb,
-    EN("46 MB. Masks people, vehicles, animals, sky, water, glass, mirrors, screens "
-       "and what is outside the lens, each frame on its own; no clicks."),
-    JA("46 MB。人、乗り物、動物、空、水、ガラス、鏡、画面、レンズの外を"
-       "フレームごとに単独でマスクします。クリックは使いません。"),
-    ZH_HANS("46 MB。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和镜头以外，"
-            "逐帧独立处理；不用点击。"),
-    ZH_HANT("46 MB。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和鏡頭以外，"
-            "逐幀獨立處理；不用點擊。"),
-    KO("46 MB. 사람, 차량, 동물, 하늘, 물, 유리, 거울, 화면, 렌즈 바깥을 "
-       "프레임마다 따로 마스크합니다. 클릭은 쓰지 않습니다."),
-    DE("46 MB. Maskiert Menschen, Fahrzeuge, Tiere, Himmel, Wasser, Glas, Spiegel, "
-       "Bildschirme und das außerhalb der Linse, jedes Bild für sich; ohne Klicks."),
-    FR("46 Mo. Masque personnes, véhicules, animaux, ciel, eau, verre, miroirs, "
-       "écrans et le hors-objectif, image par image ; sans clics."),
-    ES("46 MB. Enmascara personas, vehículos, animales, cielo, agua, cristal, espejos, "
-       "pantallas y lo que queda fuera de la lente, cuadro a cuadro; sin clics."),
-    PT("46 MB. Mascara pessoas, veículos, animais, céu, água, vidro, espelhos, ecrãs "
-       "e o que fica fora da lente, quadro a quadro; sem cliques."),
-    IT("46 MB. Maschera persone, veicoli, animali, cielo, acqua, vetro, specchi, schermi "
-       "e ciò che è fuori dall’obiettivo, fotogramma per fotogramma; senza clic."),
-    NL("46 MB. Maskeert mensen, voertuigen, dieren, lucht, water, glas, spiegels, "
-       "schermen en wat buiten de lens valt, elk beeld apart; zonder klikken."),
-    RU("46 МБ. Маскирует людей, транспорт, животных, небо, воду, стекло, зеркала, "
-       "экраны и то, что за краем объектива, каждый кадр отдельно; без кликов."),
-    TR("46 MB. İnsanları, araçları, hayvanları, gökyüzünü, suyu, camı, aynaları, "
-       "ekranları ve lensin dışını, her kareyi ayrı maskeler; tıklama yok."));
+    EN("46 MB, about a fifth faster than base. Masks people, vehicles, animals, sky, "
+       "water, glass, mirrors, screens and what is outside the lens; no clicks."),
+    JA("46 MB。ベースより約 2 割速くなります。人、乗り物、動物、空、水、ガラス、鏡、"
+       "画面、レンズの外をマスクします。クリックは使いません。"),
+    ZH_HANS("46 MB，比中号约快两成。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和"
+            "镜头以外；不用点击。"),
+    ZH_HANT("46 MB，比中號約快兩成。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和"
+            "鏡頭以外；不用點擊。"),
+    KO("46 MB, 베이스보다 약 20% 빠릅니다. 사람, 차량, 동물, 하늘, 물, 유리, 거울, "
+       "화면, 렌즈 바깥을 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("46 MB, etwa ein Fünftel schneller als mittel. Maskiert Menschen, Fahrzeuge, "
+       "Tiere, Himmel, Wasser, Glas, Spiegel, Bildschirme und das außerhalb der Linse; "
+       "ohne Klicks."),
+    FR("46 Mo, environ un cinquième plus rapide que moyen. Masque personnes, véhicules, "
+       "animaux, ciel, eau, verre, miroirs, écrans et le hors-objectif ; sans clics."),
+    ES("46 MB, un quinto más rápido que medio. Enmascara personas, vehículos, "
+       "animales, cielo, agua, cristal, espejos, pantallas y el exterior de la lente; "
+       "sin clics."),
+    PT("46 MB, cerca de um quinto mais rápido que médio. Mascara pessoas, veículos, "
+       "animais, céu, água, vidro, espelhos, ecrãs e o que fica fora da lente; sem "
+       "cliques."),
+    IT("46 MB, circa un quinto più veloce del medio. Maschera persone, veicoli, animali, "
+       "cielo, acqua, vetro, specchi, schermi e ciò che è fuori dall’obiettivo; senza clic."),
+    NL("46 MB, ongeveer een vijfde sneller dan middel. Maskeert mensen, voertuigen, "
+       "dieren, lucht, water, glas, spiegels, schermen en wat buiten de lens valt; "
+       "zonder klikken."),
+    RU("46 МБ, примерно на пятую часть быстрее средней. Маскирует людей, транспорт, "
+       "животных, небо, воду, стекло, зеркала, экраны и то, что за краем объектива; "
+       "без кликов."),
+    TR("46 MB, ortadan yaklaşık beşte bir hızlı. İnsanları, araçları, hayvanları, "
+       "gökyüzünü, suyu, camı, aynaları, ekranları ve lensin dışını maskeler; tıklama yok."));
 
 SS_MSG(mask_subject_note,
     EN("This model finds the main subject of each frame by itself: no prompt and no "

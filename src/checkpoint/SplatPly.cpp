@@ -8,6 +8,7 @@
 #include "checkpoint/SplatYUp.h"
 #include "checkpoint/RegionCameras.h"
 #include "checkpoint/Resume.h"
+#include "core/AtomicFile.h"
 #include "core/BufferedFile.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
@@ -524,13 +525,12 @@ void write_splat_ply(const SplatCloud& c, const std::string& path,
     }
     std::error_code ec;
     fs::create_directories(fs::path(path).parent_path(), ec);
-    BufferedOutputFile ply(path, std::ios::binary);
-    if (!ply) throw std::runtime_error("cannot open for writing: " + path);
-    ply << splat_ply_header(kept, c.basis(), c.primitive);
+    AtomicOutputFile ply(resolve_output_symlink(path));
+    ply.stream() << splat_ply_header(kept, c.basis(), c.primitive);
     std::vector<float> buffer;
-    write_splat_ply_rows(c, ply, buffer, keep, moved);
-    ply.close();
-    if (!ply) throw std::runtime_error("write failed: " + path);
+    write_splat_ply_rows(c, ply.stream(), buffer, keep, moved);
+    ply.close_checked();
+    ply.commit();
 }
 
 void transform_splat_ply(const std::string& source, const std::string& destination,

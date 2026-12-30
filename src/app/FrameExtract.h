@@ -12,6 +12,7 @@
 // decoder ran.
 
 #include "app/BagSelect.h"
+#include "app/FfmpegVideo.h"
 #include "app/FrameClip.h"
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
@@ -47,6 +48,7 @@ struct FrameExtractJob : FrameLook {
 
     FrameDecoder decoder = FrameDecoder::Auto;
     std::string ffmpeg_exe = "ffmpeg";
+    FfmpegPathAt ffmpeg_path_at = FfmpegPathAt::Flag;   // named so in errors
 
     // The part of the video read, in seconds of it; `clip_end` 0 is its end.
     // Frames keep their source index as their name, so a clip's frames meet
@@ -55,6 +57,7 @@ struct FrameExtractJob : FrameLook {
 
     // Selection
     int   skip = 1;                // write one frame every n source frames
+    float fps = 0.0f;              // ... or at this rate, of the file's own; 0 = by `skip`
     int   keep = -1;               // sharpest of the last n; -1 = round(skip/2)
     int   max_frames = 0;          // 0 = no cap
     int   quality = 95;            // JPEG quality; outside 0..100 writes PNG
@@ -104,7 +107,7 @@ struct FrameExtractJob : FrameLook {
     std::vector<int64_t> plan;
 
     BagSelect bag;
-    float bag_fps = 0.0f;          // target rate per group; 0 uses skip
+    std::string image_subdir;     // image_dir relative to the dataset image root, for anchors
 
     // Masking. Empty model = no masks.
     sam::MaskOptions mask;
@@ -127,9 +130,12 @@ struct FrameExtractStats {
     int64_t decoded = 0, measured = 0, written = 0, analyzed = 0;
     int64_t blurry = 0, similar = 0; // chosen frames PickRule left out
     int    tracks = 1;
+    bool   square = false;           // ... each as tall as wide, as a dual fisheye's two are
     int    encoder_threads = 0;
     int    write_failures = 0;
     std::string manifest;            // a bag's manifest.yaml (app/BagDecode.h); "" otherwise
+    std::string lidar_cloud;         // a bag's LiDAR as a cloud (app/BagLidar.h); "" none
+    int64_t lidar_posed = 0;         // frames the LiDAR's track posed
 };
 
 struct FrameExtractSinks {
@@ -159,6 +165,9 @@ struct FrameExtractSinks {
     // The camera-tracking pass as it goes (app/TrackLive.h), for a panel that
     // draws it; null where nobody is looking.
     TrackLive* tracking = nullptr;
+    // A bag's LiDAR, read before its cameras (app/BagLidar.h): 0 following
+    // its sweeps or 1 building the cloud, and the share of that done.
+    std::function<void(int, double)> ranging;
     // Polled between frames; set it to stop early. Frames already written stay.
     const std::atomic<bool>* cancel = nullptr;
 };

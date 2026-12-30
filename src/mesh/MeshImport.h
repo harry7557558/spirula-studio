@@ -39,6 +39,9 @@ bool ply_is_mesh(const std::string& path);
 // UVs and the texture are filled only when present.
 bool read_mesh(const std::string& path, MeshData& out, std::string& error);
 
+// The .mtl, .bin and texture files an OBJ or glTF names; empty if unreadable.
+std::vector<std::string> mesh_referenced_files(const std::string& path);
+
 // Area-weighted vertex normals, for a file that carried none. No-op when
 // `mesh.N` is already the right size unless `force`.
 void mesh_compute_normals(MeshData& mesh, bool force = false);

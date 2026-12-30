@@ -430,6 +430,7 @@ private:
     // A resumed checkpoint's skybox into cfg, before anything reads the mode.
     void adopt_checkpoint_background();
     bool masks_mark_segments() const;
+    // No mask marks a segment: a transparency draw would hide the whole skybox.
     void settle_background();
     // Logs training images the DataManager found fully masked: the first few by
     // name, the total when training ends. Region masks counted theirs up front.

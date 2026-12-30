@@ -20,8 +20,6 @@
 namespace spirula {
 namespace {
 
-constexpr int kLongestSide = 1008;   // SAM 3's own input size
-
 struct Model { const char *id, *file; };
 // The small one first: it also finds the sky between branches, which SAM 3
 // leaves out with the tree, and is faster.
@@ -87,7 +85,6 @@ public:
         o.text = "sky";
         o.keep_prompted = true;
         o.dilate_ratio = 0;
-        o.max_size = kLongestSide;
         _masker = std::make_unique<sam::Masker>();
         return _masker->init(o, error);
     }
@@ -99,7 +96,6 @@ public:
         im.data.resize((size_t)w * h * 3);
         for (size_t i = 0; i < (size_t)w * h; ++i)
             for (int c = 0; c < 3; ++c) im.data[i * 3 + c] = rgba[i * 4 + c];
-        im = sam::downscale_to_fit(im, kLongestSide);
         sam::Mask m;
         if (!_masker->run(im, m, nullptr)) { error = _masker->lastError(); return false; }
         sky.assign((size_t)w * h, 0);

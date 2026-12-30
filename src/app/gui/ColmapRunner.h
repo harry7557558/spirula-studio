@@ -104,7 +104,10 @@ struct ColmapJob {
     // Video extraction
     float video_fps = 2.0f;              // kept frames per second
     bool adaptive_fps = false;           // see PrepJob
+    int adaptive_group = kMotionFirstShared;
     float adaptive_range = 4.0f;
+    bool track_camera = false;
+    float track_overlap = 0.8f;
     int sharp_window = 3;                // pick sharpest of N candidates (1 = off)
     bool skip_blurry = false;
     float blur_px = 8.0f;
@@ -161,7 +164,6 @@ struct ColmapJob {
     std::string mask_model_path;
     std::string mask_detector_path;      // Grounding DINO, when one is paired
     float mask_detector_threshold = 0.3f;
-    int mask_max_image_size = 1600;
     float mask_dilate_ratio = 0.05f;
     float mask_threshold = 0.5f;         // all five: see PrepJob in DatasetPrep.h
     float mask_nms = 0.1f;

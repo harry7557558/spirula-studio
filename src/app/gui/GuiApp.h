@@ -11,6 +11,7 @@
 #include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
+#include "app/gui/DatasetRecord.h"
 #include "app/gui/ExportDialog.h"
 #include "app/gui/Fonts.h"
 #include "app/gui/ConfigUI.h"
@@ -50,6 +51,8 @@
 #include "app/gui/LensTable.h"
 #include "app/gui/TelemetryProbe.h"
 #include "app/gui/Toasts.h"
+#include "app/gui/AlignView.h"
+#include "app/gui/CloudView.h"
 #include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
@@ -109,7 +112,7 @@ public:
     void frame();
     // Something is moving without the user touching anything -- a render
     // playing back or being written -- so frames must keep coming.
-    bool animating() const { return _compare.animating() || _images.animating() || _mask_editor.animating() || _source_view.animating(); }
+    bool animating() const { return _compare.animating() || _images.animating() || _mask_editor.animating() || _source_view.animating() || _align_view.animating(); }
     bool gpu_work_active() {
         return training_busy() || _runner.web_render_active() ||
                _viewport.render_work_active() || _images.render_work_active() ||
@@ -545,6 +548,7 @@ private:
     // inputs from the folder's record, and its settings once the panel
     // arrives there (draw_dataset_form).
     void open_reconstruction(const std::string& workspace);
+    bool reopen_scan_workspace(const std::string& workspace);
     // Drop what is gone from the list, at most every few seconds and never
     // on this thread.
     void probe_recent();
@@ -553,6 +557,7 @@ private:
     void draw_source_lut(size_t input);
     void draw_sensor_toggles(PrepInput& s);
     void draw_dataset_basics();       // the four or five knobs a beginner needs
+    void draw_frame_table();          // how each video's frames are chosen
     void draw_source_cameras();       // one lens per input, when there are several
     void draw_rig_kinds(const std::vector<CameraGroup>& groups,
                         const std::vector<std::string>& names);
@@ -615,14 +620,17 @@ private:
     void continue_frame_review();
     // The form and the button that acts on it, `height` tall.
     void draw_dataset_form(float height, bool running);
+    void draw_dataset_reconstruction_settings(bool running);
+    void draw_dataset_action(bool running, bool cloud_only);
     // The frames / match map / model area, and the poll that feeds it from what
     // the running child writes. `height` of 0 means "as tall as the splitter
     // says", which is what the one-column layout uses.
     void draw_dataset_preview(float height);
-    bool preview_has_content() const;
+    bool preview_has_content();
     // Points the run's views at the output folder: at the run making it, or
     // else at what is on disk there.
     void sync_run_views();
+    void sync_cloud_view();
     void load_stored_views();
     void show_model(LiveModel m, const std::string& key);
     // The files the match map and its pair view read.
@@ -686,9 +694,9 @@ private:
     const WorkspaceState& workspace_state();
     // How a panel must read one input's frames: the decoder the run will use,
     // and the FrameLook it will write them with.
-    PreviewSource preview_source(size_t input) const;
+    PreviewSource preview_source(size_t input);
     // The same for any input, `lut` the one its frames go through.
-    PreviewSource preview_source_for(const PrepInput& in, const std::string& lut) const;
+    PreviewSource preview_source_for(const PrepInput& in, const std::string& lut);
     // Opens "Try the mask" on the input the combo points at, which is also the
     // input whose clicks and stencil it edits.
     void open_mask_preview();
@@ -739,6 +747,8 @@ private:
     // the mesh is about to be the density-only, much rougher kind. Touches
     // the disk, so the answer is cached until the source or folder changes.
     bool mesh_dataset_found();
+    // A splat whose run shows no sign of the meshing preset; cached per source.
+    bool mesh_preset_tip_due();
     // Load whatever the run wrote, plus the model it came from, into the two
     // preview panels. No-op (mesh side only) while training holds the engine.
     void open_mesh_preview();
@@ -1027,8 +1037,6 @@ private:
     bool _preset_delete_shown = false;
 
     TrainRunner _runner;
-    enum class PlotMetric { Psnr, Ssim, Loss, LogLoss };
-    PlotMetric _plot_metric = PlotMetric::Psnr;
     ViewportPanel _viewport;
     // The trainer screen's other preview: one training photograph beside the
     // render of the same camera. Reads from the session's engine, so it is
@@ -1064,19 +1072,23 @@ private:
     // and what it answered.
     std::string _mesh_data_probe_key;
     bool _mesh_data_probe_found = false;
+    std::string _mesh_tip_probe_key;
+    bool _mesh_tip_due = false;
 
     // ---- laser scans the dataset is aligned with (LidarSources.cpp) ----
-    struct LidarInput {
-        std::string path;
+    struct LidarInput : RecordedScan {
         std::string edit;             // the path box, until it is committed
         int64_t points = 0;           // as the header declares
         int64_t photos = 0;           // images an E57 carries with poses
         std::vector<spirula::cloud::Station> stations;
-        // Drawn areas for its photographs, apart from every input's (issue #99).
-        app::FrameStencil stencil;
-        std::map<std::string, StencilFollow> stencil_follow;
+        bool readable = true;
     };
+    std::string encode_dataset_inputs() const;
     bool read_lidar_input(const std::string& path, LidarInput& in);
+    // Scans and nothing that photographed them: a run makes one cloud of them.
+    bool scans_only() const;
+    // The sources that turned out to be such bags, moved among the scans.
+    void move_scan_bags();
     std::vector<LidarInput> _lidar;
     int _pick_lidar = -1;             // the row a Browse... replaces; -1 adds
     bool _lidar_photos = true;        // the scans' photographs join the reconstruction
@@ -1116,6 +1128,9 @@ private:
     PickSheet _picks;
     PickSheetView _picks_view;
     TrackViews _track_views;   // each video's camera-tracking pass, as it runs
+    CloudView _cloud_view;     // the run's point clouds: scans, a bag's, merged, aligned
+    AlignView _align_view;     // the reconstruction being placed in the scans
+    double _cloud_listed_at = -1.0;
     // All of these again from what runs left on disk. Below the reels and the
     // tracks its worker writes to, so that it is destroyed first.
     StoredViews _stored;
@@ -1202,11 +1217,6 @@ private:
     SourceProbe _source_probe;
     mutable BagProbe _bag_probe;   // a ROS bag's scan, kept for the session; asking queues it
     bool _source_probes_ready = true;
-    // The rate box's text per row, kept while it is being typed into: what is
-    // in the model is a number or nothing, and the box shows a caret for the
-    // nothing (draw_dataset_source).
-    std::vector<std::string> _fps_text;
-    int _fps_editing = -1;
     // The screen's "Advanced" header as last drawn. What a beginner should not
     // have to read -- an input's LUT, starting focal, rig -- shows in place only
     // while it is open, so the input list is never drawn twice.
@@ -1234,6 +1244,7 @@ private:
     float _source_preview_h = 540.0f;   // unscaled; the one-column layout's share
     std::string _ffmpeg_checked;
     bool _ffmpeg_found = false;
+    double _ffmpeg_checked_at = 0.0;
     bool _source_gpu_asked = false;   // a video preview froze the device, or tried to
     bool _lost_device_pending = false; // the inference device is lost and not yet freed
     void select_source(const std::string& path, bool scan);
@@ -1242,7 +1253,7 @@ private:
     int selected_scan() const;
     bool source_preview_available() const;
     bool run_preview_available();
-    PreviewInput source_preview_input() const;
+    PreviewInput source_preview_input();
     // Who may decode video on the inference device now, and the ffmpeg that
     // can stand in for it.
     void update_source_preview_gpu();
@@ -1323,6 +1334,9 @@ private:
     bool scan_photos_busy() const;
     std::future<std::pair<std::string, std::string>> _scan_photos;   // folder, error
     size_t _scan_photos_for = 0;
+    // Each scan's temporary folder of photographs, kept until the window closes.
+    std::map<std::string, std::string> _scan_photo_dirs;
+    void remove_scan_photos();
     int _mask_preview_scan = -1;                // the _lidar row the panel shows, or -1
     int _mask_try_scan = -1;                    // the one "Try the mask" opens, or -1
     // Rows past a removed scan move up; the panel on that scan closes.
@@ -1351,11 +1365,11 @@ private:
     void draw_dense_options();
     void draw_dense_advanced();
     void draw_train_mask_mode(float width);
-    bool segments_train_background();
+    // resolve_train_mask_mode, with `auto` settled by the loaded dataset's masks.
+    ResolvedMaskMode dataset_mask_mode();
     void draw_background_warning();
     // Whether a few of the dataset's masks hold a segment; keyed by what
     // decides it, so a frame redraw does not decode them again.
-    bool probe_mask_segments(const std::vector<std::string>& masks, bool segment_and_ignore);
     std::string _bg_segment_probe_key;
     bool _bg_segment_probe_found = true;
     void draw_seed_cloud();
@@ -1374,6 +1388,7 @@ private:
     struct SeedFile { std::string label, seed; bool dense = false; };
     const std::vector<SeedFile>& dataset_seed_files();
     std::vector<SeedFile> _seed_files;
+    bool _seed_scan_points = false;   // the dataset's points are a laser scan's (app/LidarDataset.h)
     std::string _seed_files_data;
     double _seed_files_time = -1.0;
     void draw_dataset_aux(float width);

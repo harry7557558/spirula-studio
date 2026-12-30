@@ -31,6 +31,9 @@ struct PreviewStyle {
     int point_shape = 0;
     float point_px = 2.0f;
     float point_radius = 0.0f;
+    // The points from this one on stand out, this many times as large.
+    int64_t bold_from = -1;
+    float bold = 1.0f;
     // Lens distortion: CameraDistortionType and its coefficients.
     int tier = 0;
     float dist[8] = {};

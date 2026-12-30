@@ -701,6 +701,8 @@ double since_cost(const Since& s) {
     return model_coverage(A, 1.0f, 1.0f) + s.drift;
 }
 
+double rate_of(const MotionPlanInput& in) { return in.rate > 0 ? in.rate : 1.0; }
+
 std::vector<int64_t> walk_track(const PlanTrack& t, double step) {
     const MotionPlanInput& in = *t.in;
     const bool compose = in.step.size() == in.cost.size();
@@ -776,7 +778,7 @@ std::vector<std::vector<int64_t>> plan_by_motion(
     for (size_t first = 0; first < tracks.size(); first++) {
         if (done[first]) continue;
         std::vector<PlanTrack*> pool;
-        double total = 0;
+        double total = 0, rate = 0;
         int64_t want = 0;
         for (size_t k = first; k < tracks.size(); k++)
             if (!done[k] && same_scale(*tracks[k].in, *tracks[first].in)) {
@@ -784,13 +786,14 @@ std::vector<std::vector<int64_t>> plan_by_motion(
                 pool.push_back(&tracks[k]);
                 total += tracks[k].total;
                 want += tracks[k].want;
+                rate = std::max(rate, rate_of(*tracks[k].in));
             }
 
         auto walk_all = [&](double step) {
             std::vector<std::vector<int64_t>> got(pool.size());
             int64_t n = 0;
             for (size_t k = 0; k < pool.size(); k++) {
-                got[k] = walk_track(*pool[k], step);
+                got[k] = walk_track(*pool[k], step * (rate / rate_of(*pool[k]->in)));
                 n += (int64_t)got[k].size();
             }
             return std::make_pair(n, std::move(got));

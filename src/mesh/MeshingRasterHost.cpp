@@ -80,18 +80,6 @@ struct DBuf {
 constexpr int kCullCamerasPerLaunch = 16;
 constexpr int64_t kCullPairsPerLaunch = 1 << 22;   // vertex x camera tests
 
-// Per-camera progress for the three loops below. Rate-limited to ~50 lines
-// per phase so a 2000-camera capture does not drown the log, and always
-// printing the last one so the phase visibly completes. The GUI's runner reads
-// the two counts back out of this line -- with i18n::scan() against the same
-// message, so the line is translated like every other one.
-void report_cameras(bool verbose, mlog::Stage stage, int done, int total) {
-    if (!verbose || total <= 0) return;
-    const int step = total <= 50 ? 1 : total / 50;
-    if (done != total && (done % step) != 0) return;
-    mlog::out(stage, spirula::i18n::msg::mesh::cameras_rendered, {done, total});
-}
-
 }  // namespace
 
 
@@ -122,6 +110,7 @@ struct RenderContext {
 
     OccFusion fusion;
     bool verbose = false;
+    std::function<void(double, int)> on_progress;
 
     // in_splats in the projection's WorldBuffer layout (6 entries). f_sh is a
     // dummy [N,3] view (never read: we project with sh_degree=0 -> DC only).
@@ -184,6 +173,22 @@ RenderContext* render_context_create(
     return ctx;
 }
 
+// One camera of a loop is rendered. The log gets ~50 lines a loop, the last
+// camera's always among them; the progress callback gets every camera.
+static void report_cameras(const RenderContext* ctx, const CameraLoop& loop, int done, int total) {
+    namespace mmsg = spirula::i18n::msg::mesh;
+    if (total <= 0) return;
+    if (ctx->on_progress) 
+        ctx->on_progress((loop.index + (double)done / total) / loop.count, loop.count);
+    const int step = total <= 50 ? 1 : total / 50;
+    if (!ctx->verbose || (done != total && done % step != 0)) return;
+    if (loop.count > 1)
+        mlog::out(loop.stage, mmsg::cameras_rendered_pass,
+                  {loop.index + 1, loop.count, done, total});
+    else
+        mlog::out(loop.stage, mmsg::cameras_rendered, {done, total});
+}
+
 // Render one camera: projection -> intersect -> moment (+ optional rgb) raster.
 static void render_one(RenderContext* ctx, int cam_idx,
                        float3* d_moments, float3* d_rgb) {
@@ -239,6 +244,9 @@ void render_camera_moments(RenderContext* ctx, int cam_idx, void* d_moments) {
 }
 
 void render_context_destroy(RenderContext* ctx) { delete ctx; }
+void render_context_on_progress(RenderContext* ctx, std::function<void(double, int)> fn) {
+    ctx->on_progress = std::move(fn);
+}
 int render_context_width(const RenderContext* ctx, int cam_idx) { return ctx->Ws[cam_idx]; }
 int render_context_height(const RenderContext* ctx, int cam_idx) { return ctx->Hs[cam_idx]; }
 int render_context_num_cameras(const RenderContext* ctx) { return ctx->C; }
@@ -249,7 +257,7 @@ int render_context_num_cameras(const RenderContext* ctx) { return ctx->C; }
 // ---------------------------------------------------------------------------
 void render_evaluate_occupancy(
     RenderContext* ctx, const int* cam_indices, int num_cams,
-    const float* d_xyz, int n, float* d_occ
+    const float* d_xyz, int n, float* d_occ, const CameraLoop& loop
 ) {
     if (n <= 0) return;
     const size_t npix = (size_t)ctx->Wmax * ctx->Hmax;
@@ -260,7 +268,7 @@ void render_evaluate_occupancy(
     for (int ci = 0; ci < num_cams; ++ci) {
         int cam = cam_indices[ci];
         render_one(ctx, cam, d_moments, nullptr);
-        report_cameras(ctx->verbose, mlog::Stage::Occupancy, ci + 1, num_cams);
+        report_cameras(ctx, loop, ci + 1, num_cams);
         launch_sample_occ(
             d_xyz, n,
             ctx->d_viewmats.get() + (size_t)cam * 16,
@@ -279,7 +287,7 @@ void render_evaluate_occupancy(
 // ---------------------------------------------------------------------------
 void render_evaluate_color(
     RenderContext* ctx, const int* cam_indices, int num_cams,
-    const float* d_xyz, int n, float* d_rgb
+    const float* d_xyz, int n, float* d_rgb, const CameraLoop& loop
 ) {
     if (n <= 0) return;
     const size_t npix = (size_t)ctx->Wmax * ctx->Hmax;
@@ -293,7 +301,7 @@ void render_evaluate_color(
     for (int ci = 0; ci < num_cams; ++ci) {
         int cam = cam_indices[ci];
         render_one(ctx, cam, d_moments, d_rgbimg);
-        report_cameras(ctx->verbose, mlog::Stage::Color, ci + 1, num_cams);
+        report_cameras(ctx, loop, ci + 1, num_cams);
         launch_sample_color(
             d_xyz, n,
             ctx->d_viewmats.get() + (size_t)cam * 16,
@@ -315,7 +323,7 @@ void render_evaluate_color(
 // ---------------------------------------------------------------------------
 void render_evaluate_view_density(
     RenderContext* ctx, const int* cam_indices, int num_cams,
-    const float* d_xyz, int n, float* d_dens
+    const float* d_xyz, int n, float* d_dens, const CameraLoop& loop
 ) {
     if (n <= 0) return;
     const size_t npix = (size_t)ctx->Wmax * ctx->Hmax;
@@ -325,7 +333,7 @@ void render_evaluate_view_density(
     for (int ci = 0; ci < num_cams; ++ci) {
         int cam = cam_indices[ci];
         render_one(ctx, cam, d_moments, nullptr);
-        report_cameras(ctx->verbose, mlog::Stage::TexelDensity, ci + 1, num_cams);
+        report_cameras(ctx, loop, ci + 1, num_cams);
         launch_sample_view_density(
             d_xyz, n,
             ctx->d_viewmats.get() + (size_t)cam * 16,
@@ -342,7 +350,7 @@ void render_evaluate_view_density(
 void render_evaluate_merge(
     RenderContext* ctx, const int* cam_indices, int num_cams,
     const float* d_verts, int nv, float* d_dens, float* d_rgb,
-    const float* d_probes, int np, float* d_occ
+    const float* d_probes, int np, float* d_occ, const CameraLoop& loop
 ) {
     const size_t npix = (size_t)ctx->Wmax * ctx->Hmax;
     DBuf<float3> d_moments(npix);
@@ -359,7 +367,7 @@ void render_evaluate_merge(
     for (int ci = 0; ci < num_cams; ++ci) {
         const int cam = cam_indices[ci];
         render_one(ctx, cam, d_moments, d_rgb ? d_rgbimg.get() : nullptr);
-        report_cameras(ctx->verbose, mlog::Stage::TexelDensity, ci + 1, num_cams);
+        report_cameras(ctx, loop, ci + 1, num_cams);
         const float* vm = ctx->d_viewmats.get() + (size_t)cam * 16;
         const float* in = ctx->d_intrins.get() + (size_t)cam * 4;
         const float* di = ctx->d_dist.get() + (size_t)cam * kCameraDistortionParams;

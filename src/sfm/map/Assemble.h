@@ -742,6 +742,10 @@ inline std::vector<Reconstruction> finishModels(Mapper& mapper,
         st.t_fold = secs(t0, clk());
     }
 
+    t0 = clk();
+    settleOnPaths(mapper, models, st.finish);
+    st.t_audit += secs(t0, clk());
+
     // Last, on the models as written: the weld moves poses, and a pass after it that
     // re-solved without the fused points could reopen what it closed.
     t0 = clk();

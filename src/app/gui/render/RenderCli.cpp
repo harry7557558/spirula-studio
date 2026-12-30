@@ -167,7 +167,7 @@ enum Pass { kWritten = 0, kRenderFailed, kSinkFailed, kStopped };
 
 // Every frame into a fresh sink; `err` says why when it did not finish.
 Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int>& rt,
-               const Encoder& e, double photo_time, std::string& err) {
+               const Encoder& e, double photo_time, std::string& err, ModelPool* pool) {
     const Output& o = p.output;
     const bool photo = o.kind == OutputKind::Photo;
     const int frames = frame_count(p);
@@ -178,13 +178,15 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
     if (autofocus(p)) {
         std::printf("%s\n", msg::cli_measuring_focus.get());
         track.plan(p, tr, rt);
-        while (!measure_focus(track, fr, 0.25))
+        while (pool ? !pool->focus(p, tr, fr, rt, track, err) : !measure_focus(track, fr, 0.25)) {
+            if (!err.empty()) return kRenderFailed;
             if (g_stop) return kStopped;
+            if (pool && pool->waiting) sleep_ms(5);
+        }
     }
     std::unique_ptr<FrameSink> sink = open_output_sink(p, e, frames);
-    const double first = p.keys.front().time;
     auto time_of = [&](int i) {
-        return photo ? photo_time : std::min(first + i / std::max(o.fps, 1.0), p.duration());
+        return photo ? photo_time : p.sample_time(i);
     };
     auto give_up = [&](Pass why) {
         sink->cancel();
@@ -193,9 +195,17 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
     };
     // Each frame goes to the renderers before the one before it is read
     // back and written, so the two overlap as in the mode's export.
-    fr.request(frame_spec(p, tr, fr, rt, track, time_of(0), W, H, photo));
+    if (!pool) fr.request(frame_spec(p, tr, fr, rt, track, time_of(0), W, H, photo));
     double said = now_s();
     for (int i = 0; i < frames; i++) {
+        if (pool) {
+            while (!pool->prepare(p, time_of(i), fr, rt, err)) {
+                if (!err.empty()) return give_up(kRenderFailed);
+                if (g_stop) return give_up(kStopped);
+                sleep_ms(5);
+            }
+            fr.request(frame_spec(p, tr, fr, pool->mapping, track, time_of(i), W, H, photo));
+        }
         while (!fr.poll(0.25))
             if (g_stop) return give_up(kStopped);
         err = fr.take_error();
@@ -205,7 +215,7 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
             err = format(msg::render_error, {err});
             return give_up(kRenderFailed);
         }
-        if (i + 1 < frames)
+        if (!pool && i + 1 < frames)
             fr.request(frame_spec(p, tr, fr, rt, track, time_of(i + 1), W, H, photo));
         std::vector<uint8_t> px;
         fr.read(px, sink->channels() == 4);
@@ -265,7 +275,7 @@ int run(const Options& opt) {
         return 2;
     }
     const bool photo = o.kind == OutputKind::Photo;
-    if (!photo && p.duration() <= p.keys.front().time) {
+    if (!photo && p.range_end(false) <= p.range_start(false)) {
         std::fprintf(stderr, "%s\n", msg::need_two_keys.get());
         return 2;
     }
@@ -278,22 +288,16 @@ int run(const Options& opt) {
         std::fprintf(stderr, "%s\n", format(msg::cli_output_exists, {o.path}).c_str());
         return 2;
     }
-    if (p.sources.empty() || p.sources[0].path.empty()) {
+    const auto used = p.used_sources();
+    if (p.sources.empty() || (used[0] && p.sources[0].path.empty())) {
         std::fprintf(stderr, "%s\n", msg::cli_no_model.get());
         return 2;
     }
-    if ((int)p.sources.size() > kMaxEngineScenes) {
-        std::fprintf(stderr, "%s\n", format(msg::cli_too_many_models,
-                     {(long long)p.sources.size(), (long long)kMaxEngineScenes}).c_str());
+    if (const auto problem = library_error(p); !problem.empty()) {
+        std::fprintf(stderr, "%s\n", format(msg::render_failed, {problem}).c_str());
         return 2;
     }
-    for (const Source& s : p.sources) {
-        std::error_code ec;
-        if (!fs::exists(fs::u8path(s.path), ec)) {
-            std::fprintf(stderr, "%s\n", format(msg::project_model_missing, {s.path}).c_str());
-            return 2;
-        }
-    }
+    const bool stream = p.sources.size() > 4;
 
     // Asked while the models load; a photo or frames need no encoder.
     std::vector<std::string> ff_encoders;
@@ -322,7 +326,12 @@ int run(const Options& opt) {
         std::lock_guard<std::mutex> lk(models.engine);
         engine_reset();
     }
-    for (size_t i = 0; i < p.sources.size(); i++) {
+    ModelPool pool;
+    pool.engine = &models.engine;
+    std::vector<size_t> indices;
+    for (size_t i = 0; !stream && i < p.sources.size(); i++) {
+        if (!used[i]) continue;
+        indices.push_back(i);
         auto v = std::make_unique<SplatViewer>();
         v->open(p.sources[i].path, (int)i, &models.engine, 0);
         models.viewers.push_back(std::move(v));
@@ -336,7 +345,7 @@ int run(const Options& opt) {
         for (const std::string& line : v.drain_log()) std::printf("%s\n", line.c_str());
         if (!v.ready()) {
             std::fprintf(stderr, "%s\n",
-                         format(msg::cli_model_failed, {p.sources[i].path, v.error()}).c_str());
+                         format(msg::cli_model_failed, {p.sources[indices[i]].path, v.error()}).c_str());
             return 1;
         }
     }
@@ -349,10 +358,13 @@ int run(const Options& opt) {
             ~GlRelease() { fr.destroy_gl(); }
         } release{fr};
         std::vector<SourceView> views;
-        std::vector<int> rt;
+        std::vector<int> rt(p.sources.size(), -1);
         for (auto& v : models.viewers) {
-            rt.push_back((int)views.size());
-            views.push_back(source_view_of(*v));
+            const size_t index = indices[views.size()];
+            rt[index] = (int)views.size();
+            auto view = source_view_of(*v);
+            view.norm_to_world = p.sources[index].placement * view.norm_to_world;
+            views.push_back(std::move(view));
         }
         fr.set_sources(views);
         // Effects that rewrite splats need them read first.
@@ -377,13 +389,13 @@ int run(const Options& opt) {
             }
         }
         const double photo_time = opt.time >= 0.0 ? opt.time : p.keys.front().time;
-        rc = render_all(p, fr, rt, e, photo_time, err);
+        rc = render_all(p, fr, rt, e, photo_time, err, stream ? &pool : nullptr);
         if (rc == kSinkFailed && e.kind == Encoder::BuiltIn && command_exists(opt.ffmpeg)) {
             // The GPU would not do it after all: ffmpeg, from the first frame.
             std::printf("%s\n", format(msg::encoder_fallback,
                                        {err.substr(0, err.find('\n'))}).c_str());
             e = pick_encoder(o, false, opt.ffmpeg, &ff_encoders);
-            if (e.kind != Encoder::None) rc = render_all(p, fr, rt, e, photo_time, err);
+            if (e.kind != Encoder::None) rc = render_all(p, fr, rt, e, photo_time, err, stream ? &pool : nullptr);
         }
     }
     if (rc == kStopped) return stopped();

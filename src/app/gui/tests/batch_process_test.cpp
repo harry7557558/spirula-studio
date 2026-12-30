@@ -78,7 +78,7 @@ static void training_overrides(const fs::path& root) {
     SS_CHECK(cfg.partition == row.partition && cfg.partition_part == 2);
     SS_CHECK(cfg.floater_suppression == "mild");
     SS_CHECK(close(cfg.depth_distortion_reg, 0.01f) && close(cfg.sh_reg, 0.25f));
-    SS_CHECK(close(cfg.sb_reg, 0.3f));
+    SS_CHECK(close(cfg.sb_reg, 0.067f));
     SS_CHECK(touched.count("cap_max") && touched.count("num_iterations") &&
              touched.count("sh_degree") && touched.count("floater_suppression"));
 
@@ -396,6 +396,84 @@ static void flat_row_under_360() {
     SS_CHECK(sources[2].camera_model.empty());
 }
 
+// The 360 camera preset masks with Spirula's class model, which finds the lens
+// border itself; every other built-in keeps SAM 2.1.
+static void preset_360_masks() {
+    using namespace gui;
+    DatasetSettings general, cam;
+    SS_CHECK(dataset_apply_preset(general, "general") && dataset_apply_preset(cam, "360-camera"));
+    SS_CHECK(general.mask_model_id == "sam2.1-base-plus");
+    SS_CHECK(cam.mask_model_id == "spirula-masks-base" && !cam.border_enable &&
+             cam.mask.classes.find("border") != std::string::npos);
+    // A panorama with a lens switched off is black over half, a known area.
+    PrepInput row;
+    row.path = "/captures/walk.360";
+    row.is_video = true;
+    row.active_lens = 0;
+    row.pano360_fit.found.face = 128;
+    cam.sfm.prep.pano.mode = app::Pano360Mode::Equirect;
+    row.pano360 = input_layout(cam.sfm.prep.pano, row);
+    std::vector<PrepInput> sources = {row};
+    dataset_adapt_preset("360-camera", sources, cam.sfm, cam.colmap, cam.border_enable, "");
+    SS_CHECK(cam.border_enable);
+    bool both = false;
+    sources[0].active_lens = -1;
+    sources[0].pano360 = input_layout(cam.sfm.prep.pano, sources[0]);
+    dataset_adapt_preset("360-camera", sources, cam.sfm, cam.colmap, both, "");
+    SS_CHECK(!both);
+
+    cam.mask_model_id = "sam2.1-base-plus";
+    cam.mask.prompt = "selfie stick";
+    cam.sfm.prep.mask_enable = false;
+    cam.sfm.camera_model = "pinhole";
+    SS_CHECK(dataset_apply_preset(cam, "360-camera", DatasetPresetApply::RefreshCapture));
+    SS_CHECK(cam.mask_model_id == "sam2.1-base-plus" && cam.mask.prompt == "selfie stick" &&
+             !cam.sfm.prep.mask_enable && cam.border_enable);
+    SS_CHECK(cam.sfm.camera_model == "thin-prism-fisheye");
+    SS_CHECK(dataset_apply_preset(cam, "360-camera"));
+    SS_CHECK(cam.mask_model_id == "spirula-masks-base" && cam.sfm.prep.mask_enable &&
+             !cam.border_enable);
+}
+
+// A preset from a newer build may name a geometry model this one does not
+// list; the pre-flight checks the model it will run instead, and says when a
+// model given by path is a file that is not there.
+static void newer_geometry_id(const fs::path& root) {
+    gui::DatasetPreset p;
+    p.name = "newer";
+    p.s.sfm.geometry.enable = true;
+    p.s.sfm.geometry.model = "spirula-geometry-future";
+    const fs::path path = root / "newer-geometry.json";
+    gui::save_dataset_preset(p, path.string());
+    gui::BatchRow row;
+    row.sources = {root.string()};
+    row.dataset_preset = {path.string(), p.name};
+    row.does(gui::BatchStage::Dataset) = true;
+    gui::BatchCapabilities caps;
+    caps.device = caps.geometry = true;
+    caps.geometry_model = [](const std::string& id) {
+        return id == "spirula-geometry-future" ? std::string("spirula-geometry-base") : id;
+    };
+    std::string ready = "spirula-geometry-base";
+    caps.geometry_model_ready = [&](const std::string& id) { return id == ready; };
+    auto missing = [&](const spirula::i18n::Msg& m) {
+        for (const auto& issue : gui::batch_check_row(row, {row}, 0, caps))
+            if (issue.text == &m) return issue.arg;
+        return std::string();
+    };
+    const auto& not_downloaded = spirula::i18n::msg::gui::chk_geometry_model_missing;
+    const auto& not_found = spirula::i18n::msg::gui::chk_geometry_file_missing;
+    SS_CHECK(missing(not_downloaded).empty());
+    ready.clear();
+    SS_CHECK(missing(not_downloaded) == "spirula-geometry-base");
+
+    const std::string gone = (root / "gone" / "geometry.sswp").string();
+    p.s.sfm.geometry.model = gone;
+    gui::save_dataset_preset(p, path.string());
+    caps.geometry_file_missing = [&](const std::string& id) { return id == gone; };
+    SS_CHECK(missing(not_found) == gone && missing(not_downloaded).empty());
+}
+
 // A capture on a camera card gets its dataset beside DCIM/, never among the
 // camera's own files; a folder picked inside DCIM/ is flagged.
 static void output_outside_camera_folder(const fs::path& root) {
@@ -585,10 +663,19 @@ static void fixed_rig_sampling() {
     gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
     SS_CHECK(prep.video_fps == 2.0f && prep.sharp_window == 1);
     SS_CHECK(!prep.track_camera && !prep.adaptive_fps);
+    SS_CHECK(gui::video_sampling(prep, prep.inputs[1]).track && gui::video_sampling(prep, prep.inputs[3]).track);
     SS_CHECK(gui::input_fps(prep, prep.inputs[0]) == 2.0f);
     SS_CHECK(gui::input_fps(prep, prep.inputs[2]) == 2.0f);
+    SS_CHECK(!gui::shared_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared).any());
+
+    prep.inputs[1].track = prep.inputs[3].track = -1;
+    prep.inputs[1].motion = gui::kMotionFirstShared;
+    prep.inputs[2].track = 1;
+    gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
     SS_CHECK(gui::input_fps(prep, prep.inputs[1]) == 4.0f);
     SS_CHECK(gui::input_fps(prep, prep.inputs[3]) == 4.0f);
+    SS_CHECK(gui::video_sampling(prep, prep.inputs[3]).motion == gui::kMotionFirstShared);
+    SS_CHECK(!gui::video_sampling(prep, prep.inputs[2]).adaptive());
 
     prep.video_fps = 0.0f;
     gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
@@ -614,6 +701,8 @@ int main() {
     running_task_forecast();
     per_input_unwrap();
     flat_row_under_360();
+    preset_360_masks();
+    newer_geometry_id(root);
     bag_rows_follow();
     mixed_360_rows();
     output_outside_camera_folder(root);

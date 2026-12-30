@@ -8,6 +8,10 @@
 #include "app/CubeLut.h"
 #include "app/FfmpegVideo.h"
 #include "app/LidarDataset.h"
+#include "core/FileStamp.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "data/rosbag/BagScan.h"
 #include "app/gui/DatasetRecord.h"
 #include "dense/Artifact.h"
@@ -15,6 +19,7 @@
 #include "sfm/core/Resume.h"
 
 #include "i18n/catalog/Data.h"
+#include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/MaskEdit.h"
 #include "i18n/catalog/Rosbag.h"
@@ -170,8 +175,9 @@ void remove_tree(const fs::path& p) {
 int candidate_group(const PrepJob& job, const PrepInput& in) {
     if (every_frame(job, in)) return 1;
     const int window = std::max(job.sharp_window, 1);
-    return job.adaptive_fps ? std::max(window, (int)std::ceil(job.adaptive_range))
-                            : window;
+    return video_sampling(job, in).adaptive()
+               ? std::max(window, (int)std::ceil(job.adaptive_range))
+               : window;
 }
 
 #ifndef SS_BUILD_SAM
@@ -291,6 +297,14 @@ bool separate_frame_dirs(const fs::path& a, const fs::path& b) {
     return false;
 }
 
+// The digits an extracted frame's name ends with, -1 for none.
+int64_t stem_number(const fs::path& file) {
+    const std::string stem = file.stem().string();
+    size_t b = stem.size();
+    while (b > 0 && std::isdigit((unsigned char)stem[b - 1])) b--;
+    return b == stem.size() ? -1 : std::strtoll(stem.c_str() + b, nullptr, 10);
+}
+
 // The frame number the masker should be given for each file, taken from the
 // digits the extractors end a frame's name with. Only when the whole list is
 // one camera: cam0/ and cam1/ restart the numbering, and a frame id that goes
@@ -301,12 +315,9 @@ bool frame_ids_from_stems(const std::vector<fs::path>& files,
     if (files.empty()) return false;
     const fs::path dir = files.front().parent_path();
     for (const fs::path& f : files) {
-        if (f.parent_path() != dir) return false;
-        const std::string stem = f.stem().string();
-        size_t b = stem.size();
-        while (b > 0 && std::isdigit((unsigned char)stem[b - 1])) b--;
-        if (b == stem.size()) return false;
-        ids.push_back(std::strtoll(stem.c_str() + b, nullptr, 10));
+        const int64_t n = f.parent_path() == dir ? stem_number(f) : -1;
+        if (n < 0) return false;
+        ids.push_back(n);
     }
     return true;
 }
@@ -385,29 +396,15 @@ bool valid_retained_mask(const fs::path& path, uint64_t size, int width, int hei
     return valid;
 }
 
-// Preview clicks -> the masker's seeds, against the list it will walk
-// (`cameras` per file, `ids` its frame number). A click resolves within its
-// OWN camera: the same fraction through a 360 plan lands in another view.
+// Preview clicks -> the masker's seeds, against the list it will walk.
 std::vector<sam::SeedPrompt> seeds_from_clicks(const std::vector<MaskClick>& clicks,
                                                const std::vector<std::string>& cameras,
                                                const std::vector<int64_t>& ids,
-                                               bool exact) {
+                                               const std::vector<int64_t>& numbers,
+                                               ClickMatch match) {
     std::vector<sam::SeedPrompt> seeds;
     for (const MaskClick& c : clicks) {
-        std::vector<size_t> mine;
-        for (size_t i = 0; i < ids.size(); i++)
-            if (i >= cameras.size() || cameras[i] == c.camera) mine.push_back(i);
-        // A capture the run split differently from what the panel offered:
-        // the whole list beats dropping the prompt on the floor.
-        if (mine.empty())
-            for (size_t i = 0; i < ids.size(); i++) mine.push_back(i);
-
-        int64_t frame = c.frame;
-        if (!exact && !mine.empty()) {
-            const double at = std::min(1.0, std::max(0.0, (double)c.position)) *
-                              (double)(mine.size() - 1);
-            frame = ids[mine[(size_t)std::llround(at)]];
-        }
+        const int64_t frame = click_seed_id(c, cameras, ids, numbers, match);
         sam::SeedPrompt* seed = nullptr;
         for (sam::SeedPrompt& s : seeds)
             if (s.object == c.object && s.frame == frame) seed = &s;
@@ -762,6 +759,29 @@ bool is_bag_path(const std::string& path) {
     return e == ".bag" || e == ".mcap" || e == ".db3";
 }
 
+int64_t click_seed_id(const MaskClick& c, const std::vector<std::string>& cameras,
+                      const std::vector<int64_t>& ids, const std::vector<int64_t>& numbers,
+                      ClickMatch match) {
+    if (match == ClickMatch::Id || ids.empty()) return c.frame;
+    // Within its OWN camera: the same place through a 360 plan lands in another view.
+    std::vector<size_t> mine;
+    for (size_t i = 0; i < ids.size(); i++)
+        if (i >= cameras.size() || cameras[i] == c.camera) mine.push_back(i);
+    // A capture the run split differently from what the panel offered:
+    // the whole list beats dropping the prompt on the floor.
+    if (mine.empty())
+        for (size_t i = 0; i < ids.size(); i++) mine.push_back(i);
+    if (match == ClickMatch::Position) {
+        const double at = std::min(1.0, std::max(0.0, (double)c.position)) * (double)(mine.size() - 1);
+        return ids[mine[(size_t)std::llround(at)]];
+    }
+    auto off = [&](size_t i) { return i < numbers.size() ? std::llabs(numbers[i] - c.frame) : INT64_MAX; };
+    size_t best = mine[0];
+    for (size_t i : mine)
+        if (off(i) < off(best)) best = i;
+    return ids[best];
+}
+
 std::vector<std::string> bag_folders(const PrepInput& in) {
     spirula::rosbag::Choice c;
     std::string error;
@@ -1016,7 +1036,9 @@ bool ffmpeg_extract_frame(const std::string& ffmpeg_exe, const std::string& vide
 bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& video,
                            double seconds, const std::vector<int>& tracks,
                            const std::vector<std::string>& out_paths,
-                           const std::atomic<bool>& cancel, const FfmpegStillOpts& opts) {
+                           const std::atomic<bool>& cancel, const FfmpegStillOpts& opts,
+                           std::string* said) {
+    if (said) said->clear();
     if (!command_exists(ffmpeg_exe) || out_paths.empty() || tracks.size() != out_paths.size())
         return false;
     std::error_code ec;
@@ -1026,11 +1048,13 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
     // -ss before -i: seek first, decode one frame, stop. The other order
     // decodes the whole file up to that point, which on a ten-minute capture
     // is the difference between a preview and a coffee break.
-    std::vector<std::string> argv{ffmpeg_exe, "-nostdin", "-y"};
+    std::vector<std::string> argv{ffmpeg_exe, "-nostdin", "-y", "-loglevel", "error"};
     // A 360 capture's geometry is the EAC layout, not the display matrix.
     if (!opts.auto_rotate || opts.eac.valid()) argv.push_back("-noautorotate");
+    // -copyts, or the sync sample before `seconds` is dropped for a negative time.
     if (opts.keyframe)
-        argv.insert(argv.end(), {"-skip_frame", "nokey", "-noaccurate_seek"});
+        argv.insert(argv.end(), {"-skip_frame", "nokey", "-noaccurate_seek", "-copyts"});
+    const size_t time_arg = argv.size() + 1;
     argv.insert(argv.end(), {"-ss", ts, "-i", video});
     if (opts.eac.valid()) {
         argv.insert(argv.end(), {"-filter_complex",
@@ -1052,11 +1076,24 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
             argv.insert(argv.end(), {"-frames:v", "1", "-q:v", "2", out_paths[i]});
         }
     }
-    const int rc = run_process(argv, "", [](const std::string&) {}, cancel);
     const size_t outputs = opts.eac.valid() ? 1 : out_paths.size();
-    bool ok = rc == 0;
-    for (size_t i = 0; i < outputs && ok; i++)
-        ok = fs::exists(out_paths[i], ec) && fs::file_size(out_paths[i], ec) > 0;
+    bool ok = false;
+    // Past the last frame a track can decode ffmpeg succeeds and writes nothing,
+    // and a container may hold a few such frames: step back from the end.
+    for (const double back : {0.0, 0.25, 1.0}) {
+        if (back > 0.0 && !(seconds > 0.0)) break;
+        std::snprintf(ts, sizeof ts, "%.3f", std::max(0.0, seconds - back));
+        argv[time_arg] = ts;
+        std::string first;
+        const int rc = run_process(argv, "", [&first](const std::string& line) {
+            if (first.empty()) first = app::ffmpeg_message(line);
+        }, cancel);
+        ok = rc == 0;
+        for (size_t i = 0; i < outputs && ok; i++)
+            ok = fs::exists(out_paths[i], ec) && fs::file_size(out_paths[i], ec) > 0;
+        if (!ok && said && said->empty()) *said = first;
+        if (ok || rc != 0) break;
+    }
     if (!ok)
         for (const std::string& p : out_paths) fs::remove(p, ec);
     return ok;
@@ -1366,24 +1403,137 @@ std::vector<size_t> shared_rig_videos(const std::vector<PrepInput>& inputs,
     return videos;
 }
 
+// `in`'s own choices over what the rows above left in `s`. Only what its mode
+// uses: a box the table does not show must not move the rows below it.
+static void take_sampling(VideoSampling& s, const PrepInput& in) {
+    if (!in.is_video) return;
+    if (in.track != 0) s.track = in.track > 0;
+    if (s.track) {
+        if (in.track_overlap > 0.0f) s.overlap = in.track_overlap;
+        return;
+    }
+    if (in.fps != 0.0f) s.fps = std::max(in.fps, 0.0f);
+    if (s.fps > 0.0f && in.motion != kMotionAbove) s.motion = in.motion;
+}
+
+static VideoSampling job_sampling(const PrepJob& job) {
+    return {job.track_camera, std::max(job.video_fps, 0.0f), job.track_overlap,
+            job.adaptive_fps ? job.adaptive_group : kMotionOff};
+}
+
+VideoSampling video_sampling(const std::vector<PrepInput>& inputs, const PrepJob& job, size_t at) {
+    VideoSampling s = job_sampling(job);
+    for (size_t k = 0; k <= at && k < inputs.size(); k++) take_sampling(s, inputs[k]);
+    return s;
+}
+
+size_t motion_group(const std::vector<PrepInput>& inputs, const PrepJob& job, size_t at) {
+    if (at >= inputs.size() || inputs[at].is_bag) return at;
+    const VideoSampling mine = video_sampling(inputs, job, at);
+    if (!mine.adaptive() || mine.motion < kMotionFirstShared) return at;
+    VideoSampling s = job_sampling(job);
+    for (size_t k = 0; k < at; k++) {
+        take_sampling(s, inputs[k]);
+        if (inputs[k].is_video && !inputs[k].is_bag && s.adaptive() && s.motion == mine.motion)
+            return k;
+    }
+    return at;
+}
+
+bool tracks_any(const std::vector<PrepInput>& inputs, const PrepJob& job) {
+    VideoSampling s = job_sampling(job);
+    for (const PrepInput& in : inputs) {
+        take_sampling(s, in);
+        if (in.is_video && s.track) return true;
+    }
+    return false;
+}
+
+static void store_job_sampling(PrepJob& job, const VideoSampling& s) {
+    job.track_camera = s.track;
+    if (s.track) {
+        job.track_overlap = s.overlap;
+        return;
+    }
+    job.video_fps = s.fps;
+    if (!(s.fps > 0.0f)) return;
+    job.adaptive_fps = s.motion != kMotionOff;
+    if (job.adaptive_fps) job.adaptive_group = s.motion;
+}
+
+static void clear_sampling(PrepInput& in) {
+    in.track = 0;
+    in.fps = in.track_overlap = 0.0f;
+    in.motion = kMotionAbove;
+}
+
+void set_video_samplings(std::vector<PrepInput>& inputs, PrepJob& job,
+                         const std::vector<VideoSampling>& want) {
+    bool first = true;
+    VideoSampling above;
+    for (size_t i = 0; i < inputs.size() && i < want.size(); i++) {
+        PrepInput& in = inputs[i];
+        if (!in.is_video) continue;
+        const VideoSampling& w = want[i];
+        if (first) {
+            clear_sampling(in);
+            store_job_sampling(job, w);
+            above = job_sampling(job);
+            first = false;
+            continue;
+        }
+        const auto now = [&] {
+            VideoSampling s = above;
+            take_sampling(s, in);
+            return s;
+        };
+        if (now().track != w.track) in.track = above.track == w.track ? 0 : w.track ? 1 : -1;
+        if (w.track) {
+            if (now().overlap != w.overlap) in.track_overlap = above.overlap == w.overlap ? 0.0f : w.overlap;
+        } else {
+            if (now().fps != w.fps)
+                in.fps = above.fps == w.fps ? 0.0f : w.fps > 0.0f ? w.fps : kFpsEveryFrame;
+            if (w.fps > 0.0f && now().motion != w.motion)
+                in.motion = above.motion == w.motion ? kMotionAbove : w.motion;
+        }
+        above = now();
+    }
+}
+
+void normalize_video_sampling(std::vector<PrepInput>& inputs, PrepJob& job) {
+    if (!(job.video_fps >= 0.0f)) job.video_fps = 2.0f;
+    for (PrepInput& in : inputs) {
+        if (!in.is_video) continue;
+        VideoSampling s = job_sampling(job);
+        take_sampling(s, in);
+        store_job_sampling(job, s);
+        clear_sampling(in);
+        return;
+    }
+}
+
+// Two videos asked for frames the same way, so one's instants can be both's.
+static bool same_instants(const VideoSampling& a, const VideoSampling& b) {
+    if (a.track || b.track) return a.track == b.track && std::fabs(a.overlap - b.overlap) < 1e-4f;
+    return a.every_frame() == b.every_frame() && std::fabs(a.fps - b.fps) < 1e-4f;
+}
+
 SharedRigVideoSync shared_rig_video_sync(const std::vector<PrepInput>& inputs,
                                          const PrepJob& settings, int rig_id) {
     SharedRigVideoSync out;
     const auto videos = shared_rig_videos(inputs, settings, rig_id);
     if (videos.empty()) return out;
 
-    bool all_every = true;
-    const float fps0 = std::max(0.0f, input_fps(inputs, settings.video_fps, videos[0]));
+    const VideoSampling lead = video_sampling(inputs, settings, videos[0]);
+    const size_t lead_group = motion_group(inputs, settings, videos[0]);
     for (size_t idx : videos) {
-        const float fps = std::max(0.0f, input_fps(inputs, settings.video_fps, idx));
-        const bool every = !settings.track_camera && !(fps > 0.0f);
-        all_every = all_every && every;
-        if ((fps0 > 0.0f) != (fps > 0.0f) || std::fabs(fps - fps0) > 1e-4f)
-            out.mismatched_fps = true;
+        const VideoSampling v = video_sampling(inputs, settings, idx);
+        out.mismatched = out.mismatched || !same_instants(lead, v) ||
+                         lead.adaptive() != v.adaptive() ||
+                         (v.adaptive() && motion_group(inputs, settings, idx) != lead_group);
+        out.per_file_selection = out.per_file_selection || v.track || v.adaptive() ||
+                                 (v.at_rate() && settings.sharp_window > 1);
     }
-    if (!all_every &&
-        (settings.sharp_window > 1 || settings.track_camera || settings.adaptive_fps))
-        out.per_file_selection = true;
 #ifdef SS_BUILD_SAM
     if (out.per_file_selection && settings.sync_tracks) {
         for (const SyncedVideoRig& rig : synced_video_rigs(inputs, settings))
@@ -1423,16 +1573,11 @@ std::vector<SyncedVideoRig> synced_video_rigs(const std::vector<PrepInput>& inpu
             continue;
         if (videos.size() < 2) continue;
 
-        const float fps0 = std::max(0.0f, input_fps(inputs, settings.video_fps, videos[0]));
-        bool compatible = true;
-        for (size_t idx : videos) {
-            const float fps = std::max(0.0f, input_fps(inputs, settings.video_fps, idx));
-            if ((fps0 > 0.0f) != (fps > 0.0f) || std::fabs(fps - fps0) > 1e-4f ||
-                std::fabs(inputs[idx].clip_start - inputs[videos[0]].clip_start) > 1e-3) {
-                compatible = false;
-                break;
-            }
-        }
+        const VideoSampling lead = video_sampling(inputs, settings, videos[0]);
+        const bool compatible = std::all_of(videos.begin(), videos.end(), [&](size_t i) {
+            return same_instants(lead, video_sampling(inputs, settings, i)) &&
+                   std::fabs(inputs[i].clip_start - inputs[videos[0]].clip_start) <= 1e-3;
+        });
         if (compatible) out.push_back({rig_id, std::move(videos)});
     }
     return out;
@@ -1440,8 +1585,9 @@ std::vector<SyncedVideoRig> synced_video_rigs(const std::vector<PrepInput>& inpu
 
 #ifdef SS_BUILD_SAM
 static bool needs_rig_lead_plan(const PrepJob& job, const PrepInput& lead) {
-    if (every_frame(job, lead)) return false;
-    return job.sharp_window > 1 || job.adaptive_fps || job.track_camera ||
+    const VideoSampling v = video_sampling(job, lead);
+    if (v.every_frame()) return false;
+    return job.sharp_window > 1 || v.adaptive() || v.track ||
            job.skip_blurry || job.similar_bits > 0 || job.keep_skipped ||
            job.review_frames;
 }
@@ -1637,6 +1783,7 @@ WorkspaceState probe_workspace(const std::string& workspace,
     app::lidar::AlignedWith aligned;
     st.aligned = app::lidar::read_aligned_with(workspace, aligned);
     st.aligned_clouds = aligned.clouds;
+    st.aligned_bag_settings = aligned.bag_settings;
     st.aligned_kept_frame = aligned.mode == app::lidar::AlignMode::Keep;
     return st;
 }
@@ -1723,13 +1870,19 @@ const Backends& backends() {
 #else
         b.video_reason = "built without the video decoder "
                          "(-DSS_ENABLE_PATENTED=OFF)";
-        b.video_note = "frames are extracted with ffmpeg";
+        b.video_note = "frames are extracted with FFmpeg";
 #endif
 #ifdef SS_BUILD_SAM
         b.builtin_masking = true;
 #else
         b.masking_reason = "built without the segmentation module "
                            "(-DSS_BUILD_SAM=OFF)";
+#endif
+#if defined(SS_BUILD_SAM) && defined(SS_TOOL_SFM)
+        b.builtin_tracking = true;
+#else
+        b.tracking_reason = "built without the reconstruction or segmentation module "
+                            "(-DSS_BUILD_SFM=OFF or -DSS_BUILD_SAM=OFF)";
 #endif
         return b;
     }();
@@ -1961,10 +2114,11 @@ static bool probe_frame_source(const PrepJob& job, const PrepInput& in,
         out = {facts.fps, facts.frames, (int)facts.tracks.size()};
         return true;
     }
-    error = cancel.load() ? lmsg::err_cancelled.get()
-            : !command_exists(job.ffmpeg_exe) ? fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe})
-            : !facts.error.empty() ? fmt(lmsg::err_ffmpeg_unrunnable, {facts.error})
-            : probe_error.empty() ? "no video track" : probe_error;
+    if (!cancel.load())
+        error = app::ffmpeg_failure_text(job.ffmpeg_exe, facts.error,
+                                         app::FfmpegPathAt::Settings, cancel, probe_error);
+    if (cancel.load()) error = lmsg::err_cancelled.get();
+    else if (error.empty()) error = probe_error.empty() ? "no video track" : probe_error;
     return false;
 }
 
@@ -2263,8 +2417,8 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                     rig_lead_of[f] = (int)lead;
                     rig_followers_of[lead].push_back(f);
                 }
-                if (need_sync &&
-                    (lead_kept || fps_group(job.inputs, f) != fps_group(job.inputs, lead)))
+                if (need_sync && (lead_kept || motion_group(job.inputs, job, f) !=
+                                                   motion_group(job.inputs, job, lead)))
                     _planned[f] = true;
             }
         }
@@ -2272,16 +2426,18 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
         // The panel that watches the measuring pass wants the whole list, so
         // a folder of photographs among the clips is a row that says so rather
         // than a gap. A video's length arrives with its first measured step.
-        if (job.adaptive_fps) {
-            std::vector<ScanRow> rows(job.inputs.size());
-            for (size_t i = 0; i < job.inputs.size(); i++) {
-                rows[i].name = leaf_name(job.inputs[i].path);
-                rows[i].video = job.inputs[i].is_video &&
-                                !every_frame(job, job.inputs[i]);
-                if (!rows[i].video) rows[i].frames = planned[i];
-            }
-            _prog->scan_reset(std::move(rows));
+        std::vector<ScanRow> scan_rows(job.inputs.size());
+        bool measures = false;
+        for (size_t i = 0; i < job.inputs.size(); i++) {
+            const PrepInput& in = job.inputs[i];
+            ScanRow& r = scan_rows[i];
+            r.name = leaf_name(in.path);
+            r.video = in.is_video;
+            r.shown = !in.is_video || video_sampling(job, in).adaptive();
+            if (!in.is_video) r.frames = planned[i];
+            measures = measures || (in.is_video && r.shown);
         }
+        if (measures) _prog->scan_reset(std::move(scan_rows));
         if (_films.picks && (job.make_frames || job.sort_frames)) {
             std::vector<std::string> names;
             for (const PrepInput& in : job.inputs) names.push_back(leaf_name(in.path));
@@ -2327,11 +2483,11 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                 // either is written: that pass is the bar until both are done.
                 int64_t scanned[2] = {}, clip_frames = 0;
                 bool read[2] = {true, true};
-                for (size_t k = 0; k < 2 && job.track_camera; ++k) {
+                for (size_t k = 0; k < 2; ++k) {
                     const PrepInput& vin = job.inputs[i + k];
                     FrameSourceInfo source;
                     std::string ignored;
-                    if (every_frame(job, vin) || !_plans[i + k].empty() ||
+                    if (!video_sampling(job, vin).track || !_plans[i + k].empty() ||
                         !probe_frame_source(job, vin, source, _cancel, ignored))
                         continue;
                     read[k] = false;
@@ -2824,11 +2980,14 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
 
 #ifdef SS_BUILD_SAM
     if (!extract_video_streaming(job, in, images, out, error)) return false;
-    out.captures.push_back(video_capture(job, in, true));
     return split_packed_frames(in, images, out, error);
 #else
     if (in.is_bag) {
         error = spirula::i18n::msg::rosbag::gui_no_extract.get();
+        return false;
+    }
+    if (video_sampling(job, in).track) {
+        error = "this build cannot follow the camera: " + backends().tracking_reason;
         return false;
     }
     const bool ok = in.pano360.valid() && input_pano(job, in).mode != app::Pano360Mode::Off
@@ -2848,21 +3007,23 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.clip_start = in.clip_start;
     fx.clip_end = in.clip_end;
     fx.track = kept_track(in);
-    const bool every = every_frame(job, in);
+    const VideoSampling sampling = video_sampling(job, in);
+    const bool every = sampling.every_frame();
     const int window = every ? 1 : std::max(job.sharp_window, 1);
     fx.input = in.path;
     fx.device = job.device;
     fx.decoder = job.force_external_decode ? app::FrameDecoder::Ffmpeg
                                           : app::FrameDecoder::Auto;
     fx.ffmpeg_exe = job.ffmpeg_exe;
-    fx.skip = frame_skip(input_fps(job, in), src_fps);
+    fx.ffmpeg_path_at = app::FfmpegPathAt::Settings;
+    fx.skip = frame_skip(sampling.rate(), src_fps);
     fx.max_frames = job.max_frames;
     fx.sync_tracks = job.sync_tracks;
-    fx.slam = job.track_camera && !every;
-    // Tracked, the rate spaces nothing: it is what an untracked stretch falls
-    // back to, and the sharpness window is its own.
+    fx.slam = sampling.track;
+    // Tracked, the rate spaces nothing but the untracked stretches, and the
+    // sharpness window is its own.
     fx.keep = window > 1 ? (fx.slam || in.is_bag ? window : std::min(window, fx.skip)) : 0;
-    fx.slam_overlap = job.track_overlap;
+    fx.slam_overlap = sampling.overlap;
     fx.slam_lens.focal = in.focal_factor;
     const std::string lens = input_lens(job, in);
     fx.slam_lens.fisheye = stated_fisheye(lens);
@@ -2879,13 +3040,15 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.track_file = track_file(job.workspace, in.subdir);
     if (in.is_bag) {
         fx.bag = in.bag;
-        fx.bag_fps = every ? 0.0f : input_fps(job, in);
+        fx.fps = sampling.rate();
+        fx.image_subdir = in.subdir;
         fx.bag.sensor_dir = bag_sensor_dir(job.workspace, in);
+        fx.bag.lidar_dir = (fs::path(job.workspace) / "lidar").string();
         // Every camera's model as the reconstruction gets it, for the track of each group.
         fx.bag.models.clear();
         for (const std::string& f : bag_folders(in)) fx.bag.models[f] = bag_folder_lens(in, f, lens);
     }
-    fx.adaptive = job.adaptive_fps && !every && !fx.slam;
+    fx.adaptive = sampling.adaptive();
     fx.adaptive_range = job.adaptive_range;
     const app::PickRule rule = pick_rule(job);
     fx.blur_reject = every ? 0.0f : rule.max_blur;
@@ -2906,22 +3069,25 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
 }
 #endif
 
-// Every video extracted at one rate, planned together: a brisk clip takes
-// frames off one shot from a bench, as far as the two were measured the same
-// way. Scanned here so the group is measured before any of it is written.
+// The videos of one motion group, planned together: a brisk clip takes frames
+// off one shot from a bench, as far as the two were measured the same way.
+// Scanned here so the group is measured before any of it is written.
 bool DatasetPrep::plan_group(const PrepJob& job, size_t at, std::string& error) {
 #ifndef SS_BUILD_SAM
     (void)job; (void)at; (void)error;
     return true;
 #else
-    if (!job.adaptive_fps || job.track_camera || _plans.size() != job.inputs.size()) return true;
+    if (_plans.size() != job.inputs.size()) return true;
     // A bag spaces each of its rigs by its own motion (app::extract_bag).
-    if (_planned[at] || every_frame(job, job.inputs[at]) || job.inputs[at].is_bag) return true;
-    const size_t g = fps_group(job.inputs, at);
+    auto plannable = [&](size_t i) {
+        const PrepInput& in = job.inputs[i];
+        return in.is_video && !in.is_bag && !_planned[i] && video_sampling(job, in).adaptive();
+    };
+    if (!plannable(at)) return true;
+    const size_t g = motion_group(job.inputs, job, at);
     std::vector<size_t> rows;
     for (size_t i = 0; i < job.inputs.size(); i++)
-        if (job.inputs[i].is_video && !job.inputs[i].is_bag && fps_group(job.inputs, i) == g)
-            rows.push_back(i);
+        if (plannable(i) && motion_group(job.inputs, job, i) == g) rows.push_back(i);
 
     // Probed first, so the bar covers the group from its first frame instead of
     // restarting at each video of it.
@@ -2979,6 +3145,7 @@ bool DatasetPrep::plan_group(const PrepJob& job, size_t at, std::string& error) 
     for (auto& pending : scans) pending.get();
     for (const auto& why : errors)
         if (!why.empty()) { error = why; return false; }
+    for (size_t k = 0; k < rows.size(); k++) measured[k].rate = input_fps(job, job.inputs[rows[k]]);
     merge_synced_rig_motion(job, rows, measured);
     const std::vector<std::vector<int64_t>> plans =
         app::plan_by_motion(measured, job.adaptive_range);
@@ -3076,9 +3243,31 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
             scan.update(done, total);
         };
     }
+    // A bag's LiDAR is followed first, on the same bar.
+    sinks.ranging = [this](int pass, double done) {
+        _prog->fraction(Stage::Frames, (float)done);
+        namespace ldmsg = spirula::i18n::msg::lidar;
+        _prog->detail(Stage::Frames, format(pass == 0   ? ldmsg::slam_progress_follow
+                                            : pass == 1 ? ldmsg::slam_progress_cloud
+                                                        : ldmsg::slam_progress_start,
+                                            {(long long)std::llround(done * 100.0)}));
+    };
     std::shared_ptr<app::TrackLiveSet::Pass> pass;
-    if (fx.slam && fx.plan.empty() && _films.tracks) {
-        pass = _films.tracks->begin(leaf_name(in.path), (int)row, fx.track_file);
+    const bool follows = fx.slam && fx.plan.empty();
+    // A bag's LiDAR is shown as it is followed, with or without the camera.
+    bool ranged = false;
+#ifdef SS_TOOL_SFM
+    ranged = in.is_bag && in.bag_scan && in.bag.lidar != "none" &&
+             (in.bag.lidar != "auto" || spirula::rosbag::default_lidar(*in.bag_scan) >= 0);
+#endif
+    if ((follows || ranged) && _films.tracks) {
+        std::string file = fx.track_file;
+#ifdef SS_TOOL_SFM
+        if (!follows)
+            file = app::lidar_view_path(
+                app::bag_cloud_path(in.path, (fs::path(job.workspace) / "lidar").string(), /*with_frames=*/true));
+#endif
+        pass = _films.tracks->begin(leaf_name(in.path), (int)row, file);
         sinks.tracking = &pass->live;
     }
     sinks.measured = [this, row](int64_t at, int64_t of, float c) {
@@ -3153,6 +3342,12 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
         error = lmsg::err_no_frames_extracted.get();
         return false;
     }
+    PrepCapture capture = video_capture(job, in, true);
+    if (!stats.lidar_cloud.empty()) {
+        capture.lidar_file = fs::path(stats.lidar_cloud).filename().string();
+        capture.lidar_stamp = spirula::size_time_stamp(stats.lidar_cloud);
+    }
+    out.captures.push_back(std::move(capture));
     return true;
 }
 #endif
@@ -3193,7 +3388,7 @@ bool DatasetPrep::extract_video_ffmpeg(const PrepJob& job, const PrepInput& in,
                                        PrepResult& out, std::string& error) {
     const fs::path ws = job.workspace;
     if (!command_exists(job.ffmpeg_exe)) {
-        error = fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe});
+        error = app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     log(fmt(lmsg::video_input, {in.path}), /*detail=*/false);
@@ -3291,7 +3486,7 @@ bool DatasetPrep::extract_video_ffmpeg(const PrepJob& job, const PrepInput& in,
         // ffmpeg already stopped at the cap, which is where the built-in
         // decoder stops too; spreading the cap would skip frames.
         so.max_frames = every ? 0 : job.max_frames;
-        so.adaptive = job.adaptive_fps && !every;
+        so.adaptive = video_sampling(job, in).adaptive();
         so.range = job.adaptive_range;
         so.window = window;
         const app::PickRule rule = pick_rule(job);
@@ -3410,7 +3605,7 @@ bool DatasetPrep::extract_360_ffmpeg(const PrepJob& job, const PrepInput& in,
                                      const std::string& images, PrepResult& out,
                                      std::string& error) {
     if (!command_exists(job.ffmpeg_exe)) {
-        error = fmt(lmsg::err_ffmpeg_missing, {job.ffmpeg_exe});
+        error = app::ffmpeg_missing_text(job.ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     const std::vector<app::Pano360View> views =
@@ -3470,7 +3665,7 @@ bool DatasetPrep::extract_360_ffmpeg(const PrepJob& job, const PrepInput& in,
     FrameSelectOptions so;
     so.group = group;
     so.max_frames = every ? 0 : job.max_frames;
-    so.adaptive = job.adaptive_fps && !every;
+    so.adaptive = video_sampling(job, in).adaptive();
     so.range = job.adaptive_range;
     so.window = window;
     const app::PickRule rule = pick_rule(job);
@@ -4612,7 +4807,6 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
         for (const PrepCapture& c : job.recorded_captures)
             if (c.subdir == in.subdir && same_path(c.path, in.path)) capture = c;
     std::vector<int64_t> ids;
-    // A bag's frames are previewed from disk, its clicks counted in file order.
     const bool by_stem = in.is_video && !in.is_bag && capture.source_indices() &&
                          frame_ids_from_stems(files, ids);
     if (!by_stem) {
@@ -4624,6 +4818,11 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     std::vector<std::string> cameras;
     for (const fs::path& f : files)
         cameras.push_back(under_root(f, image_root).parent_path().generic_string());
+    // A bag's cameras can run on clocks of their own, so the share of the way
+    // through does not find a click's frame; the number each file is named by does.
+    std::vector<int64_t> numbers;
+    if (in.is_bag)
+        for (const fs::path& f : files) numbers.push_back(stem_number(f));
 
     sam::MaskOptions mo;
     mo.model = job.mask_model_path;
@@ -4634,7 +4833,6 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     mo.neg_text = train ? job.mask_negative_prompt : "";
     mo.feature_text = features ? job.mask_feature_prompt : "";
     mo.keep_prompted = job.mask_keep_subject;
-    mo.max_size = job.mask_max_image_size;
     mo.dilate_ratio = job.mask_dilate_ratio;
     mo.threshold = job.mask_threshold;
     mo.nms = job.mask_nms;
@@ -4646,8 +4844,10 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     mo.video = mo.track_text || !clicks.empty();
     // Packed photo previews count files before the lens split.
     mo.seeds = seeds_from_clicks(
-        clicks, cameras, ids,
-        /*exact=*/(!in.is_video && in.packed_lenses < 2) || by_stem || in.is_bag);
+        clicks, cameras, ids, numbers,
+        in.is_bag                                            ? ClickMatch::FrameNumber
+        : (!in.is_video && in.packed_lenses < 2) || by_stem ? ClickMatch::Id
+                                                             : ClickMatch::Position);
 
     const bool isolated = !job.inference_devices.empty();
     // Nothing named for training still writes masks/ when there is a stencil

@@ -11,6 +11,7 @@
 #include "data/rosbag/Decompress.h"
 #include "data/rosbag/RosBag.h"
 #include "data/rosbag/RosImage.h"
+#include "data/rosbag/RosLidar.h"
 #include "core/Env.h"
 #include "external/zstd/zstd.h"
 
@@ -687,6 +688,149 @@ void check_name_and_attitude() {
     check(fixed.orientation.size() == 20 && fixed.position.empty(), "a pose that never moves: no positions");
 }
 
+void f32(Bytes& b, float v) {
+    uint32_t u;
+    std::memcpy(&u, &v, 4);
+    le32(b, u);
+}
+
+// A PointCloud2 whose points carry nanosecond offsets and a ring, and a Livox
+// message, each decoded into a sweep of timed points.
+// 100 points, one in ten a second return; all at the origin when it `sees` nothing.
+Bytes livox_msg(uint32_t seq, int64_t ns, bool sees) {
+    Bytes v;
+    ros1_header(v, seq, ns, "livox_frame");
+    le64(v, (uint64_t)ns);
+    le32(v, 100);
+    v.push_back(0);
+    v.insert(v.end(), 3, 0);
+    le32(v, 100);
+    for (uint32_t i = 0; i < 100; i++) {
+        le32(v, i * 1000000u);
+        f32(v, sees ? 3.0f : 0.0f);
+        f32(v, sees ? 0.1f * (float)i : 0.0f);
+        f32(v, sees ? 0.2f : 0.0f);
+        v.push_back(80);
+        v.push_back(i % 10 == 9 ? 0x20 : 0x00);
+        v.push_back((uint8_t)(i % 4));
+    }
+    return v;
+}
+
+// A drone's LiDAR sees nothing until it has left the ground: still one to follow.
+void check_blind_start(const fs::path& dir) {
+    Recording r;
+    r.types = {{"/livox/lidar", "livox_ros_driver/CustomMsg"}};
+    for (uint32_t k = 0; k < 40; k++) {
+        const int64_t ns = 5000000000LL + 100000000LL * k;
+        r.msgs.push_back({"/livox/lidar", ns, livox_msg(k, ns, k >= 20)});
+    }
+    rb::Bag bag;
+    rb::BagScan scan;
+    std::string err;
+    check(bag.open(write_ros1(r, dir / "blind.bag", 7), err) && rb::scan_bag(bag, scan, err), "lidar: a blind start is read " + err);
+    const int at = rb::default_lidar(scan);
+    check(at >= 0 && scan.topics[(size_t)at].lidar_points == 90, "lidar: one that sees nothing at first is found");
+}
+
+void check_lidar() {
+    rb::Connection c;
+    c.topic = "/points";
+    c.type = rb::normalize_type("sensor_msgs/PointCloud2");
+    c.encoding = "ros1";
+    c.serialization = rb::Serialization::Ros1;
+    check(rb::lidar_type(c.type) && !rb::lidar_type(rb::normalize_type("sensor_msgs/LaserScan")),
+          "lidar: a point cloud is one, a 2D scan is not");
+
+    const uint32_t n = 500, step = 22;
+    Bytes m;
+    ros1_header(m, 7, 5000000000LL, "os_lidar");
+    le32(m, 1);
+    le32(m, n);
+    le32(m, 6);
+    const struct {
+        const char* name;
+        uint32_t offset;
+        uint8_t type;
+    } fields[6] = {{"x", 0, 7}, {"y", 4, 7}, {"z", 8, 7}, {"intensity", 12, 7}, {"t", 16, 6}, {"ring", 20, 4}};
+    for (const auto& f : fields) {
+        str32(m, f.name);
+        le32(m, f.offset);
+        m.push_back(f.type);
+        le32(m, 1);
+    }
+    m.push_back(0);
+    le32(m, step);
+    le32(m, step * n);
+    le32(m, step * n);
+    for (uint32_t i = 0; i < n; i++) {
+        // Two of them are no return at all.
+        const bool none = i == 10 || i == 11;
+        f32(m, none ? 0.0f : 1.0f + 0.01f * (float)i);
+        f32(m, none ? 0.0f : 2.0f);
+        f32(m, none ? (i == 10 ? 0.0f : std::nanf("")) : -0.5f);
+        f32(m, (float)(i % 7));
+        le32(m, i * 200000u);
+        m.push_back((uint8_t)(i % 16));
+        m.push_back(0);
+    }
+    m.push_back(1);
+
+    rb::LidarLayout layout;
+    rb::LidarSweep sweep;
+    bool ok = true;
+    for (int k = 0; k < 4; k++) ok = ok && rb::decode_lidar(c, m.data(), m.size(), 0.1, layout, sweep);
+    check(ok && sweep.declared == n && sweep.points.size() == n - 2, "lidar: PointCloud2 points, less the empty returns");
+    check(sweep.timed && std::fabs(sweep.span - 499 * 2e-4) < 1e-6 && std::fabs(layout.time_unit - 1e-9) < 1e-15 &&
+              !layout.time_absolute,
+          "lidar: nanosecond offsets found (span " + std::to_string(sweep.span) + ")");
+    check(sweep.points.size() > 20 && std::fabs(sweep.points[20].t - 22 * 2e-4f) < 1e-6f && sweep.points[20].line == 6 &&
+              std::fabs(sweep.points[20].x - 1.22f) < 1e-5f && sweep.points[20].intensity == 1.0f,
+          "lidar: a point's own time, ring and intensity");
+    rb::Header head;
+    uint32_t declared = 0;
+    check(rb::decode_lidar_head(c, m.data(), m.size(), head, declared) && declared == n && head.stamp_ns == 5000000000LL,
+          "lidar: the head alone");
+    check(!rb::decode_lidar(c, m.data(), m.size() / 2, 0.1, layout, sweep), "lidar: a message cut short is refused");
+
+    Bytes padded;
+    ros1_header(padded, 7, 5000000000LL, "os_lidar");
+    le32(padded, 2);
+    le32(padded, 2);
+    le32(padded, 3);
+    for (int i = 0; i < 3; i++) {
+        str32(padded, fields[i].name);
+        le32(padded, fields[i].offset);
+        padded.push_back(fields[i].type);
+        le32(padded, 1);
+    }
+    padded.push_back(0);
+    le32(padded, 12);
+    le32(padded, 36);
+    le32(padded, 72);
+    for (float x : {1.0f, 2.0f, 99.0f, 3.0f, 4.0f, 99.0f}) {
+        f32(padded, x);
+        f32(padded, 1.0f);
+        f32(padded, 2.0f);
+    }
+    padded.push_back(1);
+    rb::LidarLayout organized;
+    check(rb::decode_lidar(c, padded.data(), padded.size(), 0.1, organized, sweep) &&
+              sweep.points.size() == 4 && sweep.points[2].x == 3.0f && sweep.points[3].x == 4.0f,
+          "lidar: row padding is skipped in an organized PointCloud2");
+
+    rb::Connection lc = c;
+    lc.type = rb::normalize_type("livox_ros_driver/CustomMsg");
+    const Bytes v = livox_msg(3, 6000000000LL, true);
+    rb::LidarLayout none;
+    check(rb::lidar_type(lc.type) && rb::decode_lidar(lc, v.data(), v.size(), 0.1, none, sweep) &&
+              sweep.declared == 100 && sweep.points.size() == 90,
+          "lidar: Livox points, first returns only");
+    check(sweep.timed && std::fabs(sweep.span - 0.098) < 1e-6 && sweep.points.back().line == 2 &&
+              sweep.points.back().intensity == 80.0f,
+          "lidar: Livox times and lines");
+}
+
 int main() {
     const fs::path dir = fs::temp_directory_path() / "spirula_rosbag_test";
     std::error_code ec;
@@ -698,6 +842,8 @@ int main() {
     check_not_bags(dir);
     check_codecs();
     check_name_and_attitude();
+    check_lidar();
+    check_blind_start(dir);
     if (const char* root = spirula::env("TEST_ROSBAG_DIR")) check_conformance(root);
     fs::remove_all(dir, ec);
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

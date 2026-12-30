@@ -62,8 +62,9 @@ public:
     void abort(bool on);
     // Closes the decoder held open on the device. Only with the gate's lock held.
     void drop_decoder();
-    // ffmpeg can stand in for the in-process decoder.
-    void set_fallback(bool have_ffmpeg) { _have_ffmpeg = have_ffmpeg; }
+    // Whether `ffmpeg_exe` is there to stand in for the in-process decoder. One
+    // that turns up, or another path, reads again what failed without it.
+    void set_fallback(bool have_ffmpeg, const std::string& ffmpeg_exe);
     // Off screen: what is in hand stays, nothing new is decoded.
     void set_paused(bool paused);
 
@@ -117,6 +118,8 @@ private:
     // Unsupported: the device cannot open this file. Lost: the device is gone.
     enum class Decoded { Ok, Failed, NeedsGpu, Aborted, Unsupported, Lost };
 
+    // Only the GPU can decode the file, and it is not free to yet.
+    bool waits_for_gpu() const;
     void start();
     void stop();
     void work();
@@ -125,6 +128,7 @@ private:
     Decoded decode_gpu(const PreviewSource& s, const Want& w, bool keyframe, int pictures,
                        Frame& out, std::string& error);
     long long index_at(double seconds) const;
+    double frame_time(double seconds) const;
     int streams(bool stitched) const;
     // Each picture's width over height as the file states it, 1 where unknown.
     std::vector<float> picture_aspects(int n) const;
@@ -151,6 +155,7 @@ private:
     std::shared_ptr<DecodeGate> _gate = std::make_shared<DecodeGate>();
     std::unique_ptr<Gpu> _gpu;
     std::atomic<bool> _gpu_failed{false};   // the device cannot decode this file
+    std::string _gpu_error;                 // ... and why; the worker's
     // The device was lost decoding it: no ffmpeg in its place until asked for.
     std::atomic<bool> _gpu_lost{false};
     std::atomic<bool> _have_ffmpeg{true};

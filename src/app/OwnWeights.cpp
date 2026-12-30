@@ -1,6 +1,7 @@
 #include "app/OwnWeights.h"
 
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "core/ModelWeights.h"
 #include "core/SettingsPath.h"
 #include "i18n/Message.h"
@@ -111,7 +112,8 @@ const std::vector<OwnModel>& own_models() {
         {"metric3d-vit-small", "Metric3D v2 ViT-S", "geometry", "geometry"},
         {"metric3d-vit-large", "Metric3D v2 ViT-L", "geometry", "geometry"},
         {"metric3d-vit-giant2", "Metric3D v2 ViT-giant2", "geometry", "geometry"},
-        {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "geometry", true},
+        {"spirula-geometry-base", "Spirula base", "geometry", "geometry", true},
+        {"spirula-geometry-small", "Spirula small", "geometry", "geometry", true},
         // Marigold v2's sources: local copies of its two repositories.
         {marigold::kBaseRepo, "Qwen-Image-Edit-2509", "marigold", "base", true, true},
         {marigold::kTaskRepo, "Marigold v2", "marigold", "tasks", true, true},
@@ -119,7 +121,8 @@ const std::vector<OwnModel>& own_models() {
 #ifdef SS_TOOL_SAM
         {"sam3-q4_0", "SAM 3 (quantized)", "sam3", "sam3"},
         {"sam3-f16", "SAM 3 (full precision)", "sam3", "sam3"},
-        {"spirula-masks-small", "Spirula masks (Small)", "spirula-masks", "masks", true},
+        {"spirula-masks-base", "Spirula mask base", "spirula-masks", "masks", true},
+        {"spirula-masks-small", "Spirula mask small", "spirula-masks", "masks", true},
         {"sam2.1-tiny", "SAM 2.1 Tiny", "sam2", "sam2", true},
         {"sam2.1-small", "SAM 2.1 Small", "sam2", "sam2", true},
         {"sam2.1-base-plus", "SAM 2.1 Base+", "sam2", "sam2", true},
@@ -425,7 +428,8 @@ int weights_main(int argc, char** argv) {
         else if (a == "--help" || a == "-h") {
             usage();
             return 0;
-        } else args.push_back(a);
+        } else if (!a.empty() && a[0] == '-') return unknown_option(a);
+        else args.push_back(a);
     }
     if (args.empty() || (args[0] == "list" && args.size() == 1)) return list();
     if ((args[0] == "set" || args[0] == "check") && args.size() == 3)
@@ -439,6 +443,11 @@ int weights_main(int argc, char** argv) {
         std::printf("%s\n", format(W::forgot, {own_model_name(args[1])}).c_str());
         return 0;
     }
+    // The words each command takes, its own name included.
+    const size_t words = args[0] == "list" ? 1 : args[0] == "forget" ? 2
+                       : args[0] == "set" || args[0] == "check" ? 3 : 0;
+    if (!words) return usage_error(format(spirula::i18n::msg::cli::err_unknown_command, {args[0]}));
+    if (args.size() > words) return unexpected_argument(args[words]);
     usage();
     return 2;
 }

@@ -11,6 +11,7 @@
 #include "external/stb_image_write.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/E57.h"
+#include "i18n/catalog/Lidar.h"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@
 namespace fs = std::filesystem;
 namespace e57 = spirula::e57;
 namespace emsg = spirula::i18n::msg::e57;
+namespace lmsg = spirula::i18n::msg::lidar;
 using spirula::i18n::format;
 
 namespace app {
@@ -273,19 +275,6 @@ std::string two_places(double v) {
     char b[16];
     std::snprintf(b, sizeof b, "%.2f", v);
     return b;
-}
-
-void write_normal_png(const fs::path& path, const std::vector<float>& n, int w, int h) {
-    // Black is the trainer's "no normal here"; a unit normal is byte/127.5 - 1.
-    std::vector<uint8_t> px(n.size(), 0);
-    for (size_t k = 0; k * 3 < n.size(); k++) {
-        const float* v = &n[k * 3];
-        if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 0.25f) continue;
-        for (int c = 0; c < 3; c++)
-            px[k * 3 + c] = (uint8_t)std::lround(std::clamp(127.5f + 127.5f * v[c], 0.0f, 255.0f));
-    }
-    if (!stbi_write_png(path.string().c_str(), w, h, 3, px.data(), w * 3))
-        throw std::runtime_error("cannot write " + path.string());
 }
 
 }  // namespace
@@ -584,6 +573,9 @@ E57DatasetResult write_e57_dataset(const E57DatasetOptions& opt,
         // (TrainerCore.cpp resolve_ray_depth); a panorama's split needs ray depth.
         const bool ray = n_spherical * 2 > (int64_t)frames.size();
         const int n = (int)frames.size();
+        MapRenderer renderer(cloud, (size_t)kDepthMapSide * kDepthMapSide);
+        if (!renderer.device().empty()) log(format(lmsg::maps_on_device, {renderer.device()}));
+        else if (!renderer.why_host().empty()) log(format(lmsg::maps_on_host, {renderer.why_host()}));
         std::mutex mu;
         std::exception_ptr failure;
         int64_t done = 0;
@@ -598,21 +590,13 @@ E57DatasetResult write_e57_dataset(const E57DatasetOptions& opt,
                 const E57Camera& c = frames[(size_t)k].cam;
                 const MapCamera m = map_camera(
                     c, std::min(1.0, (double)kDepthMapSide / (double)std::max(c.width, c.height)));
-                std::vector<float> depth, normal;
-                render_depth_normal(cloud, m, ray, depth, normal);
-                // 16 bits of millimetres end at 65.5 m; further is left as no
-                // data rather than clamped onto a wall at that range.
-                std::vector<uint16_t> mm(depth.size(), 0);
-                for (size_t j = 0; j < depth.size(); j++) {
-                    const double v = depth[j] * 1000.0;
-                    if (depth[j] > 0 && v <= 65535.0)
-                        mm[j] = (uint16_t)std::max<long>(1, std::lround(v));
-                }
+                std::vector<float> depth;
+                std::vector<uint8_t> normal;
+                renderer.render(m, ray, depth, normal);
                 const std::string dp = "depths/" + frames[(size_t)k].stem + ".png";
                 const std::string np = "normals/" + frames[(size_t)k].stem + ".png";
-                if (!save_depth_png16((out / dp).string(), mm.data(), m.width, m.height))
-                    throw std::runtime_error("cannot write " + (out / dp).string());
-                write_normal_png(out / np, normal, m.width, m.height);
+                if (!save_scan_maps((out / dp).string(), (out / np).string(), depth, normal, m.width, m.height))
+                    throw std::runtime_error("cannot write " + (out / dp).string() + " or " + (out / np).string());
                 std::lock_guard<std::mutex> lk(mu);
                 depth_paths[(size_t)k] = dp;
                 normal_paths[(size_t)k] = np;

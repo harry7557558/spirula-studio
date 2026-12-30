@@ -212,6 +212,7 @@ void GuiApp::shutdown() {
     _mesh_preview_open = false;
     stop_inference_users();
     _segment.destroy_gl();
+    remove_scan_photos();
     // Same ordering as _compare above: destroy_gl while GL is still current.
     _mask_editor.destroy_gl();
     _mask_editor.close();
@@ -876,6 +877,7 @@ void GuiApp::draw_edit_exit_modal() {
     e.draw_dense_choice();
     ImGui::BeginDisabled(!e.can_save_in_place());
     if (ui::Button(emsg::save_over)) {
+        doc->set_linked(false);
         e.save_in_place();
         ImGui::CloseCurrentPopup();
         request_close();

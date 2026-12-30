@@ -36,6 +36,9 @@ struct GeometryRequest {
     int num_tokens = 3600;
     // MoGe-3's refinement passes; every other model ignores it.
     int refine_steps = 3;
+    // The normals as the trainer's 8-bit map, from a family that can make it on
+    // the device (Spirula geometry); the others still answer in `normal`.
+    bool normal_bytes = false;
 };
 
 struct GeometryPrediction {
@@ -47,6 +50,9 @@ struct GeometryPrediction {
     // [H*W] the probability the model has an answer at all (MoGe's sky mask),
     // empty for a model that answers everywhere.
     std::vector<float> mask;
+    // [H*W*3] for GeometryRequest::normal_bytes, black where `mask` is under 0.5,
+    // in place of `normal`; with no depth, `mask` is empty too.
+    std::vector<uint8_t> normal_bytes;
 };
 
 class GeometryWarp;
@@ -59,6 +65,21 @@ public:
     ~GeometryInputs();
     GeometryInputs(GeometryInputs&&) noexcept;
     GeometryInputs& operator=(GeometryInputs&&) noexcept;
+
+private:
+    friend class GeometryModel;
+    struct Data;
+    std::unique_ptr<Data> d_;
+};
+
+// Faces queued on the device by GeometryModel::submitBatch, their maps not yet
+// read; or, for a family that cannot split there, the maps already made.
+class GeometryPending {
+public:
+    GeometryPending();
+    ~GeometryPending();
+    GeometryPending(GeometryPending&&) noexcept;
+    GeometryPending& operator=(GeometryPending&&) noexcept;
 
 private:
     friend class GeometryModel;
@@ -111,6 +132,13 @@ public:
     std::vector<GeometryPrediction> predictBatch(const std::vector<const float*>& rgb,
                                                  const std::vector<GeometryRequest>& reqs,
                                                  GeometryInputs* prepared = nullptr);
+    // predictBatch split at the device, so the next batch can be queued while
+    // this one's maps are read: collectBatch runs on any thread, and every
+    // pending batch is collected or dropped before the model is.
+    GeometryPending submitBatch(const std::vector<const float*>& rgb,
+                                const std::vector<GeometryRequest>& reqs,
+                                GeometryInputs* prepared = nullptr);
+    std::vector<GeometryPrediction> collectBatch(GeometryPending&& pending) const;
     // What predictBatch would make of these faces before the device, on any
     // thread beside a prediction (Spirula geometry: the resize and normalize).
     GeometryInputs prepareInputs(const std::vector<const float*>& rgb,

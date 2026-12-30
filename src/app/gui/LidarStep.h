@@ -17,9 +17,21 @@
 
 namespace gui {
 
+// A bag of a LiDAR and no camera, among the scans: followed into `cloud`.
+struct ScanBag {
+    std::string bag, cloud;
+    std::string lidar = "auto", imu = "auto";   // as app::BagSelect names them
+    double from = 0.0, to = 0.0;                // seconds of its sweeps followed; `to` 0 = all
+};
+
 struct LidarJob {
     std::vector<std::string> clouds;   // .e57 / .las / .ply
     std::vector<std::string> with_photos;   // those of them an E57 with photographs
+    // Those of them a bag's LiDAR leaves at the frames step (app/BagLidar.h):
+    // not there before it, and anchored by the bag's own cameras.
+    std::vector<std::string> followed;
+    std::vector<ScanBag> bags;         // followed before the frames, each into one of `followed`
+    std::string bag_settings;
     bool scan_photos = true;           // an E57's photographs join the reconstruction
     bool in_frame = false;             // the model is already in the scans' frame
     bool scanner_only = false;         // its photographs are all the images: no reconstruction
@@ -47,10 +59,25 @@ bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
                            const std::map<std::string, app::FrameStencil>& stencils,
                            std::vector<PrepInput>& inputs, LidarPrep& out, std::string& error);
 
-// One scan's photographs, where a run extracts them, to draw on before it:
-// `dir` is the folder. Anchors go to a file of their own, not the run's.
-bool extract_scan_photos(const std::vector<std::string>& clouds, size_t scan,
-                         const std::string& workspace, std::string& dir, std::string& error);
+// Before the frames: each of `job.bags` followed into its cloud, or that cloud
+// kept when it came from the same bag the same way (app/BagLidar.h).
+// `tracks`, when given, has each pass as it goes, for the panel that draws it.
+bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
+                      std::string& error, app::TrackLiveSet* tracks = nullptr);
+
+// A run of scans and nothing else: `job.clouds` placed against each other and
+// written as one under <workspace>/lidar, or the one there is. `cloud` is it.
+bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
+                       const std::atomic<bool>& cancel, std::string& cloud, int& placed, std::string& error);
+
+// Where a run puts one scan's photographs, and so what clicks on them name.
+std::string scan_photo_dir(const std::vector<std::string>& clouds, size_t scan,
+                           const std::string& workspace);
+
+// One scan's photographs taken out under `into`, to draw on with no dataset
+// made: `dir` is the folder holding them.
+bool extract_scan_photos(const std::string& cloud, const std::string& into, std::string& dir,
+                         std::string& error);
 
 // After the frames: views of the scans without photographs rendered into
 // `image_dir`/scan_views as anchors, unless one sharing their frame has them,
@@ -59,8 +86,9 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
                        const std::string& image_dir, RunProgress& prog,
                        const std::atomic<bool>& cancel, LidarPrep& out, std::string& error);
 
+// `reel` takes the depth and normal maps, `live` the placing before them.
 bool run_lidar_step(const LidarJob& job, const std::string& dataset,
                     const std::string& image_dir, RunProgress& prog, FilmReel* reel,
-                    const std::atomic<bool>& cancel, std::string& error);
+                    app::AlignLive* live, const std::atomic<bool>& cancel, std::string& error);
 
 }  // namespace gui

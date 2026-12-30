@@ -25,6 +25,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -61,6 +62,14 @@ const std::vector<GeometryModel>& geometry_models() {
     static const std::vector<GeometryModel> kModels = {
         {"spirula-geometry-base", &dmsg::geom_model_spirula_b,
          &dmsg::geom_model_spirula_b_blurb, ssnet::kGeometryBaseFile.bytes},
+        {"spirula-geometry-small", &dmsg::geom_model_spirula_s,
+         &dmsg::geom_model_spirula_s_blurb, ssnet::kGeometrySmallFile.bytes},
+        {"spirula-geometry-base-fast", &dmsg::geom_model_spirula_b_fast,
+         &dmsg::geom_model_spirula_b_fast_blurb,
+         ssnet::kGeometryBaseFile.bytes + ssnet::kGeometryBaseRefinerFile.bytes},
+        {"spirula-geometry-small-fast", &dmsg::geom_model_spirula_s_fast,
+         &dmsg::geom_model_spirula_s_fast_blurb,
+         ssnet::kGeometrySmallFile.bytes + ssnet::kGeometrySmallRefinerFile.bytes},
         {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb, 0},
         {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
         {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
@@ -72,6 +81,29 @@ const std::vector<GeometryModel>& geometry_models() {
          kMarigoldBytes},
     };
     return kModels;
+}
+
+std::string known_geometry_model(const std::string& id) {
+    for (const GeometryModel& m : geometry_models())
+        if (id == m.id) return id;
+    // A path stays, for the run to report when it is missing.
+    std::string ext = fs::path(id).extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    const bool path = id.find_first_of("/\\") != std::string::npos || ext == ".pt" ||
+                      ext == ".pth" || ext == ".safetensors" || ext == ".onnx" || ext == ".sswp";
+    return path ? id : geometry_models().front().id;
+}
+
+std::string geometry_file_missing(const std::string& id) {
+    for (const GeometryModel& m : geometry_models())
+        if (id == m.id) return {};
+    std::error_code ec;
+    return fs::is_regular_file(id, ec) ? std::string() : id;
+}
+
+void pick_geometry_model(GeometryJob& g, const std::string& id) {
+    if (g.max_size == geometry_default_size(g.model)) g.max_size = geometry_default_size(id);
+    g.model = id;
 }
 
 #ifdef SS_TOOL_GEOMETRY
@@ -119,9 +151,11 @@ std::string geometry_own_weights_missing(const std::string& id) {
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     std::vector<PendingDownload> out;
 #ifdef SS_TOOL_GEOMETRY
-    if (const nn::FetchFile* f = pack_download(id);
-        f && app::own_weights_path(id).empty() && !file_is_cached(nn::cached_path(*f), f->bytes))
-        out.push_back(pending_download(*f));
+    // A fast id needs its full-size base pack as well as its refiner.
+    for (const char* k : {id.c_str(), ssnet::base_id(id)})
+        if (const nn::FetchFile* f = k ? pack_download(k) : nullptr;
+            f && app::own_weights_path(k).empty() && !file_is_cached(nn::cached_path(*f), f->bytes))
+            out.push_back(pending_download(*f));
     if (id == marigold::kModelId) {
         // Both maps: a run that later turns depth on should not stop for a second
         // install. The child checks the disk before anything streams.
@@ -285,11 +319,12 @@ bool run_geometry_step(const GeometryJob& job, const std::string& dataset,
     log(cmd, true);
 
     // The normals are what a reconstruction usually wants and so what the run
-    // is watched by; a depth-only run has only the other folder.
+    // is watched by; a depth-only run has only the other folder. A redo
+    // rewrites maps already listed, so it shows only what it writes.
     const fs::path root(dataset);
     OutputWatch watch(reel, root / (job.want_normal ? "normals" : "depths"),
                       images, job.want_depth ? root / "depths" : fs::path(),
-                      /*fresh_only=*/false, /*atomic_outputs=*/true);
+                      /*fresh_only=*/job.overwrite, /*atomic_outputs=*/true);
     const int rc = run_process(argv, "", [&](const std::string& raw) {
         const std::string line = trim_right(raw);
         if (line.empty()) return;

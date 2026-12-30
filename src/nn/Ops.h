@@ -251,6 +251,9 @@ struct ConvOpts {
     bool pad_replicate = false;
     // [Ho, Wo, Co], added after the bias and before `act`. conv2d only.
     Tensor residual;
+    // A 3x3, stride-1, zero-padded conv2d to fewer than 128 channels runs as one
+    // kernel with no column buffer: 2-3x sooner, summed in another order.
+    bool direct = false;
 };
 
 // out[Ho, Wo, Co] = conv2d(in[Hi, Wi, Ci], w[Co, Ci, kh, kw]), sized by `out`;
@@ -297,9 +300,10 @@ void conv_transpose2x2(vk::Arena& arena, const Tensor& out, const Tensor& in,
                        const Tensor& w_packed, const Tensor& bias, Act act = Act::None);
 
 // Non-overlapping ConvTranspose2d(kernel=stride=patch), packed [Cout*patch², Cin].
+// `tap_bias` [Cout*patch²] is one per packed row: a 1x1 conv, then PixelShuffle.
 void conv_transpose_patch(vk::Arena& arena, const Tensor& out, const Tensor& in,
                           const Tensor& w_packed, const Tensor& bias, int patch,
-                          Act act = Act::None);
+                          Act act = Act::None, const Tensor& tap_bias = {});
 
 // Non-overlapping patch extraction for a ViT stem:
 // out[(H/p)*(W/p), p*p*C] with column order c*p*p + ky*p + kx.

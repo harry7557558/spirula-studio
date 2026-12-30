@@ -10,6 +10,7 @@
 //   spirula-sam segment ... 2>/dev/null > detections.tsv
 
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/SamHelp.h"
 #include "app/FrameLook.h"
@@ -117,7 +118,6 @@ void usage() {
     help_row("--detect-every <n>", H::trk_detect_every);
     help_row("--memory-frames <n>", H::trk_memory_frames);
     help_row("--max-frames <n>", H::trk_max_frames);
-    help_row("--max-size <n>", H::mask_max_size);
     help_row("--out <dir>", H::trk_out);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--keep-prompted", H::trk_keep_prompted);
@@ -149,7 +149,7 @@ void usage() {
     para(H::cmd_video);
     std::fprintf(stderr, "\n");
 
-    line("extract <video> [options]");
+    line("extract <video...> [options]");
     para(H::cmd_extract);
     for (const std::string& l : spirula::i18n::wrap(
              spirula::i18n::format(H::cmd_extract_more, {prog}), 76))
@@ -206,7 +206,7 @@ struct Options {
     float dilate_ratio = 0.05f;   // sam::MaskOptions, same default
     int max_frames = 0;
     int img_size = 0;
-    int detect_every = 1, memory_frames = 0, max_size = 1600;
+    int detect_every = 1, memory_frames = 0;
     std::string mask_mode;
 
     // The frames' colour space; they convert to sRGB before the model sees them.
@@ -234,17 +234,55 @@ sam::SeedPrompt& current_seed(Options& o) {
     return o.seeds.back();
 }
 
-bool parse_args(int argc, char** argv, Options& o) {
-    if (argc < 2) return false;
+// The options each command reads, beside the common ones every command accepts.
+struct CommandOptions { const char* command; const char* options; };
+constexpr CommandOptions kCommandOptions[] = {
+    {"devices", " "},
+    {"segment", " --model --image --text --neg-text --feature-text --detector --detector-threshold"
+                " --box --neg-box --point --neg-point --prompt-box --multimask --threshold --nms"
+                " --dilate-ratio --keep-prompted --remove-prompted --out "},
+    {"track", " --model --frames --text --neg-text --feature-text --detector --detector-threshold"
+              " --point --neg-point --prompt-box --object --at-frame --mask-mode --detect-every"
+              " --memory-frames --max-frames --threshold --nms --dilate-ratio --keep-prompted"
+              " --remove-prompted --overlay --worker-devices --out "},
+    {"mask", " --frames --shape --shrink --samples --dark --mask-image --preview --print"
+             " --replace --out "},
+    {"video", " --info --max-frames --out "},
+};
+
+const CommandOptions* find_command(const std::string& name) {
+    for (const CommandOptions& c : kCommandOptions)
+        if (name == c.command) return &c;
+    return nullptr;
+}
+
+bool reads(const CommandOptions& c, const std::string& option) {
+    return std::strstr(c.options, (" " + option + " ").c_str()) != nullptr;
+}
+
+// Another command's option, which this one would leave unread.
+bool belongs_elsewhere(const CommandOptions& command, const std::string& option) {
+    if (reads(command, option)) return false;
+    for (const CommandOptions& c : kCommandOptions)
+        if (reads(c, option)) return true;
+    return false;
+}
+
+// 0 parsed, else the exit status of an error already printed.
+int parse_args(int argc, char** argv, Options& o) {
     o.command = argv[1];
+    const CommandOptions* command = find_command(o.command);
+    if (!command)
+        return app::usage_error(format(o.command[0] == '-' ? cmsg::sam_unknown_option
+                                                           : cmsg::err_unknown_command, {o.command}));
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
+        if (a == "--help" || a == "-h") { usage(); std::exit(0); }
+        if (belongs_elsewhere(*command, a))
+            return app::usage_error(format(cmsg::sam_option_not_taken,
+                                           {app::program_name() + " " + o.command, a}));
         auto next = [&](const char* what) -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s\n",
-                             format(cmsg::sam_flag_needs_value, {what}).c_str());
-                std::exit(2);
-            }
+            if (i + 1 >= argc) std::exit(app::missing_value(what));
             return argv[++i];
         };
         float v[4];
@@ -262,10 +300,13 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--neg-text") o.neg_text = next("--neg-text");
         else if (a == "--feature-text") o.feature_text = next("--feature-text");
         else if (a == "--worker-devices") o.worker_devices = next("--worker-devices");
-        else if (a == "--mask-mode") o.mask_mode = next("--mask-mode");
+        else if (a == "--mask-mode") {
+            o.mask_mode = next("--mask-mode");
+            if (o.mask_mode != "image" && o.mask_mode != "video")
+                return app::unexpected_argument(a + " " + o.mask_mode);
+        }
         else if (a == "--detect-every") o.detect_every = std::atoi(next("--detect-every"));
         else if (a == "--memory-frames") o.memory_frames = std::atoi(next("--memory-frames"));
-        else if (a == "--max-size") o.max_size = std::atoi(next("--max-size"));
         else if (a == "--keep-prompted") o.keep = true;
         else if (a == "--remove-prompted") o.keep = false;
         else if (a == "--detector") o.detector = next("--detector");
@@ -317,12 +358,10 @@ bool parse_args(int argc, char** argv, Options& o) {
         } else if (a[0] != '-' && o.command == "mask" && o.frames.empty()) {
             o.frames = a;   // `mask <images>`, the one positional this tool has
         } else {
-            std::fprintf(stderr, "%s\n",
-                         format(cmsg::sam_unknown_option, {a}).c_str());
-            return false;
+            return a[0] == '-' ? app::unknown_option(a) : app::unexpected_argument(a);
         }
     }
-    return true;
+    return 0;
 }
 
 int cmd_devices() {
@@ -417,7 +456,6 @@ sam::MaskOptions mask_options(const Options& o) {
     mo.video = mo.track_text || (o.mask_mode.empty() && !o.seeds.empty());
     mo.detect_every = o.detect_every;
     mo.memory_frames = o.memory_frames;
-    mo.max_size = o.max_size;
     mo.img_size = o.img_size;
     mo.validate = o.validate;
     mo.profile = o.profile;
@@ -433,8 +471,6 @@ int segment_with_masker(const Options& o) {
     if (image.empty()) return 1;
     sam::MaskOptions mo = mask_options(o);
     mo.video = false;
-    // A class pack's logits come back at the working size, 9 floats a pixel.
-    if (!sam::is_class_model(o.model)) mo.max_size = 0;
     sam::Masker masker;
     std::string error;
     sam::Mask mask;
@@ -840,18 +876,18 @@ int spirula_sam_main(int argc, char** argv) {
         return rc;
     }
 
-    Options o;
-    if (!parse_args(argc, argv, o)) {
+    if (argc < 2) {
         usage();
         return 2;
     }
+    Options o;
+    if (const int bad = parse_args(argc, argv, o)) return bad;
     int rc = 2;
     if (o.command == "devices")      rc = cmd_devices();
     else if (o.command == "segment") rc = cmd_segment(o);
     else if (o.command == "track")   rc = cmd_track(o);
     else if (o.command == "mask")    rc = cmd_mask(o);
     else if (o.command == "video")   rc = cmd_video(o);
-    else usage();
     nn::shutdown();
     return rc;
 }

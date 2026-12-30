@@ -34,6 +34,12 @@ void check_resumable(const std::filesystem::path& ckpt_dir);
 // except old runs without a scene_center setting load uncentred.
 TrainConfig config_from_json(const std::filesystem::path& config_json, TrainConfig defaults = {});
 
+// Saved GUI presets built on the meshing preset name it in config.json too.
+inline bool trained_for_meshing(const JsonValue& run_cfg) {
+    const JsonValue* preset = run_cfg.find("preset");
+    return preset && preset->as_string() == "meshing";
+}
+
 // Explicit flags override the preset, which overrides the saved configuration.
 TrainConfig build_resume_config(const TrainConfig& cli,
                                 const std::string& preset,

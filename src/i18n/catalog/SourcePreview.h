@@ -142,6 +142,21 @@ SS_MSG(tab_sensors,
     RU("Датчики"),
     TR("Algılayıcılar"));
 
+SS_MSG(tab_sweeps,
+    EN("LiDAR"),
+    JA("LiDAR"),
+    ZH_HANS("LiDAR"),
+    ZH_HANT("LiDAR"),
+    KO("LiDAR"),
+    DE("LiDAR"),
+    FR("LiDAR"),
+    ES("LiDAR"),
+    PT("LiDAR"),
+    IT("LiDAR"),
+    NL("LiDAR"),
+    RU("LiDAR"),
+    TR("LiDAR"));
+
 SS_MSG(tab_cloud,
     EN("3D"),
     JA("3D"),
@@ -281,56 +296,31 @@ SS_MSG(reading_video,
     RU("Чтение видео…"),
     TR("Video okunuyor…"));
 
-SS_MSG(video_unreadable,
-    EN("This video could not be read. Without the built-in decoder it needs "
-       "ffmpeg ({0})."),
-    JA("この動画を読み込めませんでした。内蔵デコーダがない場合は ffmpeg ({0}) が"
-       "必要です。"),
-    ZH_HANS("无法读取这个视频。没有内置解码器时需要 ffmpeg（{0}）。"),
-    ZH_HANT("無法讀取這個影片。沒有內建解碼器時需要 ffmpeg（{0}）。"),
-    KO("이 동영상을 읽을 수 없습니다. 내장 디코더가 없으면 ffmpeg({0})가 필요합"
-       "니다."),
-    DE("Dieses Video ließ sich nicht lesen. Ohne den eingebauten Decoder "
-       "braucht es ffmpeg ({0})."),
-    FR("Impossible de lire cette vidéo. Sans le décodeur intégré, il faut "
-       "ffmpeg ({0})."),
-    ES("No se pudo leer este vídeo. Sin el decodificador integrado necesita "
-       "ffmpeg ({0})."),
-    PT("Não foi possível ler este vídeo. Sem o decodificador embutido, ele "
-       "precisa do ffmpeg ({0})."),
-    IT("Impossibile leggere questo video. Senza il decodificatore integrato "
-       "serve ffmpeg ({0})."),
-    NL("Deze video kon niet worden gelezen. Zonder de ingebouwde decoder is "
-       "ffmpeg nodig ({0})."),
-    RU("Не удалось прочитать это видео. Без встроенного декодера нужен ffmpeg "
-       "({0})."),
-    TR("Bu video okunamadı. Yerleşik çözücü olmadan ffmpeg ({0}) gerekir."));
-
 SS_MSG(video_needs_gpu,
     EN("Frames are decoded on the GPU, which has not been chosen yet, and "
-       "ffmpeg is not installed to decode them instead."),
+       "FFmpeg is not installed to decode them instead."),
     JA("フレームは GPU でデコードしますが、GPU がまだ決まっておらず、代わりにデ"
-       "コードする ffmpeg もインストールされていません。"),
-    ZH_HANS("帧由 GPU 解码，但尚未选定 GPU，也没有安装可代为解码的 ffmpeg。"),
-    ZH_HANT("影格由 GPU 解碼，但尚未選定 GPU，也沒有安裝可代為解碼的 ffmpeg。"),
+       "コードする FFmpeg もインストールされていません。"),
+    ZH_HANS("帧由 GPU 解码，但尚未选定 GPU，也没有安装可代为解码的 FFmpeg。"),
+    ZH_HANT("影格由 GPU 解碼，但尚未選定 GPU，也沒有安裝可代為解碼的 FFmpeg。"),
     KO("프레임은 GPU로 디코딩하는데, GPU가 아직 정해지지 않았고 대신 디코딩할 "
-       "ffmpeg도 설치되어 있지 않습니다."),
+       "FFmpeg도 설치되어 있지 않습니다."),
     DE("Die Bilder werden auf der GPU decodiert, die noch nicht gewählt ist, "
-       "und ffmpeg ist nicht installiert, um sie stattdessen zu decodieren."),
+       "und FFmpeg ist nicht installiert, um sie stattdessen zu decodieren."),
     FR("Les images sont décodées sur le GPU, qui n'a pas encore été choisi, et "
-       "ffmpeg n'est pas installé pour les décoder à sa place."),
+       "FFmpeg n'est pas installé pour les décoder à sa place."),
     ES("Los fotogramas se decodifican en la GPU, que aún no se ha elegido, y "
-       "ffmpeg no está instalado para decodificarlos en su lugar."),
+       "FFmpeg no está instalado para decodificarlos en su lugar."),
     PT("Os quadros são decodificados na GPU, que ainda não foi escolhida, e o "
-       "ffmpeg não está instalado para decodificá-los no lugar dela."),
+       "FFmpeg não está instalado para decodificá-los no lugar dela."),
     IT("I fotogrammi si decodificano sulla GPU, che non è ancora stata scelta, "
-       "e ffmpeg non è installato per decodificarli al suo posto."),
+       "e FFmpeg non è installato per decodificarli al suo posto."),
     NL("De beelden worden op de GPU gedecodeerd, die nog niet is gekozen, en "
-       "ffmpeg is niet geïnstalleerd om ze in plaats daarvan te decoderen."),
-    RU("Кадры декодируются на GPU, который ещё не выбран, а ffmpeg, чтобы "
+       "FFmpeg is niet geïnstalleerd om ze in plaats daarvan te decoderen."),
+    RU("Кадры декодируются на GPU, который ещё не выбран, а FFmpeg, чтобы "
        "декодировать их вместо него, не установлен."),
     TR("Kareler GPU'da çözülür; GPU henüz seçilmedi ve onların yerine çözecek "
-       "ffmpeg kurulu değil."));
+       "FFmpeg kurulu değil."));
 
 SS_MSG(decode_on_gpu,
     EN("Decode on the GPU"),
@@ -384,73 +374,73 @@ SS_MSG(decode_on_gpu_help,
        "sabit kalır."));
 
 SS_MSG(video_gpu_lost,
-    EN("The GPU stopped while decoding this video. Decode it with ffmpeg "
+    EN("The GPU stopped while decoding this video. Decode it with FFmpeg "
        "instead, or update the graphics driver."),
-    JA("この動画のデコード中に GPU が停止しました。代わりに ffmpeg でデコードす"
+    JA("この動画のデコード中に GPU が停止しました。代わりに FFmpeg でデコードす"
        "るか、グラフィックスドライバを更新してください。"),
-    ZH_HANS("解码此视频时 GPU 停止了响应。请改用 ffmpeg 解码，或更新显卡驱动。"),
-    ZH_HANT("解碼此影片時 GPU 停止了回應。請改用 ffmpeg 解碼，或更新顯示卡驅動程式。"),
-    KO("이 동영상을 디코딩하는 중에 GPU가 멈췄습니다. 대신 ffmpeg으로 디코딩하"
+    ZH_HANS("解码此视频时 GPU 停止了响应。请改用 FFmpeg 解码，或更新显卡驱动。"),
+    ZH_HANT("解碼此影片時 GPU 停止了回應。請改用 FFmpeg 解碼，或更新顯示卡驅動程式。"),
+    KO("이 동영상을 디코딩하는 중에 GPU가 멈췄습니다. 대신 FFmpeg으로 디코딩하"
        "거나 그래픽 드라이버를 업데이트하세요."),
     DE("Die GPU ist beim Decodieren dieses Videos stehen geblieben. Stattdessen "
-       "mit ffmpeg decodieren oder den Grafiktreiber aktualisieren."),
+       "mit FFmpeg decodieren oder den Grafiktreiber aktualisieren."),
     FR("Le GPU s'est arrêté pendant le décodage de cette vidéo. Décodez-la "
-       "plutôt avec ffmpeg, ou mettez à jour le pilote graphique."),
-    ES("La GPU se detuvo al decodificar este vídeo. Decodifíquelo con ffmpeg en "
+       "plutôt avec FFmpeg, ou mettez à jour le pilote graphique."),
+    ES("La GPU se detuvo al decodificar este vídeo. Decodifíquelo con FFmpeg en "
        "su lugar, o actualice el controlador gráfico."),
-    PT("A GPU parou ao decodificar este vídeo. Decodifique-o com o ffmpeg em "
+    PT("A GPU parou ao decodificar este vídeo. Decodifique-o com o FFmpeg em "
        "vez disso, ou atualize o driver gráfico."),
     IT("La GPU si è fermata durante la decodifica di questo video. Decodificalo "
-       "invece con ffmpeg, oppure aggiorna il driver grafico."),
+       "invece con FFmpeg, oppure aggiorna il driver grafico."),
     NL("De GPU is gestopt tijdens het decoderen van deze video. Decodeer hem in "
-       "plaats daarvan met ffmpeg, of werk het grafische stuurprogramma bij."),
+       "plaats daarvan met FFmpeg, of werk het grafische stuurprogramma bij."),
     RU("GPU остановился при декодировании этого видео. Декодируйте его через "
-       "ffmpeg или обновите графический драйвер."),
-    TR("Bu video çözülürken GPU durdu. Bunun yerine ffmpeg ile çözün veya "
+       "FFmpeg или обновите графический драйвер."),
+    TR("Bu video çözülürken GPU durdu. Bunun yerine FFmpeg ile çözün veya "
        "grafik sürücüsünü güncelleyin."));
 
 SS_MSG(use_ffmpeg_instead,
-    EN("Use ffmpeg instead"),
-    JA("代わりに ffmpeg を使う"),
-    ZH_HANS("改用 ffmpeg"),
-    ZH_HANT("改用 ffmpeg"),
-    KO("대신 ffmpeg 사용"),
-    DE("Stattdessen ffmpeg verwenden"),
-    FR("Utiliser ffmpeg à la place"),
-    ES("Usar ffmpeg en su lugar"),
-    PT("Usar o ffmpeg em vez disso"),
-    IT("Usare ffmpeg al suo posto"),
-    NL("In plaats daarvan ffmpeg gebruiken"),
-    RU("Использовать ffmpeg"),
-    TR("Bunun yerine ffmpeg kullan"));
+    EN("Use FFmpeg instead"),
+    JA("代わりに FFmpeg を使う"),
+    ZH_HANS("改用 FFmpeg"),
+    ZH_HANT("改用 FFmpeg"),
+    KO("대신 FFmpeg 사용"),
+    DE("Stattdessen FFmpeg verwenden"),
+    FR("Utiliser FFmpeg à la place"),
+    ES("Usar FFmpeg en su lugar"),
+    PT("Usar o FFmpeg em vez disso"),
+    IT("Usare FFmpeg al suo posto"),
+    NL("In plaats daarvan FFmpeg gebruiken"),
+    RU("Использовать FFmpeg"),
+    TR("Bunun yerine FFmpeg kullan"));
 
 SS_MSG(use_ffmpeg_instead_help,
-    EN("Turns on \"Extract frames with ffmpeg\" under Advanced, for this preview "
-       "and the run. ffmpeg must be installed."),
-    JA("「詳細設定」の「フレームの切り出しに ffmpeg を使う」をオンにします。この"
-       "プレビューと実行の両方に効きます。ffmpeg のインストールが必要です。"),
-    ZH_HANS("打开“高级”中的“用 ffmpeg 抽取帧”，对此预览和运行都生效。需要已安装 "
-            "ffmpeg。"),
-    ZH_HANT("開啟「進階」中的「用 ffmpeg 抽取影格」，對此預覽和執行都生效。需要已"
-            "安裝 ffmpeg。"),
-    KO("‘고급’의 ‘ffmpeg으로 프레임 추출’을 켭니다. 이 미리보기와 실행 모두에 "
-       "적용됩니다. ffmpeg이 설치되어 있어야 합니다."),
-    DE("Schaltet „Bilder mit ffmpeg extrahieren“ unter „Erweitert“ ein, für "
-       "diese Vorschau und den Lauf. ffmpeg muss installiert sein."),
-    FR("Active « Extraire les images avec ffmpeg » dans « Avancé », pour cet "
-       "aperçu et l'exécution. ffmpeg doit être installé."),
-    ES("Activa «Extraer los fotogramas con ffmpeg» en «Avanzado», para esta "
-       "vista previa y la ejecución. ffmpeg debe estar instalado."),
-    PT("Ativa “Extrair os quadros com ffmpeg” em “Avançado”, para esta prévia e "
-       "a execução. O ffmpeg precisa estar instalado."),
-    IT("Attiva «Estrarre i fotogrammi con ffmpeg» in «Avanzate», per questa "
-       "anteprima e l'esecuzione. ffmpeg deve essere installato."),
-    NL("Zet ‘Beelden met ffmpeg uithalen’ onder ‘Geavanceerd’ aan, voor dit "
-       "voorbeeld en de uitvoering. ffmpeg moet geïnstalleerd zijn."),
-    RU("Включает «Извлекать кадры через ffmpeg» в разделе «Дополнительно» — для "
-       "этого предпросмотра и запуска. Нужен установленный ffmpeg."),
-    TR("“Gelişmiş” altındaki “Kareleri ffmpeg ile çıkar” seçeneğini açar; bu "
-       "önizleme ve çalıştırma için geçerlidir. ffmpeg kurulu olmalıdır."));
+    EN("Turns on \"Extract frames with FFmpeg\" under Advanced, for this preview "
+       "and the run. FFmpeg must be installed."),
+    JA("「詳細設定」の「フレームの切り出しに FFmpeg を使う」をオンにします。この"
+       "プレビューと実行の両方に効きます。FFmpeg のインストールが必要です。"),
+    ZH_HANS("打开“高级”中的“用 FFmpeg 抽取帧”，对此预览和运行都生效。需要已安装 "
+            "FFmpeg。"),
+    ZH_HANT("開啟「進階」中的「用 FFmpeg 抽取影格」，對此預覽和執行都生效。需要已"
+            "安裝 FFmpeg。"),
+    KO("‘고급’의 ‘FFmpeg으로 프레임 추출’을 켭니다. 이 미리보기와 실행 모두에 "
+       "적용됩니다. FFmpeg이 설치되어 있어야 합니다."),
+    DE("Schaltet „Bilder mit FFmpeg extrahieren“ unter „Erweitert“ ein, für "
+       "diese Vorschau und den Lauf. FFmpeg muss installiert sein."),
+    FR("Active « Extraire les images avec FFmpeg » dans « Avancé », pour cet "
+       "aperçu et l'exécution. FFmpeg doit être installé."),
+    ES("Activa «Extraer los fotogramas con FFmpeg» en «Avanzado», para esta "
+       "vista previa y la ejecución. FFmpeg debe estar instalado."),
+    PT("Ativa “Extrair os quadros com FFmpeg” em “Avançado”, para esta prévia e "
+       "a execução. O FFmpeg precisa estar instalado."),
+    IT("Attiva «Estrarre i fotogrammi con FFmpeg» in «Avanzate», per questa "
+       "anteprima e l'esecuzione. FFmpeg deve essere installato."),
+    NL("Zet ‘Beelden met FFmpeg uithalen’ onder ‘Geavanceerd’ aan, voor dit "
+       "voorbeeld en de uitvoering. FFmpeg moet geïnstalleerd zijn."),
+    RU("Включает «Извлекать кадры через FFmpeg» в разделе «Дополнительно» — для "
+       "этого предпросмотра и запуска. Нужен установленный FFmpeg."),
+    TR("“Gelişmiş” altındaki “Kareleri FFmpeg ile çıkar” seçeneğini açar; bu "
+       "önizleme ve çalıştırma için geçerlidir. FFmpeg kurulu olmalıdır."));
 
 SS_MSG(view_equirect,
     EN("Equirectangular panorama"),
@@ -723,38 +713,38 @@ SS_MSG(play_help,
 
 SS_MSG(play_needs_gpu,
     EN("Playing needs the video decoded on the GPU. Here its frames come from "
-       "ffmpeg, which takes longer to find a frame than the frame lasts."),
+       "FFmpeg, which takes longer to find a frame than the frame lasts."),
     JA("再生するには GPU で動画をデコードする必要があります。ここではフレームを "
-       "ffmpeg で読んでいますが、ffmpeg は 1 フレームを探すのにそのフレームの表"
+       "FFmpeg で読んでいますが、FFmpeg は 1 フレームを探すのにそのフレームの表"
        "示時間より長くかかります。"),
-    ZH_HANS("播放需要在 GPU 上解码视频。这里的帧来自 ffmpeg，而 ffmpeg 找到一帧所需的"
+    ZH_HANS("播放需要在 GPU 上解码视频。这里的帧来自 FFmpeg，而 FFmpeg 找到一帧所需的"
             "时间比这一帧显示的时间还长。"),
-    ZH_HANT("播放需要在 GPU 上解碼影片。這裡的影格來自 ffmpeg，而 ffmpeg 找到一個影格"
+    ZH_HANT("播放需要在 GPU 上解碼影片。這裡的影格來自 FFmpeg，而 FFmpeg 找到一個影格"
             "所需的時間比這個影格顯示的時間還長。"),
     KO("재생하려면 GPU에서 동영상을 디코딩해야 합니다. 여기서는 프레임을 "
-       "ffmpeg로 읽는데, ffmpeg는 프레임 하나를 찾는 데 그 프레임이 보이는 시간"
+       "FFmpeg로 읽는데, FFmpeg는 프레임 하나를 찾는 데 그 프레임이 보이는 시간"
        "보다 오래 걸립니다."),
     DE("Abspielen braucht das Video auf der GPU decodiert. Hier kommen seine "
-       "Bilder von ffmpeg, das länger braucht, um ein Bild zu finden, als das "
+       "Bilder von FFmpeg, das länger braucht, um ein Bild zu finden, als das "
        "Bild dauert."),
     FR("La lecture demande que la vidéo soit décodée sur le GPU. Ici, ses "
-       "images viennent de ffmpeg, qui met plus de temps à trouver une image "
+       "images viennent de FFmpeg, qui met plus de temps à trouver une image "
        "que l'image ne dure."),
     ES("Para reproducir hay que decodificar el vídeo en la GPU. Aquí sus "
-       "fotogramas vienen de ffmpeg, que tarda más en encontrar un fotograma de "
+       "fotogramas vienen de FFmpeg, que tarda más en encontrar un fotograma de "
        "lo que dura el fotograma."),
     PT("Reproduzir exige o vídeo decodificado na GPU. Aqui os quadros vêm do "
-       "ffmpeg, que leva mais tempo para achar um quadro do que o quadro dura."),
+       "FFmpeg, que leva mais tempo para achar um quadro do que o quadro dura."),
     IT("Per riprodurre il video bisogna decodificarlo sulla GPU. Qui i "
-       "fotogrammi arrivano da ffmpeg, che impiega a trovare un fotogramma più "
+       "fotogrammi arrivano da FFmpeg, che impiega a trovare un fotogramma più "
        "di quanto il fotogramma duri."),
     NL("Afspelen vraagt dat de video op de GPU wordt gedecodeerd. Hier komen de "
-       "beelden van ffmpeg, dat er langer over doet om een beeld te vinden dan "
+       "beelden van FFmpeg, dat er langer over doet om een beeld te vinden dan "
        "het beeld duurt."),
     RU("Для воспроизведения видео нужно декодировать на GPU. Здесь кадры "
-       "берутся из ffmpeg, а он ищет кадр дольше, чем этот кадр длится."),
+       "берутся из FFmpeg, а он ищет кадр дольше, чем этот кадр длится."),
     TR("Oynatmak için videonun GPU'da çözülmesi gerekir. Burada kareler "
-       "ffmpeg'den gelir; ffmpeg bir kareyi bulmak için karenin süresinden uzun "
+       "FFmpeg'den gelir; FFmpeg bir kareyi bulmak için karenin süresinden uzun "
        "zaman harcar."));
 
 SS_MSG(play_gpu_busy,

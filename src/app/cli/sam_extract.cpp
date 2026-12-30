@@ -6,19 +6,25 @@
 // the same source frames alike.
 //
 //   spirula-sam extract clip.mp4 --skip 10
+//   spirula-sam extract a.mp4 b.mp4 -o data/images --fps 2 --for b.mp4 --slam
 //   spirula-sam extract clip.mp4 --skip 10 --model sam3-f16.ggml --text "person; car"
 
 #include "app/FfmpegVideo.h"
 #include "app/FrameExtract.h"
 #include "app/FrameMask.h"
 #include "app/FrameMaskSvg.h"
+#include "app/FrameMotion.h"
 #include "app/Pano360Probe.h"
 #include "app/SphereLenses.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
+#include "core/AtomicFile.h"
+#include "core/FileLock.h"
 #include "data/rosbag/RosBag.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Data.h"
+#include "i18n/catalog/Log.h"
 #include "i18n/catalog/SamHelp.h"
 #include "nn/core/Log.h"
 #include "birefnet/BiRefNet.h"
@@ -27,18 +33,25 @@
 #ifdef SS_TOOL_SFM
 #include "app/FrameTrack.h"
 #include "core/Env.h"
+#include "core/RelativePath.h"
 #include "sfm/core/Camera.h"
+#include "sfm/core/Manifest.h"
 #include "sfm/core/Telemetry.h"
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -152,12 +165,13 @@ void help_row(const char* flags, const spirula::i18n::Msg& m) {
 
 void usage() {
     namespace H = spirula::i18n::msg::samhelp;
-    std::fprintf(stderr, "%s extract <video> [options]\n\n",
+    std::fprintf(stderr, "%s <video...> [options] [--for <video...> [options]]...\n\n",
                  app::program_name().c_str());
 
     std::fprintf(stderr, "%s\n", H::xh_frame_selection.get());
     help_row("-o, --out <dir>", H::xh_out);
     help_row("-s, --skip <n>", H::xh_skip);
+    help_row("    --fps <n>", H::xh_fps);
     help_row("-k, --keep <n>", H::xh_keep);
     help_row("-n, --max-frames <n>", H::xh_max_frames);
     help_row("    --start <time>", H::xh_start);
@@ -191,10 +205,22 @@ void usage() {
     help_row("    --decoder <d>", H::xh_decoder);
     help_row("    --ffmpeg <exe>", H::xh_ffmpeg);
 
+    std::fprintf(stderr, "\n%s\n", H::xh_several_section.get());
+    help_row("-o, --out <dir>", H::xh_several_out);
+    help_row("    --for <video...>", H::xh_for);
+    help_row("    --no-slam, --no-adaptive", H::xh_no_slam);
+    help_row("    --adaptive-group <name>", H::xh_adaptive_group);
+    help_row("    --manifest <file>", H::xh_manifest);
+    std::fprintf(stderr, "  %s walk.mp4 pan.mp4 drone.mp4 -o data/images \\\n"
+                         "      --fps 2 --adaptive --for drone.mp4 --slam --for pan.mp4 --fps 1\n",
+                 app::program_name().c_str());
+
     std::fprintf(stderr, "\n%s\n", H::xh_bag_section.get());
     help_row("    --topics <t,...>", H::xh_bag_topics);
     help_row("    --imu-topic <t>", H::xh_bag_imu);
     help_row("    --gps-topic <t>", H::xh_bag_gps);
+    help_row("    --lidar-topic <t>", H::xh_bag_lidar);
+    help_row("    --lidar-imu-topic <t>", H::xh_bag_lidar_imu);
     help_row("    --no-bag-calibration", H::xh_bag_no_calibration);
     help_row("    --no-bag-rig", H::xh_bag_no_rig);
     help_row("    --sensor-dir <dir>", H::xh_bag_sensor_dir);
@@ -220,7 +246,6 @@ void usage() {
     help_row("    --mask-out <dir>", H::xh_mask_out);
     help_row("    --detect-every <n>", H::xh_detect_every);
     help_row("    --memory-frames <n>", H::xh_memory_frames);
-    help_row("    --max-size <n>", H::mask_max_size);
     help_row("    --threshold <f>", H::xh_threshold);
     help_row("    --nms <f>", H::xh_nms);
     help_row("    --dilate-ratio <f>", H::mask_dilate);
@@ -250,9 +275,10 @@ bool parse_seconds(const char* text, double& out) {
 }
 
 struct Options {
-    std::string input;
-    std::string out_dir, mask_dir;
+    std::vector<std::string> inputs;
+    std::string out_dir, mask_dir, manifest;
     int    skip = 1, keep = -1, max_frames = 0;
+    float  fps = -1.0f;   // 0 every frame, < 0 by `skip`
     double clip_start = 0.0, clip_end = 0.0;
     int    quality = 95, rotate = 0;
     bool   auto_rotate = true;
@@ -262,6 +288,7 @@ struct Options {
     bool   sync = false;
     bool   adaptive = false;
     float  adaptive_range = 4.0f;
+    std::string adaptive_group;   // "" the one every video is in, "own" alone
     bool   slam = false;
     float  slam_overlap = 0.8f;
     app::StatedLens slam_lens;
@@ -286,39 +313,56 @@ struct Options {
     float  detector_threshold = 0.3f;   // sam::MaskOptions, same default
     std::string mask_mode = "image";
     std::optional<bool> keep_subject;   // unset: BiRefNet keeps, SAM removes
-    int    detect_every = 1, memory_frames = 0, max_size = 1600;
+    int    detect_every = 1, memory_frames = 0;
     float  threshold = 0.5f, nms = 0.1f;
     float  dilate_ratio = 0.05f;   // sam::MaskOptions, same default
     bool   overlay = false, profile = false, validate = false;
+
+    // What the arguments parsed last chose: a `--for` that states a rate and
+    // not --slam takes its videos off --slam.
+    bool   said_slam = false, said_rate = false;
 };
 
-bool parse_args(int argc, char** argv, Options& o) {
-    if (argc < 2) return false;
-    for (int i = 1; i < argc; ++i) {
-        const std::string a = argv[i];
+// What is one for the run, whichever videos it covers.
+bool run_option(const std::string& a) {
+    static const std::set<std::string> k = {"-o", "--out", "--mask-out", "--manifest",
+                                            "--adaptive-range", "--threads", "--ffmpeg",
+                                            "--device", "--profile", "--validate"};
+    return k.count(a) > 0;
+}
+
+// `args` into `o`; `for_some` when they follow a `--for`. 0 parsed, else the
+// exit status of an error already printed.
+int parse_args(const std::vector<const char*>& args, bool for_some, Options& o) {
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string a = args[i];
         auto next = [&](const char* what) -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_flag_needs_value,
-                                 {what}).c_str());
-                std::exit(2);
-            }
-            return argv[++i];
+            if (i + 1 >= args.size()) std::exit(app::missing_value(what));
+            return args[++i];
         };
+        if (for_some && run_option(a))
+            return app::usage_error(
+                spirula::i18n::format(spirula::i18n::msg::cli::extract_for_run_option, {a}));
         if (a == "-o" || a == "--out") o.out_dir = next("--out");
-        else if (a == "-s" || a == "--skip") o.skip = std::atoi(next("--skip"));
+        else if (a == "-s" || a == "--skip") {
+            o.skip = std::atoi(next("--skip"));
+            o.fps = -1.0f;
+            o.said_rate = true;
+        }
+        else if (a == "--fps") {
+            const char* v = next("--fps");
+            char* end = nullptr;
+            o.fps = std::strtof(v, &end);
+            if (end == v || *end || !(o.fps >= 0.0f)) return app::unexpected_argument(a + " " + v);
+            o.said_rate = true;
+        }
         else if (a == "-k" || a == "--keep") o.keep = std::atoi(next("--keep"));
         else if (a == "-n" || a == "--max-frames") o.max_frames = std::atoi(next("--max-frames"));
         else if (a == "--start" || a == "--end") {
             const char* v = next(a.c_str());
             double t = 0.0;
             if (!parse_seconds(v, t)) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {a + " " + v}).c_str());
-                return false;
+                return app::unexpected_argument(a + " " + v);
             }
             (a == "--start" ? o.clip_start : o.clip_end) = t;
         }
@@ -330,7 +374,12 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--lut") o.lut = next("--lut");
         else if (a == "--track") o.track = std::atoi(next("--track"));
         else if (a == "--sync") o.sync = true;
-        else if (a == "--adaptive") o.adaptive = true;
+        else if (a == "--adaptive") o.adaptive = o.said_rate = true;
+        else if (a == "--no-adaptive") o.adaptive = false;
+        else if (a == "--adaptive-group") {
+            o.adaptive_group = next("--adaptive-group");
+            o.adaptive = o.said_rate = true;
+        }
         else if (a == "--adaptive-range")
             o.adaptive_range = std::strtof(next("--adaptive-range"), nullptr);
         else if (a == "--topics") {
@@ -343,6 +392,8 @@ bool parse_args(int argc, char** argv, Options& o) {
         }
         else if (a == "--imu-topic") o.bag.imu = next("--imu-topic");
         else if (a == "--gps-topic") o.bag.gps = next("--gps-topic");
+        else if (a == "--lidar-topic") o.bag.lidar = next("--lidar-topic");
+        else if (a == "--lidar-imu-topic") o.bag.lidar_imu = next("--lidar-imu-topic");
         else if (a == "--no-bag-calibration") o.bag.calibration = false;
         else if (a == "--no-bag-rig") o.bag.rig = false;
         else if (a == "--sensor-dir") o.bag.sensor_dir = next("--sensor-dir");
@@ -361,16 +412,17 @@ bool parse_args(int argc, char** argv, Options& o) {
                 known = known && sfm::parseCamModelName(cur.substr(eq + 1), m);
 #endif
                 if (!known) {
-                    std::fprintf(stderr, "%s\n",
-                                 spirula::i18n::format(spirula::i18n::msg::cli::sam_unexpected_argument,
-                                                       {"--topic-model " + cur}).c_str());
-                    return false;
+                    return app::unexpected_argument("--topic-model " + cur);
                 }
                 o.bag.models[cur.substr(0, eq)] = cur.substr(eq + 1);
                 cur.clear();
             }
         }
-        else if (a == "--slam") o.slam = true;
+        else if (a == "--slam") o.slam = o.said_slam = true;
+        else if (a == "--no-slam") {
+            o.slam = false;
+            o.said_slam = true;
+        }
         else if (a == "--lenses") o.lenses = std::atoi(next("--lenses"));
         else if (a == "--slam-overlap")
             o.slam_overlap = std::strtof(next("--slam-overlap"), nullptr);
@@ -396,11 +448,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             else if (d == "builtin") o.decoder = app::FrameDecoder::Builtin;
             else if (d == "ffmpeg") o.decoder = app::FrameDecoder::Ffmpeg;
             else {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {"--decoder " + d}).c_str());
-                return false;
+                return app::unexpected_argument("--decoder " + d);
             }
         }
         else if (a == "--ffmpeg") o.ffmpeg = next("--ffmpeg");
@@ -414,11 +462,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             else if (l == "cubemap") o.pano.read = app::Pano360Read::Eac;
             else if (l == "pair") o.pano.read = app::Pano360Read::Sphere;
             else {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {"--360-layout " + l}).c_str());
-                return false;
+                return app::unexpected_argument("--360-layout " + l);
             }
         }
         else if (a == "--360-lenses") {
@@ -428,11 +472,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             else if (l == "front") o.pano_lenses = 1;
             else if (l == "back") o.pano_lenses = 2;
             else {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {"--360-lenses " + l}).c_str());
-                return false;
+                return app::unexpected_argument("--360-lenses " + l);
             }
         }
         else if (a == "--360-size") o.pano.size = std::atoi(next("--360-size"));
@@ -440,25 +480,29 @@ bool parse_args(int argc, char** argv, Options& o) {
             const char* v = next("--360-orient");
             if (std::sscanf(v, "%f,%f,%f", &o.pano.yaw, &o.pano.pitch,
                             &o.pano.roll) != 3) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_flag_needs_value,
-                                 {"--360-orient"}).c_str());
-                return false;
+                return app::unexpected_argument(a + " " + v);
             }
         }
         else if (a == "--model") o.model = next("--model");
         else if (a == "--text") o.text = next("--text");
         else if (a == "--neg-text") o.neg_text = next("--neg-text");
-        else if (a == "--mask-mode") o.mask_mode = next("--mask-mode");
-        else if (a == "--mask-keep") o.keep_subject = std::strcmp(next("--mask-keep"), "subject") == 0;
+        else if (a == "--mask-mode") {
+            o.mask_mode = next("--mask-mode");
+            if (o.mask_mode != "image" && o.mask_mode != "video")
+                return app::unexpected_argument(a + " " + o.mask_mode);
+        }
+        else if (a == "--mask-keep") {
+            const std::string v = next("--mask-keep");
+            if (v != "subject" && v != "background") return app::unexpected_argument(a + " " + v);
+            o.keep_subject = v == "subject";
+        }
         else if (a == "--detector") o.detector = next("--detector");
         else if (a == "--detector-threshold")
             o.detector_threshold = std::strtof(next("--detector-threshold"), nullptr);
         else if (a == "--mask-out") o.mask_dir = next("--mask-out");
+        else if (a == "--manifest") o.manifest = next("--manifest");
         else if (a == "--detect-every") o.detect_every = std::atoi(next("--detect-every"));
         else if (a == "--memory-frames") o.memory_frames = std::atoi(next("--memory-frames"));
-        else if (a == "--max-size") o.max_size = std::atoi(next("--max-size"));
         else if (a == "--threshold") o.threshold = std::strtof(next("--threshold"), nullptr);
         else if (a == "--nms") o.nms = std::strtof(next("--nms"), nullptr);
         else if (a == "--dilate-ratio")
@@ -467,70 +511,164 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--device") o.device = next("--device");
         else if (a == "--profile") o.profile = true;
         else if (a == "--validate") o.validate = true;
-        else if (a == "-h" || a == "--help") return false;
+        else if (a == "-h" || a == "--help") { usage(); std::exit(0); }
         else if (a[0] == '-') {
-            std::fprintf(stderr, "%s\n",
-                         spirula::i18n::format(
-                             spirula::i18n::msg::cli::sam_unknown_option,
-                             {a}).c_str());
-            return false;
-        } else if (o.input.empty()) {
-            o.input = a;
+            return app::unknown_option(a);
+        } else if (!for_some) {
+            o.inputs.push_back(a);
         } else {
-            std::fprintf(stderr, "%s\n",
-                         spirula::i18n::format(
-                             spirula::i18n::msg::cli::sam_unexpected_argument,
-                             {a}).c_str());
-            return false;
+            return app::unexpected_argument(a);
         }
     }
-    if (o.input.empty()) return false;
-    if (o.skip < 1) o.skip = 1;
-    if (o.keep < 0) o.keep = (int)(0.5 * o.skip + 0.5);
-    if (o.rotate % 90 != 0) {
-        std::fprintf(stderr, "%s\n",
-                     spirula::i18n::msg::cli::sam_rotate_multiple_of_90.get());
-        return false;
-    }
-    return true;
+    return 0;
 }
 
-}  // namespace
+// `name` against a pattern of `*` and `?`.
+bool wild_match(const char* pattern, const char* name) {
+    if (*pattern == '*')
+        return wild_match(pattern + 1, name) || (*name && wild_match(pattern, name + 1));
+    if (!*pattern || !*name) return *pattern == *name;
+    return (*pattern == '?' || *pattern == *name) && wild_match(pattern + 1, name + 1);
+}
 
-// Declared in sam_main.cpp's dispatcher.
-int sam_cli_extract(int argc, char** argv);
+// Whether a `--for` naming `pattern` means this video: by the path as given,
+// or by the file's own name.
+bool names_video(const std::string& pattern, const std::string& input) {
+    std::error_code ec;
+    return pattern == input || wild_match(pattern.c_str(), fs::path(input).filename().string().c_str()) ||
+           wild_match(pattern.c_str(), input.c_str()) || fs::equivalent(pattern, input, ec);
+}
 
-int sam_cli_extract(int argc, char** argv) {
+// One video of the run: what was said for it, and the job that makes.
+struct Item {
+    std::string input, folder;   // `folder` under images/, masks/ and tracks/; "" alone
     Options o;
-    if (!parse_args(argc, argv, o)) {
+    app::FrameExtractJob job;
+    app::FrameExtractStats done;
+};
+
+// The command line as videos, each with the options before the first `--for`
+// under those of every `--for` that names it. 0, else an exit status.
+int parse_items(int argc, char** argv, Options& base, std::vector<Item>& items) {
+    struct Section {
+        std::vector<std::string> names;
+        std::vector<const char*> args;
+    };
+    std::vector<const char*> common;
+    std::vector<Section> sections;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) != "--for") {
+            (sections.empty() ? common : sections.back().args).push_back(argv[i]);
+            continue;
+        }
+        sections.emplace_back();
+        while (i + 1 < argc && argv[i + 1][0] != '-') sections.back().names.push_back(argv[++i]);
+        if (sections.back().names.empty()) return app::missing_value("--for");
+    }
+    if (const int bad = parse_args(common, false, base)) return bad;
+    if (base.inputs.empty()) {
         usage();
         return 2;
     }
-    // The device is NOT set here: a native selection is explicit in the job
-    // below, which freezes it before the first decode or model load. Writing
-    // SS_VK_DEVICE would leak the choice into unrelated children.
-    if (o.validate) set_env("SS_VK_VALIDATION", "1");
-    if (o.profile) set_env("SS_PROFILE", "1");
+    const bool several = base.inputs.size() > 1;
+    namespace C = spirula::i18n::msg::cli;
+    using spirula::i18n::format;
+    if (several && base.out_dir.empty()) return app::usage_error(C::extract_several_need_out.get());
+    // One file each, which several videos would write over one another.
+    if (several && !base.report.empty())
+        return app::usage_error(format(C::extract_per_video_option, {"--report"}));
+    if (several && !base.track_file.empty())
+        return app::usage_error(format(C::extract_per_video_option, {"--track-file"}));
 
-    const fs::path input(o.input);
-    const bool is_bag = spirula::rosbag::Bag::probe(o.input);
-    // A rosbag2 folder is not written into: the frames go beside it.
-    std::error_code dir_ec;
-    const fs::path named = fs::is_directory(input, dir_ec) && input.filename().empty()
-                               ? input.parent_path() : input;
-    const fs::path stem = fs::is_directory(named, dir_ec)
-                              ? named.parent_path() / (named.filename().string() + "-frames")
-                              : named.parent_path() / named.stem();
-    const fs::path base = o.out_dir.empty() ? stem / "images" : fs::path(o.out_dir);
+    std::set<std::string> taken;
+    for (const std::string& input : base.inputs) {
+        Item item;
+        item.input = input;
+        item.o = base;
+        if (several) {
+            std::string stem = fs::path(input).stem().string();
+            if (stem.empty() || stem == "." || stem == "..") stem = "video";
+            // Told apart whatever the case, which some file systems ignore.
+            for (int n = 1;; n++) {
+                item.folder = n == 1 ? stem : stem + "_" + std::to_string(n);
+                std::string key = item.folder;
+                for (char& c : key) c = (char)std::tolower((unsigned char)c);
+                if (taken.insert(key).second) break;
+            }
+        }
+        items.push_back(std::move(item));
+    }
+    for (const Section& s : sections) {
+        for (const std::string& name : s.names)
+            if (std::none_of(items.begin(), items.end(),
+                             [&](const Item& it) { return names_video(name, it.input); }))
+                return app::usage_error(format(C::extract_for_no_match, {name}));
+        for (Item& it : items) {
+            if (std::none_of(s.names.begin(), s.names.end(),
+                             [&](const std::string& n) { return names_video(n, it.input); }))
+                continue;
+            it.o.said_slam = it.o.said_rate = false;
+            if (const int bad = parse_args(s.args, true, it.o)) return bad;
+            if (it.o.said_rate && !it.o.said_slam) it.o.slam = false;
+        }
+    }
+    for (Item& it : items) {
+        Options& o = it.o;
+        if (o.fps == 0.0f) {   // nothing left to space
+            o.skip = 1;
+            o.adaptive = false;
+        }
+        if (o.skip < 1) o.skip = 1;
+        // Left to the extraction, which knows the file's rate, where one is stated.
+        if (o.keep < 0 && (o.slam || !(o.fps > 0.0f))) o.keep = (int)(0.5 * o.skip + 0.5);
+        if (o.rotate % 90 != 0)
+            return app::usage_error(C::sam_rotate_multiple_of_90.get());
+    }
+    return 0;
+}
 
-    app::FrameExtractJob job;
-    job.input = o.input;
-    job.image_dir = base.string();
-    job.mask_dir = o.mask_dir;
+// The output folder without a trailing slash, so it has a parent and a name.
+fs::path out_folder(const Options& o) {
+    const fs::path out(o.out_dir);
+    return out.filename().empty() ? out.parent_path() : out;
+}
+
+// Where a video's files go, and the job its options make. 0, else an exit status.
+int build_job(Item& item) {
+    Options& o = item.o;
+    app::FrameExtractJob& job = item.job;
+    const bool is_bag = spirula::rosbag::Bag::probe(item.input);
+    if (item.folder.empty()) {
+        // A rosbag2 folder is not written into: the frames go beside it.
+        const fs::path input(item.input);
+        std::error_code ec;
+        const fs::path named = fs::is_directory(input, ec) && input.filename().empty()
+                                   ? input.parent_path() : input;
+        const fs::path stem = fs::is_directory(named, ec)
+                                  ? named.parent_path() / (named.filename().string() + "-frames")
+                                  : named.parent_path() / named.stem();
+        job.image_dir = (o.out_dir.empty() ? stem / "images" : fs::path(o.out_dir)).string();
+        job.mask_dir = o.mask_dir;
+        job.track_file = o.track_file;
+        job.skipped_dir = o.skipped_dir;
+    } else {
+        // A bag names its own folders and writes its own manifest.
+        if (is_bag)
+            return app::usage_error(spirula::i18n::format(
+                spirula::i18n::msg::cli::extract_bag_alone, {item.input}));
+        const fs::path out = out_folder(o), root = out.parent_path();
+        job.image_dir = (out / item.folder).string();
+        job.mask_dir = ((o.mask_dir.empty() ? root / "masks" : fs::path(o.mask_dir)) / item.folder).string();
+        job.track_file = o.track_file.empty() ? (root / "tracks" / (item.folder + ".track")).string()
+                                              : o.track_file;
+        if (!o.skipped_dir.empty()) job.skipped_dir = (fs::path(o.skipped_dir) / item.folder).string();
+    }
+    job.input = item.input;
     // The one device request, from the one flag: the job freezes it before the
     // decoder probe, so the decoder, the masker and the trackers agree.
     job.device = o.device;
     job.skip = o.skip;
+    job.fps = std::max(o.fps, 0.0f);
     job.keep = o.keep;
     job.max_frames = o.max_frames;
     job.clip_start = o.clip_start;
@@ -539,7 +677,7 @@ int sam_cli_extract(int argc, char** argv) {
     job.rotate = o.rotate;
     job.auto_rotate = o.auto_rotate;
     job.scale = o.scale;
-    if (o.lut == "auto") job.lut = app::detect_log_lut(o.input);
+    if (o.lut == "auto") job.lut = app::detect_log_lut(item.input);
     else if (app::find_builtin_lut(o.lut)) job.lut = app::builtin_lut_spec(o.lut);
     else job.lut = o.lut;
     job.track = o.track;
@@ -563,10 +701,8 @@ int sam_cli_extract(int argc, char** argv) {
         app::apply_mask_set(job.slam_drawn, set);
     }
     job.track_lenses = o.lenses >= 2 ? o.lenses : 0;
-    job.track_file = o.track_file;
     job.blur_reject = o.blur_reject;
     job.similar_bits = o.similar;
-    job.skipped_dir = o.skipped_dir;
     job.threads = o.threads;
     job.decoder = o.decoder;
     job.ffmpeg_exe = o.ffmpeg;
@@ -584,7 +720,7 @@ int sam_cli_extract(int argc, char** argv) {
                 decode();
                 return true;
             };
-        const app::Pano360Probe probe = app::pano360_probe(o.input, o.ffmpeg, builtin, never);
+        const app::Pano360Probe probe = app::pano360_probe(item.input, o.ffmpeg, builtin, never);
         // A layout asked for is read as asked: only a cube map's room is checked.
         if (!probe.fit.fits(o.pano.read)) {
             std::fprintf(stderr, "%s\n",
@@ -639,12 +775,126 @@ int sam_cli_extract(int argc, char** argv) {
         job.mask.dilate_ratio = o.dilate_ratio;
         job.mask.detect_every = o.detect_every;
         job.mask.memory_frames = o.memory_frames;
-        job.mask.max_size = o.max_size;
         job.mask.validate = o.validate;
     }
+    return 0;
+}
 
-    app::FrameExtractSinks sinks;
-    sinks.log = [](const std::string& l) { std::fprintf(stderr, "%s\n", l.c_str()); };
+// Adaptive videos of one group are measured first and share the frames their
+// rates come to (app::plan_by_motion); one alone plans for itself.
+int plan_groups(std::vector<Item>& items, float range, const app::FrameExtractSinks& sinks) {
+    std::map<std::string, std::vector<Item*>> groups;
+    for (Item& it : items)
+        if (it.o.adaptive && !it.o.slam && it.o.adaptive_group != "own")
+            groups[it.o.adaptive_group].push_back(&it);
+    auto fail = [](const std::string& why) {
+        std::fprintf(stderr, "%s\n",
+                     spirula::i18n::format(spirula::i18n::msg::cli::error_line, {why}).c_str());
+        return 1;
+    };
+    for (auto& [name, members] : groups) {
+        if (members.size() < 2) continue;
+        std::vector<app::MotionPlanInput> measured(members.size());
+        for (size_t k = 0; k < members.size(); k++) {
+            app::FrameExtractStats stats;
+            std::string error;
+            if (!app::scan_motion(members[k]->job, sinks, measured[k], stats, error)) return fail(error);
+            const float fps = members[k]->o.fps;
+            measured[k].rate = fps > 0.0f ? fps : measured[k].fps / std::max(measured[k].skip, 1);
+        }
+        const std::vector<std::vector<int64_t>> plans = app::plan_by_motion(measured, range);
+        for (size_t k = 0; k < members.size(); k++) {
+            if (plans[k].empty())
+                return fail(members[k]->input + ": " + spirula::i18n::msg::log::err_capture_too_short.get());
+            members[k]->job.plan = plans[k];
+            std::fprintf(stderr, "%s: ", members[k]->folder.c_str());
+            app::report_plan(sinks, plans[k], measured[k].frames, measured[k].fps);
+        }
+    }
+    return 0;
+}
+
+#ifdef SS_TOOL_SFM
+// The folders of a video's lenses, where a stem is one instant in all of them.
+sfm::RigDef lens_rig(const Item& it) {
+    sfm::RigDef rig;
+    if (!it.o.sync && !it.job.pano()) return rig;
+    for (const std::string& dir : app::frame_folders(it.job, it.done.tracks)) {
+        sfm::RigMemberDef m;
+        m.prefix = dir.empty() ? it.folder : it.folder + "/" + dir;
+        rig.members.push_back(m);
+    }
+    rig.name = it.folder;
+    if (!it.job.pano() && it.done.square && rig.members.size() == 2) rig.kind = "dual-fisheye";
+    return rig;
+}
+
+// The videos, their camera tracks and rigs for `sfm --manifest`. In a manifest
+// already there only these videos' entries change.
+int write_manifest(const std::vector<Item>& items, const Options& base) {
+    namespace C = spirula::i18n::msg::cli;
+    const fs::path out = out_folder(base);
+    const fs::path path = base.manifest.empty() ? out.parent_path() / "manifest.yaml" : fs::path(base.manifest);
+    std::error_code ec;
+    const std::string dir = fs::absolute(path, ec).parent_path().string();
+    sfm::Manifest m;
+    if (fs::exists(path, ec)) {
+        try {
+            m = sfm::manifest_read(path.string());
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(C::extract_manifest_unread, {path.string(), e.what()}).c_str());
+            return 1;
+        }
+    }
+    m.image_dir = spirula::relative_to_dir(out.string(), dir);
+    for (const Item& it : items) {
+        sfm::ManifestCapture c;
+        for (const sfm::ManifestCapture& was : m.captures)
+            if (was.prefix == it.folder) c = was;
+        m.captures.erase(std::remove_if(m.captures.begin(), m.captures.end(),
+                                        [&](const sfm::ManifestCapture& was) { return was.prefix == it.folder; }),
+                         m.captures.end());
+        c.prefix = it.folder;
+        // A plain clip says nothing about itself, which the reconstruction would warn of.
+        sfm::Telemetry log;
+        std::string none;
+        const bool sensors = sfm::telemetry_read(it.input, log, none) && !log.empty();
+        c.telemetry = sensors || !sfm::video_lenses(it.input).empty()
+                          ? spirula::relative_to_dir(it.input, dir) : "";
+        c.track = it.o.slam && fs::exists(it.job.track_file, ec)
+                      ? spirula::relative_to_dir(it.job.track_file, dir) : "";
+        c.lens = !it.job.eac.is_fisheye();
+        if (!c.telemetry.empty() || !c.track.empty()) m.captures.push_back(std::move(c));
+        sfm::RigDef rig = lens_rig(it);
+        const bool stated = std::any_of(m.rigs.begin(), m.rigs.end(),
+                                        [&](const sfm::RigDef& was) { return was.name == rig.name; });
+        if (rig.members.size() > 1 && !stated) m.rigs.push_back(std::move(rig));
+    }
+    const std::string text = sfm::manifest_write(m);
+    fs::create_directories(dir, ec);
+    if (!spirula::write_file_atomic(path, text.data(), text.size())) {
+        std::fprintf(stderr, "%s\n",
+                     spirula::i18n::format(C::extract_manifest_unwritable, {path.string()}).c_str());
+        return 1;
+    }
+    std::fprintf(stderr, "%s\n",
+                 spirula::i18n::format(C::extract_manifest_written, {path.string()}).c_str());
+    return 0;
+}
+#endif
+
+// Extracts one video. 0, else an exit status.
+int extract_item(Item& item, app::FrameExtractSinks sinks, const fs::path& staged_images = {}) {
+    const Options& o = item.o;
+    app::FrameExtractJob job = item.job;
+    if (!staged_images.empty()) {
+        const fs::path image_dir = fs::weakly_canonical(fs::absolute(job.image_dir));
+        for (std::string* path : {&job.mask_dir, &job.skipped_dir})
+            if (!path->empty() && fs::weakly_canonical(fs::absolute(*path)) == image_dir)
+                *path = staged_images.string();
+        job.image_dir = staged_images.string();
+    }
     // One line a chosen frame, for a script: English and stable on purpose.
     FILE* report = nullptr;
     if (!o.report.empty()) {
@@ -668,7 +918,7 @@ int sam_cli_extract(int argc, char** argv) {
         };
     }
 
-    app::FrameExtractStats stats;
+    app::FrameExtractStats& stats = item.done;
     std::string error;
     int rc = 0;
 #ifdef SS_TOOL_SFM
@@ -686,8 +936,9 @@ int sam_cli_extract(int argc, char** argv) {
     if (rc == 0 && job.eac.valid() && !job.views.empty() && job.views[0].fov == 0.0f) {
         if (const auto region = app::equirect_lens_region(job.views[0].rot, job.eac.lenses)) {
             app::FrameStencilRun run;
-            run.image_dir = base.string();
-            run.mask_dir = o.mask_dir.empty() ? (base.parent_path() / "masks").string() : o.mask_dir;
+            run.image_dir = job.image_dir;
+            run.mask_dir = job.mask_dir.empty() ? (fs::path(job.image_dir).parent_path() / "masks").string()
+                                                 : job.mask_dir;
             run.skip_dirs = {run.mask_dir};
             run.stencil.mask.border = *region;
             std::string mask_error;
@@ -703,7 +954,7 @@ int sam_cli_extract(int argc, char** argv) {
             }
         }
     }
-    std::printf("%s", app::format_extract_stats(stats, base.string(),
+    std::printf("%s", app::format_extract_stats(stats, item.job.image_dir,
                                                 !o.model.empty()).c_str());
     if (stats.write_failures) {
         std::fprintf(stderr, "%s %s\n",
@@ -714,4 +965,96 @@ int sam_cli_extract(int argc, char** argv) {
         rc = 1;
     }
     return rc;
+}
+
+bool digits(std::string_view text) {
+    return !text.empty() && std::all_of(text.begin(), text.end(),
+                                       [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// Only source-indexed images and camera folders are owned by extraction.
+std::set<fs::path> extracted_images(const fs::path& root, bool staged = false) {
+    std::set<fs::path> frames;
+    for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {
+        const fs::path& path = it->path();
+        const auto status = it->symlink_status();
+        if (fs::is_directory(status)) {
+            const std::string name = path.filename().string();
+            if (it.depth() != 0 || name.rfind("cam", 0) != 0 || !digits(std::string_view(name).substr(3)))
+                it.disable_recursion_pending();
+        } else if (fs::is_regular_file(status)) {
+            const std::string stem = path.stem().string();
+            if (staged || (stem.size() >= 5 && digits(stem) &&
+                           (path.extension() == ".jpg" || path.extension() == ".png")))
+                frames.insert(path.lexically_relative(root));
+        }
+    }
+    return frames;
+}
+
+int replace_item_images(Item& item, const app::FrameExtractSinks& sinks) {
+    const fs::path destination(item.job.image_dir);
+    struct Scratch {
+        fs::path path;
+        ~Scratch() { std::error_code ec; fs::remove_all(path, ec); }
+    } scratch{spirula::reserve_file_directory(destination.parent_path() / ".spirula-extract")};
+    if (const int bad = extract_item(item, sinks, scratch.path)) return bad;
+#ifdef SS_TOOL_SFM
+    if (spirula::env("SLAM_SCAN")) return 0;
+#endif
+    const auto fresh = extracted_images(scratch.path, true);
+    fs::create_directories(destination);
+    if (fs::is_symlink(fs::symlink_status(destination)))
+        throw std::runtime_error("image output directory is redirected: " + destination.string());
+    const auto old = extracted_images(destination);
+    for (const fs::path& relative : fresh) {
+        const fs::path to = destination / relative;
+        fs::create_directories(to.parent_path());
+        if (fs::is_symlink(fs::symlink_status(to.parent_path())))
+            throw std::runtime_error("image output directory is redirected: " + to.parent_path().string());
+        spirula::replace_file(scratch.path / relative, to);
+    }
+    for (const fs::path& relative : old)
+        if (!fresh.count(relative)) fs::remove(destination / relative);
+    return 0;
+}
+}  // namespace
+
+// Declared in sam_main.cpp's dispatcher.
+int sam_cli_extract(int argc, char** argv);
+
+int sam_cli_extract(int argc, char** argv) {
+    app::program_name() += " extract";
+    Options base;
+    std::vector<Item> items;
+    if (const int bad = parse_items(argc, argv, base, items)) return bad;
+    // The device is NOT set here: a native selection is explicit in the job
+    // below, which freezes it before the first decode or model load. Writing
+    // SS_VK_DEVICE would leak the choice into unrelated children.
+    if (base.validate) set_env("SS_VK_VALIDATION", "1");
+    if (base.profile) set_env("SS_PROFILE", "1");
+    for (Item& it : items)
+        if (const int bad = build_job(it)) return bad;
+
+    app::FrameExtractSinks sinks;
+    sinks.log = [](const std::string& l) { std::fprintf(stderr, "%s\n", l.c_str()); };
+    if (items.size() == 1) return extract_item(items.front(), sinks);
+    try {
+        const fs::path out = out_folder(base);
+        fs::create_directories(out);
+        const spirula::FileLock lock(out / ".spirula-extract.lock");
+        if (const int bad = plan_groups(items, base.adaptive_range, sinks)) return bad;
+        for (size_t i = 0; i < items.size(); i++) {
+            std::fprintf(stderr, "[%zu/%zu] %s -> %s\n", i + 1, items.size(), items[i].input.c_str(),
+                         items[i].job.image_dir.c_str());
+            if (const int bad = replace_item_images(items[i], sinks)) return bad;
+        }
+#ifdef SS_TOOL_SFM
+        return write_manifest(items, base);
+#endif
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s\n", spirula::i18n::format(spirula::i18n::msg::cli::error_line, {e.what()}).c_str());
+        return 1;
+    }
+    return 0;
 }

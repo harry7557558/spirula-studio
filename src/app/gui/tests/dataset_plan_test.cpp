@@ -13,11 +13,15 @@
 #include "data/JsonWrite.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <set>
+#include <sstream>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -138,6 +142,18 @@ int main() {
     const SfmJob made = video_job(ws);
 
     {
+        const fs::path dir = ws.string() + "_tmp_neighbour";
+        fs::create_directories(dir);
+        const fs::path mine = dir / (std::string(kDatasetRecordFile) + ".tmp");
+        std::ofstream(mine) << "mine";
+        const bool all[kNumSteps] = {true, true, true, true};
+        write_record_settings(dir.string(), "{}", "{}", all);
+        expect(fs::exists(mine) && fs::file_size(mine) == 4 && fs::exists(dir / kDatasetRecordFile),
+               "writing the record leaves a .tmp of the same name alone");
+        fs::remove_all(dir);
+    }
+
+    {
         SfmJob workers = made;
         expect(workers.prep.inference_devices.empty() &&
                    workers.geometry.worker_devices.empty(),
@@ -254,6 +270,36 @@ int main() {
         expect(p[Step::Masks].act == Act::Reuse && p[Step::Model].act == Act::Reuse,
                "masks that wrote nothing are kept, and the model on them");
         fs::remove_all(none_ws);
+    }
+
+    {
+        // A record from before the mask size cap was retired still names it.
+        const fs::path cap_ws = fs::temp_directory_path() / "spirula_dataset_plan_cap";
+        SfmJob j = made;
+        j.prep.workspace = cap_ws.string();
+        build(cap_ws, j);
+        const fs::path file = cap_ws / kDatasetRecordFile;
+        JsonValue root = json_parse_file(file.string());
+        JsonValue cap;
+        cap.type = JsonValue::Type::Array;
+        for (const char* v : {"mask_max_size", "", "1600"}) {
+            JsonValue e;
+            e.type = JsonValue::Type::String;
+            e.str = v;
+            cap.arr.push_back(e);
+        }
+        for (auto& [k, steps] : root.obj)
+            for (auto& [name, step] : steps.obj)
+                for (auto& [key, fields] : step.obj)
+                    if (k == "steps" && name == "masks" && key == "fields") fields.arr.push_back(cap);
+        JsonWriter w;
+        json_write(w, root);
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << w.str();
+        expect(read_dataset_record(cap_ws.string()).step(Step::Masks).fields.size() ==
+                   masks_fields(j.prep).size() + 1,
+               "the old record names the size cap");
+        expect(plan(j)[Step::Masks].act == Act::Reuse, "masks made under the size cap are kept");
+        fs::remove_all(cap_ws);
     }
 
     // ---- the fields --------------------------------------------------------
@@ -1660,37 +1706,223 @@ int main() {
         expect(captures_behind(d.prep).empty(), "... while the video is still there");
     }
 
-    // ---- "the same as above" chains down the list; every frame is a rate ------
+    // ---- how each video's frames are chosen: "^" chains down the list --------
     {
         PrepJob j;
-        PrepInput a, b;
-        a.path = "/a.mp4";
-        a.is_video = true;
-        b = a;
-        b.path = "/b.mp4";
-        j.inputs = {a, b};
-        j.video_fps = 2.0f;
-        j.inputs[0].fps = 6.0f;
-        expect(input_fps(j.inputs, j.video_fps, 1) == 6.0f && fps_group(j.inputs, 1) == 0,
-               "the row below follows a row that states a rate");
-        j.inputs[1].fps = kFpsEveryFrame;
-        expect(every_frame(j, j.inputs[1]) && !every_frame(j, j.inputs[0]) &&
-                   fps_group(j.inputs, 1) == 1,
-               "a row set to every frame opens a group of its own");
-        // Two clips at one rate, each adapting to its own motion (issue 404).
-        j.inputs[0].fps = 0.0f;
-        j.inputs[1].fps = 2.0f;
+        for (const char* name : {"a", "b", "c", "d"}) {
+            PrepInput in;
+            in.path = std::string("/captures/") + name + ".mp4";
+            in.subdir = name;
+            in.is_video = true;
+            in.video_tracks = 1;
+            in.camera_model = "opencv";
+            j.inputs.push_back(in);
+        }
+        const PrepJob plain = j;
+        auto at = [&](size_t i) { return video_sampling(j.inputs, j, i); };
+        auto groups = [&] {
+            std::vector<size_t> g;
+            for (size_t i = 0; i < j.inputs.size(); i++) g.push_back(motion_group(j.inputs, j, i));
+            return g;
+        };
+        // Only the fields that say how frames are chosen, as "scope key=value".
+        auto chosen = [](const PrepJob& job) {
+            std::set<std::string> out;
+            for (const StepField& f : frames_fields(job))
+                if (f.key == "fps" || f.key == "own_motion_budget" || f.key == "motion_group" ||
+                    f.key.rfind("adaptive", 0) == 0 || f.key == "track_camera" || f.key == "track_overlap")
+                    out.insert(f.scope + " " + f.key + "=" + f.value);
+            return out;
+        };
+        using Fields = std::set<std::string>;
+        using Groups = std::vector<size_t>;
+
+        j.inputs[1].fps = 6.0f;
+        expect(at(0).fps == 2.0f && at(1).fps == 6.0f && at(3).fps == 6.0f,
+               "the rows below follow a row that states a rate");
+        j.inputs[2].fps = kFpsEveryFrame;
+        expect(every_frame(j, j.inputs[3]) && !every_frame(j, j.inputs[1]), "every frame is a rate");
+
+        j = plain;
+        j.inputs[1].track = 1;
+        j.inputs[1].fps = 9.0f;
+        j.inputs[1].motion = kMotionOwn;
+        j.inputs[2].track = -1;
+        j.inputs[2].track_overlap = 0.6f;
+        j.inputs[3].track = 1;
+        expect(at(1).track && at(1).rate() == kTrackFallbackFps && !at(2).track && at(2).fps == 2.0f &&
+                   at(2).motion == kMotionOff && at(3).overlap == 0.8f && tracks_any(j.inputs, j),
+               "a row's mode is its own, and what its mode does not use reaches no other row");
+        expect(chosen(j) == Fields{"a fps=2", "a track_camera=off", "c fps=2", "c track_camera=off",
+                                   " track_camera=on", " track_overlap=0.8", " adaptive_fps=off"},
+               "a mixed list records each video's own way");
+        j.inputs[3].track_overlap = 0.7f;
+        expect(chosen(j).count("d track_overlap=0.7") == 1, "... and an overlap unlike the first");
+
+        // Motion groups, of videos at different rates and apart in the list too.
+        j = plain;
         j.adaptive_fps = true;
-        PrepJob shared = j;
-        shared.inputs[1].fps = 0.0f;
-        expect(fps_group(j.inputs, 1) == 1 && fps_group(shared.inputs, 1) == 0 &&
-                   input_fps(j.inputs, j.video_fps, 1) == 2.0f,
-               "a row stating the rate above is its own adaptive group at that rate");
-        expect(!(frames_fields(j) == frames_fields(shared)),
-               "... which makes other frames than sharing the budget");
-        j.adaptive_fps = shared.adaptive_fps = false;
-        expect(frames_fields(j) == frames_fields(shared),
-               "... and the same ones when the rate is not adaptive");
+        expect(groups() == Groups{0, 0, 0, 0} &&
+                   chosen(j) == Fields{"a fps=2", "b fps=2", "c fps=2", "d fps=2", " adaptive_fps=on",
+                                       " adaptive_range=4"},
+               "following videos share one budget, recorded as it always was");
+        j.inputs[1].fps = 4.0f;
+        expect(groups() == Groups{0, 0, 0, 0} && chosen(j).count("b motion_group=a") == 1,
+               "another rate stays in the group, which the record says");
+        j.inputs[1].motion = kMotionOwn;
+        j.inputs[2].motion = kMotionFirstShared;
+        expect(groups() == Groups{0, 1, 0, 0} && chosen(j).count("c motion_group=a") == 1,
+               "a group reaches past a video on its own");
+        j.inputs[0].is_bag = true;
+        expect(groups() == Groups{0, 1, 2, 2}, "a bag keeps out of every group");
+        j.inputs[0].is_bag = false;
+        j.inputs[3].motion = kMotionOff;
+        expect(groups() == Groups{0, 1, 0, 3} && !at(3).adaptive() &&
+                   chosen(j).count("d adaptive_fps=off") == 1,
+               "a video can be left at a steady rate");
+
+        // Edits that keep what the other rows resolve to.
+        j = plain;
+        j.track_camera = true;
+        j.inputs[2].track = -1;
+        j.inputs[2].fps = 5.0f;
+        std::vector<VideoSampling> want;
+        for (size_t i = 0; i < 4; i++) want.push_back(at(i));
+        want[0].track = false;
+        want[0].fps = 3.0f;
+        set_video_samplings(j.inputs, j, want);
+        expect(!j.track_camera && j.video_fps == 3.0f && at(1).track && at(2).fps == 5.0f &&
+                   !at(3).track && at(3).fps == 5.0f && j.inputs[3].track == 0,
+               "one row's edit leaves the others as they resolved, following where they can");
+
+        // The first row leaves; the next becomes the job's.
+        j = plain;
+        j.inputs[1].track = 1;
+        j.inputs[1].track_overlap = 0.6f;
+        j.inputs[1].fps = 9.0f;
+        j.inputs[2].track = -1;
+        j.inputs.erase(j.inputs.begin());
+        normalize_video_sampling(j.inputs, j);
+        expect(j.track_camera && j.track_overlap == 0.6f && j.video_fps == 2.0f &&
+                   j.inputs[0].track == 0 && !at(1).track && at(1).fps == 2.0f,
+               "the new first row's choices become the job's, less the hidden ones");
+    }
+
+    // ---- records from before a video could say how its frames are chosen -----
+    {
+        const fs::path w = ws.string() + "_sampling";
+        SfmJob j = video_job(w);
+        for (const char* name : {"a", "b", "c"}) {
+            PrepInput in = insv();
+            in.path = std::string("/captures/") + name + ".insv";
+            in.subdir = name;
+            j.prep.inputs.push_back(in);
+        }
+        j.prep.inputs.erase(j.prep.inputs.begin());
+        // Rewrites the record as it was: no such keys on the rows, and `add` to the fields.
+        auto age = [&](const std::vector<std::array<std::string, 3>>& add,
+                       const std::set<std::string>& drop) {
+            const fs::path file = w / kDatasetRecordFile;
+            std::stringstream text;
+            text << std::ifstream(file, std::ios::binary).rdbuf();
+            JsonValue root = json_parse(text.str());
+            std::function<void(JsonValue&)> walk = [&](JsonValue& v) {
+                v.obj.erase(std::remove_if(v.obj.begin(), v.obj.end(),
+                                           [](const auto& kv) { return kv.first == "motion"; }),
+                            v.obj.end());
+                for (auto& [key, child] : v.obj) {
+                    if (key == "fields" && child.is_array()) {
+                        auto& rows = child.arr;
+                        const bool frames = std::any_of(rows.begin(), rows.end(), [](const JsonValue& f) {
+                            return f.arr[0].str == "sharp_window";
+                        });
+                        if (!frames) continue;
+                        rows.erase(std::remove_if(rows.begin(), rows.end(),
+                                                  [&](const JsonValue& f) { return drop.count(f.arr[0].str); }),
+                                   rows.end());
+                        for (const auto& f : add) {
+                            JsonValue row;
+                            row.type = JsonValue::Type::Array;
+                            for (const std::string& part : f) {
+                                row.arr.emplace_back();
+                                row.arr.back().type = JsonValue::Type::String;
+                                row.arr.back().str = part;
+                            }
+                            rows.push_back(row);
+                        }
+                    }
+                    walk(child);
+                }
+                for (JsonValue& child : v.arr) walk(child);
+            };
+            walk(root);
+            JsonWriter out;
+            json_write(out, root);
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << out.str();
+        };
+        auto reopened = [&](const SfmJob& like) {
+            SfmJob back = like;
+            for (PrepInput& in : back.prep.inputs) {
+                in.fps = 0.0f;
+                in.motion = kMotionAbove;
+            }
+            restore_record_inputs(read_dataset_record(w.string()), back.prep, back.camera_model);
+            return back;
+        };
+
+        j.prep.adaptive_fps = true;
+        j.prep.inputs[1].fps = 2.0f;
+        SfmJob was = j;
+        was.prep.inputs[1].motion = kMotionFirstShared + 1;
+        build(w, was);
+        age({}, {});
+        SfmJob back = reopened(j);
+        expect(motion_group(back.prep.inputs, back.prep, 1) == 1 &&
+                   motion_group(back.prep.inputs, back.prep, 2) == 1 &&
+                   plan(back)[Step::Frames].act == Act::Reuse,
+               "a rate typed in a record from before was a budget of its own, and still is");
+        back.prep.inputs[1].motion = kMotionAbove;
+        expect(plan(back)[Step::Frames].act == Act::Redo, "... which joining the row above changes");
+
+        SfmJob tracked = j;
+        tracked.prep.adaptive_fps = false;
+        tracked.prep.track_camera = true;
+        build(w, tracked);
+        age({{"fps", "a", "5"}, {"fps", "b", "2"}, {"fps", "c", "2"}}, {});
+        expect(plan(reopened(tracked))[Step::Frames].act == Act::Reuse,
+               "a tracked video's rate, which older records list, changes nothing");
+        tracked.prep.video_fps = 0.0f;
+        tracked.prep.inputs[1].fps = kFpsEveryFrame;
+        build(w, tracked);
+        age({{"fps", "a", "0"}, {"fps", "b", "0"}, {"fps", "c", "0"}}, {});
+        back = reopened(tracked);
+        expect(plan(back)[Step::Frames].act == Act::Reuse &&
+                   video_sampling(back.prep, back.prep.inputs[0]).track &&
+                   video_sampling(back.prep, back.prep.inputs[1]).track,
+               "legacy SLAM still tracks when the default or a row's saved rate is zero");
+        std::ofstream(w / ".spirula-frames")
+            << "builtin\n--fps\n0\n--track\n1\n--input\n/captures/a.insv\na\n0\n";
+        bool colmap = false;
+        SfmJob stamped;
+        read_legacy_settings(w.string(), stamped, colmap);
+        expect(stamped.prep.track_camera && stamped.prep.video_fps == 0.0f,
+               "legacy frame stamps preserve SLAM with a zero rate");
+        tracked.prep.video_fps = 2.0f;
+        tracked.prep.inputs[1].fps = tracked.prep.inputs[2].fps = 2.0f;
+
+        SfmJob mixed = tracked;
+        mixed.prep.inputs[1].track = -1;
+        expect(plan(mixed)[Step::Frames].act == Act::Redo, "leaving SLAM for a rate makes other frames");
+        build(w, mixed);
+        expect(plan(mixed)[Step::Frames].act == Act::Reuse, "... and is kept once made");
+        mixed.prep.inputs[1].fps = 3.0f;
+        expect(plan(mixed)[Step::Frames].act == Act::Redo, "... until its own rate changes");
+
+        const RecordInputs rows = decode_record_inputs(
+            json_parse(encode_record_inputs({mixed.prep.inputs, {}}, w.string())), w.string());
+        expect(rows.has_motion && rows.rows[1].track == -1 && rows.rows[1].fps == 3.0f,
+               "a row's own way of choosing frames is kept with the dataset");
+        fs::remove_all(w);
     }
 
     {
@@ -1789,7 +2021,20 @@ int main() {
         clk.x = 12.0f;
         clk.y = 34.0f;
         clk.source = old_video.string();
-        const std::string encoded = encode_record_inputs({{row}, {clk}}, old_ws.string());
+        const fs::path old_bag = old_parent / "scan.bag";
+        touch(old_bag);
+        RecordedScans scans;
+        scans.in_frame = true;
+        RecordedScan scan;
+        scan.path = old_bag.string();
+        scan.bag = true;
+        scan.select.lidar = "/points";
+        scan.select.lidar_imu = "none";
+        scan.clip_start = 4.5123456789;
+        scan.clip_end = 9.2;
+        scan.stencil_follow["front"] = {2, true};
+        scans.rows.push_back(scan);
+        const std::string encoded = encode_record_inputs({{row}, {clk}, &scans}, old_ws.string());
         const JsonValue parsed = json_parse(encoded);
         expect(parsed.find("rows")->arr[0].find("path")->as_string() == "../clip.OSV" &&
                    parsed.find("clicks")->arr[0].find("source")->as_string() == "../clip.OSV",
@@ -1807,6 +2052,13 @@ int main() {
                    dec.clicks.size() == 1 &&
                    fs::equivalent(fs::u8path(dec.clicks[0].source), moved_video),
                "moved record inputs resolve relative path to moved video");
+        expect(dec.scans && dec.scans->rows.size() == 1 && dec.scans->in_frame &&
+                   fs::equivalent(fs::u8path(dec.scans->rows[0].path), new_parent / "scan.bag") &&
+                   dec.scans->rows[0].bag && dec.scans->rows[0].select.lidar == "/points" &&
+                   dec.scans->rows[0].select.lidar_imu == "none" &&
+                   dec.scans->rows[0].clip_start == scan.clip_start && dec.scans->rows[0].clip_end == 9.2 &&
+                   dec.scans->rows[0].stencil_follow.at("front").share == 2,
+               "moved scan records keep the topic, clip and scan settings");
 
         // Legacy absolute path missing after move falls back to sibling filename.
         PrepInput legacy_row = row;
@@ -2110,6 +2362,15 @@ int main() {
         restore_record_inputs(rec, back.prep, back.camera_model);
         expect(back.prep.inputs[0].bag.models == in.bag.models, "a bag camera's chosen model is kept in the record");
 
+        PrepJob nested = j.prep;
+        nested.inputs[0].subdir = "capture";
+        nested.inputs[0].bag.lidar = "/points";
+        const StepFields current = frames_fields(nested);
+        StepFields previous = current;
+        for (StepField& f : previous)
+            if (f.key == "bag_lidar") f.value = "/points auto v2";
+        expect(!(current == previous), "a nested bag with old LiDAR anchor paths needs new extraction");
+
         // "Same as above" within the bag, and for the row below it.
         in.bag.models["front_camera"] = "";
         in.bag.models["usb_cam"] = "";
@@ -2181,14 +2442,39 @@ int main() {
         j.sync_tracks = false;
         const SharedRigVideoSync warn =
             shared_rig_video_sync(j.inputs, j, kRigFirstShared);
-        expect(warn.per_file_selection && !warn.mismatched_fps,
+        expect(warn.per_file_selection && !warn.mismatched,
                "independent sharpness selection on a shared rig warns");
         j.sharp_window = 1;
         expect(!shared_rig_video_sync(j.inputs, j, kRigFirstShared).any(),
                "setting sharpness_window = 1 at fixed fps clears sync warning");
+        j.sync_tracks = true;
+        j.inputs[1].motion = kMotionOwn;
+        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched,
+               "a fixed-rate rig lead warns when its follower adapts");
+        j.adaptive_fps = true;
+        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched,
+               "videos with separate motion budgets warn even at the same rate");
+        j.inputs[1].motion = kMotionOff;
+        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched,
+               "an adaptive rig lead warns when its follower uses a fixed rate");
+        j.inputs[1].motion = kMotionAbove;
+        j.adaptive_fps = false;
+        j.sync_tracks = false;
         j.inputs[1].fps = 4.0f;
-        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched_fps,
+        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched,
                "mismatched per-video fps on a shared rig is flagged");
+        j.inputs[1].fps = 0.0f;
+        j.inputs[1].track = 1;
+        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched && synced_video_rigs(j).empty(),
+               "so is one of its videos chosen by SLAM");
+        j.track_camera = true;
+        j.sync_tracks = true;
+        expect(synced_video_rigs(j).size() == 1, "... while both on SLAM share their instants");
+        j.inputs[1].track_overlap = 0.6f;
+        expect(synced_video_rigs(j).empty(), "... unless they overlap differently");
+        j.track_camera = false;
+        j.inputs[1].track = 0;
+        j.inputs[1].track_overlap = 0.0f;
         j.inputs[1].fps = -1.0f;
 
         maybe_default_dual_fisheye(j.inputs, camera_groups(j.inputs), j, kRigFirstShared);

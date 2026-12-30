@@ -1,6 +1,6 @@
 // mesh_stages -- the finishing chain's patch-wise culling and slit filling
-// (mesh/MeshStages.h) on grids whose answer is known, and the point lists
-// bisection samples.
+// (mesh/MeshStages.h) on grids whose answer is known, the point lists
+// bisection samples, and the run's progress inside a stage.
 //
 //   ./build_vulkan/mesh_stages
 
@@ -8,6 +8,7 @@
 #include "mesh/MeshCheck.h"
 #include "mesh/MeshStages.h"
 
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -102,12 +103,43 @@ void bisection() {
     }
 }
 
+// A run whose loops over the cameras dwarf the rest, at 5 s a camera, where the
+// cost table expects milliseconds: the work done is the share of its ten loops.
+void progress() {
+    using P = meshing::MeshPhase;
+    double work = 0.0;
+    const meshing::MeshProgressSink sink = [&](const meshing::MeshProgressReport& r) {
+        work = r.work;
+    };
+    meshing::MeshingConfig cfg;
+    meshing::MeshProgress p(cfg, sink, 1e6, true, false);
+    double now = 0.0;
+    int finished = 0;
+    auto query = [&](int loops) {
+        double last = 0.0;
+        for (int c = 1; c <= 100 * loops; ++c) {
+            p.cameras(c / (100.0 * loops), loops, now += 5.0);
+            if (c > 10) CHECK(work > last);   // at every camera, once their pace is known
+            last = work;
+        }
+        finished += loops;
+        CHECK(std::fabs(work - 0.1 * finished) < 0.05);
+    };
+    p.enter(P::Occupancy); query(1);
+    p.enter(P::Bisection); query(3);
+    p.enter(P::Merge);     query(1);
+    p.enter(P::Pass1);     query(1); query(1);
+    p.enter(P::Pass2);     query(1); query(1);
+    p.enter(P::Color);     query(1);
+}
+
 }  // namespace
 
 int main() {
     culling();
     slit();
     bisection();
+    progress();
     if (g_fail == 0) std::printf("mesh_stages: all passed\n");
     return g_fail == 0 ? 0 : 1;
 }

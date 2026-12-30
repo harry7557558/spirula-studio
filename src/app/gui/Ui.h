@@ -1806,6 +1806,16 @@ inline void DrawCross(ImDrawList* dl, ImVec2 c, float r, ImU32 col, float th) {
     dl->AddLine(ImVec2(c.x - r, c.y + r), ImVec2(c.x + r, c.y - r), col, th);
 }
 
+// The point nearest `mx` across, if closer than `within` pixels; else -1.
+inline int NearestAcross(const std::vector<ImVec2>& pts, float mx, float within = FLT_MAX) {
+    int hit = -1;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        const float d = std::fabs(pts[(size_t)i].x - mx);
+        if (d < within) { within = d; hit = i; }
+    }
+    return hit;
+}
+
 // ImGui's PlotLines tooltips BOTH ends of the hovered segment and offers no way
 // to change that, and it spaces points by index. `xs` carries the x of each
 // sample -- the training step -- so the axis means elapsed training, not order.
@@ -1879,19 +1889,9 @@ inline void PlotLinesRaw(const float* xs, const float* ys, int count,
     if (!ImGui::IsItemHovered()) return;
     const float mx = ImGui::GetIO().MousePos.x;
     if (mx < in_lo.x || mx > in_hi.x) return;
-    auto nearest = [mx](const std::vector<ImVec2>& p, float& best) {
-        int hit = -1;
-        for (int i = 0; i < (int)p.size(); i++) {
-            const float d = (p[(size_t)i].x - mx) * (p[(size_t)i].x - mx);
-            if (d < best) { best = d; hit = i; }
-        }
-        return hit;
-    };
-    float best = FLT_MAX;
-    const int hit = nearest(pts, best);
+    const int hit = NearestAcross(pts, mx);
     // An overlay dot wins within a few pixels: it is sparse, the curve is not.
-    float best_over = gui::px(4.0f) * gui::px(4.0f);
-    if (const int o = nearest(over_pts, best_over); o >= 0) {
+    if (const int o = NearestAcross(over_pts, mx, gui::px(4.0f)); o >= 0) {
         dl->AddCircleFilled(over_pts[(size_t)o], th * 2.2f, over.col);
         ImGui::SetTooltip("%d: %.4g", (int)over.xs[o], (double)over.ys[o]);
         return;

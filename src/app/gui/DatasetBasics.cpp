@@ -204,6 +204,9 @@ void GuiApp::draw_dataset_basics() {
         ImGui::EndDisabled();
     }
 
+    bool any_video = false;
+    for (const PrepInput& s : _sources) any_video = any_video || s.is_video;
+
     // Which frames are left out, of photographs and video alike: a switch,
     // and while it is on, its settings whatever Advanced says.
     const auto draw_skip_blurry = [&] {
@@ -224,8 +227,10 @@ void GuiApp::draw_dataset_basics() {
         if (!prep.skip_blurry) return;
         ImGui::Indent();
         // "Every frame" means it: extraction leaves the rule out there.
-        if (all_videos_every_frame(_sources, prep.video_fps))
-            ui::TextColoredWrapped(kWarn, dmsg::blur_every_frame);
+        bool every = any_video;
+        for (size_t i = 0; i < _sources.size(); i++)
+            every = every && (!_sources[i].is_video || video_sampling(_sources, prep, i).every_frame());
+        if (every) ui::TextColoredWrapped(kWarn, dmsg::blur_every_frame);
         ImGui::SetNextItemWidth(px(kFieldW));
         // Whole pixels: a finer threshold than the measurement means nothing,
         // and every other value is one more "made with other settings".
@@ -246,51 +251,11 @@ void GuiApp::draw_dataset_basics() {
         ImGui::Unindent();
     };
 
-    bool any_video = false;
-    for (const PrepInput& s : _sources) any_video = any_video || s.is_video;
     if (any_video) {
-        // The rate itself is a column of the input list, beside the video it
-        // describes; what is left here is what it means for all of them.
         ImGui::BeginDisabled(dataset_locked(Stage::Frames));
-        // Tracking spaces the frames itself, so the motion pass has nothing left to do.
-        ImGui::BeginDisabled(_sfm_job.prep.track_camera);
-        ui::Checkbox(dmsg::adaptive_fps, &_sfm_job.prep.adaptive_fps);
-        ImGui::EndDisabled();
-        if (_sfm_job.prep.track_camera) ui::help_on_hover_disabled(dmsg::adaptive_off_tracked);
-        else ui::help_on_hover(dmsg::adaptive_fps_help);
-        // Each switch's settings directly under it, not under the next switch.
-        if (_sfm_job.prep.adaptive_fps && !_sfm_job.prep.track_camera) {
-            ImGui::Indent();
-            if (all_videos_every_frame(_sources, _sfm_job.prep.video_fps))
-                ui::TextColoredWrapped(kWarn, dmsg::adaptive_fps_every_frame);
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::SliderFloat(dmsg::adaptive_range, &_sfm_job.prep.adaptive_range,
-                            1.0f, 16.0f, "%.1f");
-            ui::help_on_hover(dmsg::adaptive_range_help);
-            ImGui::Unindent();
-        }
-        ui::Checkbox(dmsg::track_camera, &_sfm_job.prep.track_camera);
-        ui::help_on_hover(dmsg::track_camera_help);
-        if (_sfm_job.prep.track_camera) {
-            ImGui::Indent();
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::SliderFloat(dmsg::track_overlap, &_sfm_job.prep.track_overlap, 0.5f, 0.95f,
-                            "%.2f");
-            ui::help_on_hover(dmsg::track_overlap_help);
-            if (_sfm_job.prep.skip_blurry) ui::TextDisabledWrapped(dmsg::track_blur_note);
-            ImGui::EndDisabled();
-            // What the reconstruction makes of the track is its own step's.
-            ImGui::BeginDisabled(dataset_locked(Stage::Matching));
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::ComboWithHelp(dmsg::track_use, &_sfm_job.track_use, dmsg::track_use_help,
-                              {{dmsg::track_use_none, dmsg::track_use_none_help},
-                               {dmsg::track_use_firm, dmsg::track_use_firm_help},
-                               {dmsg::track_use_auto, dmsg::track_use_auto_help},
-                               {dmsg::track_use_all, dmsg::track_use_all_help}});
-            ImGui::EndDisabled();
-            ImGui::BeginDisabled(dataset_locked(Stage::Frames));
-            ImGui::Unindent();
-        }
+        draw_frame_table();
+        if (_sfm_job.prep.skip_blurry && tracks_any(_sources, _sfm_job.prep))
+            ui::TextDisabledWrapped(dmsg::track_blur_note);
         draw_skip_blurry();
         if (!backends().builtin_video) {
             // What the note says is a build-configuration diagnostic and
@@ -740,7 +705,7 @@ void GuiApp::draw_source_cameras() {
     // rewrites what the loop was holding references into.
     if (edited) {
         normalize_source_lenses(_sources, _sfm_job.camera_model);
-        normalize_source_fps(_sources, _sfm_job.prep.video_fps);
+        normalize_video_sampling(_sources, _sfm_job.prep);
     }
 }
 

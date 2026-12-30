@@ -102,6 +102,7 @@ struct MotionPlanInput {
     int window = 1;      // the sharpness window, the closest two frames may be
     int max_frames = 0;  // 0 = no cap
     double fps = 0;      // the source's own rate; only for reporting
+    double rate = 0;     // frames a second asked for, its weight in a shared budget; 0 = 1
     // One per entry of `cost`, or empty to space frames on `cost` alone --
     // which counts a wobble every time it passes rather than once.
     std::vector<MotionStep> step;
@@ -112,9 +113,9 @@ struct MotionPlanInput {
     float out_fov = 1.5708f;
 };
 
-// Which source frames each run should end its sharpness windows at, so kept
-// frames differ by view rather than by time, within `range` of what `skip`
-// asks for. Inputs on one scale share ONE budget; unlike ones keep their own.
+// Which source frames each run ends its sharpness windows at: spaced by view,
+// within `range` of what `skip` asks for. Inputs on one scale share ONE budget,
+// where twice the `rate` keeps twice the frames for the same motion.
 std::vector<std::vector<int64_t>> plan_by_motion(
     const std::vector<MotionPlanInput>& in, float range);
 

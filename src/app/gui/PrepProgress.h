@@ -7,9 +7,6 @@
 // stream of log lines with the three things the screen actually asks: which
 // step is running, how far through it is, and which lines a user who is not
 // debugging should be shown.
-//
-// SfmRunner fills it by parsing the child's stdout; when the SfM module
-// becomes a library (docs/notes/sfm-port-plan.md phase 3) only that parser goes.
 
 #include "app/gui/ProgressClock.h"
 
@@ -44,6 +41,7 @@ struct StageProgress {
 struct ScanRow {
     std::string name;
     bool video = false;
+    bool shown = true;          // false for a video spaced without measuring it
     int64_t frames = 0;         // source frames, or photographs
     bool started = false;       // false for a row this run will not measure
     float done = 0.0f;          // 0..1 through the measuring pass

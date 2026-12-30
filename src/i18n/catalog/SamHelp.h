@@ -649,21 +649,6 @@ SS_MSG(common_image_exposure,
     RU("осветлить в линейном свете то, что видит модель: auto или ступени"),
     TR("modelin gördüğünü doğrusal ışıkta aydınlat: auto ya da durak sayısı"));
 
-SS_MSG(mask_max_size,
-    EN("longest side of the working mask (default 1600, 0 = off)"),
-    JA("処理用マスクの長辺の上限（既定 1600、0 で無効）"),
-    ZH_HANS("处理时蒙版的最长边上限（默认 1600，0 表示不限）"),
-    ZH_HANT("處理時遮罩的最長邊上限（預設 1600，0 表示不限）"),
-    KO("처리용 마스크의 긴 변 제한(기본 1600, 0이면 제한 없음)"),
-    DE("Längste Seite der Arbeitsmaske (Vorgabe 1600, 0 = aus)"),
-    FR("côté long maximal du masque de travail (défaut 1600, 0 = désactivé)"),
-    ES("límite del lado largo de la máscara de trabajo (por defecto 1600, 0 = sin límite)"),
-    PT("limite do lado maior da máscara de trabalho (padrão 1600, 0 = sem limite)"),
-    IT("lato lungo massimo della maschera di lavoro (predefinito 1600, 0 = nessun limite)"),
-    NL("maximale lange zijde van het werkmasker (standaard 1600, 0 = uit)"),
-    RU("предел длинной стороны рабочей маски (по умолчанию 1600, 0 — без предела)"),
-    TR("işleme maskesinin uzun kenar sınırı (varsayılan 1600, 0 = sınırsız)"));
-
 // ===========================================================================
 // `spirula sam extract --help`
 // ===========================================================================
@@ -682,6 +667,96 @@ SS_MSG(xh_frame_selection,
     NL("Beeldkeuze"),
     RU("Выбор кадров"),
     TR("Kare seçimi"));
+
+SS_MSG(xh_several_section,
+    EN("Several videos in one run:"),
+    JA("複数の動画を一度に処理:"),
+    ZH_HANS("一次处理多个视频："),
+    ZH_HANT("一次處理多部影片："),
+    KO("여러 동영상을 한 번에:"),
+    DE("Mehrere Videos in einem Lauf:"),
+    FR("Plusieurs vidéos à la fois :"),
+    ES("Varios vídeos a la vez:"),
+    PT("Vários vídeos de uma vez:"),
+    IT("Più video in una volta:"),
+    NL("Meerdere video's in één keer:"),
+    RU("Несколько видео за один запуск:"),
+    TR("Tek seferde birden çok video:"));
+
+SS_MSG(xh_several_out,
+    EN("required: each video's frames go to a folder named after it inside this one"),
+    JA("必須。各動画のフレームは、この中の動画名のフォルダーに入ります"),
+    ZH_HANS("必填：每个视频的帧写入此目录下以该视频命名的文件夹"),
+    ZH_HANT("必填：每部影片的影格寫入此目錄下以該影片命名的資料夾"),
+    KO("필수: 각 동영상의 프레임은 이 안의 동영상 이름 폴더에 저장됩니다"),
+    DE("nötig: die Bilder jedes Videos kommen in einen nach ihm benannten Ordner darin"),
+    FR("requis : les images de chaque vidéo vont dans un dossier à son nom, dans celui-ci"),
+    ES("necesario: los fotogramas de cada vídeo van a una carpeta con su nombre dentro de esta"),
+    PT("necessário: os quadros de cada vídeo vão para uma pasta com o nome dele dentro desta"),
+    IT("necessario: i fotogrammi di ogni video vanno in una cartella con il suo nome dentro questa"),
+    NL("verplicht: de beelden van elke video komen in een map met zijn naam hierin"),
+    RU("обязательно: кадры каждого видео попадают в папку с его именем внутри этой"),
+    TR("gerekli: her videonun kareleri bunun içinde kendi adını taşıyan bir klasöre yazılır"));
+
+SS_MSG(xh_for,
+    EN("the options that follow are for these videos only, up to the next --for. Options before the first --for are for every video. Names may use * and ?."),
+    JA("この後のオプションは、次の --for までこれらの動画だけに効きます。最初の --for より前のオプションはすべての動画に効きます。名前には * と ? を使えます。"),
+    ZH_HANS("其后的选项只用于这些视频，直到下一个 --for。第一个 --for 之前的选项用于所有视频。名称可用 * 和 ?。"),
+    ZH_HANT("其後的選項只用於這些影片，直到下一個 --for。第一個 --for 之前的選項用於所有影片。名稱可用 * 和 ?。"),
+    KO("뒤따르는 옵션은 다음 --for 전까지 이 동영상에만 적용됩니다. 첫 --for 앞의 옵션은 모든 동영상에 적용됩니다. 이름에 *와 ?를 쓸 수 있습니다."),
+    DE("Die folgenden Optionen gelten nur für diese Videos, bis zum nächsten --for. Optionen vor dem ersten --for gelten für alle. Namen dürfen * und ? enthalten."),
+    FR("Les options qui suivent ne valent que pour ces vidéos, jusqu’au prochain --for. Celles avant le premier --for valent pour toutes. Les noms acceptent * et ?."),
+    ES("Las opciones que siguen son solo para estos vídeos, hasta el siguiente --for. Las anteriores al primer --for son para todos. Los nombres admiten * y ?."),
+    PT("As opções seguintes valem só para estes vídeos, até o próximo --for. As anteriores ao primeiro --for valem para todos. Os nomes aceitam * e ?."),
+    IT("Le opzioni che seguono valgono solo per questi video, fino al prossimo --for. Quelle prima del primo --for valgono per tutti. I nomi accettano * e ?."),
+    NL("De opties hierna gelden alleen voor deze video's, tot de volgende --for. Opties vóór de eerste --for gelden voor alle. Namen mogen * en ? bevatten."),
+    RU("Следующие параметры действуют только на эти видео, до следующего --for. Параметры до первого --for действуют на все. В именах можно * и ?."),
+    TR("Sonraki seçenekler, bir sonraki --for'a kadar yalnızca bu videolar içindir. İlk --for'dan öncekiler tüm videolar içindir. Adlarda * ve ? kullanılabilir."));
+
+SS_MSG(xh_no_slam,
+    EN("after --for: these videos without the --slam or --adaptive given for every video"),
+    JA("--for の後で: 全動画に指定した --slam や --adaptive をこれらの動画では使いません"),
+    ZH_HANS("用在 --for 之后：这些视频不用为所有视频指定的 --slam 或 --adaptive"),
+    ZH_HANT("用在 --for 之後：這些影片不用為所有影片指定的 --slam 或 --adaptive"),
+    KO("--for 뒤에서: 모든 동영상에 지정한 --slam이나 --adaptive를 이 동영상에는 쓰지 않습니다"),
+    DE("nach --for: diese Videos ohne das für alle angegebene --slam oder --adaptive"),
+    FR("après --for : ces vidéos sans le --slam ou --adaptive donné pour toutes"),
+    ES("tras --for: estos vídeos sin el --slam o --adaptive indicado para todos"),
+    PT("após --for: estes vídeos sem o --slam ou --adaptive indicado para todos"),
+    IT("dopo --for: questi video senza lo --slam o --adaptive indicato per tutti"),
+    NL("na --for: deze video's zonder de --slam of --adaptive die voor alle geldt"),
+    RU("после --for: эти видео без --slam или --adaptive, заданных для всех"),
+    TR("--for sonrasında: bu videolarda, tümü için verilen --slam veya --adaptive kullanılmaz"));
+
+SS_MSG(xh_adaptive_group,
+    EN("--adaptive, sharing frames only with videos given the same name: whichever moves more gets more of them (default: all videos share); own = shared with none"),
+    JA("--adaptive を、同じ名前を付けた動画どうしだけでフレームを分け合って使います。動きの多い動画ほど多く残ります（既定: 全動画で共有）。own = 共有しない"),
+    ZH_HANS("--adaptive，仅与同名的视频共享帧数：移动更多的视频分得更多帧（默认：所有视频共享）；own = 不共享"),
+    ZH_HANT("--adaptive，僅與同名的影片共享影格數：移動較多的影片分得較多影格（預設：所有影片共享）；own = 不共享"),
+    KO("--adaptive를 쓰되 같은 이름을 준 동영상끼리만 프레임을 나눕니다. 많이 움직이는 쪽이 더 많이 받습니다(기본: 모두 공유). own = 공유 안 함"),
+    DE("--adaptive, wobei nur Videos mit demselben Namen sich die Bilder teilen: wer sich mehr bewegt, bekommt mehr (Vorgabe: alle zusammen); own = allein"),
+    FR("--adaptive, en ne partageant les images qu’entre vidéos du même nom : celle qui bouge plus en reçoit plus (défaut : toutes) ; own = seule"),
+    ES("--adaptive, repartiendo fotogramas solo entre vídeos con el mismo nombre: el que más se mueve recibe más (por defecto: todos); own = ninguno"),
+    PT("--adaptive, dividindo quadros só entre vídeos com o mesmo nome: o que mais se move recebe mais (padrão: todos); own = nenhum"),
+    IT("--adaptive, dividendo i fotogrammi solo tra video con lo stesso nome: chi si muove di più ne riceve di più (predefinito: tutti); own = nessuno"),
+    NL("--adaptive, waarbij alleen video's met dezelfde naam beelden delen: wie meer beweegt krijgt er meer (standaard: alle); own = geen"),
+    RU("--adaptive, где кадры делят только видео с одним именем: больше получает то, что сильнее движется (по умолчанию: все); own = ни с кем"),
+    TR("--adaptive; kareler yalnızca aynı adı alan videolar arasında paylaşılır, çok hareket eden daha çok alır (varsayılan: tümü); own = paylaşılmaz"));
+
+SS_MSG(xh_manifest,
+    EN("where the file for spirula sfm --manifest is written: the videos and their camera tracks (default: manifest.yaml beside the output folder)"),
+    JA("spirula sfm --manifest 用ファイルの書き出し先。動画とそのカメラ軌跡を記します（既定: 出力フォルダーの隣の manifest.yaml）"),
+    ZH_HANS("spirula sfm --manifest 所用文件的写入位置，记录视频及其相机轨迹（默认：输出文件夹旁的 manifest.yaml）"),
+    ZH_HANT("spirula sfm --manifest 所用檔案的寫入位置，記錄影片及其相機軌跡（預設：輸出資料夾旁的 manifest.yaml）"),
+    KO("spirula sfm --manifest용 파일을 쓸 위치. 동영상과 카메라 궤적을 담습니다(기본: 출력 폴더 옆의 manifest.yaml)"),
+    DE("wohin die Datei für spirula sfm --manifest geschrieben wird: die Videos und ihre Kamerabahnen (Vorgabe: manifest.yaml neben dem Ausgabeordner)"),
+    FR("où écrire le fichier pour spirula sfm --manifest : les vidéos et leurs trajectoires (défaut : manifest.yaml à côté du dossier de sortie)"),
+    ES("dónde se escribe el archivo para spirula sfm --manifest: los vídeos y sus trayectorias (por defecto: manifest.yaml junto a la carpeta de salida)"),
+    PT("onde gravar o arquivo para spirula sfm --manifest: os vídeos e suas trajetórias (padrão: manifest.yaml ao lado da pasta de saída)"),
+    IT("dove scrivere il file per spirula sfm --manifest: i video e le loro traiettorie (predefinito: manifest.yaml accanto alla cartella di output)"),
+    NL("waar het bestand voor spirula sfm --manifest komt: de video's en hun camerapaden (standaard: manifest.yaml naast de uitvoermap)"),
+    RU("куда записать файл для spirula sfm --manifest: видео и их траектории камеры (по умолчанию: manifest.yaml рядом с папкой вывода)"),
+    TR("spirula sfm --manifest dosyasının yazılacağı yer: videolar ve kamera izleri (varsayılan: çıktı klasörünün yanında manifest.yaml)"));
 
 SS_MSG(xh_bag_section,
     EN("ROS bags (.bag, .mcap, a rosbag2 folder):"),
@@ -727,6 +802,36 @@ SS_MSG(xh_bag_imu,
     NL("de IMU-topic waarop de beelden worden getimed: een topic (odometrie of een pose geeft haar oriëntatie), auto (de snelste IMU, anders odometrie) of none"),
     RU("топик IMU, по которому синхронизируются кадры: топик (одометрия или поза дают свою ориентацию), auto (самый быстрый IMU, иначе одометрия) или none"),
     TR("karelerin zamanlandığı IMU konusu: bir konu (odometri ya da poz yönelimini verir), auto (en hızlı IMU, yoksa odometri) ya da none"));
+
+SS_MSG(xh_bag_lidar,
+    EN("the LiDAR topic followed into a cloud and a track: a topic, auto (the raw sweeps with the most points) or none"),
+    JA("追跡して点群と軌跡にする LiDAR トピック: トピック名、auto（点数が最も多い生のスイープ）、none"),
+    ZH_HANS("要跟踪并生成点云与轨迹的 LiDAR 话题：话题名、auto（点数最多的原始扫描帧）或 none"),
+    ZH_HANT("要追蹤並產生點雲與軌跡的 LiDAR 話題：話題名、auto（點數最多的原始掃描幀）或 none"),
+    KO("추적해 점군과 궤적으로 만드는 LiDAR 토픽: 토픽 이름, auto(점이 가장 많은 원시 스윕) 또는 none"),
+    DE("das LiDAR-Topic, das zu Wolke und Spur verfolgt wird: ein Topic, auto (die rohen Sweeps mit den meisten Punkten) oder none"),
+    FR("le topic LiDAR suivi pour donner un nuage et une trajectoire : un topic, auto (les balayages bruts ayant le plus de points) ou none"),
+    ES("el tópico LiDAR que se sigue para dar una nube y una trayectoria: un tópico, auto (los barridos en bruto con más puntos) o none"),
+    PT("o tópico LiDAR seguido para dar uma nuvem e uma trajetória: um tópico, auto (as passadas brutas com mais pontos) ou none"),
+    IT("il topic LiDAR seguito per ottenere nuvola e traiettoria: un topic, auto (le spazzate grezze con più punti) o none"),
+    NL("de LiDAR-topic die tot een wolk en een spoor wordt gevolgd: een topic, auto (de ruwe sweeps met de meeste punten) of none"),
+    RU("топик LiDAR, по которому строятся облако и трек: топик, auto (сырые развёртки с наибольшим числом точек) или none"),
+    TR("izlenip buluta ve ize dönüştürülen LiDAR konusu: bir konu, auto (en çok nokta içeren ham süpürmeler) ya da none"));
+
+SS_MSG(xh_bag_lidar_imu,
+    EN("the IMU that moved with the LiDAR: a topic, auto (the LiDAR's own, else the fastest) or none (follow it without one)"),
+    JA("LiDAR と一緒に動いた IMU: トピック名、auto（LiDAR 内蔵の IMU、なければ最速の IMU）、none（IMU なしで追跡）"),
+    ZH_HANS("随 LiDAR 一起运动的 IMU：话题名、auto（LiDAR 自带的 IMU，否则最快的）或 none（不用 IMU 跟踪）"),
+    ZH_HANT("隨 LiDAR 一起移動的 IMU：話題名、auto（LiDAR 內建的 IMU，否則最快的）或 none（不用 IMU 追蹤）"),
+    KO("LiDAR와 함께 움직인 IMU: 토픽 이름, auto(LiDAR 자체 IMU, 없으면 가장 빠른 IMU) 또는 none(IMU 없이 추적)"),
+    DE("die IMU, die sich mit dem LiDAR bewegte: ein Topic, auto (die des LiDAR, sonst die schnellste) oder none (ohne IMU verfolgen)"),
+    FR("l'IMU qui a bougé avec le LiDAR : un topic, auto (celle du LiDAR, sinon la plus rapide) ou none (suivre sans IMU)"),
+    ES("la IMU que se movió con el LiDAR: un tópico, auto (la del propio LiDAR, si no la más rápida) o none (seguir sin IMU)"),
+    PT("a IMU que se moveu com o LiDAR: um tópico, auto (a do próprio LiDAR, senão a mais rápida) ou none (seguir sem IMU)"),
+    IT("l'IMU che si è mossa con il LiDAR: un topic, auto (quella del LiDAR, altrimenti la più veloce) o none (seguire senza IMU)"),
+    NL("de IMU die met de LiDAR meebewoog: een topic, auto (die van de LiDAR, anders de snelste) of none (volgen zonder IMU)"),
+    RU("IMU, двигавшийся вместе с LiDAR: топик, auto (встроенный в LiDAR, иначе самый быстрый) или none (отслеживать без IMU)"),
+    TR("LiDAR ile birlikte hareket eden IMU: bir konu, auto (LiDAR'ın kendi IMU'su, yoksa en hızlısı) ya da none (IMU olmadan izle)"));
 
 SS_MSG(xh_bag_gps,
     EN("the GNSS (NavSatFix) topic: a topic, auto or none"),
@@ -958,6 +1063,21 @@ SS_MSG(xh_skip,
     RU("записывать один кадр из каждых n исходных (по умолчанию 1)"),
     TR("her n kaynak karede bir kare yaz (varsayılan 1)"));
 
+SS_MSG(xh_fps,
+    EN("write this many frames per second of video, instead of --skip; 0 = every frame"),
+    JA("--skip の代わりに、動画 1 秒あたりに書き出すフレーム数。0 = すべて"),
+    ZH_HANS("每秒视频写出的帧数，取代 --skip；0 = 每一帧"),
+    ZH_HANT("每秒影片寫出的影格數，取代 --skip；0 = 每一格"),
+    KO("--skip 대신 동영상 1초당 쓸 프레임 수. 0 = 모든 프레임"),
+    DE("so viele Bilder je Sekunde Video schreiben, statt --skip; 0 = jedes Bild"),
+    FR("images à écrire par seconde de vidéo, au lieu de --skip ; 0 = toutes"),
+    ES("fotogramas por segundo de vídeo que se escriben, en lugar de --skip; 0 = todos"),
+    PT("quadros por segundo de vídeo a gravar, em vez de --skip; 0 = todos"),
+    IT("fotogrammi da scrivere per secondo di video, invece di --skip; 0 = tutti"),
+    NL("zoveel beelden per seconde video schrijven, in plaats van --skip; 0 = elk beeld"),
+    RU("сколько кадров записывать на секунду видео, вместо --skip; 0 = все кадры"),
+    TR("--skip yerine, videonun her saniyesi için yazılacak kare sayısı; 0 = her kare"));
+
 SS_MSG(xh_keep,
     EN("choose the sharpest of the last n frames; -1 = round(skip/2) (default), "
        "0 = no selection"),
@@ -1134,19 +1254,19 @@ SS_MSG(xh_sync,
     TR("çok izli bir dosyayı adım adım birlikte çözerek her izin aynı anları tutmasını sağla (tüm izler için tek keskinlik penceresi); aynı adlı kareler böylece bir rig olur"));
 
 SS_MSG(xh_adaptive,
-    EN("Space frames by view change: more during fast or close motion, fewer during rotation in place. --skip sets the average spacing."),
-    JA("視点変化でフレーム間隔を調整。速い移動や近接時は多く、その場の回転では少なく残します。--skip は平均間隔。"),
-    ZH_HANS("按视图变化安排帧间隔：快速移动或近距离时多留，原地旋转时少留。--skip 设定平均间隔。"),
-    ZH_HANT("按視圖變化安排影格間隔：快速移動或近距離時多留，原地旋轉時少留。--skip 設定平均間隔。"),
-    KO("시점 변화로 간격을 조절합니다. 빠르거나 가까운 이동은 촘촘히, 제자리 회전은 드물게 남깁니다. --skip은 평균 간격입니다."),
-    DE("Bildabstände nach Ansichtsänderung: mehr bei schneller/naher Bewegung, weniger bei Drehung am Ort. --skip setzt den mittleren Abstand."),
-    FR("Espace selon le changement de vue : plus en mouvement rapide/proche, moins en rotation sur place. --skip fixe l’écart moyen."),
-    ES("Espacia según cambio de vista: más con movimiento rápido o cercano, menos al girar en el sitio. --skip fija el intervalo medio."),
-    PT("Espaça conforme mudança de vista: mais em movimento rápido ou próximo, menos ao girar parado. --skip define o intervalo médio."),
-    IT("Spazia secondo il cambio di vista: più in movimento rapido o vicino, meno ruotando sul posto. --skip fissa l’intervallo medio."),
-    NL("Beeldafstand op basis van zichtverandering: meer bij snelle/nabije beweging, minder bij draaien op de plek. --skip stelt het gemiddelde in."),
-    RU("Интервал по смене вида: чаще при быстром/близком движении, реже при вращении на месте. --skip задаёт средний интервал."),
-    TR("Kare aralığı görünüm değişimine göre: hızlı/yakın harekette sık, yerinde dönüşte seyrek. --skip ortalama aralığı belirler."));
+    EN("Space frames by view change: more during fast or close motion, fewer during rotation in place. --skip/--fps sets the average spacing."),
+    JA("視点変化でフレーム間隔を調整。速い移動や近接時は多く、その場の回転では少なく残します。--skip/--fps は平均間隔。"),
+    ZH_HANS("按视图变化安排帧间隔：快速移动或近距离时多留，原地旋转时少留。--skip/--fps 设定平均间隔。"),
+    ZH_HANT("按視圖變化安排影格間隔：快速移動或近距離時多留，原地旋轉時少留。--skip/--fps 設定平均間隔。"),
+    KO("시점 변화로 간격을 조절합니다. 빠르거나 가까운 이동은 촘촘히, 제자리 회전은 드물게 남깁니다. --skip/--fps는 평균 간격입니다."),
+    DE("Bildabstände nach Ansichtsänderung: mehr bei schneller/naher Bewegung, weniger bei Drehung am Ort. --skip/--fps setzt den mittleren Abstand."),
+    FR("Espace selon le changement de vue : plus en mouvement rapide/proche, moins en rotation sur place. --skip/--fps fixe l’écart moyen."),
+    ES("Espacia según cambio de vista: más con movimiento rápido o cercano, menos al girar en el sitio. --skip/--fps fija el intervalo medio."),
+    PT("Espaça conforme mudança de vista: mais em movimento rápido ou próximo, menos ao girar parado. --skip/--fps define o intervalo médio."),
+    IT("Spazia secondo il cambio di vista: più in movimento rapido o vicino, meno ruotando sul posto. --skip/--fps fissa l’intervallo medio."),
+    NL("Beeldafstand op basis van zichtverandering: meer bij snelle/nabije beweging, minder bij draaien op de plek. --skip/--fps stelt het gemiddelde in."),
+    RU("Интервал по смене вида: чаще при быстром/близком движении, реже при вращении на месте. --skip/--fps задаёт средний интервал."),
+    TR("Kare aralığı görünüm değişimine göre: hızlı/yakın harekette sık, yerinde dönüşte seyrek. --skip/--fps ortalama aralığı belirler."));
 
 SS_MSG(xh_slam,
     EN("Follow the camera through the whole video first, keep frames by how far the view moved, and write the camera track for reconstruction. Replaces --skip and --adaptive."),
@@ -1440,47 +1560,47 @@ SS_MSG(xh_threads,
 
 SS_MSG(xh_decoder,
     EN("`auto` (default) decodes in-process where the build and the device can, else "
-       "with ffmpeg; `builtin` or `ffmpeg` insists on one"),
+       "with FFmpeg; `builtin` or `ffmpeg` insists on one"),
     JA("`auto`（既定）はビルドとデバイスが対応していればプロセス内で、そうでなければ "
-       "ffmpeg でデコードします。`builtin` か `ffmpeg` でどちらかに固定します"),
-    ZH_HANS("`auto`（默认）在构建和设备支持时于进程内解码，否则用 ffmpeg；`builtin` 或 "
+       "FFmpeg でデコードします。`builtin` か `ffmpeg` でどちらかに固定します"),
+    ZH_HANS("`auto`（默认）在构建和设备支持时于进程内解码，否则用 FFmpeg；`builtin` 或 "
             "`ffmpeg` 固定使用其一"),
-    ZH_HANT("`auto`（預設）在建置與裝置支援時於行程內解碼，否則用 ffmpeg；`builtin` 或 "
+    ZH_HANT("`auto`（預設）在建置與裝置支援時於行程內解碼，否則用 FFmpeg；`builtin` 或 "
             "`ffmpeg` 固定使用其一"),
-    KO("`auto`(기본값)는 빌드와 장치가 지원하면 프로세스 안에서, 아니면 ffmpeg 으로 "
+    KO("`auto`(기본값)는 빌드와 장치가 지원하면 프로세스 안에서, 아니면 FFmpeg 으로 "
        "디코딩합니다. `builtin` 이나 `ffmpeg` 은 한쪽으로 고정합니다"),
     DE("`auto` (Vorgabe) dekodiert im Prozess, wo Build und Gerät es können, sonst mit "
-       "ffmpeg; `builtin` oder `ffmpeg` besteht auf einem"),
+       "FFmpeg; `builtin` oder `ffmpeg` besteht auf einem"),
     FR("`auto` (défaut) décode dans le processus quand la compilation et le "
-       "périphérique le permettent, sinon avec ffmpeg ; `builtin` ou `ffmpeg` impose "
+       "périphérique le permettent, sinon avec FFmpeg ; `builtin` ou `ffmpeg` impose "
        "l'un des deux"),
     ES("`auto` (por defecto) decodifica dentro del proceso cuando la compilación y el "
-       "dispositivo lo permiten, si no con ffmpeg; `builtin` o `ffmpeg` obliga a uno"),
+       "dispositivo lo permiten, si no con FFmpeg; `builtin` o `ffmpeg` obliga a uno"),
     PT("`auto` (padrão) decodifica no processo quando a compilação e o dispositivo "
-       "permitem, senão com ffmpeg; `builtin` ou `ffmpeg` obriga a um deles"),
+       "permitem, senão com FFmpeg; `builtin` ou `ffmpeg` obriga a um deles"),
     IT("`auto` (predefinito) decodifica nel processo dove build e dispositivo lo "
-       "consentono, altrimenti con ffmpeg; `builtin` o `ffmpeg` ne impone uno"),
+       "consentono, altrimenti con FFmpeg; `builtin` o `ffmpeg` ne impone uno"),
     NL("`auto` (standaard) decodeert in het proces waar build en apparaat dat kunnen, "
-       "anders met ffmpeg; `builtin` of `ffmpeg` dwingt er één af"),
+       "anders met FFmpeg; `builtin` of `ffmpeg` dwingt er één af"),
     RU("`auto` (по умолчанию) декодирует внутри процесса, где это позволяют сборка и "
-       "устройство, иначе через ffmpeg; `builtin` или `ffmpeg` требует одного из них"),
+       "устройство, иначе через FFmpeg; `builtin` или `ffmpeg` требует одного из них"),
     TR("`auto` (varsayılan) derleme ve aygıt destekliyorsa süreç içinde, değilse "
-       "ffmpeg ile çözer; `builtin` ya da `ffmpeg` birini zorunlu kılar"));
+       "FFmpeg ile çözer; `builtin` ya da `ffmpeg` birini zorunlu kılar"));
 
 SS_MSG(xh_ffmpeg,
-    EN("the ffmpeg executable (default: `ffmpeg` on PATH)"),
-    JA("ffmpeg の実行ファイル（既定: PATH 上の `ffmpeg`）"),
-    ZH_HANS("ffmpeg 可执行文件（默认：PATH 中的 `ffmpeg`）"),
-    ZH_HANT("ffmpeg 執行檔（預設：PATH 中的 `ffmpeg`）"),
-    KO("ffmpeg 실행 파일(기본값: PATH 의 `ffmpeg`)"),
-    DE("die ffmpeg-Programmdatei (Vorgabe: `ffmpeg` im PATH)"),
-    FR("l'exécutable ffmpeg (défaut : `ffmpeg` dans le PATH)"),
-    ES("el ejecutable de ffmpeg (por defecto: `ffmpeg` en el PATH)"),
-    PT("o executável do ffmpeg (padrão: `ffmpeg` no PATH)"),
-    IT("l'eseguibile di ffmpeg (predefinito: `ffmpeg` nel PATH)"),
-    NL("het ffmpeg-programma (standaard: `ffmpeg` in PATH)"),
-    RU("исполняемый файл ffmpeg (по умолчанию: `ffmpeg` из PATH)"),
-    TR("ffmpeg yürütülebilir dosyası (varsayılan: PATH'teki `ffmpeg`)"));
+    EN("the FFmpeg executable (default: `ffmpeg` on PATH)"),
+    JA("FFmpeg の実行ファイル（既定: PATH 上の `ffmpeg`）"),
+    ZH_HANS("FFmpeg 可执行文件（默认：PATH 中的 `ffmpeg`）"),
+    ZH_HANT("FFmpeg 執行檔（預設：PATH 中的 `ffmpeg`）"),
+    KO("FFmpeg 실행 파일(기본값: PATH 의 `ffmpeg`)"),
+    DE("die FFmpeg-Programmdatei (Vorgabe: `ffmpeg` im PATH)"),
+    FR("l'exécutable FFmpeg (défaut : `ffmpeg` dans le PATH)"),
+    ES("el ejecutable de FFmpeg (por defecto: `ffmpeg` en el PATH)"),
+    PT("o executável do FFmpeg (padrão: `ffmpeg` no PATH)"),
+    IT("l'eseguibile di FFmpeg (predefinito: `ffmpeg` nel PATH)"),
+    NL("het FFmpeg-programma (standaard: `ffmpeg` in PATH)"),
+    RU("исполняемый файл FFmpeg (по умолчанию: `ffmpeg` из PATH)"),
+    TR("FFmpeg yürütülebilir dosyası (varsayılan: PATH'teki `ffmpeg`)"));
 
 SS_MSG(xh_model,
     EN("SAM 3 checkpoint"),
@@ -1910,19 +2030,19 @@ SS_MSG(model_kinds,
     TR("--model birefnet, birefnet-lite veya BiRefNet .safetensors da kabul eder. İstem olmadan her görüntünün ana konusunu korur."));
 
 SS_MSG(model_classes,
-    EN("Or spirula-masks-small or its .sswp: --text then names classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); clicks are ignored."),
-    JA("spirula-masks-small かその .sswp も可。--text はクラス名（person, vehicle, animal, sky, water, glass, mirror, screen, border）で、クリックは無視。"),
-    ZH_HANS("也可用 spirula-masks-small 或其 .sswp：--text 填类别名（person、vehicle、animal、sky、water、glass、mirror、screen、border），点击会被忽略。"),
-    ZH_HANT("也可用 spirula-masks-small 或其 .sswp：--text 填類別名（person、vehicle、animal、sky、water、glass、mirror、screen、border），點擊會被忽略。"),
-    KO("spirula-masks-small 또는 그 .sswp 도 됩니다. --text 는 클래스 이름(person, vehicle, animal, sky, water, glass, mirror, screen, border)이고 클릭은 무시됩니다."),
-    DE("Oder spirula-masks-small bzw. dessen .sswp: --text nennt dann Klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); Klicks zählen nicht."),
-    FR("Ou spirula-masks-small ou son .sswp : --text nomme alors des classes (person, vehicle, animal, sky, water, glass, mirror, screen, border) ; les clics sont ignorés."),
-    ES("O spirula-masks-small o su .sswp: --text nombra entonces clases (person, vehicle, animal, sky, water, glass, mirror, screen, border); los clics se ignoran."),
-    PT("Ou spirula-masks-small ou o seu .sswp: --text nomeia então classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); cliques são ignorados."),
-    IT("O spirula-masks-small o il suo .sswp: --text nomina allora classi (person, vehicle, animal, sky, water, glass, mirror, screen, border); i clic sono ignorati."),
-    NL("Of spirula-masks-small of zijn .sswp: --text noemt dan klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); klikken tellen niet."),
-    RU("Или spirula-masks-small либо его .sswp: тогда --text называет классы (person, vehicle, animal, sky, water, glass, mirror, screen, border); клики игнорируются."),
-    TR("Ya da spirula-masks-small veya .sswp dosyası: --text sınıf adlarını verir (person, vehicle, animal, sky, water, glass, mirror, screen, border); tıklamalar yok sayılır."));
+    EN("Or a spirula-masks-* id or its .sswp: --text then names classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); clicks are ignored."),
+    JA("spirula-masks-* の ID かその .sswp も可。--text はクラス名（person, vehicle, animal, sky, water, glass, mirror, screen, border）で、クリックは無視。"),
+    ZH_HANS("也可用 spirula-masks-* 的 id 或其 .sswp：--text 填类别名（person、vehicle、animal、sky、water、glass、mirror、screen、border），点击会被忽略。"),
+    ZH_HANT("也可用 spirula-masks-* 的 id 或其 .sswp：--text 填類別名（person、vehicle、animal、sky、water、glass、mirror、screen、border），點擊會被忽略。"),
+    KO("spirula-masks-* id 또는 그 .sswp 도 됩니다. --text 는 클래스 이름(person, vehicle, animal, sky, water, glass, mirror, screen, border)이고 클릭은 무시됩니다."),
+    DE("Oder eine spirula-masks-*-Kennung bzw. deren .sswp: --text nennt dann Klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); Klicks zählen nicht."),
+    FR("Ou un id spirula-masks-* ou son .sswp : --text nomme alors des classes (person, vehicle, animal, sky, water, glass, mirror, screen, border) ; les clics sont ignorés."),
+    ES("O un id spirula-masks-* o su .sswp: --text nombra entonces clases (person, vehicle, animal, sky, water, glass, mirror, screen, border); los clics se ignoran."),
+    PT("Ou um id spirula-masks-* ou o seu .sswp: --text nomeia então classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); cliques são ignorados."),
+    IT("O un id spirula-masks-* o il suo .sswp: --text nomina allora classi (person, vehicle, animal, sky, water, glass, mirror, screen, border); i clic sono ignorati."),
+    NL("Of een spirula-masks-*-id of zijn .sswp: --text noemt dan klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); klikken tellen niet."),
+    RU("Или id spirula-masks-* либо его .sswp: тогда --text называет классы (person, vehicle, animal, sky, water, glass, mirror, screen, border); клики игнорируются."),
+    TR("Ya da bir spirula-masks-* kimliği veya .sswp dosyası: --text sınıf adlarını verir (person, vehicle, animal, sky, water, glass, mirror, screen, border); tıklamalar yok sayılır."));
 
 SS_MSG(opt_detector,
     EN("Grounding DINO for the text prompts: gdino-tiny, gdino-base or a .safetensors file.\nIt finds the boxes and the SAM model segments them, which lets a SAM 2 checkpoint take words"),

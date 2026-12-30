@@ -19,9 +19,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -39,6 +41,9 @@
 #include <set>
 #include <unordered_map>
 
+#ifdef _MSC_VER
+#include <windows.h>
+#endif
 
 namespace dmsg = spirula::i18n::msg::data;
 using spirula::i18n::format;
@@ -52,9 +57,7 @@ namespace {
 // a 120 MP one's faces go one at a time.
 constexpr int64_t kWarpPassPixelBudget = (int64_t)1 << 24;
 
-// Why a decode failed, for a message a user reads. stbi_failure_reason() is
-// a global every decode thread writes, so a missing file -- the common case,
-// a dataset moved mid-run -- is diagnosed from the filesystem instead.
+// Legacy diagnosis for decoders without a captured open error.
 std::string decode_failure(const std::string& path) {
     std::error_code ec;
     return format(std::filesystem::exists(path, ec) ? dmsg::file_unreadable
@@ -413,8 +416,187 @@ void place_rgb_over(const std::string& path, const T* px, int w, int h, const fl
     place_rgb(path, px, w, h, turns_cw, expected_h, expected_w, dst);
 }
 
+bool has_png_suffix(const std::string& path) {
+    if (path.size() < 4) return false;
+    const char* s = path.data() + path.size() - 4;
+    return s[0] == '.' && (s[1] == 'p' || s[1] == 'P') &&
+           (s[2] == 'n' || s[2] == 'N') && (s[3] == 'g' || s[3] == 'G');
+}
+
+struct PngIoCodes {
+    int crt = 0;
+    unsigned long dos = 0;
+
+    bool not_found() const {
+#if defined(_MSC_VER)
+        if (dos) return dos == ERROR_FILE_NOT_FOUND || dos == ERROR_PATH_NOT_FOUND;
+#endif
+        return crt == ENOENT;
+    }
+};
+
+struct PngFailure {
+    const char* op = nullptr;
+    int requested = -1;
+    int received = -1;
+    PngIoCodes codes{};
+    int64_t utc_ms = 0;
+};
+
+struct PngInput {
+    std::FILE* file = nullptr;
+    uint64_t callback_bytes = 0;
+    PngFailure failure;
+    PngFailure last_short;
+    int& crt_errno = errno;
+#if defined(_MSC_VER)
+    unsigned long& dos_errno = _doserrno;
+#endif
+
+    void clear_codes() {
+        crt_errno = 0;
+#if defined(_MSC_VER)
+        dos_errno = 0;
+#endif
+    }
+
+    PngIoCodes codes() const {
+#if defined(_MSC_VER)
+        return {crt_errno, dos_errno};
+#else
+        return {crt_errno, 0};
+#endif
+    }
+
+    static PngFailure issue(const char* op, PngIoCodes codes = {},
+                            int requested = -1, int received = -1) {
+        using namespace std::chrono;
+        return {op, requested, received, codes,
+                duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count()};
+    }
+
+    void record(const char* op, PngIoCodes codes, int requested = -1, int received = -1) {
+        if (!failure.op) failure = issue(op, codes, requested, received);
+    }
+
+    static int read(void* user, char* dst, int n) {
+        auto& in = *static_cast<PngInput*>(user);
+        in.clear_codes();
+        const int count = (int)std::fread(dst, 1, n, in.file);
+        const auto codes = in.codes();
+        in.callback_bytes += count;
+        if (std::ferror(in.file)) {
+            in.record("read", codes, n, count);
+        } else if (!in.failure.op && count < n) {
+            in.last_short = issue("short_read", codes, n, count);
+        } else {
+            in.last_short.op = nullptr;
+        }
+        return count;
+    }
+
+    static void skip(void* user, int n) {
+        auto& in = *static_cast<PngInput*>(user);
+        in.clear_codes();
+        const int seek = std::fseek(in.file, n, SEEK_CUR);
+        const auto seek_codes = in.codes();
+        if (seek != 0) in.record("seek", seek_codes, n);
+
+        // Match stb's stdio callback: probe EOF after seeking, even on failure.
+        in.clear_codes();
+        const int ch = std::fgetc(in.file);
+        const auto get_codes = in.codes();
+        if (ch != EOF) {
+            in.clear_codes();
+            const int put = std::ungetc(ch, in.file);
+            const auto put_codes = in.codes();
+            if (put == EOF) in.record("pushback", put_codes, 1, 0);
+        } else if (std::ferror(in.file)) {
+            in.record("read", get_codes, 1, 0);
+        }
+    }
+
+    static int eof(void* user) {
+        auto* file = static_cast<PngInput*>(user)->file;
+        return std::feof(file) || std::ferror(file);
+    }
+};
+
+[[noreturn]] void throw_png_failure(const std::string& path, int64_t index, const char* modality,
+                                    const PngFailure& fail, uint64_t callback_bytes,
+                                    const char* reason, bool missing = false) {
+    char decoder[97] = "unknown";
+    if (reason && *reason) {
+        size_t i = 0;
+        for (; i + 1 < sizeof decoder && reason[i]; ++i) {
+            const unsigned char c = reason[i];
+            decoder[i] = c >= 0x20 && c <= 0x7e && c != '"' && c != '\\' &&
+                         c != '[' && c != ']' ? (char)c : '?';
+        }
+        decoder[i] = '\0';
+    }
+    const auto bytes = [](int n) { return n < 0 ? std::string("unknown") : std::to_string(n); };
+    const auto code = [](auto n) { return n == 0 ? std::string("unknown") : std::to_string(n); };
+    char suffix[384];
+    std::snprintf(suffix, sizeof suffix,
+                  " [png utc_ms=%lld index=%lld modality=%s op=%s requested=%s received=%s"
+                  " callback_bytes=%llu errno=%s doserrno=%s decoder=\"%s\"]",
+                  (long long)fail.utc_ms, (long long)index, modality, fail.op,
+                  bytes(fail.requested).c_str(), bytes(fail.received).c_str(),
+                  (unsigned long long)callback_bytes, code(fail.codes.crt).c_str(),
+                  code(fail.codes.dos).c_str(), decoder);
+    throw std::runtime_error(format(missing ? dmsg::file_gone : dmsg::file_unreadable, {path}) + suffix);
+}
+
+template<typename T>
+T* load_stbi_file(const std::string& path, int64_t index, const char* modality,
+                  int& w, int& h, int& ch, int want) {
+    if (!has_png_suffix(path)) {
+        if constexpr (std::is_same_v<T, stbi_us>)
+            return stbi_load_16(path.c_str(), &w, &h, &ch, want);
+        else
+            return stbi_load(path.c_str(), &w, &h, &ch, want);
+    }
+
+    PngInput in;
+    const char* name = path.c_str();
+    in.clear_codes();
+#if defined(_MSC_VER) && _MSC_VER >= 1400
+    const errno_t opened = fopen_s(&in.file, name, "rb");
+    auto open_codes = in.codes();
+    if (open_codes.crt == 0) open_codes.crt = opened;
+    if (opened != 0)
+#else
+    in.file = std::fopen(name, "rb");
+    const auto open_codes = in.codes();
+    if (!in.file)
+#endif
+        throw_png_failure(path, index, modality, PngInput::issue("open", open_codes),
+                          0, nullptr, open_codes.not_found());
+
+    // Keep default stdio buffering to preserve stb's seek ranges: extra read-ahead can hit
+    // a locked chunk stb skips. Large IDAT reads already go directly into the decoder.
+    const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(in.file, std::fclose);
+
+    static constexpr stbi_io_callbacks io{PngInput::read, PngInput::skip, PngInput::eof};
+    T* img;
+    if constexpr (std::is_same_v<T, stbi_us>)
+        img = stbi_load_16_from_callbacks(&io, &in, &w, &h, &ch, want);
+    else
+        img = stbi_load_from_callbacks(&io, &in, &w, &h, &ch, want);
+    if (img) return img;
+
+    const char* reason = stbi_failure_reason();
+    if (!in.failure.op) {
+        // A short stdio read is normal at EOF unless stb needed more IDAT bytes.
+        in.failure = in.last_short.op && reason && std::strcmp(reason, "outofdata") == 0
+            ? in.last_short : PngInput::issue("decode");
+    }
+    throw_png_failure(path, index, modality, in.failure, in.callback_bytes, reason);
+}
+
 // The stb_image formats, from `mem` when it is set and from `path` otherwise.
-void decode_stbi_rgb_into(const std::string& path, const std::vector<uint8_t>* mem,
+void decode_stbi_rgb_into(const std::string& path, int64_t index, const std::vector<uint8_t>* mem,
                           int expected_h, int expected_w, PixelDType dtype, uint8_t* dst,
                           int turns_cw, const float* over)
 {
@@ -423,13 +605,13 @@ void decode_stbi_rgb_into(const std::string& path, const std::vector<uint8_t>* m
     const int len = mem ? (int)mem->size() : 0;
     if (dtype == PixelDType::UINT16) {
         stbi_us* img = mem ? stbi_load_16_from_memory(mem->data(), len, &w, &h, &ch, want)
-                           : stbi_load_16(path.c_str(), &w, &h, &ch, want);
+                           : load_stbi_file<stbi_us>(path, index, "rgb16", w, h, ch, want);
         if (!img) throw std::runtime_error(decode_failure(path));
         place_rgb_over(path, img, w, h, over, turns_cw, expected_h, expected_w, dst);
         stbi_image_free(img);
     } else if (dtype == PixelDType::UINT8) {
         stbi_uc* img = mem ? stbi_load_from_memory(mem->data(), len, &w, &h, &ch, want)
-                           : stbi_load(path.c_str(), &w, &h, &ch, want);
+                           : load_stbi_file<stbi_uc>(path, index, "rgb8", w, h, ch, want);
         if (!img) throw std::runtime_error(decode_failure(path));
         place_rgb_over(path, img, w, h, over, turns_cw, expected_h, expected_w, dst);
         stbi_image_free(img);
@@ -441,7 +623,7 @@ void decode_stbi_rgb_into(const std::string& path, const std::vector<uint8_t>* m
 // `decode_threads` is what an EXR or TIFF may use: 1 on the worker pool, which
 // is already 16 wide, and every core for a lone image the viewer asked for.
 // `over`, when set, composites the file's alpha onto that colour.
-void decode_rgb_into(const std::string& path,
+void decode_rgb_into(const std::string& path, int64_t index,
                      int expected_h, int expected_w,
                      PixelDType dtype,
                      uint8_t* dst,
@@ -493,7 +675,7 @@ void decode_rgb_into(const std::string& path,
         place_rgb(path, px.data(), info.width, info.height, turns_cw, expected_h, expected_w,
                   dst);
     } else {
-        decode_stbi_rgb_into(path, nullptr, expected_h, expected_w, dtype, dst, turns_cw, over);
+        decode_stbi_rgb_into(path, index, nullptr, expected_h, expected_w, dtype, dst, turns_cw, over);
     }
 }
 
@@ -530,7 +712,7 @@ void apply_boundary_offset(uint8_t* mask, int h, int w, float fraction,
     }
 }
 
-void decode_mask_into(const std::string& path,
+void decode_mask_into(const std::string& path, int64_t index,
                       int dst_h, int dst_w,
                       bool flip,
                       float boundary_offset_frac,
@@ -539,7 +721,7 @@ void decode_mask_into(const std::string& path,
                       bool segment_and_ignore = false)
 {
     int w, h, ch;
-    stbi_uc* img = stbi_load(path.c_str(), &w, &h, &ch, 1);
+    stbi_uc* img = load_stbi_file<stbi_uc>(path, index, "mask", w, h, ch, 1);
     if (!img) throw std::runtime_error(decode_failure(path));
 
     // Map raw pixels to class codes before resizing: 0=ignore, 1=keep, 2=segment.
@@ -633,7 +815,7 @@ void note_cache_dir_once(const std::string& cached, bool written) {
 // `src` area-filtered to cache_w x cache_h, its native shape, and kept as
 // `cached`; then loaded from those bytes, so the run that writes a copy trains
 // on what later runs read. False when it cannot be encoded.
-bool decode_rgb_via_new_cache(const std::string& src, const std::string& cached,
+bool decode_rgb_via_new_cache(const std::string& src, const std::string& cached, int64_t index,
                               const std::string& folder, int cache_w, int cache_h,
                               int expected_h, int expected_w, PixelDType dtype, uint8_t* dst,
                               int turns_cw, const float* over, bool reserve, bool& stored)
@@ -663,13 +845,13 @@ bool decode_rgb_via_new_cache(const std::string& src, const std::string& cached,
     stored = (!reserve || dscache::has_room(cached, bytes.size())) &&
              dscache::store(cached, bytes, folder);
     note_cache_dir_once(cached, stored);
-    decode_stbi_rgb_into(cached, &bytes, expected_h, expected_w, dtype, dst, turns_cw, over);
+    decode_stbi_rgb_into(cached, index, &bytes, expected_h, expected_w, dtype, dst, turns_cw, over);
     return true;
 }
 
 // An image's alpha as a 0/1 mask at dst_h x dst_w: area-resampled first, so a
 // shrunk mask keeps the pixels at least half covered, then gated at 128.
-void decode_alpha_mask_into(const std::string& path,
+void decode_alpha_mask_into(const std::string& path, int64_t index,
                             int dst_h, int dst_w,
                             uint8_t* dst,
                             int turns_cw = 0)
@@ -704,7 +886,7 @@ void decode_alpha_mask_into(const std::string& path,
         alpha.resize((size_t)w * h);
         for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = px[i * 4 + 3];
     } else {
-        stbi_uc* img = stbi_load(path.c_str(), &w, &h, &ch, 0);
+        stbi_uc* img = load_stbi_file<stbi_uc>(path, index, "alpha", w, h, ch, 0);
         if (!img) throw std::runtime_error(decode_failure(path));
         if (ch != 2 && ch != 4) {
             // Replaced by an opaque file since the probe.
@@ -1483,7 +1665,7 @@ void DataManagerImpl::warn_mask_aspect() const {
 void DataManagerImpl::decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType dt,
                                     uint8_t* dst, int decode_threads) const {
     if (decode_rgb_via_copy(i, dst_h, dst_w, dt, dst, decode_threads)) return;
-    decode_rgb_into(_image_filenames[(size_t)i], dst_h, dst_w, dt, dst, turns_of(i),
+    decode_rgb_into(_image_filenames[(size_t)i], i, dst_h, dst_w, dt, dst, turns_of(i),
                     decode_threads, composite_of(i));
 }
 
@@ -1518,7 +1700,7 @@ bool DataManagerImpl::decode_rgb_via_copy(int64_t i, int dst_h, int dst_w, Pixel
         }
         if (fits) {
             try {
-                decode_rgb_into(cached, dst_h, dst_w, dt, dst, turns_of(i), decode_threads,
+                decode_rgb_into(cached, i, dst_h, dst_w, dt, dst, turns_of(i), decode_threads,
                                 composite_of(i));
                 return true;
             } catch (const std::exception&) {
@@ -1529,7 +1711,7 @@ bool DataManagerImpl::decode_rgb_via_copy(int64_t i, int dst_h, int dst_w, Pixel
         if (_copies_closed.load()) return false;
         bool stored = false;
         try {
-            if (!decode_rgb_via_new_cache(src, cached, folder, side(base_w, *f), side(base_h, *f),
+            if (!decode_rgb_via_new_cache(src, cached, i, folder, side(base_w, *f), side(base_h, *f),
                                           dst_h, dst_w, dt, dst, turns_of(i), composite_of(i),
                                           _cfg.cache_disk_reserve, stored))
                 return false;
@@ -1575,14 +1757,14 @@ void DataManagerImpl::decode_mask_classes(int64_t i, int dst_h, int dst_w,
     const bool seg_ign = _cfg.segment_and_ignore_masks;
     if (!alpha_mask(i)) {
         if (file.empty()) std::memset(dst, 1, (size_t)dst_h * dst_w);
-        else decode_mask_into(file, dst_h, dst_w, _cfg.flip_mask,
+        else decode_mask_into(file, i, dst_h, dst_w, _cfg.flip_mask,
                               _cfg.mask_boundary_offset, dst, turns, seg_ign);
         return;
     }
-    decode_alpha_mask_into(_image_filenames[(size_t)i], dst_h, dst_w, dst, turns);
+    decode_alpha_mask_into(_image_filenames[(size_t)i], i, dst_h, dst_w, dst, turns);
     if (!file.empty()) {
         std::vector<uint8_t> other((size_t)dst_h * dst_w);
-        decode_mask_into(file, dst_h, dst_w, _cfg.flip_mask, 0.0f, other.data(), turns, seg_ign);
+        decode_mask_into(file, i, dst_h, dst_w, _cfg.flip_mask, 0.0f, other.data(), turns, seg_ign);
         if (seg_ign) {
             for (size_t k = 0; k < other.size(); ++k)
                 dst[k] = other[k] == 0 ? 0 : ((dst[k] == 0 || other[k] == 2) ? 2 : 1);

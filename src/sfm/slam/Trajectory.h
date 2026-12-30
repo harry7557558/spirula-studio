@@ -91,6 +91,10 @@ struct Trajectory {
     double fps = 0;                     // of the source: frame i is shown at i / fps
     bool full_sphere = false;           // turning the camera loses no view
     bool lens_from_file = false;        // tracked through the file's own calibration
+    bool ranged = false;                // posed by a LiDAR: in metres whatever the lens
+    // Per lens, the folder its pictures are in beside the first's (a bag's
+    // cameras); empty where the lenses are cam<N> under one folder.
+    std::vector<std::string> lens_folders;
     bool pieced = true;                 // the frames say which piece they are of (a file from before may not)
     // The lens the tracker searched out where the file stated none, in the
     // grey frame's pixels; empty otherwise.
@@ -110,6 +114,9 @@ struct Trajectory {
         return lo < frames.size() && frames[lo].index == index ? &frames[lo] : nullptr;
     }
 };
+
+// The image prefix of lens `lens` of a track given for `prefix`.
+std::string lensPrefix(const Trajectory& tr, const std::string& prefix, size_t lens);
 
 // The pose at a source frame the tracker may not have been handed (it reads
 // every n-th): its neighbours' in one chunk, interpolated. False unless both

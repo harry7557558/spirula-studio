@@ -39,6 +39,7 @@ struct TrackScan {
     bool imu = false;          // the file's gyro was read
     double fov = 0;            // radians across the frame's long side; 0 for a full sphere
     double seconds = 0;        // the whole pass, decode included
+    sfm::slam::TrackRig rig;   // the lenses as the tracker ended with them, in its grey frames
 };
 
 // Whichever decoder the caller settled on, as one call.

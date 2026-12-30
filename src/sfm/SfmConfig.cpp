@@ -268,6 +268,7 @@ void printOption(FILE* out, const std::string& flag, const std::string& metavar,
 
 FieldResult setConfigField(SfmConfig& cfg, uint32_t cmd, const std::string& arg, int argc,
                            char** argv, int& i, std::set<std::string>& seen, std::string& error) {
+    if (arg.empty() || arg[0] != '-') return FieldResult::Unknown;
     const std::string key = normalizeKey(arg);
     if (key.empty()) return FieldResult::Unknown;
     // Retired: off was every run's default, on is --pairs sequential minus the mapper's order.

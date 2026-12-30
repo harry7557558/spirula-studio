@@ -22,16 +22,6 @@ namespace gmsg = spirula::i18n::msg::geometry;
 
 namespace gui {
 
-namespace {
-
-// A size the user typed stays; one at the old model's default follows the pick.
-void pick_geometry_model(GeometryJob& g, const std::string& id) {
-    if (g.max_size == geometry_default_size(g.model)) g.max_size = geometry_default_size(id);
-    g.model = id;
-}
-
-}  // namespace
-
 bool GuiApp::geometry_model_missing() const {
     if (!_geometry.enable) return false;
     if (!geometry_availability().empty()) return false;
@@ -213,6 +203,9 @@ void GuiApp::draw_geometry_options() {
     } else if (const std::string own = geometry_own_weights_missing(_geometry.model);
                !own.empty()) {
         _own_weights.draw_row(own, geometry_weights_switch(own));
+    } else if (const std::string gone = geometry_file_missing(_geometry.model);
+               !gone.empty() && geometry_model_missing()) {
+        ui::TextColoredWrapped(kErr, dmsg::geom_file_missing, {gone});
     } else if (geometry_model_missing()) {
         // Checked before a 45 GB stream starts, not discovered at 80%.
         const GeometryDisk disk = geometry_model_disk(_geometry.model);

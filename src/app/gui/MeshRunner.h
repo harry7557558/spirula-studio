@@ -2,12 +2,9 @@
 
 // MeshRunner -- surface extraction from a trained model, driven from the GUI.
 //
-// Same public shape as SfmRunner / ColmapRunner (start / cancel / state /
-// stage / error / drain_log), and for the same reason it runs as a CHILD
-// PROCESS rather than in this one: the GUI already has a Vulkan device live
-// (the viewer's), meshing wants its own multi-gigabyte VRAM budget for the
-// per-camera renders, and every byte it held is gone when it exits. The child
-// is this same executable (`spirula mesh`), so there is nothing to install.
+// Same public shape as SfmRunner / ColmapRunner, but a CHILD PROCESS (`spirula
+// mesh`): the viewer's Vulkan device is live here, meshing wants gigabytes of
+// VRAM of its own, and every byte it held is gone when it exits.
 //
 // The caption comes from the child's own `[meshing] <stage>: ...` lines, which
 // both backends print; how far it is and the memory it expects come from the

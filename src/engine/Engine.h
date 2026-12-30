@@ -743,7 +743,7 @@ bool engine_render_sample(int x, int y, float& depth, float& alpha);
 //
 // Several splat sets resident at once, one bound at a time; activating one is
 // a pointer swap. Viewer-only: a slot has no optimizer or densify state.
-constexpr int kMaxEngineScenes = 8;
+constexpr int kMaxEngineScenes = 10;  // Five comparison slots, one inspection, four render sources.
 
 // sh_value_bits is the slot's SH storage: 32, or 16 / 8 packed
 // (docs/notes/sh-quant-layout.md). 0 picks 16, or 8 when the free VRAM

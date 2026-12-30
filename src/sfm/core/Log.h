@@ -2,24 +2,12 @@
 
 // What a reconstruction says while it runs, in the language the user picked.
 //
-// `spirula sfm` is not a third-party tool whose output we pass through: it is
-// this program, run again as a child process, and the person reading its lines
-// in the GUI's terminal is the same person who set the language. So every line
-// a default run prints goes through here and comes out as
+// Every line a default run prints comes out as `[tag] message`, both halves
+// translated. The tag names the stage and is padded to a common width in
+// terminal columns, so the log stays a column in every language.
 //
-//     [tag] message
-//
-// with both halves translated. The tag names the stage; it is padded to a
-// COMMON DISPLAY WIDTH across the tags of the current language, so the log
-// stays a column even where a tag is two Han characters wide and its
-// neighbour is seven Latin letters. Width is measured in terminal columns
-// (East Asian wide characters count as two), not in bytes or codepoints.
-//
-// What does NOT come through here, on purpose: `--help` (documentation, and
-// what a bug report quotes), the deep diagnostics behind SS_SFM_MAP_PROF and
-// the audit / sub-model / bottom-up paths, and the self-test binaries. Those
-// stay English -- they are read by whoever is debugging the pipeline, and a
-// translated backtrace helps nobody.
+// `--help`, the deep diagnostics (SS_SFM_MAP_PROF, the audit / sub-model /
+// bottom-up paths) and the self-tests stay English and do not come through here.
 
 #include "i18n/Message.h"
 
