@@ -66,6 +66,7 @@ struct SensorGroupState {
     bool ok = false;          // an extrinsic to use
     bool from_pairs = false;  // ... calibrated from two-view rotations alone
     bool gravity = false;     // ... refined with gravity from a model
+    bool up_sign_ok = false;  // sign of X settled against camera upright (-Y)
     ExtrinsicFit fit;
     Mat3 X = mat3Identity();  // camera <- IMU
     double sign = 1.0;        // gyro integration sign
@@ -396,6 +397,22 @@ public:
             st.gravity = false;
             st.X = st.fit.R_ci;
             st.sign = st.fit.gyro_sign;
+            st.up_sign_ok = false;
+            // Settle X vs -X early when frames average within 60 deg of upright/inverted.
+            if (tl.hasUp() && !st.fit.degenerate) {
+                double upright = 0.0;
+                int n_up = 0;
+                for (uint32_t img : order_[(size_t)st.capture]) {
+                    if (grp_[img] != (int)g) continue;
+                    const UpVote v = tl.upAt(t_[img] + clock_[(size_t)st.capture], 0.25, st.sign);
+                    if (!v.ok) continue;
+                    upright -= mul(st.X, v.up).y;
+                    n_up++;
+                }
+                const bool settled = n_up >= 3 && std::fabs(upright) >= 0.5 * n_up;
+                if (settled && upright < 0.0) st.X = mat3Scale(st.X, -1.0);
+                st.up_sign_ok = settled;
+            }
         }
         preint_.clear();
     }
@@ -451,6 +468,24 @@ public:
         }
         return out;
     }
+
+    bool declaredUp(uint32_t img, Vec3& u) const override {
+        if (!opt_.up || level_off_ || !has(img)) return false;
+        std::lock_guard<std::mutex> lk(mu_);
+        const SensorGroupState& st = groups_[(size_t)grp_[img]];
+        if (!st.ok || st.fit.degenerate || !st.up_sign_ok) return false;
+        const SensorTimeline& tl = *caps_[(size_t)st.capture].timeline;
+        if (!tl.hasUp()) return false;
+        const UpVote v = tl.upAt(time(img), 0.25, st.sign);
+        if (!v.ok) return false;
+        const Vec3 up = mul(st.X, v.up);
+        const double n = up.norm();
+        if (!(n > 1e-12) || !std::isfinite(up.x) || !std::isfinite(up.y) || !std::isfinite(up.z))
+            return false;
+        u = up * (1.0 / n);
+        return true;
+    }
+    void disableLevel() override { level_off_ = true; }
 
     bool position(uint32_t img, Vec3& p) const override {
         if (!opt_.gps || !has(img)) return false;
@@ -621,6 +656,7 @@ private:
         st.sign = fit.gyro_sign;
         st.ok = true;
         st.gravity = true;
+        st.up_sign_ok = true;
         st.from_pairs = false;
         st.frames_at_calib = (int)idx.size();
         preint_.clear();
@@ -794,6 +830,7 @@ private:
     SensorFactorStats stats_;
     mutable GeoOrigin enu_origin_;
     mutable bool enu_origin_ok_ = false;
+    std::atomic<bool> level_off_{false};
     mutable std::mutex mu_;
 };
 

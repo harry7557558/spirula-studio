@@ -225,6 +225,36 @@ static void testTelemetryPriors() {
         check(e < 1.0, "pair calibration: extrinsic within 1 deg");
         check(src.timeOffsets()[0].found && std::fabs(src.timeOffsets()[0].offset - sc.clock_offset) < 0.006,
               "pair calibration: clock offset recovered");
+        // Pre-mapping declaredUp agrees with the model's world up in camera frame and obeys disableLevel.
+        if (g.up_sign_ok) {
+            const Vec3 up_w = mul(transpose(M.R), Vec3{0, 0, 1});
+            std::vector<double> errs;
+            double worst_up = 0.0;
+            for (uint32_t k = 0; k < ids.size(); k++) {
+                Vec3 u;
+                if (!src.declaredUp(k, u)) continue;
+                const Vec3 truth_u = mul(rec.images.at(ids[k]).pose.R, up_w);
+                const double ang = angleDeg(u, truth_u);
+                errs.push_back(ang);
+                worst_up = std::max(worst_up, ang);
+            }
+            std::sort(errs.begin(), errs.end());
+            const double median_up = errs.empty() ? 180.0 : errs[errs.size() / 2];
+            std::printf("pair declaredUp: %zu/%zu frames, median %.2f deg, worst %.2f deg\n",
+                        errs.size(), ids.size(), median_up, worst_up);
+            check(errs.size() >= ids.size() / 2 && median_up < 5.0 && worst_up < 12.0,
+                  "pair calibration: declaredUp matches camera-frame gravity");
+            SensorPriorOptions no_up = po;
+            no_up.up = false;
+            TelemetryPriors muted({cap}, names, cams, no_up);
+            muted.calibrateFromPairs(obs);
+            Vec3 ignored;
+            check(!muted.declaredUp(0, ignored), "declaredUp disabled when opt.up is false");
+            TelemetryPriors off({cap}, names, cams, po);
+            off.calibrateFromPairs(obs);
+            off.disableLevel();
+            check(!off.declaredUp(0, ignored), "declaredUp cleared by disableLevel");
+        }
     }
     {
         std::vector<FeatureSet> feats(names.size());
@@ -882,6 +912,23 @@ static void testAttitudeWithoutAccel() {
     check(b.calibrated && b.x_err < 1.0 && b.pf.rotations.size() >= b.images - 2,
           "no accel, undeclared: rotations without a vertical");
     check(!b.has_up && !b.gravity && b.pf.ups.empty() && !b.st.up_ok, "no accel, undeclared: no up");
+
+    // Pre-mapping declaredUp requires both a calibrated group and an up source.
+    {
+        Telemetry t = synthesize(sc, R_ci);
+        const TelemetryCheck c = telemetry_check(t);
+        SensorTimeline tl;
+        std::string err;
+        check(tl.init(t, c, err), "declaredUp undeclared: timeline init");
+        SensorCapture cap;
+        cap.fps = 24;
+        cap.timeline = &tl;
+        std::vector<std::string> names = {"frame_0001.jpg", "frame_0002.jpg", "frame_0003.jpg"};
+        std::vector<uint32_t> cams = {1, 1, 1};
+        TelemetryPriors uncalib({cap}, names, cams, SensorPriorOptions());
+        Vec3 u;
+        check(!uncalib.declaredUp(0, u), "declaredUp false before calibration or without up source");
+    }
 
     // With an accelerometer the declaration is not read: a wrong one changes nothing.
     Scenario so;
