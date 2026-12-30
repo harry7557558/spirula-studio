@@ -161,6 +161,14 @@ if(APPLE AND NOT SS_MACOS_VULKAN STREQUAL "static"
         "SS_MACOS_VULKAN must be 'static' or 'loader', got '${SS_MACOS_VULKAN}'")
 endif()
 
+# MoltenVK re-reads a buffer after the shader has written it unless the load is
+# marked (src/backend/vulkan/README.md, "MoltenVK"). ON elsewhere is for testing.
+if(APPLE)
+    option(SS_SPIRV_PIN_LOADS "Mark SPIR-V loads that are used after a write" ON)
+else()
+    option(SS_SPIRV_PIN_LOADS "Mark SPIR-V loads that are used after a write" OFF)
+endif()
+
 # ---------------------------------------------------------------------------
 # Structure from Motion (src/sfm/)
 #

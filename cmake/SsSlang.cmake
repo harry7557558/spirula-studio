@@ -128,6 +128,7 @@ function(ss_build_spirv_tool out_var)
 
     # Rebuilt only when its source is newer than the copied executable.
     if(NOT EXISTS ${tool_exe} OR ${tool_src} IS_NEWER_THAN ${tool_exe})
+        set(CMAKE_TRY_COMPILE_CONFIGURATION Release)  # unoptimized otherwise
         try_compile(_spirv_tool_ok ${CMAKE_BINARY_DIR}/spirv_tool_build
             SOURCES ${tool_src}
             COPY_FILE ${tool_exe}
@@ -156,6 +157,10 @@ function(ss_embed_spirv sources_var out_cpp listfile comment)
     # SPIR-V cost g++ 6.7 GB in one compile.
     string(REGEX REPLACE "\\.cpp$" "" _base "${out_cpp}")
     set(_coff "")
+    set(_pin "")
+    if(SS_SPIRV_PIN_LOADS)
+        set(_pin --pin-loads)
+    endif()
     if(MSVC)
         set(_pack ${_base}.obj)
         if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^[xX]64$")
@@ -175,7 +180,7 @@ function(ss_embed_spirv sources_var out_cpp listfile comment)
         set(${sources_var} ${out_cpp} PARENT_SCOPE)
     endif()
     add_custom_command(OUTPUT ${out_cpp} ${_pack}
-        COMMAND ${_tool} embed ${_e_FLAGS} ${_coff} ${out_cpp} --list ${listfile}
+        COMMAND ${_tool} embed ${_e_FLAGS} ${_coff} ${_pin} ${out_cpp} --list ${listfile}
         DEPENDS ${_tool} ${_e_BLOBS} ${listfile} ${_e_DEPENDS}
         COMMENT "${comment}"
         VERBATIM)

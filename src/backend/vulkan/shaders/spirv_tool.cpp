@@ -5,8 +5,8 @@
 //   discover -I <dir>... <source.slang>...   one tab-separated line per blob:
 //       <name> <source> <entry> <defines> <dep>...  (tabs, so paths may
 //       contain spaces; <defines> is space-separated, "-" when empty)
-//   embed [--nn <tag> | --sfm] <out.cpp> --list <listfile>
-//   nocontract <in.spv> <out.spv>
+//   embed [--nn <tag> | --sfm] [--pin-loads] <out.cpp> --list <listfile>
+//   nocontract <in.spv> <out.spv>   pinloads <in.spv> <out.spv>
 // backend/vulkan/README.md ("spirv_tool modes") documents each mode and the
 // blob naming, feature variants and capability audit.
 
@@ -396,6 +396,229 @@ int run_nocontract(const std::string& in, const std::string& out) {
     return 0;
 }
 
+// ---- pinloads mode -------------------------------------------------------
+enum : uint32_t {
+    OpTypeInt = 21,
+    OpTypeFloat = 22,
+    OpTypeVector = 23,
+    OpTypePointer = 32,
+    OpFunction = 54,
+    OpFunctionEnd = 56,
+    OpFunctionCall = 57,
+    OpLoad = 61,
+    OpStore = 62,
+    OpCopyMemory = 63,
+    OpCopyMemorySized = 64,
+    OpControlBarrier = 224,
+    OpMemoryBarrier = 225,
+    OpAtomicStore = 228,
+    OpAtomicXor = 242,
+    OpPhi = 245,
+    OpLabel = 248,
+    OpBranch = 249,
+    OpUnreachable = 255,
+    OpAtomicFMinEXT = 5614,
+    OpAtomicFMaxEXT = 5615,
+    OpAtomicFAddEXT = 6035,
+    kStoragePhysicalBuffer = 5349,
+    kMemoryAccessVolatile = 1,
+};
+
+// Marks Volatile every scalar or vector load from a physical pointer whose value
+// is still used after a later write. SPIRV-Cross then keeps it in a temporary
+// instead of reading memory again (README "MoltenVK", rule 1).
+bool pin_loads(std::string& bytes, size_t* pinned) {
+    *pinned = 0;
+    std::vector<uint32_t> w(bytes.size() / 4);
+    std::memcpy(w.data(), bytes.data(), w.size() * 4);
+    if (bytes.size() % 4 || w.size() < 5 || w[0] != 0x07230203u) return false;
+
+    // Tables are indexed by id: fpbo alone has thousands of loads to follow.
+    const uint32_t bound = w[3];
+    if (bound > w.size() * 4) return false;
+    struct Block {
+        std::vector<size_t> ins;
+        std::vector<int> succ;
+        size_t first_write = SIZE_MAX;
+    };
+    struct Use { int block; size_t at; uint32_t result; };
+    enum : uint8_t { kType = 1, kValue = 2, kPhysical = 4 };  // kPhysical: a pointer type
+    std::vector<uint8_t> kind(bound, 0);
+    std::vector<uint32_t> type_of(bound, 0);  // result id -> type id
+    std::vector<std::vector<Use>> uses(bound);
+    std::vector<int> block_of(bound, -1);     // label id -> index in the function
+    std::vector<uint32_t> seen(bound, 0);     // the last search that reached an id
+    uint32_t search = 0;
+    std::vector<size_t> pin;                  // offsets of loads to mark
+
+    auto has = [&](uint32_t id, uint8_t k) { return id < bound && (kind[id] & k); };
+    auto is_physical = [&](uint32_t id) { return id < bound && has(type_of[id], kPhysical); };
+    auto is_candidate = [&](size_t i) {
+        return (w[i] & 0xffffu) == OpLoad && has(w[i + 1], kValue) && is_physical(w[i + 3]);
+    };
+    auto writes = [&](size_t i) {
+        const uint32_t op = w[i] & 0xffffu;
+        if (op == OpStore || op == OpCopyMemory || op == OpCopyMemorySized)
+            return is_physical(w[i + 1]);
+        return op == OpFunctionCall || op == OpControlBarrier || op == OpMemoryBarrier ||
+               (op >= OpAtomicStore && op <= OpAtomicXor) || op == OpAtomicFMinEXT ||
+               op == OpAtomicFMaxEXT || op == OpAtomicFAddEXT;
+    };
+
+    auto run_function = [&](size_t begin, size_t end) {
+        std::vector<Block> blocks;
+        std::vector<uint32_t> labels, used;
+        for (size_t i = begin; i < end; i += w[i] >> 16)
+            if ((w[i] & 0xffffu) == OpLabel && w[i + 1] < bound) {
+                block_of[w[i + 1]] = int(labels.size());
+                labels.push_back(w[i + 1]);
+            }
+        blocks.resize(labels.size());
+        // An operand equal to an id counts as a use of it. A literal that happens
+        // to match only pins one load more.
+        auto add_use = [&](uint32_t id, const Use& u) {
+            if (id >= bound || kind[id]) return;
+            if (uses[id].empty()) used.push_back(id);
+            uses[id].push_back(u);
+        };
+        int cur = -1;
+        for (size_t i = begin; i < end; i += w[i] >> 16) {
+            const uint32_t len = w[i] >> 16, op = w[i] & 0xffffu;
+            if (op == OpLabel) { cur = block_of[w[i + 1]]; continue; }
+            if (cur < 0) continue;
+            Block& b = blocks[size_t(cur)];
+            b.ins.push_back(i);
+            if (op >= OpBranch && op <= OpUnreachable)
+                for (uint32_t k = 1; k < len; k++)
+                    if (w[i + k] < bound && block_of[w[i + k]] >= 0)
+                        b.succ.push_back(block_of[w[i + k]]);
+            if (b.first_write == SIZE_MAX && writes(i)) b.first_write = i;
+            if (op == OpPhi) {  // read on the edge, so at the end of the parent
+                for (uint32_t k = 3; k + 1 < len; k += 2)
+                    if (w[i + k + 1] < bound && block_of[w[i + k + 1]] >= 0)
+                        add_use(w[i + k], {block_of[w[i + k + 1]], SIZE_MAX - 1, 0});
+                continue;
+            }
+            const bool has_result = len >= 3 && has(w[i + 1], kType);
+            const uint32_t result = has_result && !is_candidate(i) ? w[i + 2] : 0;
+            for (uint32_t k = has_result ? 3 : 1; k < len; k++)
+                add_use(w[i + k], {cur, i, result});
+        }
+
+        std::vector<size_t> after(blocks.size());  // a use past this offset follows a write
+        std::vector<std::pair<int, bool>> walk;
+        std::vector<uint32_t> todo;
+        for (size_t home = 0; home < blocks.size(); home++) {
+            const std::vector<size_t>& ins = blocks[home].ins;
+            // Loads of a block differ only in the first write that follows them.
+            size_t next_write = SIZE_MAX, known_write = 0;
+            bool any = false;
+            for (size_t n = ins.size(); n-- > 0;) {
+                const size_t load = ins[n];
+                if (writes(load)) next_write = load;
+                if (!is_candidate(load)) continue;
+                if (next_write != known_write) {
+                    known_write = next_write;
+                    std::fill(after.begin(), after.end(), SIZE_MAX);
+                    std::vector<uint8_t> visited(blocks.size(), 0);
+                    after[home] = next_write;
+                    any = next_write != SIZE_MAX;
+                    for (int q : blocks[home].succ) walk.push_back({q, any});
+                    while (!walk.empty()) {
+                        const auto [at, written] = walk.back();
+                        walk.pop_back();
+                        const uint8_t bit = written ? 2 : 1;
+                        // Back in its own block the load runs again.
+                        if (size_t(at) == home || (visited[size_t(at)] & bit)) continue;
+                        visited[size_t(at)] |= bit;
+                        const Block& b = blocks[size_t(at)];
+                        const bool out = written || b.first_write != SIZE_MAX;
+                        after[size_t(at)] =
+                            std::min(after[size_t(at)], written ? 0 : b.first_write);
+                        any |= out;
+                        for (int q : b.succ) walk.push_back({q, out});
+                    }
+                }
+                if (!any) continue;
+                // Follow the value, and what is computed from it, to such a use.
+                bool hit = false;
+                seen[w[load + 2]] = ++search;
+                todo.assign(1, w[load + 2]);
+                while (!hit && !todo.empty()) {
+                    const uint32_t id = todo.back();
+                    todo.pop_back();
+                    for (const Use& u : uses[id]) {
+                        if (u.at > after[size_t(u.block)]) { hit = true; break; }
+                        if (u.result && u.result < bound && seen[u.result] != search) {
+                            seen[u.result] = search;
+                            todo.push_back(u.result);
+                        }
+                    }
+                }
+                if (hit) pin.push_back(load);
+            }
+        }
+        for (uint32_t id : used) uses[id].clear();
+        for (uint32_t id : labels) block_of[id] = -1;
+    };
+
+    size_t function = 0;
+    for (size_t i = 5; i < w.size();) {
+        const uint32_t len = w[i] >> 16, op = w[i] & 0xffffu;
+        if (!len || i + len > w.size()) return false;
+        if (op >= OpTypeVoid && op < OpTypeForwardPointer && len >= 2 && w[i + 1] < bound) {
+            uint8_t& k = kind[w[i + 1]];
+            k = kType;
+            if (op == OpTypeInt || op == OpTypeFloat || op == OpTypeVector) k |= kValue;
+            if (op == OpTypePointer && w[i + 2] == kStoragePhysicalBuffer) k |= kPhysical;
+        } else if (len >= 3 && has(w[i + 1], kType) && w[i + 2] < bound) {
+            type_of[w[i + 2]] = w[i + 1];
+        }
+        if (op == OpFunction) function = i;
+        if (op == OpFunctionEnd) run_function(function, i);
+        i += len;
+    }
+    if (pin.empty()) return true;
+
+    const std::set<size_t> marked(pin.begin(), pin.end());
+    std::vector<uint32_t> out(w.begin(), w.begin() + 5);
+    out.reserve(w.size() + marked.size());
+    for (size_t i = 5; i < w.size(); i += w[i] >> 16) {
+        const uint32_t len = w[i] >> 16;
+        const size_t at = out.size();
+        out.insert(out.end(), w.begin() + (long)i, w.begin() + (long)(i + len));
+        if (!marked.count(i)) continue;
+        if (len > 4) {
+            out[at + 4] |= kMemoryAccessVolatile;
+        } else {
+            out[at] += 1u << 16;
+            out.push_back(kMemoryAccessVolatile);
+        }
+    }
+    bytes.assign((const char*)out.data(), out.size() * 4);
+    *pinned = marked.size();
+    return true;
+}
+
+int run_pinloads(const std::string& in, const std::string& out) {
+    bool ok = false;
+    std::string bytes = read_file(in, &ok);
+    size_t pinned = 0;
+    if (!ok || !pin_loads(bytes, &pinned)) {
+        std::fprintf(stderr, "pinloads: cannot read %s as a SPIR-V module\n", in.c_str());
+        return 1;
+    }
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    f.write(bytes.data(), (std::streamsize)bytes.size());
+    f.close();
+    if (f.fail()) {
+        std::fprintf(stderr, "pinloads: cannot write %s\n", out.c_str());
+        return 1;
+    }
+    std::printf("%zu loads pinned\n", pinned);
+    return 0;
+}
+
 // ---- discover mode -------------------------------------------------------
 int run_discover(const std::vector<std::string>& args) {
     std::vector<std::string> incdirs, sources;
@@ -593,12 +816,13 @@ bool write_binary(const std::string& path, const std::string& bytes) {
 
 int run_embed(const std::vector<std::string>& args) {
     std::string out_cpp, listfile, nn_tag, timing_table, coff_arch;
-    bool sfm = false, nn = false;
+    bool sfm = false, nn = false, pin = false;
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] == "--list" && i + 1 < args.size()) listfile = args[++i];
         else if (args[i] == "--timing-table" && i + 1 < args.size()) timing_table = args[++i];
         else if (args[i] == "--coff" && i + 1 < args.size()) coff_arch = args[++i];
         else if (args[i] == "--sfm") sfm = true;
+        else if (args[i] == "--pin-loads") pin = true;
         else if (args[i] == "--nn" && i + 1 < args.size()) {
             nn = true;
             nn_tag = args[++i];
@@ -639,6 +863,11 @@ int run_embed(const std::vector<std::string>& args) {
         std::string data = read_file(p, &ok);
         if (!ok) {
             std::fprintf(stderr, "embed: missing blob %s\n", p.c_str());
+            return 1;
+        }
+        size_t pinned = 0;
+        if (pin && !pin_loads(data, &pinned)) {
+            std::fprintf(stderr, "embed: %s is not a SPIR-V module\n", p.c_str());
             return 1;
         }
         blob_bytes[name] = data;
@@ -868,19 +1097,20 @@ int run_embed(const std::vector<std::string>& args) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s discover|embed|nocontract ...\n", argv[0]);
+        std::fprintf(stderr, "usage: %s discover|embed|nocontract|pinloads ...\n", argv[0]);
         return 2;
     }
     std::vector<std::string> args(argv + 2, argv + argc);
     std::string mode = argv[1];
     if (mode == "discover") return run_discover(args);
     if (mode == "embed") return run_embed(args);
-    if (mode == "nocontract") {
+    if (mode == "nocontract" || mode == "pinloads") {
         if (args.size() < 2) {
-            std::fprintf(stderr, "nocontract: usage: nocontract <in.spv> <out.spv>\n");
+            std::fprintf(stderr, "%s: usage: %s <in.spv> <out.spv>\n", argv[1], argv[1]);
             return 2;
         }
-        return run_nocontract(args[0], args[1]);
+        return mode == "pinloads" ? run_pinloads(args[0], args[1])
+                                  : run_nocontract(args[0], args[1]);
     }
     std::fprintf(stderr, "unknown mode: %s\n", mode.c_str());
     return 2;
