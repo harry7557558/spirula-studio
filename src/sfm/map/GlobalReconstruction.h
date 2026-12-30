@@ -41,11 +41,13 @@ struct GlobalReconstructionOptions {
     std::function<void(const Reconstruction&)> preview;
     double max_initial_angle = 0.017453292519943295;
     double min_triangulation_angle = 0.02617993877991494;
+    double gravity_sigma_radians = 0.017453292519943295;
+    size_t min_gravity_votes = 3;
 };
 
 struct GlobalReconstructionStats {
     size_t edges = 0, rotation_priors = 0, position_priors = 0, tracks = 0, conflicting = 0, models = 0,
-           calibrated_focals = 0;
+           calibrated_focals = 0, gravity_priors = 0, gravity_components = 0;
     // Stretches of a followed path the positions were started from, and how
     // many of the cameras that gave a place (sfm/map/GlobalPaths.h).
     size_t path_units = 0, path_cameras = 0, cameras = 0;
@@ -88,7 +90,8 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
     const size_t n = db.images.size();
     if (features.size() != n || camera_ids.size() != n ||
         !(opt.max_initial_angle > 0 && opt.max_initial_angle <= 1.5707963267948966) ||
-        !(opt.min_triangulation_angle >= 0 && opt.min_triangulation_angle <= 3.141592653589793))
+        !(opt.min_triangulation_angle >= 0 && opt.min_triangulation_angle <= 3.141592653589793) ||
+        !(opt.gravity_sigma_radians > 0 && std::isfinite(opt.gravity_sigma_radians)))
         throw std::invalid_argument("global reconstruction: invalid inputs");
     double reported_work = 0;
     auto report = [&](double work) {
@@ -134,6 +137,20 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
         along.reserve(db.pairs.size());
         for (const TwoViewMatches& p : db.pairs) along.push_back(neighbours(p.image1, p.image2) ? 1 : 0);
         rotation.preferred = &along;
+    }
+    std::vector<RotationGravityPrior> gravity;
+    if (opt.rotation_priors && rotation.gravity_weight > 0 && !rotation.gravity) {
+        for (uint32_t i = 0; i < n; i++) {
+            Vec3 u;
+            if (!opt.rotation_priors->declaredUp(i, u)) continue;
+            if (!rotation_average_detail::finiteVec3(u) || !(u.norm() > 1e-12)) continue;
+            gravity.push_back({i, u.normalized(), opt.gravity_sigma_radians});
+        }
+        if (gravity.size() >= opt.min_gravity_votes) {
+            rotation.gravity = &gravity;
+            if (rotation.gravity_max_spread_radians == 0.0)
+                rotation.gravity_max_spread_radians = 15.0 * M_PI / 180.0;
+        }
     }
     if (!opt.rotation_priors) {
         rotations = averageRigViewRotations(db, edges, opt.rigs, rotation);
@@ -186,6 +203,8 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
     }
     const FixedRigFrames rig_frames = fixedRigFrames(n, opt.rigs);
     stats.rotation_converged = rotations.converged;
+    stats.gravity_components = rotations.gravity_components;
+    for (uint8_t ok : rotations.gravity_accepted) stats.gravity_priors += ok ? 1 : 0;
     std::vector<uint8_t> accepted_edges(edges.size());
     for (size_t i = 0; i < edges.size(); i++) accepted_edges[i] = rotations.accepted[i];
     const std::vector<FollowedStretch> path_stretches =

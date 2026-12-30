@@ -55,8 +55,10 @@ of GLOMAP. Its current limits matter when choosing a test capture:
   panoramic pairs use rotation-only RANSAC first, then calibrated homography
   decomposition and cheirality to recover a translation when rotation-only
   support is insufficient.
-- Rotation averaging currently runs on the CPU and does not yet use gravity
-  constraints.
+- Rotation averaging currently runs on the CPU. It accepts unary gravity priors
+  (yaw-only root anchoring with `PriorSource::declaredUp`, fail-closed consensus
+  gating, and fixed-rig projection); pre-mapping IMU gravity from
+  `TelemetryPriors` is not wired yet.
 - Wrong bridges without cycles cannot be detected by rotation cycle checks;
   repeated structure and long, weakly connected sequences need real-data tests.
 - A track with distant conflicts is split by a quality-ranked forest that keeps

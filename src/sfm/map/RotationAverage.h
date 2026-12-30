@@ -18,6 +18,12 @@
 
 namespace sfm {
 
+struct RotationGravityPrior {
+    uint32_t image = 0;
+    Vec3 up{0, -1, 0};     // world up expressed in camera frame
+    double sigma = 0.017453292519943295;  // angular 1-sigma, radians
+};
+
 struct RotationAverageOptions {
     int max_iterations = 500;
     int l1_iterations = 5;
@@ -34,6 +40,12 @@ struct RotationAverageOptions {
     double irls_step_tolerance = 1e-3;
     double ridge_regularization = 1e-9;
     double max_error_radians = 0.20;
+    Vec3 world_up{0, 0, 1};
+    double gravity_weight = 1.0;
+    double gravity_max_error_radians = 0.17453292519943295;
+    // Median tree-vote spread limit per component (0 disables fail-closed gate).
+    double gravity_max_spread_radians = 0.0;
+    const std::vector<RotationGravityPrior>* gravity = nullptr;
     // Per pair, non-zero for neighbours along a walk somebody vouched for (a
     // sequence, a camera track): the first tree is laid through those, so a
     // look-alike far along the walk is an outlier and not the start.
@@ -47,8 +59,93 @@ struct RotationAverageResult {
     // Isolated images have no component; all others use their smallest image index.
     std::vector<uint32_t> component;
     std::vector<uint8_t> accepted;
+    std::vector<uint8_t> gravity_accepted;
+    size_t gravity_components = 0;
     bool converged = false;
 };
+
+namespace rotation_average_detail {
+
+inline bool finiteVec3(const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+inline Vec3 perpUnit(const Vec3& n) {
+    const Vec3 a = std::abs(n.x) < 0.9 ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+    return n.cross(a).normalized();
+}
+
+// Shortest-arc rotation taking unit vector `from` onto unit vector `to`.
+inline Mat3 rotateVectorTo(const Vec3& from, const Vec3& to) {
+    const double c = std::clamp(from.dot(to), -1.0, 1.0);
+    const Vec3 axis = from.cross(to);
+    const double s = axis.norm();
+    if (s > 1e-12) return angleAxisToRotation(axis * (std::atan2(s, c) / s));
+    return c < 0.0 ? angleAxisToRotation(perpUnit(from) * M_PI) : mat3Identity();
+}
+
+// Tangent vector e such that Exp(e) * up_w aligns with g = R^T * u (zero yaw).
+inline Vec3 gravityError(const Mat3& R, const Vec3& u, const Vec3& up_w, double& angle) {
+    const Vec3 g = mul(transpose(R), u);
+    const double c = std::clamp(up_w.dot(g), -1.0, 1.0);
+    angle = std::acos(c);
+    const Vec3 axis = up_w.cross(g);
+    const double s = axis.norm();
+    if (s > 1e-12) return axis * (angle / s);
+    return c < 0.0 ? perpUnit(up_w) * M_PI : Vec3{};
+}
+
+inline bool gravityConsensus(const std::vector<Vec3>& votes, double max_error_rad,
+                             Vec3& out_up, double& out_spread_rad) {
+    if (votes.empty()) return false;
+    if (votes.size() == 1) {
+        out_up = votes[0];
+        out_spread_rad = 0.0;
+        return true;
+    }
+    if (votes.size() == 2) {
+        const Vec3 sum = votes[0] + votes[1];
+        const double ang = std::acos(std::clamp(votes[0].dot(votes[1]), -1.0, 1.0));
+        if (sum.norm() <= 1e-9 || ang > 2.0 * max_error_rad) return false;
+        out_up = sum.normalized();
+        out_spread_rad = 0.5 * ang;
+        return true;
+    }
+    Vec3 m{};
+    for (const Vec3& v : votes) m = m + v;
+    if (!(m.norm() > 1e-9)) return false;
+    m = m.normalized();
+    std::vector<double> res(votes.size()), sorted(votes.size());
+    auto median = [&](const std::vector<double>& src) {
+        sorted = src;
+        std::nth_element(sorted.begin(), sorted.begin() + (ptrdiff_t)(sorted.size() / 2),
+                         sorted.end());
+        return sorted[sorted.size() / 2];
+    };
+    for (int round = 0; round < 6; round++) {
+        for (size_t i = 0; i < votes.size(); i++)
+            res[i] = std::acos(std::clamp(votes[i].dot(m), -1.0, 1.0));
+        const double sigma = std::max(1.4826 * median(res), 0.3 * M_PI / 180.0);
+        Vec3 s{};
+        for (size_t i = 0; i < votes.size(); i++) {
+            const double r = res[i] / sigma;
+            const double w = r <= 1.345 ? 1.0 : 1.345 / r;
+            s = s + votes[i] * w;
+        }
+        if (!(s.norm() > 1e-9)) return false;
+        m = s.normalized();
+    }
+    size_t inliers = 0;
+    for (size_t i = 0; i < votes.size(); i++) {
+        res[i] = std::acos(std::clamp(votes[i].dot(m), -1.0, 1.0));
+        inliers += res[i] <= max_error_rad;
+    }
+    out_up = m;
+    out_spread_rad = median(res);
+    return inliers >= 3;
+}
+
+}  // namespace rotation_average_detail
 
 struct FixedRigFrames {
     std::vector<uint32_t> frame;
@@ -94,18 +191,39 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
         !(opt.l1_admm_relative_tolerance >= 0) || !(opt.l1_step_tolerance > 0) ||
         !(opt.irls_sigma_radians > 0) || !(opt.irls_step_tolerance > 0) ||
         !(opt.ridge_regularization >= 0) || !(opt.max_error_radians > 0) ||
-        !(opt.cg_tolerance > 0) || !std::isfinite(opt.l1_admm_rho) ||
+        !(opt.cg_tolerance > 0) || !(opt.gravity_weight >= 0) ||
+        !(opt.gravity_max_error_radians > 0) || !(opt.gravity_max_spread_radians >= 0) ||
+        !rotation_average_detail::finiteVec3(opt.world_up) || !(opt.world_up.norm() > 1e-12) ||
+        !std::isfinite(opt.l1_admm_rho) ||
         !std::isfinite(opt.l1_admm_alpha) || !std::isfinite(opt.l1_admm_absolute_tolerance) ||
         !std::isfinite(opt.l1_admm_relative_tolerance) || !std::isfinite(opt.l1_step_tolerance) ||
         !std::isfinite(opt.irls_sigma_radians) || !std::isfinite(opt.irls_step_tolerance) ||
         !std::isfinite(opt.ridge_regularization) ||
-        !std::isfinite(opt.max_error_radians) || !std::isfinite(opt.cg_tolerance))
+        !std::isfinite(opt.max_error_radians) || !std::isfinite(opt.cg_tolerance) ||
+        !std::isfinite(opt.gravity_weight) || !std::isfinite(opt.gravity_max_error_radians) ||
+        !std::isfinite(opt.gravity_max_spread_radians))
         throw std::invalid_argument("rotation averaging: invalid inputs");
     const uint32_t n = (uint32_t)db.images.size();
+    const Vec3 up_w = opt.world_up.normalized();
+    struct GravityItem { uint32_t image; Vec3 up; double sigma; double l1_weight; };
+    std::vector<GravityItem> grav_items;
+    if (opt.gravity) {
+        grav_items.reserve(opt.gravity->size());
+        for (const RotationGravityPrior& g : *opt.gravity) {
+            if (g.image >= n || !rotation_average_detail::finiteVec3(g.up) ||
+                !(g.up.norm() > 1e-12) || !(g.sigma > 0) || !std::isfinite(g.sigma))
+                throw std::invalid_argument("rotation averaging: invalid gravity prior");
+            const double l1_w = opt.gravity_weight *
+                std::clamp(opt.irls_sigma_radians / g.sigma, 0.25, 10.0);
+            grav_items.push_back({g.image, g.up.normalized(), g.sigma, l1_w});
+        }
+    }
+    const size_t ng = grav_items.size();
     RotationAverageResult out;
     out.rotations.assign(n, mat3Identity());
     out.component.assign(n, UINT32_MAX);
     out.accepted.assign(views.size(), 0);
+    out.gravity_accepted.assign(ng, opt.gravity_weight > 0 ? 1 : 0);
     std::vector<size_t> order;
     for (size_t i = 0; i < views.size(); i++) {
         if (views[i].status != RelativeViewStatus::Accepted) continue;
@@ -186,6 +304,8 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
         }
         std::fill(out.component.begin(), out.component.end(), UINT32_MAX);
         std::fill(out.rotations.begin(), out.rotations.end(), mat3Identity());
+        std::vector<uint8_t> comp_has_gravity(n, 0);
+        std::vector<uint8_t> active_grav(ng, 0);
         for (uint32_t start = 0; start < n; start++) {
             if (tree[start].empty() || out.component[start] != UINT32_MAX) continue;
             std::queue<uint32_t> q;
@@ -206,11 +326,56 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                 }
             }
         }
+        // Align each component's tree consensus to up_w; fail closed if spread exceeds gate.
+        if (opt.gravity_weight > 0 && ng > 0) {
+            std::vector<std::vector<size_t>> comp_grav(n);
+            for (size_t k = 0; k < ng; k++) {
+                if (!out.gravity_accepted[k]) continue;
+                const uint32_t c = out.component[grav_items[k].image];
+                if (c != UINT32_MAX) comp_grav[c].push_back(k);
+            }
+            for (uint32_t c = 0; c < n; c++) {
+                if (comp_grav[c].empty()) continue;
+                std::vector<Vec3> votes;
+                votes.reserve(comp_grav[c].size());
+                for (size_t k : comp_grav[c])
+                    votes.push_back(mul(transpose(out.rotations[grav_items[k].image]),
+                                        grav_items[k].up));
+                Vec3 up_c;
+                double spread = 0.0;
+                const bool ok = rotation_average_detail::gravityConsensus(
+                    votes, opt.gravity_max_error_radians, up_c, spread);
+                if (!ok || (opt.gravity_max_spread_radians > 0 &&
+                            spread > opt.gravity_max_spread_radians))
+                    continue;
+                comp_has_gravity[c] = 1;
+                for (size_t k : comp_grav[c]) active_grav[k] = 1;
+                const Mat3 R_align_T = transpose(rotation_average_detail::rotateVectorTo(up_c, up_w));
+                for (uint32_t i = 0; i < n; i++)
+                    if (out.component[i] == c) out.rotations[i] = mul(out.rotations[i], R_align_T);
+            }
+        }
+        out.gravity_components = 0;
+        for (uint32_t c = 0; c < n; c++) out.gravity_components += comp_has_gravity[c];
         std::vector<Vec3> rhs(n), step(n), residual(n), preconditioned(n), direction(n), product(n);
-        std::vector<double> diagonal(n), unit_weight(views.size(), 1.0);
+        std::vector<double> diagonal(n), grav_diag(n), unit_weight(views.size(), 1.0);
+        std::vector<double> unit_grav_weight(ng, 1.0);
         std::vector<Mat3> candidate(n);
-        auto anchored = [&](uint32_t i) {
-            return out.component[i] == UINT32_MAX || out.component[i] == i;
+        auto projectPerp = [&](const Vec3& v) { return v - up_w * v.dot(up_w); };
+        auto isolated = [&](uint32_t i) { return out.component[i] == UINT32_MAX; };
+        auto projectNode = [&](uint32_t i, const Vec3& v) -> Vec3 {
+            const uint32_t c = out.component[i];
+            if (c == UINT32_MAX) return {};
+            if (c == i) return comp_has_gravity[c] ? projectPerp(v) : Vec3{};
+            return v;
+        };
+        auto applyDiagInv = [&](uint32_t i, const Vec3& v) -> Vec3 {
+            const double a = diagonal[i] + opt.ridge_regularization;
+            const double b = grav_diag[i];
+            if (!(a > 0) || !(a + b > 0)) return {};
+            const double vy = v.dot(up_w);
+            const Vec3 vp = v - up_w * vy;
+            return up_w * (vy / a) + vp * (1.0 / (a + b));
         };
         auto dot = [&](const std::vector<Vec3>& a, const std::vector<Vec3>& b) {
             double sum = 0;
@@ -231,11 +396,27 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                 else
                     value += squared / (squared + opt.irls_sigma_radians * opt.irls_sigma_radians);
             }
+            for (size_t k = 0; k < ng; k++) {
+                if (!active_grav[k]) continue;
+                const auto& g = grav_items[k];
+                double angle = 0.0;
+                rotation_average_detail::gravityError(rotations[g.image], g.up, up_w, angle);
+                if (stage == Stage::L1) {
+                    value += g.l1_weight * angle;
+                } else {
+                    const double s2 = g.sigma * g.sigma;
+                    const double a2 = angle * angle;
+                    value += opt.gravity_weight * a2 / (a2 + s2);
+                }
+            }
             return value;
         };
-        auto solveNormal = [&](const std::vector<Vec3>& target, const std::vector<double>& weights) {
+        auto solveNormal = [&](const std::vector<Vec3>& target, const std::vector<double>& weights,
+                               const std::vector<Vec3>& grav_target,
+                               const std::vector<double>& grav_weights) {
             std::fill(rhs.begin(), rhs.end(), Vec3{});
             std::fill(diagonal.begin(), diagonal.end(), 0.0);
+            std::fill(grav_diag.begin(), grav_diag.end(), 0.0);
             for (size_t e : order) {
                 if (!out.accepted[e]) continue;
                 const auto& p = db.pairs[e];
@@ -246,16 +427,25 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                 diagonal[p.image1] += w;
                 diagonal[p.image2] += w;
             }
+            for (size_t k = 0; k < ng; k++) {
+                if (!active_grav[k]) continue;
+                const uint32_t i = grav_items[k].image;
+                const double w = grav_weights[k];
+                if (!(w >= 0) || !std::isfinite(w)) return false;
+                rhs[i] = rhs[i] + projectPerp(grav_target[k]) * w;
+                grav_diag[i] += w;
+            }
             std::fill(step.begin(), step.end(), Vec3{});
             for (uint32_t i = 0; i < n; i++) {
-                if (anchored(i)) {
+                const double a = diagonal[i] + opt.ridge_regularization;
+                const double b = grav_diag[i];
+                if (isolated(i)) {
                     residual[i] = preconditioned[i] = direction[i] = {};
                     continue;
                 }
-                const double d = diagonal[i] + opt.ridge_regularization;
-                if (!(d > 0) || !std::isfinite(d)) return false;
-                residual[i] = rhs[i];
-                preconditioned[i] = residual[i] * (1.0 / d);
+                if (!(a > 0) || !(a + b > 0) || !std::isfinite(a) || !std::isfinite(b)) return false;
+                residual[i] = projectNode(i, rhs[i]);
+                preconditioned[i] = projectNode(i, applyDiagInv(i, residual[i]));
                 direction[i] = preconditioned[i];
             }
             double rz = dot(residual, preconditioned);
@@ -273,8 +463,13 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                     product[p.image2] = product[p.image2] + v;
                 }
                 for (uint32_t i = 0; i < n; i++) {
-                    if (anchored(i)) product[i] = {};
-                    else product[i] = product[i] + direction[i] * opt.ridge_regularization;
+                    if (isolated(i)) {
+                        product[i] = {};
+                        continue;
+                    }
+                    Vec3 prod = product[i] + direction[i] * opt.ridge_regularization;
+                    if (grav_diag[i] > 0) prod = prod + projectPerp(direction[i]) * grav_diag[i];
+                    product[i] = projectNode(i, prod);
                 }
                 const double denom = dot(direction, product);
                 if (!(denom > 0) || !std::isfinite(denom)) return false;
@@ -286,12 +481,11 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                 if (dot(residual, residual) <= opt.cg_tolerance * opt.cg_tolerance * initial)
                     return true;
                 for (uint32_t i = 0; i < n; i++) {
-                    if (anchored(i)) {
+                    if (isolated(i)) {
                         preconditioned[i] = {};
                         continue;
                     }
-                    const double d = diagonal[i] + opt.ridge_regularization;
-                    preconditioned[i] = residual[i] * (1.0 / d);
+                    preconditioned[i] = projectNode(i, applyDiagInv(i, residual[i]));
                 }
                 const double next = dot(residual, preconditioned);
                 if (!(next > 0) || !std::isfinite(next)) return false;
@@ -306,7 +500,7 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
             double sum = 0;
             size_t count = 0;
             for (uint32_t i = 0; i < n; i++)
-                if (!anchored(i)) {
+                if (!isolated(i)) {
                     sum += step[i].norm();
                     count++;
                 }
@@ -333,6 +527,8 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
         auto solveL1 = [&]() {
             std::vector<Vec3> target(views.size()), z(views.size()), z_old(views.size()),
                 dual(views.size());
+            std::vector<Vec3> grav_target(ng), grav_z(ng), grav_z_old(ng), grav_dual(ng),
+                grav_errors(ng);
             int admm_iterations = opt.l1_admm_initial_iterations;
             const int iterations = std::min(opt.max_iterations, opt.l1_iterations);
             for (int iter = 0; iter < iterations; iter++) {
@@ -340,22 +536,36 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                 cancel::check();
                 std::fill(z.begin(), z.end(), Vec3{});
                 std::fill(dual.begin(), dual.end(), Vec3{});
+                std::fill(grav_z.begin(), grav_z.end(), Vec3{});
+                std::fill(grav_dual.begin(), grav_dual.end(), Vec3{});
                 std::vector<Vec3> errors(views.size());
-                size_t constraints = 0;
+                size_t constraint_dims = 0;
                 for (size_t e : order) {
                     if (!out.accepted[e]) continue;
                     const auto& p = db.pairs[e];
                     errors[e] = rotationToAngleAxis(mul(mul(transpose(out.rotations[p.image2]),
                                                                views[e].pose.R), out.rotations[p.image1]));
-                    constraints++;
+                    constraint_dims += 3;
+                }
+                for (size_t k = 0; k < ng; k++) {
+                    if (!active_grav[k]) continue;
+                    double angle = 0.0;
+                    grav_errors[k] = rotation_average_detail::gravityError(
+                        out.rotations[grav_items[k].image], grav_items[k].up, up_w, angle);
+                    constraint_dims += 2;
                 }
                 bool converged = false;
                 for (int admm = 0; admm < admm_iterations; admm++) {
                     if (admm % 8 == 0) cancel::check();
                     for (size_t e : order)
                         if (out.accepted[e]) target[e] = errors[e] + z[e] - dual[e];
-                    if (!solveNormal(target, unit_weight)) return false;
+                    for (size_t k = 0; k < ng; k++)
+                        if (active_grav[k])
+                            grav_target[k] = grav_errors[k] + grav_z[k] - grav_dual[k];
+                    if (!solveNormal(target, unit_weight, grav_target, unit_grav_weight))
+                        return false;
                     std::swap(z, z_old);
+                    std::swap(grav_z, grav_z_old);
                     double error_norm = 0, ax_norm = 0, z_norm = 0, primal_squared = 0;
                     std::fill(residual.begin(), residual.end(), Vec3{});
                     std::fill(product.begin(), product.end(), Vec3{});
@@ -384,9 +594,30 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                         z_norm += z[e].dot(z[e]);
                         primal_squared += primal.dot(primal);
                     }
+                    for (size_t k = 0; k < ng; k++) {
+                        if (!active_grav[k]) continue;
+                        const uint32_t i = grav_items[k].image;
+                        const Vec3 ax = projectPerp(step[i]);
+                        const Vec3 ax_hat = ax * opt.l1_admm_alpha +
+                            (grav_z_old[k] + grav_errors[k]) * (1.0 - opt.l1_admm_alpha);
+                        const Vec3 v = projectPerp(ax_hat - grav_errors[k] + grav_dual[k]);
+                        const double vn = v.norm();
+                        const double tau = grav_items[k].l1_weight / opt.l1_admm_rho;
+                        grav_z[k] = vn > tau ? v * ((vn - tau) / vn) : Vec3{};
+                        grav_dual[k] = grav_dual[k] + ax_hat - grav_z[k] - grav_errors[k];
+                        const Vec3 primal = ax - grav_z[k] - grav_errors[k];
+                        const Vec3 dual_step = (grav_z[k] - grav_z_old[k]) * opt.l1_admm_rho;
+                        const Vec3 dual_value = grav_dual[k] * opt.l1_admm_rho;
+                        residual[i] = residual[i] + dual_step;
+                        product[i] = product[i] + dual_value;
+                        error_norm += grav_errors[k].dot(grav_errors[k]);
+                        ax_norm += ax.dot(ax);
+                        z_norm += grav_z[k].dot(grav_z[k]);
+                        primal_squared += primal.dot(primal);
+                    }
                     const double primal_norm = std::sqrt(primal_squared);
                     const double dual_norm = std::sqrt(dot(residual, residual));
-                    const double eps_primal = std::sqrt(3.0 * constraints) * opt.l1_admm_absolute_tolerance +
+                    const double eps_primal = std::sqrt((double)constraint_dims) * opt.l1_admm_absolute_tolerance +
                         opt.l1_admm_relative_tolerance * std::max({std::sqrt(error_norm), std::sqrt(ax_norm), std::sqrt(z_norm)});
                     const double eps_dual = std::sqrt(3.0 * n) * opt.l1_admm_absolute_tolerance +
                         opt.l1_admm_relative_tolerance * std::sqrt(dot(product, product));
@@ -406,8 +637,8 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
             return true;
         };
         auto solveIrls = [&]() {
-            std::vector<Vec3> target(views.size());
-            std::vector<double> weights(views.size());
+            std::vector<Vec3> target(views.size()), grav_target(ng);
+            std::vector<double> weights(views.size()), grav_weights(ng);
             const int iterations = std::min(opt.max_iterations, opt.irls_iterations);
             for (int iter = 0; iter < iterations; iter++) {
                 if (opt.progress) opt.progress(++progress_done, progress_total);
@@ -421,17 +652,28 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
                     const double denom = squared + opt.irls_sigma_radians * opt.irls_sigma_radians;
                     weights[e] = opt.irls_sigma_radians * opt.irls_sigma_radians / (denom * denom);
                 }
+                for (size_t k = 0; k < ng; k++) {
+                    if (!active_grav[k]) continue;
+                    const auto& g = grav_items[k];
+                    double angle = 0.0;
+                    grav_target[k] = rotation_average_detail::gravityError(
+                        out.rotations[g.image], g.up, up_w, angle);
+                    const double s2 = g.sigma * g.sigma;
+                    const double denom = angle * angle + s2;
+                    grav_weights[k] = opt.gravity_weight * s2 / (denom * denom);
+                }
                 bool done = false;
-                if (!solveNormal(target, weights) || !acceptStep(Stage::GemanMcClure, done)) return false;
+                if (!solveNormal(target, weights, grav_target, grav_weights) ||
+                    !acceptStep(Stage::GemanMcClure, done)) return false;
                 if (done) return true;
             }
             return true;
         };
         const bool l1_converged = solveL1();
         const bool irls_converged = solveIrls();
-        return l1_converged && irls_converged;
+        return std::make_pair(l1_converged && irls_converged, active_grav);
     };
-    const bool first_converged = solve();
+    const auto first = solve();
     bool removed = false;
     for (size_t e : order) {
         const auto& p = db.pairs[e];
@@ -442,7 +684,24 @@ inline RotationAverageResult averageViewRotations(const MatchesDatabase& db,
             removed = true;
         }
     }
-    out.converged = removed ? solve() : first_converged;
+    for (size_t k = 0; k < ng; k++) {
+        if (!first.second[k]) continue;
+        double angle = 0.0;
+        rotation_average_detail::gravityError(out.rotations[grav_items[k].image],
+                                              grav_items[k].up, up_w, angle);
+        if (angle > opt.gravity_max_error_radians) {
+            out.gravity_accepted[k] = 0;
+            removed = true;
+        }
+    }
+    if (removed) {
+        const auto second = solve();
+        out.converged = second.first;
+        out.gravity_accepted = second.second;
+    } else {
+        out.converged = first.first;
+        out.gravity_accepted = first.second;
+    }
     return out;
 }
 
@@ -474,7 +733,20 @@ inline RotationAverageResult averageRigViewRotations(const MatchesDatabase& db,
         frame_views[i].pose.R = mul(mul(transpose(layout.sensor_from_rig[b].R), views[i].pose.R),
                                    layout.sensor_from_rig[a].R);
     }
-    RotationAverageResult out = averageViewRotations(frames, frame_views, opt);
+    RotationAverageOptions frame_opt = opt;
+    std::vector<RotationGravityPrior> frame_gravity;
+    if (opt.gravity && !opt.gravity->empty()) {
+        frame_gravity.reserve(opt.gravity->size());
+        for (const RotationGravityPrior& g : *opt.gravity) {
+            if (g.image >= n || !rotation_average_detail::finiteVec3(g.up) ||
+                !(g.up.norm() > 1e-12) || !(g.sigma > 0) || !std::isfinite(g.sigma))
+                throw std::invalid_argument("rotation averaging: invalid gravity prior");
+            frame_gravity.push_back(
+                {frame[g.image], mul(transpose(layout.sensor_from_rig[g.image].R), g.up), g.sigma});
+        }
+        frame_opt.gravity = &frame_gravity;
+    }
+    RotationAverageResult out = averageViewRotations(frames, frame_views, frame_opt);
     const auto frame_rotations = out.rotations;
     const auto frame_components = out.component;
     for (uint32_t image = 0; image < n; image++) {
