@@ -17,7 +17,6 @@
 #include "sh_quant.slang"
 #include "sh_vjp.slang"
 #include "view_color.slang"
-#include "atomic_float.slang"
 #include "proj_bwd_common.slang"
 #include "optim_quant.slang"
 

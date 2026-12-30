@@ -2,6 +2,7 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/Version.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
@@ -129,7 +130,7 @@ void GuiApp::draw_menu_bar() {
         ImGui::Separator();
         if (ui::BeginMenu(msg::menu_about)) {
             ui::Text(spirula::i18n::msg::brand::product);
-            ui::Text(msg::about_version, {SS_VERSION});
+            ui::Text(msg::about_version, {spirula::kVersion});
             ui::TextDisabled(spirula::i18n::msg::brand::about_line);
             ui::TextDisabledRaw("github.com/harry7557558/spirulae-splat");
             ui::TextDisabled(msg::about_licenses);

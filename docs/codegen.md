@@ -155,8 +155,9 @@ and an individual `.cuh` without ODR violations.
 python3 tools/codegen/generate_vulkan_stubs.py <build-vulkan-dir> <output.cpp>
 ```
 
-Link-probes `csrc_portable`'s objects against `libss_backend_vulkan.a`,
-collects undefined C++ symbols, finds each function's declaration in the
+Link-probes `csrc_portable`'s objects against `libss_backend_vulkan.a`
+and `libss_vk_shaders_embedded.a`, collects undefined C++ symbols, finds
+each function's declaration in the
 per-kernel `.cuh` headers, and emits one **throwing** definition per function
 (`backend/vulkan/kernels/TrainingStubs.gen.cpp`). This lets the portable
 engine link today and lose stubs one module at a time as ports land.

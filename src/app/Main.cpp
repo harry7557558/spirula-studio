@@ -11,6 +11,7 @@
 #include "app/CrashLog.h"
 #include "app/OwnWeights.h"
 #include "app/Tools.h"
+#include "app/Version.h"
 #include "app/VulkanLayers.h"
 #include "app/cli/UsageError.h"
 #include "core/LicenseTexts.h"
@@ -233,7 +234,7 @@ const Tool* tool_from_argv0(const char* argv0) {
 }
 
 void print_usage() {
-    std::printf("Spirula Studio " SS_VERSION "\n\n");
+    std::printf("Spirula Studio %s\n\n", spirula::kVersion);
 #ifdef SS_TOOL_GUI
     std::printf("  spirula                        %s\n",
                 cmsg::usage_open_app.get());
@@ -448,7 +449,7 @@ int main(int argc, char** argv) {
         }
         if (a == "--version" || a == "-v") {
             if (argc > 2) return app::unexpected_argument(argv[2]);
-            std::printf("%s\n", SS_VERSION);
+            std::printf("%s\n", spirula::kVersion);
             return 0;
         }
         // What take_lang_arg() leaves behind: the flag with no value after it.

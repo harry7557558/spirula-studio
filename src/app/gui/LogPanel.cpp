@@ -3,6 +3,7 @@
 #include "app/gui/GuiApp.h"
 
 #include "app/RunLog.h"
+#include "app/Version.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/SfmOptions.h"
 #include "app/gui/Ui.h"
@@ -70,7 +71,7 @@ void GuiApp::write_run_settings(std::ofstream& f) {
 
     out += runlog::run_heading();
     line("run_started", runlog::file_stamp());
-    line("spirula_version", SS_VERSION);
+    line("spirula_version", spirula::kVersion);
     line("engine", effective_engine() == Engine::BuiltIn ? "builtin" : "colmap");
 #if defined(SS_BUILD_SAM) || defined(SS_TOOL_SFM) || defined(SS_BACKEND_VULKAN)
     line("native_device", _native_device_uuid.empty() ? "auto" : _native_device_uuid);

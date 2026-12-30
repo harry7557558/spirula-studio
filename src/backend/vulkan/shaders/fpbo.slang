@@ -22,7 +22,6 @@
 #include "sh_vjp.slang"
 #include "view_color.slang"
 #include "sb_cells.slang"
-#include "atomic_float.slang"
 #include "proj_bwd_common.slang"
 #include "optim_quant.slang"
 #include "screen_size_hinge.slang"

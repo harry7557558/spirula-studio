@@ -15,10 +15,10 @@
 # below, CMAKE_CURRENT_LIST_DIR is the *caller's* directory, not this one.
 set(SS_SPIRV_LIST_DIR ${CMAKE_CURRENT_LIST_DIR})
 #
-# ss_setup_spirv(<shared_dir> <vk_dir> <slangc> <spirv_dir> <embed_cpp> <out_sources> <debug>)
+# ss_setup_spirv(<shared_dir> <vk_dir> <slangc> <spirv_dir> <embed_cpp> <out_target> <debug>)
 # <shared_dir> is src/shaders (device math shared with CUDA), <vk_dir> the Vulkan
-# entry points; <out_sources> gets the embed's sources for ss_backend_vulkan.
-function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources debug)
+# entry points; <out_target> gets the archive to link from ss_backend_vulkan.
+function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_target debug)
     # The host tool is shared with the SfM module (cmake/SsSfm.cmake), so
     # it is built by SsSlang.cmake rather than here.
     ss_build_spirv_tool(tool_exe)
@@ -119,8 +119,8 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources
 
     # The embed fails on a kernel with no row in the step-timing table.
     set(_timing_table ${SS_SRC}/engine/StepTimingTable.h)
-    ss_embed_spirv(_embed_sources ${embed_cpp} ${spirv_dir}/blobs.txt
+    ss_embed_spirv(_embed_target ${embed_cpp} ${spirv_dir}/blobs.txt
         "Embedding SPIR-V (${blob_count} blobs)" BLOBS ${blob_outputs}
         FLAGS --timing-table ${_timing_table} DEPENDS ${_timing_table})
-    set(${out_sources} ${_embed_sources} PARENT_SCOPE)
+    set(${out_target} ${_embed_target} PARENT_SCOPE)
 endfunction()

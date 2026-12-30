@@ -3,6 +3,7 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/Version.h"
 #include "app/gui/Artwork.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Icons.h"
@@ -257,7 +258,7 @@ void GuiApp::draw_status_bar() {
     } else {
         ui::TextDisabled(i18n::msg::brand::product);
         ImGui::SameLine();
-        ui::TextDisabledRaw(SS_VERSION);
+        ui::TextDisabledRaw(spirula::kVersion);
     }
 
     // Activity and the log switch, at the right end.
