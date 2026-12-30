@@ -66,7 +66,8 @@ struct SensorGroupState {
     bool ok = false;          // an extrinsic to use
     bool from_pairs = false;  // ... calibrated from two-view rotations alone
     bool gravity = false;     // ... refined with gravity from a model
-    bool up_sign_ok = false;  // sign of X settled against camera upright (-Y)
+    bool up_sign_ok = false;  // sign of gravityUp settled against camera upright (-Y)
+    double up_sign = 1.0;     // applied in gravityUp only so X stays a proper rotation
     ExtrinsicFit fit;
     Mat3 X = mat3Identity();  // camera <- IMU
     double sign = 1.0;        // gyro integration sign
@@ -397,8 +398,9 @@ public:
             st.gravity = false;
             st.X = st.fit.R_ci;
             st.sign = st.fit.gyro_sign;
+            st.up_sign = 1.0;
             st.up_sign_ok = false;
-            // Settle X vs -X early when frames average within 60 deg of upright/inverted.
+            // Settle gravity sign separately so st.X stays a proper rotation across lenses.
             if (tl.hasUp() && !st.fit.degenerate) {
                 double upright = 0.0;
                 int n_up = 0;
@@ -409,9 +411,10 @@ public:
                     upright -= mul(st.X, v.up).y;
                     n_up++;
                 }
-                const bool settled = n_up >= 3 && std::fabs(upright) >= 0.5 * n_up;
-                if (settled && upright < 0.0) st.X = mat3Scale(st.X, -1.0);
-                st.up_sign_ok = settled;
+                if (n_up >= 3 && std::fabs(upright) >= 0.5 * n_up) {
+                    st.up_sign = upright < 0.0 ? -1.0 : 1.0;
+                    st.up_sign_ok = true;
+                }
             }
         }
         preint_.clear();
@@ -469,7 +472,7 @@ public:
         return out;
     }
 
-    bool declaredUp(uint32_t img, Vec3& u) const override {
+    bool gravityUp(uint32_t img, Vec3& u) const override {
         if (!opt_.up || level_off_ || !has(img)) return false;
         std::lock_guard<std::mutex> lk(mu_);
         const SensorGroupState& st = groups_[(size_t)grp_[img]];
@@ -478,7 +481,7 @@ public:
         if (!tl.hasUp()) return false;
         const UpVote v = tl.upAt(time(img), 0.25, st.sign);
         if (!v.ok) return false;
-        const Vec3 up = mul(st.X, v.up);
+        const Vec3 up = mul(st.X, v.up) * st.up_sign;
         const double n = up.norm();
         if (!(n > 1e-12) || !std::isfinite(up.x) || !std::isfinite(up.y) || !std::isfinite(up.z))
             return false;
@@ -656,6 +659,7 @@ private:
         st.sign = fit.gyro_sign;
         st.ok = true;
         st.gravity = true;
+        st.up_sign = 1.0;
         st.up_sign_ok = true;
         st.from_pairs = false;
         st.frames_at_calib = (int)idx.size();
@@ -676,6 +680,7 @@ private:
             std::vector<UpVote> up;
             for (size_t k : by_group[g]) up.push_back(frames[k].up);
             st.X = settleExtrinsicSign(st.X, up, *caps_[(size_t)st.capture].timeline, st.sign);
+            st.up_sign = 1.0;
         }
         UpConsensus up;
         for (int pass = 0; pass < 2; pass++) {

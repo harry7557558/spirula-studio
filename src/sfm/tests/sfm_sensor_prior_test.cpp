@@ -22,6 +22,7 @@
 #include "sfm/geometry/KnownRotation.h"
 #include "sfm/geometry/TwoView.h"
 #include "sfm/map/SensorPriors.h"
+#include "sfm/map/TrackPriors.h"
 #include "sfm/tests/SyntheticTelemetry.h"
 #include "sfm/tests/TestMain.h"
 
@@ -225,14 +226,17 @@ static void testTelemetryPriors() {
         check(e < 1.0, "pair calibration: extrinsic within 1 deg");
         check(src.timeOffsets()[0].found && std::fabs(src.timeOffsets()[0].offset - sc.clock_offset) < 0.006,
               "pair calibration: clock offset recovered");
-        // Pre-mapping declaredUp agrees with the model's world up in camera frame and obeys disableLevel.
-        if (g.up_sign_ok) {
+        // Pre-mapping gravityUp agrees with world up in camera frame without polluting declaredUp.
+        check(g.up_sign_ok, "pair calibration: gravity sign settled");
+        {
             const Vec3 up_w = mul(transpose(M.R), Vec3{0, 0, 1});
             std::vector<double> errs;
             double worst_up = 0.0;
+            bool leaked_declared = false;
             for (uint32_t k = 0; k < ids.size(); k++) {
                 Vec3 u;
-                if (!src.declaredUp(k, u)) continue;
+                if (src.declaredUp(k, u)) leaked_declared = true;
+                if (!src.gravityUp(k, u)) continue;
                 const Vec3 truth_u = mul(rec.images.at(ids[k]).pose.R, up_w);
                 const double ang = angleDeg(u, truth_u);
                 errs.push_back(ang);
@@ -240,20 +244,112 @@ static void testTelemetryPriors() {
             }
             std::sort(errs.begin(), errs.end());
             const double median_up = errs.empty() ? 180.0 : errs[errs.size() / 2];
-            std::printf("pair declaredUp: %zu/%zu frames, median %.2f deg, worst %.2f deg\n",
+            std::printf("pair gravityUp: %zu/%zu frames, median %.2f deg, worst %.2f deg\n",
                         errs.size(), ids.size(), median_up, worst_up);
+            check(!leaked_declared, "pair calibration: raw IMU up not exposed via declaredUp");
+            // Raw per-frame accel votes exceed levelCheck's 5 deg gate on this fixture.
             check(errs.size() >= ids.size() / 2 && median_up < 5.0 && worst_up < 12.0,
-                  "pair calibration: declaredUp matches camera-frame gravity");
+                  "pair calibration: gravityUp matches camera-frame gravity");
+            std::vector<uint32_t> remap{1, 0};
+            RemappedPriorSource sub(src, remap);
+            Vec3 remapped_u;
+            check(!sub.declaredUp(0, remapped_u) && sub.gravityUp(0, remapped_u),
+                  "RemappedPriorSource forwards gravityUp without leaking declaredUp");
             SensorPriorOptions no_up = po;
             no_up.up = false;
             TelemetryPriors muted({cap}, names, cams, no_up);
             muted.calibrateFromPairs(obs);
             Vec3 ignored;
-            check(!muted.declaredUp(0, ignored), "declaredUp disabled when opt.up is false");
+            check(!muted.gravityUp(0, ignored), "gravityUp disabled when opt.up is false");
             TelemetryPriors off({cap}, names, cams, po);
             off.calibrateFromPairs(obs);
             off.disableLevel();
-            check(!off.declaredUp(0, ignored), "declaredUp cleared by disableLevel");
+            check(!off.gravityUp(0, ignored), "gravityUp cleared by disableLevel");
+        }
+        // TrackPriors over TelemetryPriors keeps declaredUp clean for Mapper::levelCheck (5 deg).
+        {
+            slam::Trajectory tr;
+            tr.fps = cap.fps;
+            tr.lens_from_file = true;
+            tr.lenses.emplace_back();
+            const size_t half = ids.size() / 2;
+            slam::TrackedChunk ch;
+            ch.first = 0;
+            ch.last = half - 1;
+            ch.metric = true;
+            ch.upright = true;
+            tr.chunks.push_back(ch);
+            for (size_t k = 0; k < half; k++) {
+                const Pose& p = rec.images.at(ids[k]).pose;
+                slam::TrackedFrame fr;
+                fr.index = sensor_detail::stemIndex(names[k]);
+                fr.t = (double)fr.index / cap.fps;
+                fr.chunk = 0;
+                fr.status = slam::FrameStatus::Tracked;
+                fr.R = mul(p.R, transpose(M.R));
+                fr.c = mul(M.R, cameraCenter(p));
+                tr.frames.push_back(fr);
+            }
+            TrackPriors over({TrackFile{"", tr}}, names, &src);
+            bool track_ok = true;
+            int checked = 0;
+            Vec3 u;
+            for (uint32_t k = 0; k < ids.size(); k++) {
+                const bool got = over.declaredUp(k, u);
+                if (k >= half) {
+                    if (got) track_ok = false;
+                    continue;
+                }
+                if (!got) { track_ok = false; continue; }
+                const Vec3 truth_u = mul(rec.images.at(ids[k]).pose.R, mul(transpose(M.R), Vec3{0, 0, 1}));
+                if (angleDeg(u, truth_u) > 5.0) track_ok = false;
+                checked++;
+            }
+            Vec3 imu_u;
+            check(track_ok && checked == (int)half && over.gravityUp(0, imu_u),
+                  "TrackPriors over TelemetryPriors keeps true poses inside 5 deg declaredUp");
+        }
+        // Two lenses 180 deg apart in roll must keep proper cross-lens rotations.
+        {
+            const Mat3 roll180{-1, 0, 0, 0, -1, 0, 0, 0, 1};
+            std::vector<std::string> dual_names;
+            std::vector<uint32_t> dual_cams;
+            std::vector<PairRotationObs> dual_obs;
+            dual_names.reserve(2 * ids.size());
+            dual_cams.reserve(2 * ids.size());
+            for (uint32_t k = 0; k < ids.size(); k++) {
+                dual_names.push_back("cam0/" + names[k]);
+                dual_cams.push_back(1);
+                dual_names.push_back("cam1/" + names[k]);
+                dual_cams.push_back(2);
+            }
+            for (uint32_t k = 0; k + 1 < ids.size(); k++) {
+                const Pose& a = rec.images.at(ids[k]).pose;
+                const Pose& b = rec.images.at(ids[k + 1]).pose;
+                const Mat3 R_ji0 = mul(b.R, transpose(a.R));
+                const Mat3 R_ji1 = mul(mul(roll180, b.R), transpose(mul(roll180, a.R)));
+                dual_obs.push_back({2 * k, 2 * (k + 1), R_ji0});
+                dual_obs.push_back({2 * k + 1, 2 * (k + 1) + 1, R_ji1});
+            }
+            TelemetryPriors dual({cap}, dual_names, dual_cams, po);
+            dual.calibrateFromPairs(dual_obs);
+            const auto& gs = dual.groups();
+            const bool groups_ok = gs.size() == 2 && gs[0].ok && gs[1].ok &&
+                                   gs[0].up_sign_ok && gs[1].up_sign_ok &&
+                                   gs[0].up_sign * gs[1].up_sign < 0.0 &&
+                                   det3(gs[0].X) > 0.0 && det3(gs[1].X) > 0.0;
+            int cross_bad = 0, cross_n = 0;
+            for (uint32_t k = 0; k < ids.size(); k++) {
+                const Pose& p = rec.images.at(ids[k]).pose;
+                const Mat3 truth = mul(mul(roll180, p.R), transpose(p.R));
+                Mat3 R;
+                double sig = 0;
+                if (!dual.relativeRotation(2 * k, 2 * k + 1, R, sig)) { cross_bad++; continue; }
+                cross_n++;
+                if (det3(R) <= 0.0 || angleDeg(R, truth) >= 1.0) cross_bad++;
+            }
+            check(groups_ok && cross_n == (int)ids.size() && cross_bad == 0,
+                  "two-lens opposite roll keeps proper cross-lens rotations");
         }
     }
     {
@@ -913,13 +1009,13 @@ static void testAttitudeWithoutAccel() {
           "no accel, undeclared: rotations without a vertical");
     check(!b.has_up && !b.gravity && b.pf.ups.empty() && !b.st.up_ok, "no accel, undeclared: no up");
 
-    // Pre-mapping declaredUp requires both a calibrated group and an up source.
+    // Pre-mapping gravityUp requires both a calibrated group and an up source.
     {
         Telemetry t = synthesize(sc, R_ci);
         const TelemetryCheck c = telemetry_check(t);
         SensorTimeline tl;
         std::string err;
-        check(tl.init(t, c, err), "declaredUp undeclared: timeline init");
+        check(tl.init(t, c, err), "gravityUp undeclared: timeline init");
         SensorCapture cap;
         cap.fps = 24;
         cap.timeline = &tl;
@@ -927,7 +1023,7 @@ static void testAttitudeWithoutAccel() {
         std::vector<uint32_t> cams = {1, 1, 1};
         TelemetryPriors uncalib({cap}, names, cams, SensorPriorOptions());
         Vec3 u;
-        check(!uncalib.declaredUp(0, u), "declaredUp false before calibration or without up source");
+        check(!uncalib.gravityUp(0, u), "gravityUp false before calibration or without up source");
     }
 
     // With an accelerometer the declaration is not read: a wrong one changes nothing.
