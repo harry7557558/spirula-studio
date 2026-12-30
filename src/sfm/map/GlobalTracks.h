@@ -112,7 +112,7 @@ inline GlobalTracks buildGlobalTracks(const MatchesDatabase& db,
         return a.feature < b.feature;
     });
 
-    // Emit conflict-free components directly and reuse `parent` for compact conflict IDs.
+    // `parent` becomes the compact conflict ID; tracks keep component order, which seeds positioning.
     const size_t min_len = std::max<size_t>(2, min_views);
     struct ConflictComp { size_t begin, end; };
     std::vector<ConflictComp> conflicts;
@@ -125,13 +125,6 @@ inline GlobalTracks buildGlobalTracks(const MatchesDatabase& db,
             end++;
         }
         if (!has_dup) {
-            if (end - begin < min_len) {
-                out.too_short++;
-            } else {
-                for (size_t i = begin; i < end; i++)
-                    out.observations.push_back({items[i].image, items[i].feature});
-                out.offsets.push_back(out.observations.size());
-            }
             for (size_t i = begin; i < end; i++) parent[items[i].vertex] = UINT32_MAX;
         } else {
             const uint32_t cid = (uint32_t)conflicts.size();
@@ -140,7 +133,24 @@ inline GlobalTracks buildGlobalTracks(const MatchesDatabase& db,
         }
         begin = end;
     }
-    if (conflicts.empty()) return out;
+    const auto emit_clean = [&](size_t begin, size_t stop) {
+        while (begin < stop) {
+            size_t end = begin + 1;
+            while (end < stop && items[end].root == items[begin].root) end++;
+            if (end - begin < min_len) {
+                out.too_short++;
+            } else {
+                for (size_t i = begin; i < end; i++)
+                    out.observations.push_back({items[i].image, items[i].feature});
+                out.offsets.push_back(out.observations.size());
+            }
+            begin = end;
+        }
+    };
+    if (conflicts.empty()) {
+        emit_clean(0, items.size());
+        return out;
+    }
 
     // Collect links only for conflicting components, then bucket in-place via CSR.
     const uint32_t num_conflicts = (uint32_t)conflicts.size();
@@ -187,6 +197,7 @@ inline GlobalTracks buildGlobalTracks(const MatchesDatabase& db,
     for (uint32_t c = 0; c < num_conflicts; c++) {
         cancel::check();
         const size_t begin = conflicts[c].begin, end = conflicts[c].end;
+        emit_clean(c ? conflicts[c - 1].end : 0, begin);
         const size_t count = end - begin;
         const size_t link_begin = link_offsets[c], link_end = link_offsets[c + 1];
         local_by_vertex.resize(count);
@@ -300,6 +311,7 @@ inline GlobalTracks buildGlobalTracks(const MatchesDatabase& db,
             out.offsets.push_back(out.observations.size());
         }
     }
+    emit_clean(conflicts.back().end, items.size());
     return out;
 }
 
