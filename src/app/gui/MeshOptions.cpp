@@ -121,6 +121,8 @@ void GuiApp::draw_mesh_options() {
     if (filter.show(Source, Basic, "checkpoint ply", msg::mesh_source, &msg::mesh_source_help)) {
         path("##meshsrc", job.checkpoint, PickAction::MeshSource, msg::mesh_pick_model, msg::mesh_source_help, true);
         ui::TextDisabled(msg::mesh_drop_hint);
+        if (mesh_preset_tip_due())
+            ui::TextColoredWrapped(kWarn, help::tip_meshing_preset, {preset_label("meshing")});
     }
     if (filter.show(Photos, Basic, "no-data cameras", msg::mesh_use_photos, &msg::mesh_use_photos_help)) {
         ui::Checkbox(msg::mesh_use_photos, &job.use_data);

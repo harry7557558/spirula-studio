@@ -459,16 +459,18 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
     }
 
     if (s.sfm.geometry.enable) {
-        const std::string own =
-            caps.own_weights_missing ? caps.own_weights_missing(s.sfm.geometry.model) : "";
+        const std::string model =
+            caps.geometry_model ? caps.geometry_model(s.sfm.geometry.model) : s.sfm.geometry.model;
+        const std::string own = caps.own_weights_missing ? caps.own_weights_missing(model) : "";
         if (!caps.geometry)
             out.push_back(issue_of(msg::chk_geometry_unavailable, kSt, true));
         else if (!own.empty())
             out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, own));
-        else if (caps.geometry_model_ready &&
-                 !caps.geometry_model_ready(s.sfm.geometry.model))
-            out.push_back(issue_of(msg::chk_geometry_model_missing, kSt, true,
-                                   s.sfm.geometry.model));
+        else if (caps.geometry_model_ready && !caps.geometry_model_ready(model))
+            out.push_back(issue_of(caps.geometry_file_missing && caps.geometry_file_missing(model)
+                                       ? msg::chk_geometry_file_missing
+                                       : msg::chk_geometry_model_missing,
+                                   kSt, true, model));
     }
 
     const std::string dense_own = s.sfm.dense.enable && caps.own_weights_missing
@@ -742,7 +744,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
             return false;
         }
         dataset_adapt_preset(name, sources, settings.sfm, settings.colmap,
-                             ffmpeg_exe);
+                             settings.border_enable, ffmpeg_exe);
     } else {
         // A preset decides everything the capture does not, and what the
         // capture does decide is the sphere to warp and the lens of its

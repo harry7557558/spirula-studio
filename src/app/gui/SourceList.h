@@ -129,12 +129,13 @@ void apply_capture_order(const std::vector<PrepInput>& sources, ColmapJob& colma
 void apply_capture_defaults(std::vector<PrepInput>& sources, SfmJob& sfm,
                             ColmapJob& colmap);
 
-// What a built-in dataset preset has to ask the capture itself: a 360 camera
-// writes either two fisheye circles or a 2:1 panorama, and only its frames
-// say which -- so it lives here, with the other answers that need a probe.
+// What a built-in preset asks the capture itself: whether a 360 camera wrote
+// two fisheye circles or a 2:1 panorama, and whether a lens left half a
+// panorama black, which turns `border_enable` (Remove fixed areas) back on.
 void dataset_adapt_preset(const std::string& preset,
                           std::vector<PrepInput>& sources, SfmJob& sfm,
-                          ColmapJob& colmap, const std::string& ffmpeg_exe);
+                          ColmapJob& colmap, bool& border_enable,
+                          const std::string& ffmpeg_exe);
 
 // ... and the part that must survive a preset applied afterwards: the lens a
 // capture is KNOWN to need wins over the one a preset carries, because a

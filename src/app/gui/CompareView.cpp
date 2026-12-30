@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 
@@ -51,27 +52,26 @@ std::string promotion_error(const SplatViewer& source, bool editing) {
     return {};
 }
 
-// The placement, as the row-major 3x4 similarity ViewportPanel takes.
-// `base_*` is the alignment onto the first model's frame; the hand
-// adjustment applies after it.
-void placement_matrix(const float euler_deg[3], float scale,
-                      const float offset[3], float base_scale,
-                      const float base_offset[3], float out[12]) {
-    const float k = 3.14159265358979f / 180.0f;
-    const float cx = std::cos(euler_deg[0]*k), sx = std::sin(euler_deg[0]*k);
-    const float cy = std::cos(euler_deg[1]*k), sy = std::sin(euler_deg[1]*k);
-    const float cz = std::cos(euler_deg[2]*k), sz = std::sin(euler_deg[2]*k);
-    const float R[9] = {
-        cz*cy,  cz*sy*sx - sz*cx,  cz*sy*cx + sz*sx,
-        sz*cy,  sz*sy*sx + cz*cx,  sz*sy*cx - cz*sx,
-          -sy,             cy*sx,             cy*cx};
-    for (int r = 0; r < 3; r++) {
-        for (int c = 0; c < 3; c++)
-            out[r*4 + c] = scale * base_scale * R[r*3 + c];
-        out[r*4 + 3] = offset[r] + scale * (R[r*3+0]*base_offset[0] +
-                                            R[r*3+1]*base_offset[1] +
-                                            R[r*3+2]*base_offset[2]);
-    }
+// Hand placement (X then Y then Z rotation, uniform scale, translation) as Sim3.
+spirula::Sim3 hand_placement(const float euler_deg[3], float scale,
+                             const float offset[3]) {
+    const double k = 3.14159265358979323846 / 180.0;
+    const double cx = std::cos(euler_deg[0] * k), sx = std::sin(euler_deg[0] * k);
+    const double cy = std::cos(euler_deg[1] * k), sy = std::sin(euler_deg[1] * k);
+    const double cz = std::cos(euler_deg[2] * k), sz = std::sin(euler_deg[2] * k);
+    spirula::Sim3 T;
+    T.s = (double)scale;
+    T.R[0] = cz*cy; T.R[1] = cz*sy*sx - sz*cx; T.R[2] = cz*sy*cx + sz*sx;
+    T.R[3] = sz*cy; T.R[4] = sz*sy*sx + cz*cx; T.R[5] = sz*sy*cx - cz*sx;
+    T.R[6] = -sy;   T.R[7] = cy*sx;            T.R[8] = cy*cx;
+    for (int r = 0; r < 3; r++) T.t[r] = (double)offset[r];
+    return T;
+}
+
+std::string fmt_num(double v, int digits) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.*f", digits, v);
+    return buf;
 }
 
 std::string display_name(const std::string& path) {
@@ -98,7 +98,7 @@ void CompareView::take_engine() {
 }
 
 int CompareView::claim_slot() {
-    for (int i = 0; i < kMaxEngineScenes; i++)
+    for (int i = 0; i < kMaxEngineScenes - 5; i++)
         if (!(_slots_used & (1u << i))) {
             _slots_used |= 1u << i;
             return i;
@@ -169,6 +169,7 @@ void CompareView::remove(int index) {
     else if (_render_index > index) _render_index--;
     if (_edit_index == index) end_edit(false);
     else if (_edit_index > index) _edit_index--;
+    if (index == 0 && count() > 1) rebase_alignment(1);
     Model& m = *_models[index];
     m.panel.detach();
     m.panel.destroy_gl();
@@ -179,6 +180,15 @@ void CompareView::remove(int index) {
     if (index == 0) _overlay_key.clear();
 }
 
+void CompareView::rebase_alignment(int index) {
+    Model& first = *_models[(size_t)index];
+    const spirula::Sim3 back = file_to_first_of(first).inverse();
+    first.file_to_first = spirula::Sim3();
+    if (back.is_identity()) return;
+    for (int i = 0; i < count(); i++)
+        if (i != index) _models[(size_t)i]->file_to_first = back * _models[(size_t)i]->file_to_first;
+}
+
 void CompareView::move(int index, int dir) {
     const int to = index + dir;
     if (index < 0 || index >= count() || to < 0 || to >= count()) return;
@@ -186,11 +196,13 @@ void CompareView::move(int index, int dir) {
     else if (_edit_index == to) _edit_index = index;
     if (_render_index == index) _render_index = to;
     else if (_render_index == to) _render_index = index;
+    if (index == 0 || to == 0) rebase_alignment(index == 0 ? to : index);
     std::swap(_models[index], _models[to]);
     if (index == 0 || to == 0) _overlay_key.clear();
 }
 
 void CompareView::close() {
+    cancel_auto_align();
     _render_when_ready = false;
     _render_project.clear();
     end_render();
@@ -216,6 +228,7 @@ void CompareView::close() {
 }
 
 void CompareView::destroy_gl() {
+    release_inspection();
     for (auto& m : _models) {
         m->panel.detach();
         m->panel.destroy_gl();
@@ -226,6 +239,8 @@ std::vector<std::string> CompareView::drain_log() {
     std::vector<std::string> out;
     for (auto& m : _models)
         for (auto& s : m->src.drain_log()) out.push_back(std::move(s));
+    if (_inspection)
+        for (auto& s : _inspection->src.drain_log()) out.push_back(std::move(s));
     for (auto& s : _edit.drain_log()) out.push_back(std::move(s));
     for (auto& s : _render.drain_log()) out.push_back(std::move(s));
     for (auto& s : _log) out.push_back(std::move(s));
@@ -270,7 +285,7 @@ void CompareView::attach(Model& m) {
             // trained; a training session cannot, so only this path offers the
             // controls.
             m.panel.enable_scene_options(
-                m.src.render_config().primitive, m.src.sh_degree(),
+                m.src.render_config().primitive, m.src.sh_degree(), m.src.sb_lobes(),
                 m.src.gamut(), m.src.transfer(), m.src.linear_color(),
                 [&m](const char* g, int t, bool lin) {
                     m.src.set_color_space(g, t, lin);
@@ -283,6 +298,7 @@ void CompareView::attach(Model& m) {
     m.moved = moved == _saved_moves.end() ? spirula::Sim3() : moved->second;
     m.attached = true;
     m.up_known = false;
+    if (&m == _inspection.get()) return;
     // Land on whatever the panes already showing are looking at, so a model
     // added to a view in progress does not arrive facing somewhere else.
     for (auto& o : _models)
@@ -328,22 +344,30 @@ void CompareView::ensure_viewer_overlay() {
 
 void CompareView::update_placements() {
     if (_models.empty()) return;
-    const SplatViewer& ref = _models[0]->src;
-    const bool ref_ready = ref.ready();
-    const float u0 = ref.frame_unit();
-    const float* c0 = ref.frame_center();
+    Model& first = *_models[0];
+    const bool first_ready = first.src.ready() && first.src.frame_unit() > 1e-20f;
+    // A dataset's frame can also be turned, by the parsers' levelling.
+    auto file_to_drawn = [this](Model& m) {
+        float a[12];
+        m.panel.levelling_undone(a);
+        return spirula::Sim3::from_3x4(a) * file_to_norm_of(m);
+    };
     for (auto& m : _models) {
-        float base_scale = 1.0f, base_offset[3] = {0, 0, 0};
+        spirula::Sim3 base;
         // Alignment is the two frames' difference expressed in the first
         // model's units; both have to be fitted before it means anything.
-        if (m->align && ref_ready && m->src.ready() && u0 > 1e-20f) {
-            base_scale = m->src.frame_unit() / u0;
-            for (int i = 0; i < 3; i++)
-                base_offset[i] = (m->src.frame_center()[i] - c0[i]) / u0;
+        if (m->align && m.get() != &first && first_ready && m->src.ready()) {
+            const double u0 = first.src.frame_unit();
+            const float *c0 = first.src.frame_center(), *ci = m->src.frame_center();
+            if (!m->file_to_first.is_identity()) {
+                base = file_to_drawn(first) * m->file_to_first * file_to_drawn(*m).inverse();
+            } else {
+                base.s = m->src.frame_unit() / u0;
+                for (int i = 0; i < 3; i++) base.t[i] = ((double)ci[i] - c0[i]) / u0;
+            }
         }
         float a[12];
-        placement_matrix(m->euler, m->scale, m->offset, base_scale,
-                         base_offset, a);
+        (hand_placement(m->euler, m->scale, m->offset) * base).to_3x4(a);
         m->panel.set_model_transform(a);
     }
 }
@@ -409,6 +433,7 @@ void CompareView::poll() {
     }
     for (auto& m : _models)
         if (!m->attached && m->src.ready()) attach(*m);
+    finish_auto_align();
     ensure_viewer_overlay();
     update_placements();
     for (auto& m : _models) adopt_run_up(*m);
@@ -442,6 +467,7 @@ void CompareView::poll() {
     if (_edit.active()) _edit.poll();
     sync_placements();
     if (_render_index >= 0) {
+        if (_inspection && _render.workspace_path().empty()) release_inspection();
         feed_render();
         _render.poll();
         // A project asked for with the model: now the render has its models.
@@ -633,6 +659,7 @@ CompareView::Sidebar CompareView::sidebar() const {
 }
 
 void CompareView::begin_render(int index) {
+    _render.set_render_engine(&_engine_mutex);
     _render.set_switch_to_edit([this] {
         if (_render_index >= 0) begin_edit(_render_index);
     });
@@ -675,6 +702,7 @@ void CompareView::begin_render(int index) {
 void CompareView::end_render(bool switching) {
     if (_render_index < 0) return;
     const int index = _render_index;
+    release_inspection();
     _render.close(switching);
     _render_index = -1;
     if (index < count()) _models[(size_t)index]->panel.set_image_width(0.0f);
@@ -832,7 +860,10 @@ void CompareView::feed_render() {
         }
         float e[12];
         m.panel.edit_transform(e);
-        v.norm_to_world = v.norm_to_world * spirula::Sim3::from_3x4(e);
+        // The poses are in the primary model's coordinates, which an
+        // auto-aligned model's file does not share.
+        v.norm_to_world = file_to_first_of(*_models[(size_t)_render_index]).inverse() *
+                          file_to_first_of(m) * v.norm_to_world * spirula::Sim3::from_3x4(e);
         out.push_back(std::move(si));
     }
     for (render::SourceInfo& si : out) {
@@ -868,8 +899,8 @@ spirula::Sim3 CompareView::file_to_norm_of(Model& m) {
     }
 }
 
-// The edited model's placement, in the file coordinates every open model is
-// taken to share, shown on the others too while the editor asks for it.
+// The edited model's placement, carried through the first model's coordinates
+// into each file's own, shown on the others too while the editor asks for it.
 void CompareView::sync_placements() {
     static const float kIdentity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     const bool want = _edit.active() && _edit.sync_others() && _edit_index >= 0 &&
@@ -886,11 +917,12 @@ void CompareView::sync_placements() {
     float e[12];
     a.panel.edit_transform(e);
     const spirula::Sim3 fa = file_to_norm_of(a);
-    const spirula::Sim3 placement = fa.inverse() * spirula::Sim3::from_3x4(e) * fa;
+    const spirula::Sim3 ta = file_to_first_of(a) * fa.inverse();
+    const spirula::Sim3 placement = ta * spirula::Sim3::from_3x4(e) * ta.inverse();
     for (int i = 0; i < count(); i++) {
         Model& m = *_models[(size_t)i];
         if (i == _edit_index || !m.attached) continue;
-        const spirula::Sim3 f = file_to_norm_of(m);
+        const spirula::Sim3 f = file_to_norm_of(m) * file_to_first_of(m).inverse();
         float out[12];
         (f * placement * f.inverse()).to_3x4(out);
         m.panel.set_edit_transform(out);
@@ -925,6 +957,88 @@ void CompareView::finish_edit_load() {
     else
         _edit_index = -1;
     _edit_pending.reset();
+}
+
+void CompareView::cancel_auto_align() {
+    _align_cancel = true;
+    if (_align_worker.joinable()) _align_worker.join();
+    _align_busy = false;
+    _align_jobs.clear();
+}
+
+bool CompareView::can_auto_align(int index) const {
+    return index > 0 && index < count() && !_align_busy.load() && _models[0]->src.ready() &&
+           _models[(size_t)index]->src.ready();
+}
+
+void CompareView::start_auto_align(const std::vector<int>& indices) {
+    cancel_auto_align();
+    for (int i : indices) {
+        if (!can_auto_align(i)) continue;
+        Model& m = *_models[(size_t)i];
+        m.align_status.clear();
+        m.align_failed = false;
+        AlignJob job;
+        job.load_id = m.load_id;
+        job.points = m.src.align_points();
+        job.estimate_scale = m.align_scale;
+        _align_jobs.push_back(std::move(job));
+    }
+    if (_align_jobs.empty()) return;
+    _align_first_load = _models[0]->load_id;
+    _align_cancel = false;
+    _align_busy = true;
+    _align_worker = std::thread([this, dst = _models[0]->src.align_points()] {
+        for (AlignJob& job : _align_jobs) {
+            spirula::RegisterOptions opt;
+            opt.estimate_scale = job.estimate_scale;
+            opt.cancel = &_align_cancel;
+            job.result = spirula::register_clouds(job.points.data(), (int64_t)job.points.size() / 3,
+                                                  dst.data(), (int64_t)dst.size() / 3, opt);
+            if (_align_cancel.load()) break;
+            job.done = true;
+        }
+        _align_busy = false;
+    });
+}
+
+void CompareView::finish_auto_align() {
+    if (_align_busy.load() || !_align_worker.joinable()) return;
+    _align_worker.join();
+    const std::vector<AlignJob> jobs = std::move(_align_jobs);
+    _align_jobs.clear();
+    if (_models.empty()) return;
+    // The panes may have been reordered since: file_to_first_of says where the
+    // model these were aligned to is now.
+    const auto first = std::find_if(_models.begin(), _models.end(), [this](const auto& m) {
+        return m->load_id == _align_first_load;
+    });
+    if (first == _models.end()) return;
+    for (const AlignJob& job : jobs) {
+        const auto at = std::find_if(_models.begin(), _models.end(), [&job](const auto& m) {
+            return m->load_id == job.load_id;
+        });
+        if (!job.done || at == _models.end() || at == _models.begin()) continue;
+        Model& m = **at;
+        m.align_failed = !job.result.ok;
+        if (job.result.ok) {
+            // It is between the files as they are now: a move that another
+            // pane's save left these following is in it already.
+            static const float kIdentity[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+            for (int i = 0; i < count(); i++)
+                if (i != _edit_index) _models[(size_t)i]->panel.set_edit_transform(kIdentity);
+            m.align = true;
+            m.file_to_first = file_to_first_of(**first) * job.result.T;
+            for (int k = 0; k < 3; k++) m.offset[k] = m.euler[k] = 0.0f;
+            m.scale = 1.0f;
+            m.align_status = spirula::i18n::format(
+                msg::compare_align_result,
+                {fmt_num(m.file_to_first.s, 4), fmt_num(job.result.overlap * 100.0, 0)});
+        } else {
+            m.align_status = msg::compare_align_failed.get();
+        }
+        _log.push_back(display_name(m.src.file()) + ": " + m.align_status);
+    }
 }
 
 
@@ -1029,6 +1143,16 @@ void CompareView::draw_toolbar() {
         ImGui::SameLine();
         if (ui::Checkbox(msg::compare_wipe, &_wipe) && _wipe) _link = true;
         ui::help_on_hover(msg::compare_wipe_help);
+        ImGui::SameLine();
+        std::vector<int> targets;
+        for (int i = 1; i < count(); i++)
+            if (can_auto_align(i)) targets.push_back(i);
+        ImGui::BeginDisabled(targets.empty());
+        if (ui::IconTextButton(_align_busy.load() ? msg::compare_aligning : msg::compare_auto_align,
+                               Icon::Target))
+            start_auto_align(targets);
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(msg::compare_auto_align_help);
     }
 }
 
@@ -1039,6 +1163,16 @@ void CompareView::draw_placement_popup(int index) {
     if (index > 0) {
         ui::Checkbox(msg::compare_align_first, &m.align);
         ui::help_on_hover(msg::compare_align_first_help);
+        ImGui::BeginDisabled(!can_auto_align(index));
+        if (ui::IconTextButton(_align_busy.load() ? msg::compare_aligning : msg::compare_auto_align_pane,
+                               Icon::Target))
+            start_auto_align({index});
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(msg::compare_auto_align_pane_help);
+        ImGui::SameLine();
+        ui::Checkbox(msg::compare_match_scale, &m.align_scale);
+        ui::help_on_hover(msg::compare_match_scale_help);
+        if (!m.align_status.empty()) ui::TextDisabledRaw(m.align_status);
     }
     ImGui::SetNextItemWidth(w);
     ui::SliderFloat3(msg::compare_position, m.offset, -3.0f, 3.0f, "%.3f");
@@ -1050,6 +1184,9 @@ void CompareView::draw_placement_popup(int index) {
         for (int i = 0; i < 3; i++) m.offset[i] = m.euler[i] = 0.0f;
         m.scale = 1.0f;
         m.align = true;
+        m.file_to_first = spirula::Sim3();
+        m.align_failed = false;
+        m.align_status.clear();
     }
     ImGui::Separator();
     // Deferred to the next poll(): this popup lives inside the pane it is
@@ -1173,6 +1310,12 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
     }
 
     if (!m.action_error.empty()) ui::TextDisabledRaw(m.action_error);
+    if (const std::string w = m.src.warning(); m.src.ready() && !w.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ui::TextColoredRaw(kWarn, w);
+        ImGui::PopTextWrapPos();
+    }
+    if (m.align_failed) ui::TextDisabled(msg::compare_align_failed);
 
     // The pane's title row already counts its points or triangles.
     m.panel.show_counts(false);
@@ -1212,6 +1355,39 @@ ViewportPanel* CompareView::link_master() {
     return nullptr;
 }
 
+void CompareView::release_inspection() {
+    if (!_inspection) return;
+    _inspection->panel.detach();
+    _inspection->panel.destroy_gl();
+    _inspection->src.close();
+    _inspection.reset();
+}
+
+// A library model has its own orbit camera, independent of the project's path.
+void CompareView::draw_inspection(const std::string& path, ImVec2 avail) {
+    if (_inspection && _inspection->path != path) release_inspection();
+    if (!_inspection) {
+        _inspection = std::make_unique<Model>();
+        _inspection->path = path;
+        _inspection->slot = kMaxEngineScenes - 5;
+        _inspection->src.open(path, _inspection->slot, &_engine_mutex);
+    }
+    auto& m = *_inspection;
+    if (!m.attached && m.src.ready()) attach(m);
+    ImGui::BeginChild("##workspace", avail, ImGuiChildFlags_Borders);
+    ui::TextRaw(display_name(path));
+    if (m.attached) {
+        m.panel.draw(false);
+        _render.workspace_view(m.panel, file_to_norm_of(m));
+    } else if (m.src.state() == SplatViewer::State::Failed) {
+        ui::TextColored(kErr, msg::viewer_failed);
+        ui::TextDisabledRaw(m.src.error());
+    } else {
+        ui::TextDisabled(msg::viewer_loading);
+    }
+    ImGui::EndChild();
+}
+
 void CompareView::draw(float height) {
     const int n = count();
     ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1233,6 +1409,12 @@ void CompareView::draw(float height) {
     // Rendering: the primary pane, and the camera's own view where the
     // render panel asks for it. The other models are sources, not panes.
     if (_render_index >= 0 && _render_index < n) {
+        const auto path = _render.workspace_path();
+        if (!path.empty()) {
+            draw_inspection(path, avail);
+            return;
+        }
+        release_inspection();
         using PM = render::RenderSession::PreviewMode;
         const PM mode = _render.preview_mode();
         if (mode == PM::Through) {

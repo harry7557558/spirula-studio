@@ -75,9 +75,27 @@ try {
   // Display transfer follows compositing: sRGB(0.5 * 0.8), not sRGB(0.5) * 0.8.
   if (gl.getError() || Math.abs(pixel[0] - 170) > 2)
     throw Error(`Linear compositing: pixel ${pixel}`);
+  options.isLinear = false;
+  // Drawing fewer lobes keeps the stored row stride: splat 1, the visible one,
+  // has a red lobe then a green one, and splat 0 blue ones.
+  const lobe = (r, g, b) => [0, 0, 0xbc00, 0, r, g, b, 0];   // axis -z, sharpness 0
+  renderer.setSplat({
+    count: 2, posop: new Float32Array([0, 0, 0, 0, 0, 0, 0, .8]),
+    quat: new Uint16Array([0, 0, 0, 0x3c00, 0, 0, 0, 0x3c00]),
+    scale: new Uint16Array([0x3800, 0x3800, 0x3800, 0x3c00, 0x3800, 0x3800, 0x3800, 0x3c00]),
+    fdc: new Uint16Array(6).fill(0xc000), shDegree: 0, shRest: 0, sbLobes: 2,
+    sb: new Uint16Array([lobe(0, 0, 0x3800), lobe(0, 0, 0x3800), lobe(0x3800, 0, 0), lobe(0, 0x3800, 0)].flat()),
+  });
+  for (const [lobes, lit] of [[0, [0, 0, 0]], [1, [1, 0, 0]], [2, [1, 1, 0]]]) {
+    options.sbLobes = lobes;
+    renderer.render(camera, options);
+    gl.readPixels(64, 64, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (gl.getError() || lit.some((on, c) => on ? pixel[c] < 60 : pixel[c] > 25))
+      throw Error(`Spherical-beta lobes ${lobes}: pixel ${pixel}`);
+  }
+  delete options.sbLobes;
   camera.pos = [0, 0, 0];
   camera.target = [0, 0, -1];
-  options.isLinear = false;
   let nearCases = 0;
   for (const model of ['perspective', 'orthographic', 'fisheye', 'equisolid', 'equirectangular']) {
     camera.model = model;
@@ -102,7 +120,7 @@ try {
       }
     }
   }
-  result.textContent = `PASS: ${programs} programs, ${renders} render/depth cases, linear compositing, ${nearCases} near-plane cases`;
+  result.textContent = `PASS: ${programs} programs, ${renders} render/depth cases, linear compositing, 3 lobe counts, ${nearCases} near-plane cases`;
 } catch (error) {
   result.textContent = `FAIL: ${error.stack}`;
 }

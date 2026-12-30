@@ -5,6 +5,7 @@
 #include <cctype>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <mutex>
 
 #ifdef _WIN32
+#include "app/WindowsSearchPath.h"
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX   // keep windows.h from defining min()/max() macros
@@ -27,7 +29,6 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <cstdlib>
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
@@ -655,12 +656,41 @@ ProcessDuplex::~ProcessDuplex() {
 
 
 bool command_exists(const std::string& exe) {
-    if (exe.find('\\') != std::string::npos || exe.find('/') != std::string::npos) {
+    auto file = fs::u8path(exe);
+    if (file.empty()) return false;
+    if (file.has_parent_path() || file.has_root_name()) {
         std::error_code ec;
-        return fs::is_regular_file(exe, ec);
+        return fs::is_regular_file(file, ec);
     }
-    char found[MAX_PATH];
-    return SearchPathA(nullptr, exe.c_str(), ".exe", MAX_PATH, found, nullptr) > 0;
+    if (!file.has_extension()) file += L".exe";
+    const auto in_dir = [&](const fs::path& dir) {
+        std::error_code ec;
+        return fs::is_regular_file(dir / file, ec);
+    };
+
+    std::wstring module(MAX_PATH, L'\0');
+    while (true) {
+        const DWORD n = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+        if (!n) break;
+        if (n < module.size()) {
+            if (in_dir(fs::path(std::wstring_view(module.data(), n)).parent_path())) return true;
+            break;
+        }
+        module.resize(module.size() * 2);
+    }
+
+    wchar_t dir[MAX_PATH];
+    const UINT system = GetSystemDirectoryW(dir, MAX_PATH);
+    if (system && system < MAX_PATH && in_dir(dir)) return true;
+    const UINT windows = GetWindowsDirectoryW(dir, MAX_PATH);
+    if (windows && windows < MAX_PATH && (in_dir(fs::path(dir) / L"System") || in_dir(dir)))
+        return true;
+
+    const wchar_t* path = _wgetenv(L"PATH");
+    if (path)
+        for (const auto dir : spirula::absolute_windows_path_entries(path))
+            if (in_dir(dir)) return true;
+    return false;
 }
 
 bool open_url(const std::string& url) {

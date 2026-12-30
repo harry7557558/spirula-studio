@@ -247,7 +247,8 @@ void forward_3dgs(
     bool packed,
     bool output_median,      // also emit per-pixel median depth
     int dist_type_int,       // distortion channel set (DistortionType); emits D = W*S - C^2
-    bool output_normal
+    bool output_normal,
+    int sb_lobes
 ) {
     // Read-and-clear, like the pending flags below. A stochastic frame renders
     // no median, distortion or score.
@@ -262,6 +263,7 @@ void forward_3dgs(
     output_normal = output_normal || dist_has_normal(dist_type);
     engine().primitive = primitive;
     engine().sh_degree = sh_degree;
+    engine().sb_active = sb_lobes < 0 ? ColorBasis::kMaxSbLobes : sb_lobes;
     engine().packed = packed;
     // Read-and-clear up front so a throw below cannot leave it armed for the
     // next render, which has no reason to want the transform.
@@ -353,7 +355,7 @@ void forward_3dgs(
         }
     }
 
-    const ColorBasis color{sh_degree, engine().sb_lobes};
+    const ColorBasis color = engine_color();
     const bool has_tile_mask = engine().fwd.tile_active.data_ptr() != nullptr;
     DeviceVector<float> proj_radii =
         has_tile_mask ? DeviceVector<float>() : engine().optim.radii;
@@ -686,7 +688,8 @@ void engine_debug_forward(
     // swapped in would fail every subsequent training step (tensor size
     // mismatch) and kill the session over a bad debug render.
     try {
-        forward_3dgs(engine().primitive, engine().sh_degree, engine().packed);
+        forward_3dgs(engine().primitive, engine().sh_degree, engine().packed,
+                     false, 0, false, engine().sb_active);
 
         // Copy rgb result D->H
         auto& rgb = std::get<0>(engine().fwd.renders);

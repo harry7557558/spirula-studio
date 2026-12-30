@@ -187,7 +187,11 @@ struct BatchCapabilities {
     std::function<bool(const std::string&)> mask_model_prompted;
     // Does it read MaskSettings::classes instead (MaskModelKind::Classes)?
     std::function<bool(const std::string&)> mask_model_classes;
+    // The geometry model a saved id runs as (known_geometry_model).
+    std::function<std::string(const std::string&)> geometry_model;
     std::function<bool(const std::string&)> geometry_model_ready;
+    // Is the model a path with no file there (geometry_file_missing)?
+    std::function<bool(const std::string&)> geometry_file_missing;
     std::function<bool(const std::string&)> dense_model_ready;   // by DenseConfig::checkpoint
     // For a mask, geometry or dense model: the name of one whose weights file
     // the user has yet to choose (app/OwnWeights.h), else empty.

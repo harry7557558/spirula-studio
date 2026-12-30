@@ -151,10 +151,17 @@ std::unique_ptr<Region> region_from_json(const JsonValue& v, const std::string& 
         std::vector<double> V;
         std::vector<uint32_t> F;
         for (const JsonValue& x : xyz->arr) V.push_back(x.as_double());
-        for (const JsonValue& x : tri->arr) F.push_back((uint32_t)x.as_int());
-        if (V.size() % 3 || F.size() % 3) {
+        if (V.size() % 3 || tri->arr.size() % 3) {
             error = "mesh arrays are not multiples of three";
             return nullptr;
+        }
+        for (const JsonValue& x : tri->arr) {
+            const int64_t index = x.as_int(-1);
+            if (index < 0 || (uint64_t)index >= V.size() / 3) {
+                error = "mesh triangle index out of range";
+                return nullptr;
+            }
+            F.push_back((uint32_t)index);
         }
         return std::make_unique<MeshRegion>(std::move(V), std::move(F));
     }

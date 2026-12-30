@@ -234,8 +234,8 @@ and scales in fp32 (`keep_fp32_geometry_grad`, the layout 3dgut already uses),
 because those are the buffers it adds into: 20 bytes more per splat than
 quantizing them. Opacity, DC and SH stay quantized, the regularizer's opacity
 gradient reaching the optimizer through its auxiliary input. Training takes
-that path at a batch size above 1, which the default `max_batch_per_epoch` of
-800 gives from 1200 training images, and on rigs with unequal face sizes. The
+that path at a batch size above 1, which the default `batch_reference` of 800
+gives from 1200 training images, and on rigs with unequal face sizes. The
 fused path is unaffected; an engine caller that sets neither gets the refusal
 in `engine_pca_reg_step`.
 

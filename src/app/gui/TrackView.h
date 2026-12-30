@@ -31,6 +31,8 @@ public:
     bool any() const { return !_set.empty(); }
     // Some pass is reading frames now: one waiting its turn is not running.
     bool running();
+    // Every pass listed is a LiDAR's sweeps followed alone: no camera's.
+    bool lidar_alone();
     void draw(float height);
     void destroy_gl();
 

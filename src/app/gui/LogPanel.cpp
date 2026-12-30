@@ -128,7 +128,6 @@ void GuiApp::write_run_settings(std::ofstream& f) {
     line("exif_attitude", std::to_string(j.exif_attitude));
     line("keep_intermediate", cfg_str(j.keep_intermediate));
     line("ba_cpu", cfg_str(j.ba_cpu));
-    line("subprocess", cfg_str(j.subprocess));
     line("force_external_decode", cfg_str(j.prep.force_external_decode));
     line("video_fps", cfg_str(j.prep.video_fps));
     line("adaptive_fps", cfg_str(j.prep.adaptive_fps));

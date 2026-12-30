@@ -4,6 +4,7 @@
 #include "app/gui/PreviewFrames.h"
 
 #include "app/CubeLut.h"
+#include "app/FfmpegVideo.h"
 #include "app/FrameMask.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/HeifPhoto.h"
@@ -117,13 +118,33 @@ bool load_photo(const PreviewSource& src, const std::string& path,
 // ffmpeg path leaves it.
 bool load_ffmpeg_frame(const PreviewSource& src, double at, int folder, int& w,
                        int& h, std::vector<uint8_t>& rgb,
-                       const std::atomic<bool>& cancel) {
+                       const std::atomic<bool>& cancel, std::string& said) {
     std::vector<PreviewPixels> out;
-    if (!load_ffmpeg_stills(src, at, {folder}, false, 0, out, cancel)) return false;
+    if (!load_ffmpeg_stills(src, at, {folder}, false, 0, out, cancel, &said)) return false;
     w = out[0].w;
     h = out[0].h;
     rgb = std::move(out[0].rgb);
     return true;
+}
+
+// `offers` frames (0 = all) spread through the clip of `total` frames.
+void offer_clip(PreviewSource& src, long long total, double fps, int offers,
+                std::vector<PreviewFrame>& frames) {
+    src.video_frames = total;
+    const app::FrameSpan clip = app::clip_frames(src.clip_start, src.clip_end, fps);
+    const long long first = std::min<long long>(clip.first, total - 1);
+    const long long end = clip.end >= 0 ? std::min<long long>(clip.end, total) : total;
+    const long long span = std::max(1LL, end - first);
+    src.clip_first = first;
+    src.clip_frames = span;
+    const int want = offers > 0 ? offers : (int)std::min(span, 100000LL);
+    for (int i = 0; i < want; i++) {
+        PreviewFrame f;
+        const long long at = want > 1 ? (long long)i * (span - 1) / (want - 1) : 0;
+        f.index = first + at;
+        f.position = (float)((double)at / (double)std::max(1LL, span - 1));
+        frames.push_back(f);
+    }
 }
 
 }  // namespace
@@ -136,7 +157,8 @@ void preview_to_srgb(const PreviewSource& src, std::vector<uint8_t>& rgb) {
 // because ffmpeg's own sampler insets every face.
 bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
                         const std::vector<int>& folders, bool keyframe, int max_side,
-                        std::vector<PreviewPixels>& out, const std::atomic<bool>& cancel) {
+                        std::vector<PreviewPixels>& out, const std::atomic<bool>& cancel,
+                        std::string* said) {
     out.clear();
     if (folders.empty()) return false;
     FfmpegStillOpts opts;
@@ -154,7 +176,7 @@ bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
     for (size_t i = 0; i < tracks.size(); i++)
         paths.push_back(temp_still(("preview" + std::to_string(i)).c_str()).string());
     const bool ok = ffmpeg_extract_frames(src.ffmpeg_exe, src.input, seconds, tracks, paths,
-                                          cancel, opts);
+                                          cancel, opts, said);
     std::vector<PreviewPixels> read(tracks.size());
     for (size_t i = 0; ok && i < tracks.size() && !cancel.load(); i++) {
         PreviewPixels& p = read[i];
@@ -217,6 +239,11 @@ PreviewSource gated(const PreviewSource& src, DecodeGate& gate,
 }
 
 std::vector<std::string> preview_folders(const PreviewSource& src) {
+    if (!src.cameras.empty()) {
+        std::vector<std::string> out;
+        for (const PreviewCamera& c : src.cameras) out.push_back(c.folder);
+        return out;
+    }
     if (!src.is_video && src.look.packed_lenses < 2) return {std::string()};
     return app::frame_folders(src.look, src.is_video ? src.tracks : 1);
 }
@@ -231,6 +258,11 @@ void collect_preview_frames(PreviewSource& src, int offers,
     offers = std::max(0, offers);
     std::error_code ec;
 
+    if (!src.cameras.empty()) {
+        list_camera_frames(src, 0, offers, frames);
+        return;
+    }
+    if (src.is_video && !src.device_error.empty()) return;
     if (src.is_video) {
         // Frames are decoded on demand; the list is just how many offers the
         // slider makes.
@@ -264,21 +296,7 @@ void collect_preview_frames(PreviewSource& src, int offers,
             }
         }
         total = std::max(total, (long long)offers);
-        src.video_frames = total;
-        const app::FrameSpan clip = app::clip_frames(src.clip_start, src.clip_end, fps);
-        const long long first = std::min<long long>(clip.first, total - 1);
-        const long long end = clip.end >= 0 ? std::min<long long>(clip.end, total) : total;
-        const long long span = std::max(1LL, end - first);
-        src.clip_first = first;
-        src.clip_frames = span;
-        const int want = offers > 0 ? offers : (int)std::min(span, 100000LL);
-        for (int i = 0; i < want; i++) {
-            PreviewFrame f;
-            const long long at = want > 1 ? (long long)i * (span - 1) / (want - 1) : 0;
-            f.index = first + at;
-            f.position = (float)((double)at / (double)std::max(1LL, span - 1));
-            frames.push_back(f);
-        }
+        offer_clip(src, total, fps, offers, frames);
         return;
     }
 
@@ -307,11 +325,35 @@ void collect_preview_frames(PreviewSource& src, int offers,
     }
 }
 
+void list_camera_frames(PreviewSource& src, int folder, int offers,
+                        std::vector<PreviewFrame>& frames) {
+    frames.clear();
+    if (folder < 0 || folder >= (int)src.cameras.size()) return;
+    const PreviewReader* r = src.cameras[(size_t)folder].reader.get();
+    if (!r || r->frames <= 0) return;
+    if (offers > r->frames) offers = (int)r->frames;
+    offer_clip(src, r->frames, r->fps, offers, frames);
+}
+
 bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
                         int folder, int& w, int& h, std::vector<uint8_t>& rgb,
                         std::string& error, const std::atomic<bool>& cancel) {
     w = h = 0;
     rgb.clear();
+    if (src.is_video && !src.cameras.empty()) {
+        const PreviewCamera& c =
+            src.cameras[(size_t)std::clamp(folder, 0, (int)src.cameras.size() - 1)];
+        PreviewPixels p;
+        if (!c.reader || !c.reader->read(frame.index, c.picture, p, error) || p.rgb.empty()) {
+            if (error.empty()) error = dmsg::preview_frame_unreadable.get();
+            return false;
+        }
+        w = p.w;
+        h = p.h;
+        rgb = std::move(p.rgb);
+        convert_to_srgb(src, rgb);
+        return true;
+    }
     if (src.is_video && !src.device_error.empty()) {
         error = src.device_error;
         return false;
@@ -349,12 +391,12 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
         }
     }
 #endif
+    std::string builtin_error;
 #ifdef SS_HAVE_VIDEO
     if (src.builtin_decode) {
         nn::Image img;
-        std::string err;
         if (app::extract_one_frame(src.input, src.look, frame.index, folder, img,
-                                   &cancel, err, src.device)) {
+                                   &cancel, builtin_error, src.device)) {
             w = img.width;
             h = img.height;
             rgb = std::move(img.data);
@@ -366,10 +408,11 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
     // The same fallback the dataset run takes when the driver cannot decode
     // (DatasetPrep::extract_video). A whole subprocess for one still, which is
     // why it is not the first choice.
+    std::string said;
     if (rgb.empty()) {
         if (!command_exists(src.ffmpeg_exe)) {
-            error = spirula::i18n::format(dmsg::preview_needs_ffmpeg,
-                                          {src.ffmpeg_exe});
+            error = app::ffmpeg_missing_text(src.ffmpeg_exe, app::FfmpegPathAt::Settings,
+                                             builtin_error);
             return false;
         }
         // ffmpeg seeks by time, and the very end of a file is past the last
@@ -380,11 +423,13 @@ bool load_preview_frame(const PreviewSource& src, const PreviewFrame& frame,
         const double from = std::min(src.clip_start, end);
         const double at = std::min(from + (double)frame.position * (end - from),
                                    std::max(0.0, src.video_seconds - 0.1));
-        load_ffmpeg_frame(src, at, folder, w, h, rgb, cancel);
+        load_ffmpeg_frame(src, at, folder, w, h, rgb, cancel, said);
         if (cancel.load()) return false;
     }
     if (rgb.empty()) {
-        error = dmsg::preview_frame_unreadable.get();
+        error = app::ffmpeg_failure_text(src.ffmpeg_exe, said, app::FfmpegPathAt::Settings,
+                                         cancel, builtin_error);
+        if (error.empty()) error = dmsg::preview_frame_unreadable.get();
         return false;
     }
     return true;
@@ -406,10 +451,11 @@ std::vector<PreviewFrame> spread_preview_frames(
         }
         return out;
     }
-    // A process of its own per frame where ffmpeg seeks, so eight through the clip.
-    if (!src.builtin_decode) {
+    // A process of its own per frame where ffmpeg seeks, so eight through the
+    // clip; a reader seeks at no cost.
+    if (!src.builtin_decode || !src.cameras.empty()) {
         const size_t n = offers.size();
-        const size_t want = std::min<size_t>(n, 8);
+        const size_t want = std::min<size_t>(n, src.cameras.empty() ? 8 : (size_t)samples);
         for (size_t i = 0; i < want; i++)
             out.push_back(offers[want > 1 ? i * (n - 1) / (want - 1) : 0]);
         return out;

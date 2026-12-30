@@ -132,6 +132,8 @@ void fused_adamtr_rgb(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     }
 }
 
+#define _PARAM(i) p.param[i]
+
 struct AdamTrRgbShParams {  // 104 bytes: pushed directly
     float* param;       // [N, K, 3] (features_sh), scalar-indexed
     float* grad;
@@ -152,6 +154,7 @@ struct AdamTrRgbShParams {  // 104 bytes: pushed directly
     uint wgs_per_row;
     uint sb_first;    // first lobe cell of a row; kSbNoLobes: none
     float sb_lr;
+    float sb_reg;
 };
 
 [shader("compute")]
@@ -170,7 +173,8 @@ void fused_adamtr_rgb_sh(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 
     uint c_row = idx % (3 * p.num_sh);
     if (c_row >= p.sb_first) {
-        v *= p.grad_scale;
+        v = v * p.grad_scale +
+            SB_CELL_REG_GRAD(c_row - p.sb_first, _PARAM, idx, p.sb_reg);
         m_val = kTrBeta1 * m_val + (1.0f - kTrBeta1) * v;
         v_val = kTrBeta2 * v_val + (1.0f - kTrBeta2) * v * v;
         float d = -(p.sb_lr / p.bias_correction1) * m_val /

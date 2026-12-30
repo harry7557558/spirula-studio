@@ -746,9 +746,10 @@ int ImageCompare::faces() const {
 }
 
 // The session's own answer: mask files, the images' alpha, or neither when
-// load_masks is off.
+// load_masks is off. The warp masks where it runs off the photo.
 bool ImageCompare::has_masks() const {
-    return _session->has_mask || _session->post.any_fov_mask;
+    return _session->has_mask || _session->post.any_fov_mask ||
+           (_session->cfg.use_calib_warp && _calib_warp);
 }
 
 void ImageCompare::select(int index) {

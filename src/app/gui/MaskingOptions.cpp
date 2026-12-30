@@ -2,6 +2,7 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/gui/BagFrames.h"
 #include "app/gui/CommandPalette.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/MaskPrompt.h"
@@ -219,7 +220,7 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
         // A copy: an edit below rewrites the stencil it would point into.
         const app::CameraStencil cs = row_stencil(owners, row);
         const std::string above = row.above >= 0 ? names[(size_t)row.above] : std::string();
-        // A scan's photographs are taken out of it first, into the dataset.
+        // A scan's photographs are taken out of it first, to a temporary folder.
         const bool can_draw =
             !native_work_busy() && (scan ? !_workspace.empty() : p.preview_ready);
         auto open_panel = [&] {
@@ -437,13 +438,13 @@ void GuiApp::draw_model_fetch(FileDownload& dl, const Msg& missing, const Msg& g
 // Masking
 // ---------------------------------------------------------------------------
 
-PreviewSource GuiApp::preview_source(size_t input) const {
+PreviewSource GuiApp::preview_source(size_t input) {
     if (input >= _sources.size()) return PreviewSource{};
     const PrepInput& in = _sources[input];
     return preview_source_for(in, in.is_video ? input_lut(_sources, input) : std::string());
 }
 
-PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string& lut) const {
+PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string& lut) {
     PreviewSource src;
     src.input = in.path;
     src.is_video = in.is_video;
@@ -473,11 +474,14 @@ PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string&
         src.look.eac = in.pano360;
         src.look.views = app::pano360_views(in.pano360, pano);
     }
-    // A bag's frames are read where extraction wrote them, as a folder's photos.
     if (in.is_bag) {
-        src.input = (fs::path(_workspace) / "images" / in.subdir).string();
-        src.is_video = false;
-        src.tracks = 1;
+        const BagProbeInfo b = _bag_probe.get(in.path);
+        src.look = app::FrameLook{};   // written as published
+        src.builtin_decode = false;
+        src.device_error = b.error;
+        if (b.error.empty()) src.cameras = bag_cameras(b.bag, b.scan, in.bag, src.device_error);
+        src.tracks = std::max((int)src.cameras.size(), 1);
+        src.lens = -1;
     }
     return src;
 }
@@ -562,10 +566,6 @@ void GuiApp::draw_class_masking() {
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::SliderFloat(dmsg::mask_threshold, &_mask.threshold, 0.05f, 0.95f, "%.2f");
     ui::help_on_hover(dmsg::mask_threshold_help);
-    ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-        _mask.max_image_size = std::max(0, _mask.max_image_size);
-    ui::help_on_hover(dmsg::mask_max_size_help);
     draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, false, px(220.0f),
                        /*inline_label=*/true);
 }
@@ -601,6 +601,8 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
     const auto try_row = [&] {
         // A scan whose photographs join the inputs is one more to try it on.
         const StencilTable tried = stencil_table();
+        if (tried.inputs == 0 && !tried.scans.empty() && _mask_try_scan < 0)
+            _mask_try_scan = (int)tried.scans[0];
         int tried_scan = -1;
         for (size_t k = 0; k < tried.scans.size(); k++)
             if ((int)tried.scans[k] == _mask_try_scan) tried_scan = (int)k;
@@ -707,10 +709,6 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         const bool keep_subject = _mask.keep_subject;
         if (subject) {
             if (ui::CollapsingHeader(dmsg::mask_advanced)) {
-                ImGui::SetNextItemWidth(px(kFieldW));
-                if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-                    _mask.max_image_size = std::max(0, _mask.max_image_size);
-                ui::help_on_hover(dmsg::mask_max_size_help);
                 draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject,
                                    px(220.0f), /*inline_label=*/true);
             }
@@ -771,10 +769,6 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
                 ui::SliderFloat(dmsg::mask_nms, &_mask.nms, 0.05f, 0.95f, "%.2f");
                 ui::help_on_hover(dmsg::mask_nms_help);
             }
-            ImGui::SetNextItemWidth(px(kFieldW));
-            if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-                _mask.max_image_size = std::max(0, _mask.max_image_size);
-            ui::help_on_hover(dmsg::mask_max_size_help);
             draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject, px(220.0f),
                                /*inline_label=*/true);
 

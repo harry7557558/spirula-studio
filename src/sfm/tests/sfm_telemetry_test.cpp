@@ -73,6 +73,7 @@ struct TrackSpec {
     std::vector<Bytes> samples;
     uint32_t width = 640, height = 480;
     std::vector<uint32_t> deltas;   // one per sample; empty: sample_delta each
+    std::vector<uint32_t> chunk_sizes;   // sample counts; empty: one chunk
 };
 
 // ftyp, mdat (every track's samples in order), moov.
@@ -121,10 +122,23 @@ static Bytes build_mp4(const std::vector<TrackSpec>& tracks, uint32_t mv_timesca
             put_be32(stts_p, (uint32_t)t.deltas.size());
             for (uint32_t d : t.deltas) { put_be32(stts_p, 1); put_be32(stts_p, d); }
         }
-        Bytes stsc_p; put_be32(stsc_p, 1); put_be32(stsc_p, 1); put_be32(stsc_p, (uint32_t)t.samples.size()); put_be32(stsc_p, 1);
+        const std::vector<uint32_t> chunk_sizes = t.chunk_sizes.empty()
+            ? std::vector<uint32_t>{(uint32_t)t.samples.size()} : t.chunk_sizes;
+        Bytes stsc_p, stco_p;
+        put_be32(stsc_p, (uint32_t)chunk_sizes.size());
+        put_be32(stco_p, (uint32_t)chunk_sizes.size());
+        uint32_t offset = first_offsets[ti];
+        size_t sample = 0;
+        for (size_t i = 0; i < chunk_sizes.size(); i++) {
+            put_be32(stsc_p, (uint32_t)i + 1);
+            put_be32(stsc_p, chunk_sizes[i]);
+            put_be32(stsc_p, 1);
+            put_be32(stco_p, offset);
+            for (uint32_t j = 0; j < chunk_sizes[i]; j++, sample++)
+                offset += (uint32_t)t.samples[sample].size();
+        }
         Bytes stsz_p; put_be32(stsz_p, 0); put_be32(stsz_p, (uint32_t)t.samples.size());
         for (const Bytes& s : t.samples) put_be32(stsz_p, (uint32_t)s.size());
-        Bytes stco_p; put_be32(stco_p, 1); put_be32(stco_p, first_offsets[ti]);
 
         Bytes stbl_p;
         put_raw(stbl_p, full("stsd", stsd_p)); put_raw(stbl_p, full("stts", stts_p));
@@ -283,12 +297,14 @@ static void test_gpmf() {
     TrackSpec z{"gpmd", "meta", "GoPro MET", 1000, 1000, {}};
     z.samples.push_back(gpmf_payload(1000000, 100, 200, 4170, 0, 0));
     z.samples.push_back(gpmf_payload(2000000, 100, 200, 4170, 435001000, -794000000));
-    const Bytes zfile = build_mp4({z}, 1000, 2000, 0);
+    z.samples.push_back(gpmf_payload(3000000, 100, 200, 4170, 435002000, -794000000));
+    z.chunk_sizes = {1, 2};
+    const Bytes zfile = build_mp4({z}, 1000, 3000, 0);
     Telemetry zt;
     check(telemetry_read(zfile.data(), zfile.size(), zt, err), "gpmf zeros: read (" + err + ")");
     bool any_zero = false;
     for (const TelemetryGps& g : zt.gps) any_zero = any_zero || (g.lat == 0 && g.lon == 0);
-    check(zt.gps.size() == 3 && !any_zero, "gpmf zeros: the fix at 0, 0 is dropped");
+    check(zt.gps.size() == 5 && !any_zero, "gpmf zeros: both chunks read and the fix at 0, 0 is dropped");
 }
 
 static Bytes insta_trailer(const Bytes& meta, const Bytes& gyro, const Bytes& gps,

@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
     auto one_call = [&]() {
         if (adam) {
             SbOptimCells sb;
-            if (color.sb_lobes > 0) sb = {3 * color.sh_coeffs(), 2.5e-3f};
+            if (color.sb_lobes > 0) sb = {3 * color.sh_coeffs(), 2.5e-3f, 1e-2f};
             fused_adam_step_quantized_value(
                 N, cells, DeviceTensorFloat2D(ttv(nullptr, {N, 3 * num_sh, 1})),
                 gq.sh_packed, gq.sh_bounds, d_shq, (float4*)d_shq_b,
@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
             shq_b_tv, shv_tv, shv_b_tv, non_sh, SplatVisitState{}, {}, radii,
             densify_score,
             1.28e-4f, 1.5e-3f, 0.02f, 0.025f, 5e-3f, 2.5e-4f, 2.5e-3f, 10.f,
-            0.01f, 0.01f, 0.01f, 0.f, 0.f, 0.f, /*surfel=*/false, 1e-3f, 1e-3f,
+            0.01f, 0.01f, 0.01f, 0.f, 0.f, 0.f, /*surfel=*/false, 1e-3f, 1e-3f, 1e-2f,
             /*max_screen_size=*/0.3f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/true, /*color_trust_linear=*/false,
             1e-4f, /*sh_relative_step=*/false, ttv(d_steps, {N, 1}),

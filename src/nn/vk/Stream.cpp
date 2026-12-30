@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -80,6 +81,11 @@ struct Stream::Impl {
     // Staging: upload is write-combined, download asks for HOST_CACHED.
     DevicePtr up_addr = 0;   void* up_map = nullptr;   VkDeviceSize up_head = 0;
     DevicePtr dl_addr = 0;   void* dl_map = nullptr;
+    // Upload ring spans the device may still read, oldest first, at offsets
+    // that never wrap (up_lap + up_head), with the timeline value retiring each.
+    struct UpSpan { VkDeviceSize begin; uint64_t value; };
+    std::deque<UpSpan> up_spans;
+    VkDeviceSize up_lap = 0;
 
     DevicePtr    ring_addr = 0;
     void*        ring_map = nullptr;
@@ -625,9 +631,9 @@ void Stream::upload(DevicePtr dst, const void* src, VkDeviceSize bytes) {
                (unsigned long long)bytes, (unsigned long long)doff,
                (unsigned long long)da.size);
 
-    // The upload staging buffer is a ring: successive uploads take fresh space
-    // and only a wrap forces a sync. Weight loading issues ~1500 small uploads;
-    // syncing on each of them would dominate model load time.
+    // The upload staging buffer is a ring: successive uploads take fresh space,
+    // and a wrap waits only for the copies out of the space it reuses. Weight
+    // loading issues ~1500 small uploads; syncing on each would dominate.
     Allocation sa;
     VkDeviceSize sbase = 0;
     Allocator::get().resolve(s.up_addr, &sa, &sbase);
@@ -636,15 +642,32 @@ void Stream::upload(DevicePtr dst, const void* src, VkDeviceSize bytes) {
     for (VkDeviceSize off = 0; off < bytes; off += kStagingBytes) {
         VkDeviceSize chunk = std::min(kStagingBytes, bytes - off);
         if (s.up_head + chunk > kStagingBytes) {
-            sync();  // every prior copy out of the ring has retired
             s.up_head = 0;
+            s.up_lap += kStagingBytes;
+        }
+        const VkDeviceSize end = s.up_head + ((chunk + 255) & ~(VkDeviceSize)255);
+        // What this chunk overwrites was written a lap ago, and everything
+        // older retires first.
+        uint64_t reused = 0;
+        while (!s.up_spans.empty() && s.up_spans.front().begin + kStagingBytes < s.up_lap + end) {
+            reused = std::max(reused, s.up_spans.front().value);
+            s.up_spans.pop_front();
+        }
+        if (reused > s.submitted) flush();
+        if (reused > 0) {
+            Context& ctx = Context::get();
+            uint64_t v = 0;
+            vkGetSemaphoreCounterValue(ctx.device(), s.timeline, &v);
+            if (v < reused) wait_timeline(ctx, s.timeline, &reused);
         }
         std::memcpy((uint8_t*)s.up_map + s.up_head, p + off, chunk);
         VkBufferCopy c{sbase + s.up_head, doff + off, chunk};
         VkCommandBuffer cb = begin();
         vkCmdCopyBuffer(cb, sa.buffer, da.buffer, 1, &c);
         barrier(cb);
-        s.up_head += (chunk + 255) & ~(VkDeviceSize)255;
+        // Read by the command buffer being recorded, which the next flush submits.
+        s.up_spans.push_back({s.up_lap + s.up_head, s.submitted + 1});
+        s.up_head = end;
     }
 }
 

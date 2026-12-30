@@ -627,7 +627,15 @@ void SensorView::load_video(const std::string& key, const std::string& path) {
     _key = key;
 #ifdef SS_TOOL_SFM
     _worker = std::thread([this, path] {
-        std::shared_ptr<SensorData> d = read_video(path);
+        std::shared_ptr<SensorData> d;
+        try {
+            d = read_video(path);
+        } catch (const std::exception& e) {
+            d = std::make_shared<SensorData>();
+            d->video = true;
+            d->done = true;
+            d->error = e.what();
+        }
         std::lock_guard<std::mutex> lk(_mu);
         if (!_cancel.load()) _data = std::move(d);
     });
@@ -672,7 +680,7 @@ void SensorView::load_photos(const std::string& key, std::vector<std::string> fi
     if (key == _key) return;
     clear();
     _key = key;
-    _worker = std::thread([this, files = std::move(files)] {
+    auto read = [this, files = std::move(files)] {
         SensorData d;
         d.photos = (int)files.size();
         // Per photo, NaN where it says nothing: the plots run by photo.
@@ -767,6 +775,17 @@ void SensorView::load_photos(const std::string& key, std::vector<std::string> fi
         }
         d.has_gps = d.with_gps > 0;
         publish(true);
+    };
+    _worker = std::thread([this, read = std::move(read)] {
+        try {
+            read();
+        } catch (const std::exception& e) {
+            auto d = std::make_shared<SensorData>();
+            d->done = true;
+            d->error = e.what();
+            std::lock_guard<std::mutex> lk(_mu);
+            if (!_cancel.load()) _data = std::move(d);
+        }
     });
 }
 

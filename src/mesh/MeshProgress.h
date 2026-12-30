@@ -39,19 +39,31 @@ public:
     void faces(double f);
     void texels(double t);
     void enter(MeshPhase p);
+    // A camera of a field query is rendered: `done` of the query, 0..1, which
+    // takes `loops` loops over the cameras. `now` in seconds, on any clock.
+    void cameras(double done, int loops, double now);
     void finish();
 
 private:
     void sizes(double& edges, double faces[4]) const;
+    int bisection_steps(double edges) const;
     void plan();
+    double cost(int phase) const;
     void report();
 
     const MeshProgressSink& _sink;
     int _bisection_iters = 3, _quality_iters = 3;
+    bool _merge = true;
     bool _on[(int)MeshPhase::Count] = {};
-    double _cost[(int)MeshPhase::Count] = {};
+    // `cost` by the table, `share` of it in `loops` loops over the cameras.
+    struct Stage { double cost = 0.0, share = 0.0, loops = 0.0; };
+    Stage _stage[(int)MeshPhase::Count];
     int _cur = -1;
-    double _done = 0.0;
+    // Loops of the current stage: in its finished queries, and in this one.
+    double _before = 0.0, _query = 0.0, _query_done = 0.0;
+    double _at = -1.0, _reported = -1.0;         // the last camera, the last report
+    double _timed_s = 0.0, _timed_loops = 0.0;   // over the run
+    double _loop_s = 0.0;                        // seconds a loop, 0 until measured
     // Sizes: measured once the stage that makes them has run, estimated until then.
     double _points = 0, _edges = 0, _raw_faces = 0, _faces[4] = {}, _texels = 0;
     bool _tsdf = false;

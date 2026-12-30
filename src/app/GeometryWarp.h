@@ -64,6 +64,11 @@ public:
 
     bool split() const { return faces_.size() > 1; }
     bool native() const { return native_; }
+    // One native face that is the output frame pixel for pixel: sampleFace is a
+    // copy, and gather hands a map back as it is, black where the camera has no ray.
+    bool gathersAsCopy() const;
+    // [outHeight(), outWidth(), 3] bytes made black where no face reaches.
+    void blackUnreached(uint8_t* rgb) const;
     int  faces() const { return (int)faces_.size(); }
     int  faceWidth(int k) const { return faces_[(size_t)k].w; }
     int  faceHeight(int k) const { return faces_[(size_t)k].h; }

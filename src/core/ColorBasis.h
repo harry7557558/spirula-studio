@@ -15,6 +15,8 @@ struct ColorBasis {
     // more during the SH warmup; the lobes always sit at the row's end.
     int sh_degree = 0;
     int sb_lobes = 0;
+    // Lobes a launch evaluates, the row's first ones; not part of its layout.
+    int sb_active = kMaxSbLobes;
 
     // Bound by the kernels' register arrays (proj_bwd_common.slang,
     // primitives/PrimitiveBase3DGS.cuh).
@@ -36,11 +38,17 @@ struct ColorBasis {
 };
 
 // The lobes of a features_sh row for the per-cell optimizers: every row's
-// cells from `first_cell` on step at `lr`, with no regularizer and no colour
-// trust region. first_cell < 0: the rows have none.
+// cells from `first_cell` on step at `lr`, with no colour trust region and
+// `reg` (--sb-reg) on the amplitudes only. first_cell < 0: the rows have none.
 struct SbOptimCells {
     int32_t first_cell = -1;
     float lr = 0.0f;
+    float reg = 0.0f;
+
+    // sb_reg_grad's weight, per RGB amplitude as --sh-reg's.
+    float reg_weight(int64_t num_splats) const {
+        return first_cell < 0 ? 0.0f : 2.0f * reg / (float)(3 * num_splats);
+    }
 
     // The first lobe cell of rows `stride` cells wide; UINT32_MAX, which no
     // cell reaches, when they hold none.
@@ -56,8 +64,8 @@ struct SbOptimCells {
 };
 
 // What a launch evaluates on rows of `row_coeffs` float3: the bands `color`
-// asks for, capped at those the row stores (the SH warmup), and its lobes
-// from float3 coefficient sb_base on.
+// asks for, capped at those the row stores (the SH warmup), and its active
+// lobes from float3 coefficient sb_base on.
 struct ColorSpec {
     uint32_t sh_degree = 0, sb_lobes = 0, sb_base = 0;
 };
@@ -79,7 +87,8 @@ inline ColorSpec color_spec(const ColorBasis& color, int64_t row_coeffs) {
            ColorBasis::sh_coeffs_of(stored + 1) <= sh_row)
         stored++;
     return {(uint32_t)std::max(0, std::min(stored, color.sh_degree)),
-            (uint32_t)color.sb_lobes, (uint32_t)sh_row};
+            (uint32_t)std::max(0, std::min(color.sb_lobes, color.sb_active)),
+            (uint32_t)sh_row};
 }
 
 // The SH-degree argument of the CUDA primitives that read their basis from a

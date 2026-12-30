@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "core/MappedFile.h"
+#include "sfm/core/FeatureFiles.h"
 
 namespace sfm {
 
@@ -157,7 +158,7 @@ inline void writeFeatures(const std::string& path, const FeatureSet& fs) {
     std::ofstream f(tmp, std::ios::binary);
     if (!f) throw std::runtime_error("cannot write " + path);
     uint32_t version = 6, count = fs.count(), dtype = (uint32_t)fs.dtype;
-    f.write("VKFT", 4);
+    f.write(kFeatureMagic, 4);
     f.write((const char*)&version, 4);
     f.write((const char*)&fs.width, 4);
     f.write((const char*)&fs.height, 4);
@@ -219,7 +220,7 @@ inline bool peekFeatures(const std::string& path, uint32_t& count) {
     f.read((char*)&n, 4);
     f.read((char*)&dim, 4);
     f.read((char*)&dtype, 4);
-    if (!f || std::memcmp(magic, "VKFT", 4) != 0 || dtype > 1) return false;
+    if (!f || std::memcmp(magic, kFeatureMagic, 4) != 0 || dtype > 1) return false;
     uint64_t size = 28 + (uint64_t)n * 16 + (uint64_t)n * dim * dtypeSize((DType)dtype);
     if (version < 6) {
         if (bytes < size) return false;
@@ -254,7 +255,8 @@ inline FeatureSet readFeatures(const std::string& path, bool with_descriptors = 
     if (!f) throw std::runtime_error("cannot read " + path);
     char magic[4];
     f.read(magic, 4);
-    if (std::memcmp(magic, "VKFT", 4) != 0) throw std::runtime_error("bad magic in " + path);
+    if (!f || std::memcmp(magic, kFeatureMagic, 4) != 0)
+        throw std::runtime_error("bad magic in " + path);
     uint32_t version, count, dim, dtype;
     f.read((char*)&version, 4);
     FeatureSet fs;

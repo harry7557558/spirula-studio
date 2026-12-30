@@ -31,9 +31,14 @@ struct PreviewStyle {
     int point_shape = 0;
     float point_px = 2.0f;
     float point_radius = 0.0f;
+    // The points from this one on stand out, this many times as large.
+    int64_t bold_from = -1;
+    float bold = 1.0f;
     // Lens distortion: CameraDistortionType and its coefficients.
     int tier = 0;
     float dist[8] = {};
+    // Pinhole: where the axis meets the picture, NDC off its middle.
+    float shift[2] = {0.0f, 0.0f};
     // Nothing past the plane n.p = d (normalized frame) is drawn, and the
     // `glow` before it lights up: the sweep reveal.
     bool clip = false;
@@ -116,12 +121,16 @@ public:
     // port of the web viewer's ssv_ds_pick_point + datasetPointHit.
     bool pick_point(const float ro[3], const float rd[3],
                     float out[3]) const;
+    // A small depth picture along such a ray, distances with 0 for nothing: a
+    // mesh by its triangles, a cloud as discs (render::surface_depth reads it).
+    std::vector<float> look_along(const float ro[3], const float rd[3]);
 
     void destroy_gl();
 
 private:
     bool ensure_program();
     bool ensure_mesh_program();
+    bool ensure_probe();
     bool ensure_fbo(int W, int H);
     void destroy_mesh_gl();
 
@@ -132,7 +141,7 @@ private:
     int _u_model = -1, _u_s = -1, _u_zrange = -1, _u_vp = -1;
     // Style uniforms, one set per program: [0] lines and points, [1] mesh.
     struct StyleLoc {
-        int tier = -1, dist = -1, clip_on = -1, clip = -1, glow = -1, glow_col = -1;
+        int tier = -1, dist = -1, shift = -1, clip_on = -1, clip = -1, glow = -1, glow_col = -1;
         int fx = -1, fx_in = -1, fx_t = -1, fx_p = -1, fx_c = -1, fx_up = -1, fx_e1 = -1,
             fx_e2 = -1, fx_radius = -1, fx_qh = -1, fx_qa = -1, fx_qr = -1;
     } _sloc[2];
@@ -199,6 +208,9 @@ private:
 
     unsigned _fbo = 0, _color_tex = 0, _depth_rb = 0;
     int _fbo_w = 0, _fbo_h = 0;
+    // look_along's picture.
+    unsigned _probe_prog = 0, _probe_fbo = 0, _probe_tex = 0, _probe_rb = 0;
+    int _pu_view = -1, _pu_s = -1;
 };
 
 }  // namespace gui

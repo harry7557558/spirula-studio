@@ -210,7 +210,16 @@ void _engine_calib_warp_before_loss(int step, bool tiles_skipped) {
 
 void _engine_calib_warp_preview() {
     // A preview stays swapped: the next step installs its own ground truth.
-    if (_swap_in_warped_gt(false, false)) engine().calib_warp.swapped = false;
+    if (!_swap_in_warped_gt(false, false)) return;
+    engine().calib_warp.swapped = false;
+    if (engine().gt.has_mask) return;
+    // A run without masks still shows what has no photo, as a mask of its own.
+    const int64_t C = engine().camera.num, H = engine().camera.height, W = engine().camera.width;
+    DeviceTensor3D<uint8_t> shown((uint8_t*)DevicePool::global().acquire_dynamic(
+        VramCategory::Pixel, "eng.calib_warp.ones", (size_t)(C * H * W)), C, H, W);
+    backend::memset_async(shown.data_ptr(), 1, (size_t)(C * H * W), (backend::Stream)0);
+    warp_aux(shown, "eng.calib_warp.mask");
+    engine().gt.alpha = shown;
 }
 
 void _engine_calib_warp_after_loss(const DeviceTensor3D<float3>& v_render_rgb) {

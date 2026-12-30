@@ -2,8 +2,8 @@
 
 // The reader for what a running reconstruction writes about itself.
 //
-// The other half of sfm/core/Progress.h: the GUI passes `--progress-dir` to its
-// own child and polls atomic snapshots. Dense versions 5/6 reference a flushed,
+// The other half of sfm/core/Progress.h: the GUI gives its worker a progress
+// directory and polls atomic snapshots. Dense versions 5/6 reference a flushed,
 // immutable prefix of an append-only point file.
 //
 // Polling rather than watching on purpose -- two files at 2 Hz is a pair of
@@ -67,9 +67,8 @@ struct PairBlock {
     bool operator!=(const PairBlock& o) const { return !(*this == o); }
 };
 
-// Where the run is and how it ended (sfm/core/Progress.h, status.bin). What
-// the dataset screen used to recover by parsing the child's translated stdout
-// and its exit code, which could report only one of "partial" and "not metric".
+// Where the run is and how it ended. An exit code could report only one of
+// "partial" and "not metric".
 struct RunStatus {
     // Wire ID from sfm::Stage (sfm/core/Events.h).
     uint32_t stage = 0;
@@ -85,6 +84,7 @@ struct RunStatus {
     }
 };
 
+// The same from a `spirula sfm --progress-dir` snapshot (status.bin).
 bool read_status(const std::string& dir, int64_t& mtime, RunStatus& out);
 
 // How far the mapping step is, 0..1, from what the mapper reports: images
@@ -105,7 +105,7 @@ private:
     double _work = 0.0;
 };
 
-// `dir` is the --progress-dir the child was given. All return false when the
+// `dir` is the --progress-dir the run was given. All return false when the
 // file is absent, unfinished or not newer than `mtime` -- which the caller
 // keeps, so a poll that finds nothing new costs one stat.
 bool read_live_model(const std::string& dir, int64_t& mtime, LiveModel& out,

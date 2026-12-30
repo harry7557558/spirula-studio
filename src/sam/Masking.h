@@ -2,10 +2,11 @@
 // Prompt-to-mask policy, shared by the CLI, the GUI's preview and its run:
 // positive phrases unioned; negative ones carved back out (a region matching
 // one is KEPT); the mask says what to keep, so prompted objects come out black
-// unless `keep_prompted`; a longest-side cap on the working mask grid. Also the
-// visual path (clicks, SeedPrompt), the non-SAM models -- BiRefNet's subject,
-// Grounding DINO's boxes and Spirula's class masks (MaskOptions) -- and the
-// second mask that keeps the sky out of feature extraction only.
+// unless `keep_prompted`; masks at the frame's own size, each model reading the
+// frame resized once to its own input. Also the visual path (clicks,
+// SeedPrompt), the non-SAM models -- BiRefNet's subject, Grounding DINO's boxes
+// and Spirula's class masks (MaskOptions) -- and the second mask that keeps the
+// sky out of feature extraction only.
 // src/sam/README.md.
 
 #include "sam/Sam.h"
@@ -14,7 +15,6 @@
 
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace sam {
@@ -71,9 +71,6 @@ struct MaskOptions {
     float threshold = 0.5f, nms = 0.1f;
     int   detect_every = 1;
     int   memory_frames = 0;
-    // Longest side of the mask and prompt grid; 0 = off. BiRefNet and Grounding
-    // DINO also use capped RGB. Masks come back at the source resolution.
-    int   max_size = 1600;
     int   img_size = 0;
     bool  validate = false;
     // Per-kernel GPU timestamps; see sam::ModelParams::profile.
@@ -82,12 +79,6 @@ struct MaskOptions {
 
 // "person; car;  bicycle" -> {"person", "car", "bicycle"}. Blank entries drop.
 std::vector<std::string> split_phrases(const std::string& s);
-
-// Working dimensions for masks and prompts, with the longest side capped.
-std::pair<int, int> mask_grid_size(int width, int height, int max_size);
-
-// Longest-side cap. Returns `src` unchanged when it already fits.
-nn::Image downscale_to_fit(const nn::Image& src, int max_size);
 
 // Euclidean pixels a detection of `box` moves by at `dilate_ratio`, signed as
 // the ratio is. A fraction of the object's own size, so it is the same fraction
@@ -100,8 +91,8 @@ int dilate_radius_px(const Box& box, float dilate_ratio);
 void accumulate_dilated(const Mask& mask, int radius, std::vector<uint8_t>& hit);
 
 // The union of `positive`, each component moved by `dilate_ratio`, minus every
-// pixel `negative` covers. The order is load-bearing and is why this is one
-// function: a negative phrase is an explicit keep and must beat the margin.
+// pixel `negative` covers: an explicit keep must beat the margin. A component
+// mostly inside `negative` is the kept object itself and never grows a margin.
 void compose_hit(const Result& positive, const Result& negative,
                  float dilate_ratio, std::vector<uint8_t>& hit);
 
@@ -148,9 +139,9 @@ public:
     bool run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_out,
              int64_t frame_id = -1, sam::Mask* features_out = nullptr);
 
-    // run() in three steps, so one frame's host work can overlap another's
-    // model pass. prepare() and finish() touch no model and may run on any
-    // thread beside infer(), which takes frames in order on one thread.
+    // run() in three steps, so host work overlaps the model: prepare() and
+    // finish() run on any thread beside infer(), which takes frames in order on
+    // one. A class pack's infer() only queues the pass that finish() reads.
     bool prepare(const nn::Image& image, MaskStage& stage) const;
     bool infer(const nn::Image& image, MaskStage& stage, int64_t frame_id = -1,
                bool features = false);

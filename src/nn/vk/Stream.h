@@ -57,8 +57,8 @@ public:
     void zero(DevicePtr dst, VkDeviceSize bytes) { fill(dst, 0u, bytes); }
     void copy(DevicePtr dst, DevicePtr src, VkDeviceSize bytes);
 
-    // Host <-> device. Both are synchronous (they flush); `upload` copies
-    // through a persistently mapped staging ring in chunks.
+    // Host <-> device. `upload` returns once `src` is in a persistently mapped
+    // staging ring, without waiting for the device; `download` flushes and waits.
     void upload(DevicePtr dst, const void* src, VkDeviceSize bytes);
     void download(void* dst, DevicePtr src, VkDeviceSize bytes);
 

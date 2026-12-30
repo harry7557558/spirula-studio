@@ -261,9 +261,8 @@ refused with an actionable message.
 
 It landed while the segmentation stack was being merged, and it landed
 **without phase 3**: `SfmRunner` drives `spirula sfm` as a **child process**
-rather than calling the library in-process, reading stage and progress out of
-the child's stdout and its `--progress-dir` snapshots. The reasons that shape
-was chosen are in `SfmRunner.h`; what it costs, and what replaces it, are in
+and shows its log output. The GUI reads stage and progress from the worker's
+`--progress-dir` snapshots. See
 [`sfm-in-process-plan.md`](sfm-in-process-plan.md).
 
 The user installs nothing either way: the child is our own binary, found via

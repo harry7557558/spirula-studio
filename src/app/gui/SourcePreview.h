@@ -54,6 +54,7 @@ struct PreviewInput {
     std::string bag_error;
     double bag_progress = 0.0;
     app::BagSelect bag_select;
+    bool scan_bag = false;
 };
 
 class SourcePreview {
@@ -70,7 +71,7 @@ public:
 
     // Whether frames may be decoded on the inference device now; yield_gpu()
     // also waits for a decode in flight.
-    void set_gpu(bool allowed, bool have_ffmpeg);
+    void set_gpu(bool allowed, bool have_ffmpeg, const std::string& ffmpeg_exe);
     void yield_gpu();
     // Not on screen this frame: reads nothing new until drawn again.
     void pause() { _video.set_paused(true); }
@@ -112,6 +113,8 @@ private:
     // A bag's (SourcePreviewBag.cpp): its topics to pick from, its frames by
     // camera, its sensors and its report.
     void bag_tick();
+    // A LiDAR's sweeps as the frames, on `clock`'s frames where a camera is written.
+    void bag_sweeps(int lidar, int clock);
     bool draw_topics(app::BagSelect* bag);
     VideoBrowser::Result draw_bag_frames(float height, double* clip_start, double* clip_end);
     void draw_bag_details();

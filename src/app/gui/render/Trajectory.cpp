@@ -58,10 +58,10 @@ void cyclic(const std::vector<double>& a, std::vector<double> b, const std::vect
     for (size_t i = 0; i < m; i++) d[i] -= fact * z[i];
 }
 
-// A run of knots one channel solves together, as positions along an
-// unrolled loop: the knot, its parameter, and the sign a rotation takes
-// past the loop's end (a full turn comes back as -q).
-struct Elem { int knot; double u; double sign; };
+// A run of knots one channel solves together, along an unrolled loop: the
+// knot, its parameter, and past the loop's end the sign a rotation takes (a
+// full turn comes back as -q) and what a lap adds to a roll.
+struct Elem { int knot; double u; double sign; double lap; };
 
 // C2 slopes through `e` for one value per knot, ends held at rest or left
 // free (zero second derivative).
@@ -180,7 +180,7 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
     _t.resize((size_t)K);
     for (int i = 0; i < K; i++) {
         _src[(size_t)i] = i < n ? i : 0;
-        _t[(size_t)i] = i < n ? k[(size_t)i].time : p.duration();
+        _t[(size_t)i] = i < n ? k[(size_t)i].time : p.motion_end();
     }
     auto key = [&](int knot) -> const Keyframe& { return k[(size_t)_src[(size_t)knot]]; };
 
@@ -205,13 +205,17 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
                 for (double& v : q) v = -v;
         }
         for (int c = 0; c < 4; c++) _rot[(size_t)i * 4 + c] = q[c];
-        _roll[(size_t)i] = ki.roll;
+        // The short way from the key before, as a rotation turns.
+        _roll[(size_t)i] = i > 0 ? _roll[(size_t)i - 1] + std::remainder(ki.roll - _roll[(size_t)i - 1], 360.0)
+                                 : ki.roll;
         _logf[(size_t)i] = std::log(std::max(_lens[(size_t)_src[(size_t)i]].focal, 1e-6));
         _log_ortho_distance[(size_t)i] = std::log(std::max(_lens[(size_t)_src[(size_t)i]].ortho_distance, 1e-12));
     }
     const double rot_sign = _closed && (_rot[(size_t)n * 4] * _rot[0] + _rot[(size_t)n * 4 + 1] * _rot[1] +
                                         _rot[(size_t)n * 4 + 2] * _rot[2] +
                                         _rot[(size_t)n * 4 + 3] * _rot[3]) < 0 ? -1.0 : 1.0;
+    // Whole turns the roll makes in one lap, degrees.
+    const double roll_lap = _closed ? _roll[(size_t)n] - _roll[0] : 0.0;
 
     // The parameter: key time, or with the speed held constant the distance
     // along the keys, so unevenly timed keys cannot make the curve overshoot.
@@ -240,11 +244,11 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
     for (int i = 0; i < K; i++) rest[(size_t)i] = key(i).hold ? 1 : 0;
     if (!_closed && p.motion.ease) rest[0] = rest[(size_t)K - 1] = 1;
 
-    // Slopes for one channel. `joined(i)`: the interval from knot i to i + 1
-    // is one smooth piece for this channel.
+    // Slopes for one channel. `joined(i)`: the interval from knot i to i + 1 is
+    // one smooth piece for it. A lap on, a value v is sign * v + lap.
     const Curve curve = p.motion.curve;
     auto solve = [&](int dims, const std::vector<double>& val, std::vector<double>& out,
-                     auto joined_raw, double sign, bool monotone) {
+                     auto joined_raw, double sign, bool monotone, double lap = 0.0) {
         out.assign((size_t)K * dims, 0.0);
         if (K < 2 || curve == Curve::Linear) return;
         auto joined = [&](int i) {
@@ -262,12 +266,13 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
                 const double pu = i > 0 ? _u[(size_t)pk] : _u[(size_t)pk] - period;
                 const double nu = i < K - 1 ? _u[(size_t)nk] : _u[(size_t)nk] + period;
                 const double ps = i > 0 ? 1.0 : sign, ns = i < K - 1 ? 1.0 : sign;
+                const double pl = i > 0 ? 0.0 : lap, nl = i < K - 1 ? 0.0 : lap;
                 if (!has_prev && !has_next) continue;
                 const double d0 = _u[(size_t)i] - pu, d1 = nu - _u[(size_t)i];
                 double v0 = 0.0, v1 = 0.0, dot = 0.0, mm = 0.0;
                 for (int d = 0; d < dims; d++) {
-                    const double s0 = has_prev ? (value(i, d) - ps * value(pk, d)) / d0 : 0.0;
-                    const double s1 = has_next ? (ns * value(nk, d) - value(i, d)) / d1 : 0.0;
+                    const double s0 = has_prev ? (value(i, d) - ps * value(pk, d) + pl) / d0 : 0.0;
+                    const double s1 = has_next ? (ns * value(nk, d) + nl - value(i, d)) / d1 : 0.0;
                     const double m = has_prev && has_next ? (s0 * d1 + s1 * d0) / (d0 + d1)
                                      : has_prev ? s0 : s1;
                     out[(size_t)i * dims + d] = (1.0 - p.motion.tension) * m;
@@ -299,11 +304,11 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
                 for (int d = 0; d < dims; d++) {
                     std::vector<double> a((size_t)n), b((size_t)n), c((size_t)n), r((size_t)n);
                     auto h = [&](int j) { return _u[(size_t)j + 1] - _u[(size_t)j]; };
-                    auto next_val = [&](int j) { return j + 1 < n ? value(j + 1, d) : sign * value(0, d); };
+                    auto next_val = [&](int j) { return j + 1 < n ? value(j + 1, d) : sign * value(0, d) + lap; };
                     for (int j = 0; j < n; j++) {
                         const int pj = j > 0 ? j - 1 : n - 1;
                         const double dp = j > 0 ? (value(j, d) - value(pj, d)) / h(pj)
-                                                : (value(0, d) - sign * value(n - 1, d)) / h(n - 1);
+                                                : (value(0, d) - sign * value(n - 1, d) + lap) / h(n - 1);
                         const double dn = (next_val(j) - value(j, d)) / h(j);
                         a[(size_t)j] = 1.0 / h(pj);
                         c[(size_t)j] = 1.0 / h(j);
@@ -328,8 +333,8 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
             }
             // Unrolled from a stop or a break, once round.
             std::vector<Elem> seq;
-            for (int i = start; i <= n; i++) seq.push_back({i, _u[(size_t)i], 1.0});
-            for (int i = 1; i <= start; i++) seq.push_back({i, _u[(size_t)i] + period, sign});
+            for (int i = start; i <= n; i++) seq.push_back({i, _u[(size_t)i], 1.0, 0.0});
+            for (int i = 1; i <= start; i++) seq.push_back({i, _u[(size_t)i] + period, sign, lap});
             auto seq_joined = [&](size_t j) {
                 const int a = seq[j].knot == n ? 0 : seq[j].knot;
                 return joined(a);
@@ -342,7 +347,7 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
                 std::vector<Elem> piece(seq.begin() + (ptrdiff_t)j, seq.begin() + (ptrdiff_t)e + 1);
                 for (int d = 0; d < dims; d++) {
                     y.clear();
-                    for (const Elem& el : piece) y.push_back(el.sign * value(el.knot, d));
+                    for (const Elem& el : piece) y.push_back(el.sign * value(el.knot, d) + el.lap);
                     spline_piece(piece, y, rest[(size_t)piece.front().knot] != 0,
                                  rest[(size_t)piece.back().knot] != 0, m);
                     for (size_t q = 0; q < piece.size(); q++)
@@ -360,7 +365,7 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
             int e = i + 1;
             while (e + 1 < K && joined(e) && !rest[(size_t)e]) e++;
             std::vector<Elem> piece;
-            for (int q = i; q <= e; q++) piece.push_back({q, _u[(size_t)q], 1.0});
+            for (int q = i; q <= e; q++) piece.push_back({q, _u[(size_t)q], 1.0, 0.0});
             for (int d = 0; d < dims; d++) {
                 y.clear();
                 for (const Elem& el : piece) y.push_back(value(el.knot, d));
@@ -379,7 +384,7 @@ Trajectory::Trajectory(const RenderProject& p, bool measure) : _p(p) {
     solve(3, _pos, _dpos, always, 1.0, true);
     solve(4, _rot, _drot, always, rot_sign, false);
     solve(3, _tgt, _dtgt, aimed, 1.0, true);
-    solve(1, _roll, _droll, aimed, 1.0, false);
+    solve(1, _roll, _droll, aimed, 1.0, false, roll_lap);
     solve(1, _logf, _dfocal, same_projection, 1.0, true);
     solve(1, _log_ortho_distance, _dortho_distance, same_projection, 1.0, true);
 
@@ -521,7 +526,7 @@ CameraState Trajectory::eval(double u) const {
 void refit_keys(RenderProject& p, const RenderProject& before, double unit) {
     const int n = (int)p.keys.size();
     if (n < 2) return;
-    const double t0 = p.keys.front().time, t1 = p.duration();
+    const double t0 = p.keys.front().time, t1 = p.motion_end();
     if (!(t1 > t0)) return;
     const Trajectory old_tr(before);
     const int S = std::clamp(12 * n, 48, 240);
@@ -664,7 +669,7 @@ std::vector<double> Trajectory::sample_path(int n) const {
 double motion_energy(const RenderProject& p, double unit) {
     if (p.keys.size() < 2) return 0.0;
     const Trajectory tr(p);
-    const double t0 = p.keys.front().time, t1 = p.duration();
+    const double t0 = p.keys.front().time, t1 = p.motion_end();
     if (!(t1 > t0)) return 0.0;
     const int n = std::max(8, (int)std::ceil((t1 - t0) * 30.0));
     const double dt = (t1 - t0) / n;
@@ -706,7 +711,7 @@ void smooth_key_speeds(RenderProject& p, const std::vector<uint8_t>& movable, do
     };
     std::vector<double> t((size_t)n + 1), len((size_t)m), lv((size_t)m);
     for (int i = 0; i < n; i++) t[(size_t)i] = k[(size_t)i].time;
-    t[(size_t)n] = p.duration();
+    t[(size_t)n] = p.motion_end();
     for (int i = 0; i < m; i++) {
         const Keyframe& a = k[(size_t)i];
         const Keyframe& b = k[(size_t)((i + 1) % n)];

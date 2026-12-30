@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
                                        k.n, k.D, k.H, k.W, true, ttv(o_mc, {k.B, Ha, Wa, 1}, 1));
                 const auto gd = download(o_dm, dm.size()), gn = download(o_nm, nm.size());
                 const auto gm = download(o_mm, mm.size()), gc = download(o_mc, mm.size());
-                // Off the image the mask is clamped, not 0: no tolerance there.
+                // Off the image the mask is 0, ignored: no tolerance there.
                 int64_t bad = 0, off_image = 0, off_bad = 0;
                 for (int b = 0; b < k.B; ++b)
                     for (int y = 0; y < Ha; ++y)
@@ -342,11 +342,14 @@ int main(int argc, char** argv) {
                                 sy += fy * Ha / k.H;
                             }
                             const int rx = (int)std::floor(sx + 0.5), ry = (int)std::floor(sy + 0.5);
-                            const bool off = rx < 0 || rx >= Wa || ry < 0 || ry >= Ha;
+                            // Within rounding of the edge either answer stands.
+                            const double out = std::max({-sx, sx - (Wa - 1), -sy, sy - (Ha - 1)});
+                            const bool off = out > (planted ? 1e-4 : 0.0);
+                            const bool edge = planted && std::fabs(out) <= 1e-4;
                             const int ix = std::min(std::max(rx, 0), Wa - 1);
                             const int iy = std::min(std::max(ry, 0), Ha - 1);
-                            const uint8_t wm = mm[((size_t)b * Ha + iy) * Wa + ix];
-                            const bool mask_ok = gm[i] == wm && gc[i] == ((mm[i] & 1) ? wm : 0);
+                            const uint8_t wm = off ? 0 : mm[((size_t)b * Ha + iy) * Wa + ix];
+                            const bool mask_ok = edge || (gm[i] == wm && gc[i] == ((mm[i] & 1) ? wm : 0));
                             off_image += off;
                             off_bad += off && !mask_ok;
                             // Bilinear over the valid taps.

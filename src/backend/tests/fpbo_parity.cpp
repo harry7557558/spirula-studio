@@ -460,7 +460,7 @@ int main(int argc, char** argv) {
                /*max_gauss_ratio=*/10.f,
                /*scale_reg=*/0.1f, /*mcmc_op=*/0.01f, /*mcmc_scale=*/0.01f,
                /*erank=*/0.1f, /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, cfg.surfel,
-               /*dc_reg=*/0.02f, /*sh_reg=*/0.05f,
+               /*dc_reg=*/0.02f, /*sh_reg=*/0.05f, /*sb_reg=*/0.05f * N,
                /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
                cfg.sam, cfg.ctl,
                /*eps_tr=*/1e-4f, cfg.rel,

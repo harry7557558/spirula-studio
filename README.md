@@ -130,7 +130,7 @@ macOS has only the one backend, so it builds into `build/` rather than into a pe
 
 ### Notes regarding third-party licensing
 
-`-DSS_ENABLE_PATENTED=ON` enables decoding video on the GPU instead of shelling out to ffmpeg (about 15x faster frame extraction, and without need to install ffmpeg). However, AVC/HEVC bitstream parsers carry third-party patent exposure. If you turn this on, you are responsible for ensuring compliance with local patent laws regarding AVC/HEVC playback.
+`-DSS_ENABLE_PATENTED=ON` enables decoding video on the GPU instead of shelling out to FFmpeg (about 15x faster frame extraction, and without need to install FFmpeg). However, AVC/HEVC bitstream parsers carry third-party patent exposure. If you turn this on, you are responsible for ensuring compliance with local patent laws regarding AVC/HEVC playback.
 
 Since mid-December 2026, some third-party model weights are not fetched by default. For these models, you are responsible for bringing your own weights and ensuring that a file's license allows your use of it.
 

@@ -137,13 +137,13 @@ static void view_dir(const Scene& s, int c, int64_t i, const double* mean,
     (void)i;
 }
 
-// Sum of splat i's lobes seen from camera c, with `lobes` overriding the row.
+// Sum of splat i's active lobes seen from camera c, with `lobes` overriding the row.
 static void lobes_color(const Scene& s, int c, int64_t i, const double* mean,
                         const float* lobes, double out[3]) {
     double dir[3];
     view_dir(s, c, i, mean, dir);
     out[0] = out[1] = out[2] = 0.0;
-    for (int l = 0; l < s.basis.sb_lobes; l++) {
+    for (int l = 0; l < std::min(s.basis.sb_lobes, s.basis.sb_active); l++) {
         double one[3];
         sb::lobe_color(lobes + sb::kLobeFloats * l, dir, one);
         for (int k = 0; k < 3; k++) out[k] += one[k];
@@ -349,6 +349,12 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
     // ---- forward: fp32, then both codec layouts ----
     const Fwd f = forward(d, basis, eval3d, cam);
     check_forward(s, s.rows, f, eval3d, cam, "forward fp32");
+    for (int active = 0; active < basis.sb_lobes; active++) {
+        Scene part = s;
+        part.basis.sb_active = active;
+        check_forward(part, s.rows, forward(d, part.basis, eval3d, cam), eval3d, cam,
+                      "forward fp32, lobes drawn: " + std::to_string(active));
+    }
     for (int fpbo = 0; fpbo < 2; fpbo++) {
         std::vector<uint8_t> packed;
         std::vector<float> bounds, decoded;
@@ -468,6 +474,7 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
             g2.push_back(DeviceTensorFloat2D(ttv(upload(z), {N, wch[c], 1})));
         }
         float* radii = upload(std::vector<float>((size_t)N, 0.f));
+        const double kSbReg = 0.05 * (double)N;   // comparable to the data gradient
         auto fn = eval3d ? fused_projection_bwd_optimizer_3dgut
                          : fused_projection_bwd_optimizer_3dgs;
         fn(N, basis, splats_f, ttv(d.vm, {C, 4, 4}), ttv(d.intr, {C, 4}), W, H, cam,
@@ -478,7 +485,7 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
            DeviceVector<float>(ttv(radii, {N, 1})), DeviceVector<float>{},
            1e-4f, 1e-3f, 5e-3f, 5e-2f, 2.5e-3f, 1e-4f, 2.5e-3f,
            /*max_gauss_ratio=*/10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, /*surfel=*/false,
-           /*dc_reg=*/0.f, /*sh_reg=*/0.f, /*max_screen_size=*/1e9f, 0.f,
+           /*dc_reg=*/0.f, /*sh_reg=*/0.f, (float)kSbReg, /*max_screen_size=*/1e9f, 0.f,
            false, false, 1e-6f, false, (int32_t)1, /*quantization_level=*/0);
         backend::device_synchronize();
         const std::vector<float> m1 = download<float>(g1_rows, N * 3 * s.K);
@@ -486,9 +493,22 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
         for (int64_t i = 0; i < N; i++)
             for (int p = 3 * Ksh; p < 3 * s.K; p++) {
                 got.push_back(10.0 * m1[(size_t)(i * 3 * s.K + p)]);
-                want.push_back(g_rows[(size_t)(i * 3 * s.K + p)]);
+                // plus d/dx of sb_reg / (3N) (|a - mean a|^2 + |mean a|^2 / 30)
+                const double k = 10.0 * std::log(2.0);
+                const int ch = (p - 3 * Ksh) % 6;
+                double reg = 0.0;
+                if (ch < 3) {
+                    double a[3], mean = 0.0;
+                    for (int c = 0; c < 3; c++) {
+                        a[c] = std::log1p(std::exp(k * s.rows[(size_t)(i * 3 * s.K + p - ch + c)])) / k;
+                        mean += a[c] / 3.0;
+                    }
+                    reg = 2.0 * kSbReg / (3.0 * N) * (a[ch] - mean + mean / 30.0) *
+                          (1.0 - std::exp(-k * a[ch]));
+                }
+                want.push_back(g_rows[(size_t)(i * 3 * s.K + p)] + reg);
             }
-        check("FPBO lobes vs plain backward", got, want, 1e-3);
+        check("FPBO lobes and --sb-reg vs plain backward", got, want, 1e-3);
     }
     if (const char* err = backend::last_error()) {
         std::printf("  backend error: %s\n", err);

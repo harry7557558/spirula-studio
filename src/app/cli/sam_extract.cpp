@@ -16,6 +16,7 @@
 #include "app/SphereLenses.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "data/rosbag/RosBag.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Data.h"
@@ -152,7 +153,7 @@ void help_row(const char* flags, const spirula::i18n::Msg& m) {
 
 void usage() {
     namespace H = spirula::i18n::msg::samhelp;
-    std::fprintf(stderr, "%s extract <video> [options]\n\n",
+    std::fprintf(stderr, "%s <video> [options]\n\n",
                  app::program_name().c_str());
 
     std::fprintf(stderr, "%s\n", H::xh_frame_selection.get());
@@ -195,6 +196,8 @@ void usage() {
     help_row("    --topics <t,...>", H::xh_bag_topics);
     help_row("    --imu-topic <t>", H::xh_bag_imu);
     help_row("    --gps-topic <t>", H::xh_bag_gps);
+    help_row("    --lidar-topic <t>", H::xh_bag_lidar);
+    help_row("    --lidar-imu-topic <t>", H::xh_bag_lidar_imu);
     help_row("    --no-bag-calibration", H::xh_bag_no_calibration);
     help_row("    --no-bag-rig", H::xh_bag_no_rig);
     help_row("    --sensor-dir <dir>", H::xh_bag_sensor_dir);
@@ -220,7 +223,6 @@ void usage() {
     help_row("    --mask-out <dir>", H::xh_mask_out);
     help_row("    --detect-every <n>", H::xh_detect_every);
     help_row("    --memory-frames <n>", H::xh_memory_frames);
-    help_row("    --max-size <n>", H::mask_max_size);
     help_row("    --threshold <f>", H::xh_threshold);
     help_row("    --nms <f>", H::xh_nms);
     help_row("    --dilate-ratio <f>", H::mask_dilate);
@@ -286,24 +288,18 @@ struct Options {
     float  detector_threshold = 0.3f;   // sam::MaskOptions, same default
     std::string mask_mode = "image";
     std::optional<bool> keep_subject;   // unset: BiRefNet keeps, SAM removes
-    int    detect_every = 1, memory_frames = 0, max_size = 1600;
+    int    detect_every = 1, memory_frames = 0;
     float  threshold = 0.5f, nms = 0.1f;
     float  dilate_ratio = 0.05f;   // sam::MaskOptions, same default
     bool   overlay = false, profile = false, validate = false;
 };
 
-bool parse_args(int argc, char** argv, Options& o) {
-    if (argc < 2) return false;
+// 0 parsed, else the exit status of an error already printed.
+int parse_args(int argc, char** argv, Options& o) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&](const char* what) -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_flag_needs_value,
-                                 {what}).c_str());
-                std::exit(2);
-            }
+            if (i + 1 >= argc) std::exit(app::missing_value(what));
             return argv[++i];
         };
         if (a == "-o" || a == "--out") o.out_dir = next("--out");
@@ -314,11 +310,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             const char* v = next(a.c_str());
             double t = 0.0;
             if (!parse_seconds(v, t)) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {a + " " + v}).c_str());
-                return false;
+                return app::unexpected_argument(a + " " + v);
             }
             (a == "--start" ? o.clip_start : o.clip_end) = t;
         }
@@ -343,6 +335,8 @@ bool parse_args(int argc, char** argv, Options& o) {
         }
         else if (a == "--imu-topic") o.bag.imu = next("--imu-topic");
         else if (a == "--gps-topic") o.bag.gps = next("--gps-topic");
+        else if (a == "--lidar-topic") o.bag.lidar = next("--lidar-topic");
+        else if (a == "--lidar-imu-topic") o.bag.lidar_imu = next("--lidar-imu-topic");
         else if (a == "--no-bag-calibration") o.bag.calibration = false;
         else if (a == "--no-bag-rig") o.bag.rig = false;
         else if (a == "--sensor-dir") o.bag.sensor_dir = next("--sensor-dir");
@@ -361,10 +355,7 @@ bool parse_args(int argc, char** argv, Options& o) {
                 known = known && sfm::parseCamModelName(cur.substr(eq + 1), m);
 #endif
                 if (!known) {
-                    std::fprintf(stderr, "%s\n",
-                                 spirula::i18n::format(spirula::i18n::msg::cli::sam_unexpected_argument,
-                                                       {"--topic-model " + cur}).c_str());
-                    return false;
+                    return app::unexpected_argument("--topic-model " + cur);
                 }
                 o.bag.models[cur.substr(0, eq)] = cur.substr(eq + 1);
                 cur.clear();
@@ -396,11 +387,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             else if (d == "builtin") o.decoder = app::FrameDecoder::Builtin;
             else if (d == "ffmpeg") o.decoder = app::FrameDecoder::Ffmpeg;
             else {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {"--decoder " + d}).c_str());
-                return false;
+                return app::unexpected_argument("--decoder " + d);
             }
         }
         else if (a == "--ffmpeg") o.ffmpeg = next("--ffmpeg");
@@ -414,11 +401,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             else if (l == "cubemap") o.pano.read = app::Pano360Read::Eac;
             else if (l == "pair") o.pano.read = app::Pano360Read::Sphere;
             else {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {"--360-layout " + l}).c_str());
-                return false;
+                return app::unexpected_argument("--360-layout " + l);
             }
         }
         else if (a == "--360-lenses") {
@@ -428,11 +411,7 @@ bool parse_args(int argc, char** argv, Options& o) {
             else if (l == "front") o.pano_lenses = 1;
             else if (l == "back") o.pano_lenses = 2;
             else {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_unexpected_argument,
-                                 {"--360-lenses " + l}).c_str());
-                return false;
+                return app::unexpected_argument("--360-lenses " + l);
             }
         }
         else if (a == "--360-size") o.pano.size = std::atoi(next("--360-size"));
@@ -440,25 +419,28 @@ bool parse_args(int argc, char** argv, Options& o) {
             const char* v = next("--360-orient");
             if (std::sscanf(v, "%f,%f,%f", &o.pano.yaw, &o.pano.pitch,
                             &o.pano.roll) != 3) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(
-                                 spirula::i18n::msg::cli::sam_flag_needs_value,
-                                 {"--360-orient"}).c_str());
-                return false;
+                return app::unexpected_argument(a + " " + v);
             }
         }
         else if (a == "--model") o.model = next("--model");
         else if (a == "--text") o.text = next("--text");
         else if (a == "--neg-text") o.neg_text = next("--neg-text");
-        else if (a == "--mask-mode") o.mask_mode = next("--mask-mode");
-        else if (a == "--mask-keep") o.keep_subject = std::strcmp(next("--mask-keep"), "subject") == 0;
+        else if (a == "--mask-mode") {
+            o.mask_mode = next("--mask-mode");
+            if (o.mask_mode != "image" && o.mask_mode != "video")
+                return app::unexpected_argument(a + " " + o.mask_mode);
+        }
+        else if (a == "--mask-keep") {
+            const std::string v = next("--mask-keep");
+            if (v != "subject" && v != "background") return app::unexpected_argument(a + " " + v);
+            o.keep_subject = v == "subject";
+        }
         else if (a == "--detector") o.detector = next("--detector");
         else if (a == "--detector-threshold")
             o.detector_threshold = std::strtof(next("--detector-threshold"), nullptr);
         else if (a == "--mask-out") o.mask_dir = next("--mask-out");
         else if (a == "--detect-every") o.detect_every = std::atoi(next("--detect-every"));
         else if (a == "--memory-frames") o.memory_frames = std::atoi(next("--memory-frames"));
-        else if (a == "--max-size") o.max_size = std::atoi(next("--max-size"));
         else if (a == "--threshold") o.threshold = std::strtof(next("--threshold"), nullptr);
         else if (a == "--nms") o.nms = std::strtof(next("--nms"), nullptr);
         else if (a == "--dilate-ratio")
@@ -467,32 +449,24 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--device") o.device = next("--device");
         else if (a == "--profile") o.profile = true;
         else if (a == "--validate") o.validate = true;
-        else if (a == "-h" || a == "--help") return false;
+        else if (a == "-h" || a == "--help") { usage(); std::exit(0); }
         else if (a[0] == '-') {
-            std::fprintf(stderr, "%s\n",
-                         spirula::i18n::format(
-                             spirula::i18n::msg::cli::sam_unknown_option,
-                             {a}).c_str());
-            return false;
+            return app::unknown_option(a);
         } else if (o.input.empty()) {
             o.input = a;
         } else {
-            std::fprintf(stderr, "%s\n",
-                         spirula::i18n::format(
-                             spirula::i18n::msg::cli::sam_unexpected_argument,
-                             {a}).c_str());
-            return false;
+            return app::unexpected_argument(a);
         }
     }
-    if (o.input.empty()) return false;
+    if (o.input.empty()) {
+        usage();
+        return 2;
+    }
     if (o.skip < 1) o.skip = 1;
     if (o.keep < 0) o.keep = (int)(0.5 * o.skip + 0.5);
-    if (o.rotate % 90 != 0) {
-        std::fprintf(stderr, "%s\n",
-                     spirula::i18n::msg::cli::sam_rotate_multiple_of_90.get());
-        return false;
-    }
-    return true;
+    if (o.rotate % 90 != 0)
+        return app::usage_error(spirula::i18n::msg::cli::sam_rotate_multiple_of_90.get());
+    return 0;
 }
 
 }  // namespace
@@ -501,11 +475,9 @@ bool parse_args(int argc, char** argv, Options& o) {
 int sam_cli_extract(int argc, char** argv);
 
 int sam_cli_extract(int argc, char** argv) {
+    app::program_name() += " extract";
     Options o;
-    if (!parse_args(argc, argv, o)) {
-        usage();
-        return 2;
-    }
+    if (const int bad = parse_args(argc, argv, o)) return bad;
     // The device is NOT set here: a native selection is explicit in the job
     // below, which freezes it before the first decode or model load. Writing
     // SS_VK_DEVICE would leak the choice into unrelated children.
@@ -639,7 +611,6 @@ int sam_cli_extract(int argc, char** argv) {
         job.mask.dilate_ratio = o.dilate_ratio;
         job.mask.detect_every = o.detect_every;
         job.mask.memory_frames = o.memory_frames;
-        job.mask.max_size = o.max_size;
         job.mask.validate = o.validate;
     }
 

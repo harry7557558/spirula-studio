@@ -42,11 +42,17 @@ What does know the split:
 | what | where |
 |---|---|
 | colour and its VJP | `src/shaders/spherical_beta.slang` (one lobe); the row, fp32 or codec, in `backend/vulkan/shaders/view_color.slang` (Vulkan) and `row_to_color_*` in `src/shaders/harmonics.slang` (CUDA), shared by projection fwd / bwd / grad-quant / FPBO |
-| per-cell optimizers | `SbOptimCells` (`sb_cells.slang` on Vulkan): own rate, no regularizer, no colour trust region; FPBO the same per splat |
+| per-cell optimizers | `SbOptimCells` (`sb_cells.slang` on Vulkan): own rate, own regularizer (`--sb-reg`), no colour trust region; FPBO the same per splat |
 | the file | `checkpoint/SplatPly.{h,cpp}`, `EngineCheckpoint.cpp` |
 | a placement baked on save | `checkpoint/SplatTransform.cpp`: the axis turns with the model |
 | seeding, resume, merge | `TrainerCore.cpp`, `checkpoint/Adapt.cpp`, `checkpoint/SplatMerge.cpp` |
 | the standalone viewer | `viewer/src/viewer.cpp` activates lobes at load, `viewer/js/shaders.js` adds them |
+
+A viewer's **SB** slider draws only a row's first lobes. The row keeps its
+layout: `ColorBasis::sb_active` (`forward_3dgs`'s `sb_lobes`) caps what a launch
+evaluates, and in GLSL `uSbLobes` counts the lobes drawn while `uSbStored` is the
+stride. On Vulkan each count is a pipeline of its own, compiled the first time it
+is drawn.
 
 ## On CUDA
 
@@ -84,8 +90,7 @@ A fresh lobe starts at amplitude 0 (0.1 after the softplus) and sharpness 0
 (exponent 4), as the reference trainers seed it, but with its axis uniform on
 the sphere (`theta = acos(1 - 2u)`) where they draw theta uniformly, which
 crowds the poles. All six numbers share one Adam rate, `--features-sb-lr`.
-`--sh-reg` does not reach the lobes, which generalize to held-out views
-without it.
+`--sh-reg` does not reach the lobes; they have their own penalty, below.
 
 Every gradient flows: amplitude, axis, sharpness, and through the view
 direction to the mean, as the SH bands' does. The weight's slope `n d^(n-1)`
@@ -97,6 +102,46 @@ evaluates the slope no nearer the edge than `d = 1e-3` -- inside that, an
 fp32 dot of unit vectors is mostly rounding -- which caps it near 53 times
 the amplitude. The forward is exact, and so is the gradient for `n >= 1`,
 which is continuous at the edge.
+
+### `--sb-reg`
+
+Left alone, broad bright lobes cancel a base colour that has drifted, but
+only along the directions training looked from. From elsewhere -- a camera
+near the ceiling of a room shot at chest height -- the cancellation fails and
+plain surfaces show coloured patches.
+
+`--sh-reg` is `sum c^2` over the bands above 0: by Parseval, the energy of
+the view-dependent colour over the sphere. That measure suits lobes badly,
+since a lobe `a max(cos t, 0)^n` has energy `2 pi a^2 / (2n + 1)`, and it can
+pay less by turning sharper. The energy of its *gradient* over the sphere is
+
+    integral |grad f|^2 = 4 pi n^2 a^2 / (4 n^2 - 1)  ->  pi a^2
+
+within 2% of the limit from the initial exponent of 4 up: it does not depend
+on where the lobe points or how sharp it is (the Dirichlet integral is
+conformally invariant in 2D, and a sharp lobe sees a flat sphere). It is also
+what randomly turning the view direction would cost: turning by a small angle
+`e` changes the colour by `e^2 / 2` times that integral, summed over
+directions. So the axis and sharpness take no gradient from it; only the
+amplitude does.
+
+What is left to choose is how to measure a colour. A highlight has roughly
+the colour of the light, so its amplitude is close to grey, while a lobe that
+patches up a drifted base colour is tinted. With `m` the mean of a lobe's
+three activated amplitudes `a_c`, the penalty weighs the two apart:
+
+    sb_reg / (3N) * sum over lobes of  sum_c (a_c - m)^2  +  3 m^2 / 30
+
+normalized as `--sh-reg` is, the `pi` folded into the weight. The small grey
+share (`kSbRegGrey`) puts out lobes no camera sees, which otherwise keep the
+0.1 they start with. A penalty with equal shares has to be strong enough to
+dull real highlights before the tint goes (Results).
+
+FPBO holds a lobe's three amplitudes together. The per-cell optimizers read
+the two siblings of the cell they step, which may have taken this step
+already; that is one learning-rate step off, in a term that moves slowly.
+Adding it to the gradient in the projection backward instead would lose it:
+the accumulator there is 8-bit against its block's largest gradient.
 
 The lobes take no trust region. The colour one (3DGS^2-TR, on for linear
 colour) bounds a band's step by how far it moves the splat's colour. Carried
@@ -207,3 +252,62 @@ In the split path the projection backward and optimizers take 77 s with
 the kernel alone: 20.7 ms (SH 3), 5.9 ms (2 lobes), 8.3 ms (4 lobes). An
 SH-only model costs what it did before lobes existed (21.0 ms here against
 21.4 ms on master).
+
+### `--sb-reg`
+
+Every 8th view held out, 30k steps, 1M splats; LPIPS-A / psnr after the
+aligned colour fit. Garden, bonsai and kitchen without the penalty, and garden
+and kitchen with it, are means of two runs; two runs differ by up to 0.0008 /
+0.13 dB. SH 3 is one run each.
+
+| scene | SH 3 | 2 lobes, no penalty | 2 lobes, `--sb-reg 0.1` (default) |
+|---|---|---|---|
+| bicycle | 0.1634 / 27.20 | 0.1697 / 27.09 | 0.1690 / 27.14 |
+| garden | 0.0947 / 29.12 | 0.0990 / 29.13 | 0.0995 / 29.13 |
+| bonsai | 0.1105 / 33.55 | 0.1100 / 33.84 | 0.1100 / 33.78 |
+| kitchen | 0.0860 / 32.77 | 0.0855 / 32.87 | 0.0862 / 32.79 |
+| train | 0.0899 / 27.37 | 0.0941 / 27.21 | 0.0942 / 27.19 |
+| sedan | 0.1343 / 27.19 | 0.1344 / 27.09 | 0.1340 / 27.11 |
+
+The default costs nothing beyond that spread. SH 3 stays 3-5% ahead in LPIPS-A
+on bicycle, garden and train, with or without the penalty. Mild floater
+suppression's 0.3 takes bonsai to 0.1110 / 33.65 and leaves train at 0.0936 /
+27.19. On bonsai the split path scores 0.1101 / 33.85 and CUDA 33.85 dB.
+
+What it is for does not show in held-out views, which sit among the training
+ones. A private room shot from standing height with mild floater suppression
+has a plain tiled floor. Averaging the floor splats' view-dependent colour
+over 8 cm cells and 48 eyes near the ceiling, its rms deviation from the
+surrounding 0.5 m, in percent of full scale, split into tint and brightness:
+
+| room | tint | brightness |
+|---|---|---|
+| 1M splats, 10k steps: SH 3 (2 runs) | 1.64 | 1.84 |
+| 2 lobes, no penalty (4 runs) | 3.30 | 5.80 |
+| 2 lobes, 0.3 (3 runs) | 1.18 | 3.96 |
+| 3M splats, 30k steps: SH 3 | 1.93 | 1.53 |
+| 2 lobes, no penalty | 3.20 | 14.85 |
+| 2 lobes, 0.3 | 0.72 | 2.19 |
+
+What else was tried, on the small room runs (tint) and bonsai:
+
+| penalty | room tint | bonsai |
+|---|---|---|
+| equal shares of tint and grey, 0.02 | 2.45 | 0.1105 / 33.71 |
+| equal shares, 0.1 | 1.78 | 0.1123 / 33.31 |
+| tint only, 0.3 | 1.01 | 0.1113 / 33.70 |
+| tint plus 1/30 grey, 0.3 | 1.18 | 0.1110 / 33.65 |
+| tint 1, grey 0.01 | 0.38 | 0.1113 / 33.62 |
+
+Without the grey share, train falls to 0.1000 / 26.88. The plain energy
+`a^2 / (2n + 1)` let the lobes escape as expected: the median exponent went
+from 4 to 5.4-6.1 and the 90th percentile from 6 to 11-12.5. Turning each
+splat's view direction at random by 5 degrees instead of penalizing left the
+tint at 3.10; by the identity above that is the same kind of penalty, only a
+weak one.
+
+Cost, resuming one bonsai checkpoint at 12k steps for 1500 more, at 1M splats
+on Vulkan: FPBO 2.18 ms a step against 2.19 without the penalty, the whole step
+14.9 ms and 329 MiB either way. In the split path the row's optimizer goes from
+0.55 to 0.62 ms, for the siblings it reads. CUDA was not timed against a build
+without the penalty.

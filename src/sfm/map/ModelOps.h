@@ -689,4 +689,29 @@ inline std::vector<Reconstruction> auditModels(Mapper& mapper, std::vector<Recon
     return models;
 }
 
+// Images placed by a camera track were never asked whether the pictures agree,
+// and one clip's first seconds were 10 m out. Each is, once; those the track
+// itself has elsewhere now sooner, and again while any move.
+inline void settleOnPaths(Mapper& mapper, std::vector<Reconstruction>& models, ManagerStats& st) {
+    if (!mapper.priors() || mapper.priors()->stretches().empty()) return;
+    for (Reconstruction& m : models)
+        for (int round = 0; round < 4 && m.numRegistered() >= 2; round++) {
+            std::vector<PosedImage> posed;
+            for (const auto& kv : m.images)
+                if (kv.second.registered) posed.push_back({kv.first, kv.second.camera_id, kv.second.pose});
+            std::sort(posed.begin(), posed.end(), [](const PosedImage& a, const PosedImage& b) { return a.image < b.image; });
+            const std::vector<uint32_t> suspects = mapper.priors()->offPath(posed);
+            Mapper::AuditStats as;
+            Reconstruction settled = mapper.audit(m, &as, m.numRegistered(), &suspects);
+            if (suspects.empty() && as.unsupported == 0) break;
+            slog::diag(slog::Tag::Map, "[track] %zu image(s) off their path or beside one that is; of %u, %u moved to "
+                       "where the pictures have them, %u kept there", suspects.size(), as.checked, as.unsupported,
+                       as.reregistered);
+            if (as.unsupported == 0) break;
+            m = std::move(settled);
+            st.audited_out += as.deregistered;
+            st.audited_repaired += as.reregistered;
+        }
+}
+
 }  // namespace sfm

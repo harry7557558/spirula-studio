@@ -24,9 +24,9 @@ struct FusedAdamParams {
     int32_t scalar_step;
     uint32_t has_steps, numel, stride, zero_grad, wgs_per_row;
     uint32_t sb_first;
-    float sb_lr;
+    float sb_lr, sb_reg;
 };
-static_assert(sizeof(FusedAdamParams) == 5 * 8 + 12 * 4,
+static_assert(sizeof(FusedAdamParams) == 5 * 8 + 13 * 4 + 4 /*pad*/,
               "params layout must match the slang struct");
 
 // Mirrors AdagradParams.
@@ -46,9 +46,9 @@ struct QAdamParams {
     int32_t scalar_step;
     uint32_t has_steps, numel, stride, zero_grad, num_blocks, wgs_per_row;
     uint32_t sb_first;
-    float sb_lr;
+    float sb_lr, sb_reg;
 };
-static_assert(sizeof(QAdamParams) == 7 * 8 + 14 * 4,
+static_assert(sizeof(QAdamParams) == 7 * 8 + 15 * 4 + 4 /*pad*/,
               "params layout must match the slang struct");
 
 // Mirrors QQAdamParams.
@@ -60,9 +60,9 @@ struct QQAdamParams {
     int32_t scalar_step;
     uint32_t has_steps, grad_quant, numel, stride, zero_grad, num_blocks,
         wgs_per_row, sb_first;
-    float sb_lr;
+    float sb_lr, sb_reg;
 };
-static_assert(sizeof(QQAdamParams) == 10 * 8 + 15 * 4 + 4 /*pad*/,
+static_assert(sizeof(QQAdamParams) == 10 * 8 + 16 * 4,
               "params layout must match the slang struct");
 
 // Mirrors FloatAddParams.
@@ -101,17 +101,17 @@ int64_t optim_slice_cells(int64_t stride) {
 }
 
 // The lobe fields of a per-cell optimizer's params, and in *decay the SH
-// cells' regularizer per RGB coefficient; the lobes take none.
+// cells' regularizer per RGB coefficient.
 struct SbFields {
     uint32_t first;
-    float lr;
+    float lr, reg;
 };
 
 SbFields sb_fields(const SbOptimCells& sb, int64_t num_splats, int64_t stride,
                    float l2_reg, float* decay) {
     *decay = 2.0f * l2_reg / (float)(num_splats * 3);  // per RGB coefficient, as fused_adam_step
     const uint32_t first = sb.first_in(stride);
-    return {first, sb.first_cell < 0 ? 0.0f : sb.lr};
+    return {first, sb.first_cell < 0 ? 0.0f : sb.lr, sb.reg_weight(num_splats)};
 }
 
 }  // namespace
@@ -141,6 +141,7 @@ void fused_adam_step(
     const SbFields sbf = sb_fields(sb, num_splats, stride, l2_reg, &p.decay);
     p.sb_first = sbf.first;
     p.sb_lr = sbf.lr;
+    p.sb_reg = sbf.reg;
     p.param = (uint64_t)param.data_ptr();
     p.grad = (uint64_t)grad.data_ptr();
     p.exp_avg = (uint64_t)exp_avg.data_ptr();
@@ -216,6 +217,7 @@ void fused_adam_step_quantized(
     const SbFields sbf = sb_fields(sb, num_splats, stride, l2_reg, &p.decay);
     p.sb_first = sbf.first;
     p.sb_lr = sbf.lr;
+    p.sb_reg = sbf.reg;
     p.param = (uint64_t)param.data_ptr();
     p.grad = (uint64_t)grad.data_ptr();
     p.packed = (uint64_t)packed;
@@ -299,6 +301,7 @@ void fused_adam_step_quantized_value(
     const SbFields sbf = sb_fields(sb, num_splats, stride, l2_reg, &p.decay);
     p.sb_first = sbf.first;
     p.sb_lr = sbf.lr;
+    p.sb_reg = sbf.reg;
     p.grad = vkk::or_fallback(grad.data_ptr());
     p.grad_q_packed = vkk::or_fallback(grad_q_packed);
     p.grad_q_bounds = vkk::or_fallback(grad_q_bounds);
@@ -411,9 +414,9 @@ struct AdamTrRgbShParams {
     float lr, bias_correction1, bias_correction2, eps, eps_tr,
         sh_reg_weight, grad_scale;
     uint32_t zero_grad, num_params, num_sh, wgs_per_row, sb_first;
-    float sb_lr;
+    float sb_lr, sb_reg;
 };
-static_assert(sizeof(AdamTrRgbShParams) == 6 * 8 + 13 * 4 + 4 /*pad*/,
+static_assert(sizeof(AdamTrRgbShParams) == 6 * 8 + 14 * 4,
               "params layout must match the slang struct");
 
 // Mirrors OptimGeoParams in shaders/optim_geometry.slang.
@@ -498,6 +501,7 @@ void launch_adamtr_rgb_sh(bool is_linear, const DeviceTensor2D<float3>& param,
         sb_fields(sb, num_gs, num_sh * 3, sh_reg_weight, &p.sh_reg_weight);
     p.sb_first = sbf.first;
     p.sb_lr = sbf.lr;
+    p.sb_reg = sbf.reg;
     p.param = (uint64_t)param.data_ptr();
     p.grad = (uint64_t)grad.data_ptr();
     p.exp_avg = (uint64_t)exp_avg.data_ptr();

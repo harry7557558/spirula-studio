@@ -5,6 +5,7 @@
 
 #include "core/BufferedFile.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "i18n/catalog/Render.h"
 #include "nn/vk/Context.h"
 #include "video/Mp4Writer.h"
@@ -71,14 +72,23 @@ int spirula_encode_main(int argc, char** argv) {
     bool spherical = false, want_probe = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
-        auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
+        auto next = [&]() -> const char* {
+            if (i + 1 >= argc) std::exit(app::missing_value(a));
+            return argv[++i];
+        };
         if (a == "--probe") want_probe = true;
-        else if (a == "--size") std::sscanf(next(), "%dx%d", &o.width, &o.height);
+        else if (a == "--size") {
+            const char* v = next();
+            if (std::sscanf(v, "%dx%d", &o.width, &o.height) != 2)
+                return app::unexpected_argument(a + " " + v);
+        }
         else if (a == "--fps") o.fps = std::atof(next());
         else if (a == "--codec") {
             const std::string c = next();
-            o.codec = c == "h265" ? video::Codec::H265 : c == "av1" ? video::Codec::Av1
-                                                                    : video::Codec::H264;
+            if (c == "h264") o.codec = video::Codec::H264;
+            else if (c == "h265") o.codec = video::Codec::H265;
+            else if (c == "av1") o.codec = video::Codec::Av1;
+            else return app::unexpected_argument(a + " " + c);
         }
         else if (a == "--quality") o.quality = std::atoi(next());
         else if (a == "--spherical") spherical = true;
@@ -87,6 +97,8 @@ int spirula_encode_main(int argc, char** argv) {
             std::printf("%s\n", format(msg::encode_usage, {app::program_name()}).c_str());
             return 0;
         }
+        else if (!a.empty() && a[0] == '-') return app::unknown_option(a);
+        else return app::unexpected_argument(a);
     }
     nn::vk::ContextOptions co;
     co.want_encode = true;

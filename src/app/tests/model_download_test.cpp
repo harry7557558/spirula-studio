@@ -76,11 +76,25 @@ int main() {
                         never.state() == gui::FileDownload::State::Idle,
                     "a SAM 3 entry is offered for download");
         }
-        // Spirula's class pack heads the list, as a download held to its SHA-256.
-        const gui::ModelEntry& first = gui::model_catalog().front();
-        require(std::string(first.id) == "spirula-masks-small" && !first.own_weights &&
-                    first.url && first.sha256 && std::string(first.sha256).size() == 64,
-                "Spirula masks is not the first entry, or not a checked download");
+        // Spirula's class packs head the list, each a download held to its SHA-256.
+        const auto& catalog = gui::model_catalog();
+        require(std::string(catalog.front().id) == "spirula-masks-base",
+                "Spirula masks is not the first entry");
+        int packs = 0;
+        for (const gui::ModelEntry& e : catalog) {
+            if (e.kind != gui::MaskModelKind::Classes) continue;
+            ++packs;
+            require(!e.own_weights && e.url && e.sha256 && std::string(e.sha256).size() == 64,
+                    "a Spirula masks entry is not a checked download");
+            // A fast entry fetches its full-size base first.
+            const gui::ModelEntry* base = e.base_id ? gui::find_model(e.base_id) : nullptr;
+            require(!e.base || (base && base->base == nullptr &&
+                                std::string(base->file) == e.base->file),
+                    "a fast Spirula masks entry does not name its listed base");
+        }
+        require(packs == 4 && gui::find_model("spirula-masks-small") &&
+                    gui::find_model("spirula-masks-small-fast"),
+                "Spirula mask base and small, full and fast, are not all listed");
         // A file chosen for a downloadable entry stands in for its download.
         const fs::path conf = fixture.root / "config";
 #ifdef _WIN32

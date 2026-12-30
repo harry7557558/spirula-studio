@@ -61,6 +61,11 @@ bool _finitef(float v) {
     return (asuint(v) & 0x7f800000u) != 0x7f800000u;
 }
 
+// A cell's raw value, for SB_CELL_REG_GRAD.
+#define _PARAM(i) p.param[i]
+#define _VALUE(i) \
+    qtensor_decode_v<VALUE_BITS>(p.value_packed, i, p.value_bounds[(i) / 256])
+
 // ---------------------------------------------------------------------------
 // fused_adam_step (fp32 state)
 // ---------------------------------------------------------------------------
@@ -83,6 +88,7 @@ struct FusedAdamParams {  // 96 bytes: pushed directly
     uint wgs_per_row;
     uint sb_first;       // first lobe cell of a row; kSbNoLobes: none
     float sb_lr;
+    float sb_reg;
 };
 
 [shader("compute")]
@@ -102,7 +108,9 @@ void fused_adam_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     v *= p.grad_scale;
     uint c = idx % p.stride;
     bool lobe = c >= p.sb_first;
-    if (!lobe)
+    if (lobe)
+        v += SB_CELL_REG_GRAD(c - p.sb_first, _PARAM, idx, p.sb_reg);
+    else
         v += p.decay *
              (max(x - p.decay_offset, 0.0f) + min(x + p.decay_offset, 0.0f));
     float g1 = p.exp_avg[idx];
@@ -185,6 +193,7 @@ struct QAdamParams {  // 120 bytes: pushed directly
     uint wgs_per_row;
     uint sb_first;         // first lobe cell of a row; kSbNoLobes: none
     float sb_lr;
+    float sb_reg;
 };
 
 [ForceInline]
@@ -206,7 +215,9 @@ void _adam_q_impl<let BITS : int>(uint3 wg, uint tid, QAdamParams p) {
     v *= p.grad_scale;
     uint c = min(idx, p.numel - 1) % p.stride;
     bool lobe = c >= p.sb_first;
-    if (!lobe)
+    if (lobe) {
+        if (inside) v += SB_CELL_REG_GRAD(c - p.sb_first, _PARAM, idx, p.sb_reg);
+    } else
         v += p.decay *
              (max(x - p.decay_offset, 0.0f) + min(x + p.decay_offset, 0.0f));
 
@@ -286,6 +297,7 @@ struct QQAdamParams {  // 144 bytes: above the push floor, passed by ring
     uint wgs_per_row;
     uint sb_first;          // first lobe cell of a row; kSbNoLobes: none
     float sb_lr;
+    float sb_reg;
 };
 
 // Each packed word fits within the minimum eight-lane Vulkan subgroup.
@@ -336,7 +348,9 @@ void _adam_qq_impl<let OPTIM_BITS : int, let VALUE_BITS : int>(
     v *= p.grad_scale;
     uint c = min(idx, p.numel - 1) % stride;
     bool lobe = c >= p.sb_first;
-    if (!lobe)
+    if (lobe) {
+        if (inside) v += SB_CELL_REG_GRAD(c - p.sb_first, _VALUE, idx, p.sb_reg);
+    } else
         v += p.decay *
              (max(x - p.decay_offset, 0.0f) + min(x + p.decay_offset, 0.0f));
 

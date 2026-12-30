@@ -94,6 +94,13 @@ public:
         (void)img;
         return ~0u;
     }
+    // The images that stand away from the path they were followed along, as
+    // those around them have it, and the ones beside each: any of them may be
+    // what is wrong, the path included. For the pictures to settle.
+    virtual std::vector<uint32_t> offPath(const std::vector<PosedImage>& imgs) const {
+        (void)imgs;
+        return {};
+    }
     // An image whose pose the source's factors hold by themselves, so a model
     // need not see a point through it to keep it.
     virtual bool holds(uint32_t img) const {
@@ -178,6 +185,16 @@ public:
     }
     bool holds(uint32_t img) const override {
         return img < to_global_.size() && inner_.holds(to_global_[img]);
+    }
+    std::vector<uint32_t> offPath(const std::vector<PosedImage>& imgs) const override {
+        std::vector<PosedImage> there = imgs;
+        for (PosedImage& p : there) p.image = to_global_.at(p.image);
+        std::vector<uint32_t> out;
+        for (uint32_t g : inner_.offPath(there)) {
+            auto it = to_local_.find(g);
+            if (it != to_local_.end()) out.push_back(it->second);
+        }
+        return out;
     }
     uint32_t nextOnPath(uint32_t img) const override {
         if (img >= to_global_.size()) return ~0u;

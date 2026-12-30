@@ -580,6 +580,9 @@ bool generate_mesh(
     // completion looks like a hang and leaves a progress display nothing to show.
     MeshProgress prog(cfg, cfg.on_progress, (double)(ev.num_points() + cloud_cams), want_vertex,
                       want_texture);
+    ev.on_cameras([&prog](double done, int loops) {
+        prog.cameras(done, loops, std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
+    });
     Mesh mesh;
     if (grid) {
         const std::vector<int>& sel = ev.selected_cameras();

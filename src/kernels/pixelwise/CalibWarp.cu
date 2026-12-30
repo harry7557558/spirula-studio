@@ -512,12 +512,13 @@ __global__ void calib_warp_aux_fwd_kernel(
     const size_t plane = (size_t)b * Ha * Wa;
     if constexpr (Kind == 0) {
         const uint8_t* src = (const uint8_t*)src_v;
-        // Clamped: alpha supervision reads a 0 as "should be empty", and a 0
-        // off the edge carves the scene along the frame border.
+        // Off the edge there is no photo: ignored, by the colour kernel's bounds.
+        const bool off = !(sx >= 0.0f && sx <= (float)(Wa - 1) &&
+                           sy >= 0.0f && sy <= (float)(Ha - 1));
         const int ix = min(max((int)floorf(sx + 0.5f), 0), Wa - 1);
         const int iy = min(max((int)floorf(sy + 0.5f), 0), Ha - 1);
         ((uint8_t*)out_v)[plane + pix] =
-            cut_by_source && !(src[plane + pix] & 1) ? 0 : src[plane + (size_t)iy * Wa + ix];
+            off || (cut_by_source && !(src[plane + pix] & 1)) ? 0 : src[plane + (size_t)iy * Wa + ix];
     } else {
         constexpr int Ch = Kind == 1 ? 1 : 3;
         const float* src = (const float*)src_v;

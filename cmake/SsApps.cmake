@@ -140,6 +140,8 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/E57Dataset.cpp
      ${SS_SRC}/app/LidarAlign.cpp
      ${SS_SRC}/app/LidarDataset.cpp
+     ${SS_SRC}/app/AlignLive.cpp
+     ${SS_SRC}/app/AlignRecorder.cpp
      ${SS_SRC}/app/ScanDepth.cpp
      ${SS_SRC}/app/DepthPng.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
@@ -163,6 +165,8 @@ if(SS_BUILD_SFM)
     list(APPEND SS_TOOL_SOURCES
          ${SS_SRC}/app/cli/sfm_main.cpp
          ${SS_SRC}/app/cli/sfm_ba.cpp
+         ${SS_SRC}/app/BagLidar.cpp
+         ${SS_SRC}/app/BagRig.cpp
          ${SS_SRC}/app/TrackFile.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SFM=1)
     list(APPEND SS_TOOL_LIBS ss_sfm)
@@ -195,11 +199,11 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp
          ${SS_SRC}/app/Pano360Probe.cpp)
-    list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1)
+    list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1 SS_HAVE_SCAN_GPU=1)
     if(SS_BUILD_SFM)
         list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
     endif()
-    list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
+    list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur ss_scandepth)
     # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.
     list(REMOVE_ITEM SS_TOOL_SOURCES ${SS_SRC}/app/DepthPng.cpp)
     if(SS_ENABLE_PATENTED)
@@ -492,8 +496,18 @@ endforeach()
 
 add_test(NAME rosbag_test COMMAND rosbag_test)
 set_tests_properties(rosbag_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+add_test(NAME cloud_registration_test COMMAND cloud_registration_test)
+set_tests_properties(cloud_registration_test PROPERTIES LABELS "cpu;headless" TIMEOUT 120)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME security_ply_header COMMAND security_ply_header)
+set_tests_properties(security_ply_header PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME security_scene_bounds COMMAND security_scene_bounds)
+set_tests_properties(security_scene_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+add_test(NAME splat_formats_test COMMAND splat_formats_test)
+set_tests_properties(splat_formats_test PROPERTIES LABELS "cpu;headless" TIMEOUT 300)
+add_test(NAME mesh_format_roundtrip COMMAND mesh_format_roundtrip)
+set_tests_properties(mesh_format_roundtrip PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
@@ -603,6 +617,15 @@ add_executable(model_download_test
 ss_configure_app(model_download_test)
 target_link_libraries(model_download_test PRIVATE ss_license)
 
+add_test(NAME checkpoint_adapt_stream_test COMMAND checkpoint_adapt_stream_test)
+set_tests_properties(checkpoint_adapt_stream_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 30)
+
+if(TARGET security_weight_bounds)
+    add_test(NAME security_weight_bounds COMMAND security_weight_bounds)
+    set_tests_properties(security_weight_bounds PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+endif()
+
 add_executable(subprocess_lifecycle_test
     ${SS_SRC}/app/gui/tests/subprocess_lifecycle_test.cpp
     ${SS_SRC}/app/gui/Subprocess.cpp)
@@ -640,6 +663,26 @@ add_test(NAME subprocess_lifecycle_test COMMAND subprocess_lifecycle_test)
 set_tests_properties(subprocess_lifecycle_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 600)
 
+if(WIN32)
+    add_executable(trusted_tool_lookup_test
+        ${SS_SRC}/app/gui/tests/trusted_tool_lookup_test.cpp
+        ${SS_SRC}/app/utf8.manifest
+        ${SS_SRC}/app/gui/Subprocess.cpp)
+    target_include_directories(trusted_tool_lookup_test PRIVATE ${SS_SRC})
+    target_link_libraries(trusted_tool_lookup_test PRIVATE Threads::Threads)
+    set_property(TARGET trusted_tool_lookup_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(trusted_tool_lookup_test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+    add_test(NAME trusted_tool_lookup_test COMMAND trusted_tool_lookup_test)
+    set_tests_properties(trusted_tool_lookup_test PROPERTIES
+        LABELS "cpu;headless" TIMEOUT 15)
+    if(SS_BUILD_SAM)
+        add_test(NAME trusted_tool_launch_test COMMAND trusted_tool_lookup_test $<TARGET_FILE:spirula>)
+        set_tests_properties(trusted_tool_launch_test PROPERTIES
+            LABELS "cpu;headless" TIMEOUT 45)
+    endif()
+endif()
+
 add_executable(early_stopping_test ${SS_SRC}/app/tests/early_stopping_test.cpp)
 target_include_directories(early_stopping_test PRIVATE ${SS_SRC})
 set_property(TARGET early_stopping_test PROPERTY CXX_STANDARD 17)
@@ -648,6 +691,26 @@ target_compile_options(early_stopping_test PRIVATE
 add_test(NAME early_stopping_test COMMAND early_stopping_test)
 set_tests_properties(early_stopping_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
+
+add_executable(batch_size_test ${SS_SRC}/app/tests/batch_size_test.cpp)
+target_include_directories(batch_size_test PRIVATE ${SS_SRC})
+set_property(TARGET batch_size_test PROPERTY CXX_STANDARD 17)
+target_compile_options(batch_size_test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME batch_size_test COMMAND batch_size_test)
+set_tests_properties(batch_size_test PROPERTIES
+    LABELS "cpu;headless" TIMEOUT 15)
+
+if(SS_BUILD_SFM)
+    add_executable(sfm_feature_files_test ${SS_SRC}/app/tests/sfm_feature_files_test.cpp)
+    target_include_directories(sfm_feature_files_test PRIVATE ${SS_SRC})
+    target_compile_definitions(sfm_feature_files_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(sfm_feature_files_test PRIVATE ss_inference_worker)
+    set_property(TARGET sfm_feature_files_test PROPERTY CXX_STANDARD 17)
+    add_dependencies(sfm_feature_files_test spirula)
+    add_test(NAME sfm_feature_files_test COMMAND sfm_feature_files_test $<TARGET_FILE:spirula>)
+    set_tests_properties(sfm_feature_files_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+endif()
 
 if(NOT WIN32)
     add_executable(http_server_test
@@ -689,6 +752,27 @@ ss_configure_app(pano360_test)
 add_test(NAME pano360_test COMMAND pano360_test)
 set_tests_properties(pano360_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
+add_executable(security_media_pano360 ${SS_SRC}/app/tests/security_media_pano360.cpp
+               ${SS_SRC}/app/Pano360.cpp ${SS_SRC}/app/SphereLenses.cpp)
+ss_configure_app(security_media_pano360)
+add_test(NAME security_media_pano360 COMMAND security_media_pano360)
+set_tests_properties(security_media_pano360 PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+add_executable(security_media_svg
+    ${SS_SRC}/app/tests/security_media_svg.cpp
+    ${SS_SRC}/app/FrameMask.cpp
+    ${SS_SRC}/app/SphereLenses.cpp
+    ${SS_SRC}/app/FrameMaskSvg.cpp
+    ${SS_SRC}/app/FrameLook.cpp)
+ss_configure_app(security_media_svg)
+add_test(NAME security_media_svg COMMAND security_media_svg)
+set_tests_properties(security_media_svg PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
+if(TARGET security_media_telemetry)
+    add_test(NAME security_media_telemetry COMMAND security_media_telemetry)
+    set_tests_properties(security_media_telemetry PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+endif()
+
 # A scan written out as a dataset, then read back by the trainer's parser.
 add_executable(e57_dataset_test
     ${SS_SRC}/app/tests/e57_dataset_test.cpp
@@ -705,6 +789,8 @@ ss_configure_app(scan_depth_test)
 add_executable(lidar_align_test
     ${SS_SRC}/app/tests/lidar_align_test.cpp
     ${SS_SRC}/app/LidarAlign.cpp
+    ${SS_SRC}/app/AlignLive.cpp
+    ${SS_SRC}/app/AlignRecorder.cpp
     ${SS_SRC}/app/E57Dataset.cpp
     ${SS_SRC}/app/ScanDepth.cpp
     ${SS_SRC}/app/DepthPng.cpp)
@@ -770,7 +856,6 @@ if(SS_BUILD_GUI)
         # The option table as the dataset panel reads it, against the real one.
         add_executable(sfm_options_test
             ${SS_SRC}/app/gui/tests/sfm_options_test.cpp
-            ${SS_SRC}/app/gui/SfmInProcess.cpp
             ${SS_SRC}/app/gui/SfmOptions.cpp)
         ss_configure_app(sfm_options_test)
         target_link_libraries(sfm_options_test PRIVATE ss_sfm)
@@ -831,8 +916,21 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/render/LensPresets.cpp
         ${SS_SRC}/app/gui/render/Panorama.cpp
         ${SS_SRC}/app/gui/render/RenderProject.cpp
+        ${SS_SRC}/app/gui/render/ThinLens.cpp
         ${SS_SRC}/app/gui/render/Trajectory.cpp)
     ss_configure_app(render_project_test)
+    add_test(NAME render_project_test COMMAND render_project_test)
+    set_tests_properties(render_project_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
+
+    add_executable(mesh_save_test
+        ${SS_SRC}/app/gui/tests/mesh_save_test.cpp
+        ${SS_SRC}/app/gui/edit/EditDoc.cpp
+        ${SS_SRC}/app/gui/edit/MeshDoc.cpp
+        ${SS_SRC}/app/gui/edit/SelectShape.cpp
+        ${SS_SRC}/app/gui/edit/Selection.cpp)
+    ss_configure_app(mesh_save_test)
+    add_test(NAME mesh_save_test COMMAND mesh_save_test)
+    set_tests_properties(mesh_save_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     add_executable(preset_roundtrip_test
         ${SS_SRC}/app/gui/tests/preset_roundtrip_test.cpp
@@ -860,6 +958,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/SphereLenses.cpp
         ${SS_SRC}/app/FrameMaskSvg.cpp
         ${SS_SRC}/app/FrameLook.cpp
+        ${SS_SRC}/app/FfmpegVideo.cpp
         ${SS_SRC}/app/gui/HeifPhoto.cpp)
     ss_configure_app(match_matrix_editor_test)
     target_link_libraries(match_matrix_editor_test PRIVATE imgui_glfw OpenGL::GL)
@@ -946,6 +1045,7 @@ if(SS_BUILD_GUI)
     add_library(stored_views_core OBJECT
         ${SS_SRC}/app/gui/StoredViews.cpp
         ${SS_SRC}/app/gui/SfmProgress.cpp
+        ${SS_SRC}/app/AlignLive.cpp
         ${SS_SRC}/app/TrackFile.cpp
         ${SS_SRC}/sfm/core/Progress.cpp
         ${SS_SRC}/sfm/slam/Trajectory.cpp)
@@ -973,7 +1073,9 @@ if(SS_BUILD_GUI)
             ${SS_SRC}/app/AppPaths.cpp
             ${SS_SRC}/app/FrameExtract.cpp
             ${SS_SRC}/app/BagDecode.cpp
-            ${SS_SRC}/app/FrameDecodeFfmpeg.cpp)
+            ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
+            ${SS_SRC}/app/gui/BagFrames.cpp
+            ${SS_SRC}/app/gui/PreviewFrames.cpp)
         ss_configure_app(dataset_prep_streaming_test)
         target_compile_definitions(dataset_prep_streaming_test PRIVATE
             SS_BUILD_SAM=1 SS_HAVE_BLUR_GPU=1)
@@ -1018,6 +1120,8 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/Pano360.cpp
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_plan_test)
+    add_test(NAME dataset_plan_test COMMAND dataset_plan_test)
+    set_tests_properties(dataset_plan_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     get_target_property(SS_BATCH_TEST_SOURCES dataset_plan_test SOURCES)
     list(REMOVE_ITEM SS_BATCH_TEST_SOURCES
@@ -1050,6 +1154,16 @@ if(SS_BUILD_SAM)
     target_compile_options(licenses_cli_test PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endif()
+
+# Unknown commands and options through the real binary, in every build.
+add_executable(cli_arguments_test ${SS_SRC}/app/tests/cli_arguments_test.cpp)
+add_dependencies(cli_arguments_test spirula)
+target_compile_definitions(cli_arguments_test PRIVATE
+    SS_SPIRULA_EXE="$<TARGET_FILE:spirula>"
+    SS_EXPECT_GUI=$<BOOL:${SS_BUILD_GUI}>)
+set_property(TARGET cli_arguments_test PROPERTY CXX_STANDARD 17)
+target_compile_options(cli_arguments_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+add_test(NAME cli_arguments_test COMMAND cli_arguments_test)
 
 # ---------------------------------------------------------------------------
 # One copy of each source per executable: a file also archived in a static

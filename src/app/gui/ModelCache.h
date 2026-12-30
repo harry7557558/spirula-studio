@@ -12,6 +12,7 @@
 
 #include "app/gui/ProgressClock.h"
 #include "i18n/Message.h"
+#include "nn/io/Fetch.h"
 
 #include <atomic>
 #include <mutex>
@@ -51,6 +52,9 @@ struct ModelEntry {
     const char* sha256 = nullptr;
     // Never downloaded: `id` names the file the user chose (app/OwnWeights.h).
     bool own_weights = false;
+    // A fast Spirula pack's full-size base (`base_id`), fetched before `file`.
+    const ::nn::FetchFile* base = nullptr;
+    const char* base_id = nullptr;
 };
 
 // The order the combo lists them in; the default is GuiApp's, not index 0.

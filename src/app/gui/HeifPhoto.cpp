@@ -2,6 +2,7 @@
 
 #include "app/gui/HeifPhoto.h"
 
+#include "app/FfmpegVideo.h"
 #include "app/FrameMask.h"
 #include "app/gui/Subprocess.h"
 #include "data/ImageDiscovery.h"
@@ -95,7 +96,7 @@ bool ffmpeg_heif_to_jpeg(const std::string& ffmpeg_exe, const std::string& heif,
                          const std::string& jpeg, const std::atomic<bool>& cancel,
                          std::string& error) {
     if (!command_exists(ffmpeg_exe)) {
-        error = spirula::i18n::format(lmsg::err_ffmpeg_missing, {ffmpeg_exe});
+        error = app::ffmpeg_missing_text(ffmpeg_exe, app::FfmpegPathAt::Settings);
         return false;
     }
     // Tiled HEIF arrived in 7.0; before it the grid is not put together, and a
@@ -129,7 +130,7 @@ bool ffmpeg_heif_to_jpeg(const std::string& ffmpeg_exe, const std::string& heif,
     if (rc == kCancelled) {
         error = lmsg::err_cancelled.get();
     } else {
-        if (last.empty()) last = "ffmpeg exited with " + std::to_string(rc);
+        if (last.empty()) last = "FFmpeg exited with " + std::to_string(rc);
         error = spirula::i18n::format(lmsg::err_heif_convert_failed, {heif, last});
     }
     return false;
@@ -158,7 +159,7 @@ bool load_heif(const std::string& path, bool builtin, const std::string& ffmpeg_
     bool ok = ffmpeg_heif_to_jpeg(ffmpeg_exe, path, tmp.string(), cancel, error);
     if (ok && !app::load_rgb(tmp.string(), w, h, rgb)) {
         error = spirula::i18n::format(lmsg::err_heif_convert_failed,
-                                      {path, "ffmpeg wrote no readable JPEG"});
+                                      {path, "FFmpeg wrote no readable JPEG"});
         ok = false;
     }
     std::error_code ec;

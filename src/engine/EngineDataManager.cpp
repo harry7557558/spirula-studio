@@ -118,14 +118,9 @@ void engine_read_view_stats(std::vector<float>& cam_sum, std::vector<uint32_t>& 
 // The stats a DataManager epoch draws on are at most this many steps old.
 static constexpr int kViewStatsPushEvery = 100;
 
-// Resolve the `split_batch` + `use_fused_proj_bwd_optim` conflict. Both
-// turned on at once is an inconsistency: split_batch loops over single
-// cameras and accumulates atomicAdd into world-grad buffers, whereas FPBO
-// folds projection-bwd into the optim kernel and never materializes those
-// buffers. If we know (from the DataManager) that the post-split batch
-// size will always be 1, split_batch is a no-op and FPBO is the correct
-// choice. Otherwise the user wants the memory win of split_batch and we
-// must turn FPBO off. Prints a one-shot warning describing the choice.
+// split_batch and FPBO cannot both hold: FPBO keeps no gradients to accumulate over
+// images. At one image a step split_batch is a no-op and FPBO is faster; a larger
+// step leaves FPBO for good (engine_leave_fused_path).
 static EngineStepConfig _resolve_split_vs_fpbo(const EngineStepConfig& cfg,
                                                int64_t max_batch_known,
                                                int max_face_passes) {
@@ -143,6 +138,11 @@ static EngineStepConfig _resolve_split_vs_fpbo(const EngineStepConfig& cfg,
     // max_batch_known == -1 -> caller couldn't determine ahead of time;
     // treat as "may exceed 1" so the user gets the memory-safe path.
     bool batch_le_one = (max_batch_known > 0 && max_batch_known <= 1);
+    // No way back: a run on the split layout stays on it at one image too.
+    if (batch_le_one && engine().optim.initialized && !engine().optim.fused_state_active) {
+        out.optim.use_fused_proj_bwd_optim = false;
+        return out;
+    }
     if (batch_le_one) {
         out.optim.split_batch = false;
         if (!warned) {

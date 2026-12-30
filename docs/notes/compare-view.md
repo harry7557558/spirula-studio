@@ -135,6 +135,23 @@ which used to be a special case there. A model with nothing to do with the
 first one gets "place in the first model's frame" turned off and is framed on
 its own; the position / rotation / size controls adjust it by hand either way.
 
+Reconstructions from separate SfM runs share no coordinates. **Auto-align**
+finds the similarity between the two files from the models' own geometry
+([cloud-registration.md](cloud-registration.md)), on a worker thread, and keeps
+it as `Model::file_to_first`. No file is changed, and it is identity until
+then. Everything that takes the panes to share coordinates goes through it: the
+placement above, "move the others with it" in the editor, and the
+[render](render-video.md#coordinates). It is relative to the first model, so
+moving another pane to the front, or closing the first, re-expresses it for the
+rest (`rebase_alignment`). An answer for a file that has been read again since
+is dropped.
+
+A pane does not draw its file's axes when the parsers levelled the dataset
+("Level cameras"), so `update_placements` goes from file to file through what
+each pane really draws: `file_to_norm_of`, and `levelling_undone` on top. Two
+models that share coordinates are placed by centre and unit alone, which leaves
+a levelled dataset turned against its own splats until Auto-align is pressed.
+
 The axes-and-grid overlay is the first model's, in that model's coordinates:
 the models in one view are meant to be one scene, so one grid keeps the panes
 comparable.

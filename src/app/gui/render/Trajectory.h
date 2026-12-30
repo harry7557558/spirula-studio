@@ -18,6 +18,9 @@ struct CameraState {
     double pos[3] = {0, 0, 0};
     double rot[4] = {1, 0, 0, 0};       // camera-to-world, (w, x, y, z)
     Lens lens;
+    // Where the lens's axis meets the picture, off its middle: fractions of
+    // the width, y down (lens_views).
+    double shift[2] = {0, 0};
     // Row-major 3x4 camera-to-world, OpenGL axes: what the renderers take.
     void c2w(double out[12]) const;
 };

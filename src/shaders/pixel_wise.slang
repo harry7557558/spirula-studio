@@ -6,6 +6,7 @@
 #include "projection_utils.slang"
 #undef CudaDeviceExport
 #endif
+#include "spherical_beta.slang"
 
 [Differentiable]
 [CudaDeviceExport]
@@ -684,3 +685,10 @@ _DEF_PIXELWISE_DIST_ENTRIES(_opencv, DistOpenCV, 4)
 _DEF_PIXELWISE_DIST_ENTRIES(_prism, DistThinPrism, 8)
 
 #undef _DEF_PIXELWISE_DIST_ENTRIES
+
+// `--sb-reg` for the CUDA optimizers (spherical_beta.slang).
+[ForceInline]
+[CudaDeviceExport]
+float3 sb_lobe_reg_grad(float3 x, float weight) {
+    return sb_reg_grad(x, weight);
+}

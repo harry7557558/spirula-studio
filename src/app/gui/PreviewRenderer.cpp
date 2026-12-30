@@ -28,6 +28,7 @@ namespace {
 const char* kProj = R"(
 uniform int u_model;
 uniform vec2 u_s;
+uniform vec2 u_shift;
 uniform int u_tier;
 uniform float u_dist[8];
 // The engine's lens tiers (shaders/projection_utils.slang), in its CV
@@ -71,7 +72,7 @@ vec2 project_ndc(vec3 v, out bool clipped) {
         if (v.z > -1e-6) clipped = true;
         vec2 q = v.xy / -v.z;
         if (!lens_valid(q)) clipped = true;
-        return u_s * lens(q);
+        return u_s * lens(q) + u_shift;
     } else if (u_model == 3) {              // equirectangular
         float lon = atan(v.x, -v.z);
         float lat = asin(clamp(v.y / dist, -1.0, 1.0));
@@ -144,13 +145,15 @@ void main() {
     float z = (dist - u_zrange.x) / (u_zrange.y - u_zrange.x) * 2.0 - 1.0;
     if (clipped && u_model != 4) z = 3.0;
     v_col = (u_color.a > 0.0) ? u_color : vec4(a_aux, 1.0);
+    // Keep a rasterizable footprint and scale its coverage by projected area.
+    if (u_points > 0 && u_psize < 1.0) v_col.a = u_psize * u_psize;
     v_view = v;
     v_world = p;
     // A soft point's half-maximum spans the size asked for, as wide as a
     // hard one looks: exp(-4 r^2) halves at r = 0.42 of the sprite's radius.
     gl_PointSize = u_pradius > 0.0
         ? clamp(u_pradius * u_s.x * u_vp.x / (u_model == 4 ? 1.0 : dist), 1.0, 256.0)
-        : u_points == 3 ? min(u_psize * 2.4, 256.0) : u_psize;
+        : u_points == 3 ? min(max(u_psize, 1.0) * 2.4, 256.0) : u_psize;
     gl_PointSize = clamp(gl_PointSize * fxs, 1.0, 256.0);
     // Whole-segment equirect seam kill (see the comment above kProj). Both
     // vertices of a segment compute the same flag, so it interpolates flat.
@@ -193,11 +196,11 @@ void main() {
         if (shape != 0 && r2 > 1.0) discard;
         // A transition's opacity: a soft point fades, a hard one is there
         // or not, each at its own moment.
-        if (v_fxa <= 0.0 || (shape != 2 && v_fxa < v_fxr)) discard;
+        if (v_col.a <= 0.0 || v_fxa <= 0.0 || (shape != 2 && v_fxa < v_fxr)) discard;
         vec3 col = clip_colour(v_col.rgb, v_world);
         if (shape == 2) {
             // Premultiplied, for the blend the cloud is drawn with.
-            float a = exp(-4.0 * r2) * v_fxa;
+            float a = exp(-4.0 * r2) * v_fxa * v_col.a;
             frag = vec4(col * a, a);
         } else if (shape == 3) {
             float nz = sqrt(max(1.0 - r2, 0.0));
@@ -205,7 +208,7 @@ void main() {
             gl_FragDepth = gl_FragCoord.z -
                 0.5 * u_pradius * nz / (u_zrange.y - u_zrange.x);
         } else {
-            frag = vec4(col, 1.0);
+            frag = vec4(col * v_col.a, v_col.a);
         }
         return;
     }
@@ -271,7 +274,7 @@ void main() {
         // The projected triangle IS the triangle of projected vertices under
         // perspective, so past the clip there is nothing to discard.
         float w = -v.z;
-        gl_Position = vec4(u_s * v.xy, z * w, w);
+        gl_Position = vec4(u_s * v.xy + u_shift * w, z * w, w);
     } else {
         // The curved models have no linear clip space; NDC goes out directly
         // and the fragment shader rejects what wrapped (see kMeshFrag).
@@ -337,6 +340,32 @@ void main() {
         shade = 0.25 + 0.75 * abs(dot(n, l));
     }
     frag = vec4(clip_colour(base * shade, v_world), 1.0);
+}
+)";
+
+// The probe: how far each fragment is, seen through a narrow pinhole. A disc
+// of a few pixels per point closes the gaps between them.
+constexpr int kProbePx = 32;
+constexpr float kProbePointPx = 8.0f;
+const char* kProbeVert = R"(#version 150
+in vec3 a_pos;
+uniform mat4 u_view;
+uniform vec2 u_s;           // 1 / tan(half the view), a point's pixels
+out vec3 v_view;
+void main() {
+    vec3 v = (u_view * vec4(a_pos, 1.0)).xyz;
+    v_view = v;
+    gl_PointSize = u_s.y;
+    gl_Position = vec4(u_s.x * v.xy, -v.z - 2e-6, -v.z);
+}
+)";
+const char* kProbeFrag = R"(#version 150
+in vec3 v_view;
+out vec4 frag;
+void main() {
+    float d = length(v_view);
+    frag = vec4(d);
+    gl_FragDepth = d / (d + 1.0);
 }
 )";
 
@@ -454,7 +483,7 @@ bool PreviewRenderer::ensure_program() {
 void PreviewRenderer::style_locations(int program, unsigned prog) {
     StyleLoc& l = _sloc[program];
     auto at = [&](const char* name) { return glx::GetUniformLocation(prog, name); };
-    l = {at("u_tier"), at("u_dist"), at("u_clip_on"), at("u_clip"), at("u_glow"),
+    l = {at("u_tier"), at("u_dist"), at("u_shift"), at("u_clip_on"), at("u_clip"), at("u_glow"),
          at("u_glow_col"), at("u_fx"), at("u_fx_in"), at("u_fx_t"), at("u_fx_p"), at("u_fx_c"),
          at("u_fx_up"), at("u_fx_e1"), at("u_fx_e2"), at("u_fx_radius"), at("u_fx_qh"),
          at("u_fx_qa"), at("u_fx_qr")};
@@ -464,6 +493,7 @@ void PreviewRenderer::set_style_uniforms(int program, const PreviewStyle& st) {
     const StyleLoc& l = _sloc[program];
     glx::Uniform1i(l.tier, st.tier);
     glx::Uniform1fv(l.dist, 8, st.dist);
+    glx::Uniform2f(l.shift, st.shift[0], st.shift[1]);
     glx::Uniform1i(l.clip_on, st.clip ? 1 : 0);
     glx::Uniform4f(l.clip, st.plane[0], st.plane[1], st.plane[2], st.plane[3]);
     glx::Uniform1f(l.glow, st.glow);
@@ -1066,6 +1096,110 @@ bool PreviewRenderer::pick_point(const float ro[3], const float rd[3],
     return true;
 }
 
+bool PreviewRenderer::ensure_probe() {
+    if (_probe_fbo) return true;
+    if (!glx::init()) return false;
+    if (!_probe_prog) {
+        const GLuint vs = compile(GL_VERTEX_SHADER, kProbeVert);
+        const GLuint fs = compile(GL_FRAGMENT_SHADER, kProbeFrag);
+        GLint ok = 0;
+        if (vs && fs) {
+            _probe_prog = glx::CreateProgram();
+            glx::AttachShader(_probe_prog, vs);
+            glx::AttachShader(_probe_prog, fs);
+            glx::BindAttribLocation(_probe_prog, 0, "a_pos");
+            glx::LinkProgram(_probe_prog);
+            glx::GetProgramiv(_probe_prog, GL_LINK_STATUS, &ok);
+        }
+        if (vs) glx::DeleteShader(vs);
+        if (fs) glx::DeleteShader(fs);
+        if (!ok) {
+            if (_probe_prog) glx::DeleteProgram(_probe_prog);
+            _probe_prog = 0;
+            return false;
+        }
+        _pu_view = glx::GetUniformLocation(_probe_prog, "u_view");
+        _pu_s = glx::GetUniformLocation(_probe_prog, "u_s");
+    }
+    GLuint fbo = 0, tex = 0, rb = 0;
+    glx::GenFramebuffers(1, &fbo);
+    glGenTextures(1, &tex);
+    glx::GenRenderbuffers(1, &rb);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kProbePx, kProbePx, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glx::BindRenderbuffer(GL_RENDERBUFFER, rb);
+    glx::RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, kProbePx, kProbePx);
+    glx::BindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glx::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glx::FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
+    const bool ok = glx::CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!ok) {
+        glx::DeleteFramebuffers(1, &fbo);
+        glDeleteTextures(1, &tex);
+        glx::DeleteRenderbuffers(1, &rb);
+        return false;
+    }
+    _probe_fbo = fbo;
+    _probe_tex = tex;
+    _probe_rb = rb;
+    return true;
+}
+
+std::vector<float> PreviewRenderer::look_along(const float ro[3], const float rd[3]) {
+    if (!_built || !_gl_ok || !ensure_probe()) return {};
+    // Rows: right, up, back, around the ray.
+    const int a = std::fabs(rd[0]) < 0.6f ? 0 : 1;
+    float r[3] = {0, 0, 0}, view[16] = {};
+    r[a] = 1.0f;
+    const float along = r[0]*rd[0] + r[1]*rd[1] + r[2]*rd[2];
+    float len = 0.0f;
+    for (int k = 0; k < 3; k++) { r[k] -= along * rd[k]; len += r[k] * r[k]; }
+    for (float& x : r) x /= std::sqrt(len);
+    for (int k = 0; k < 3; k++) {
+        const int i = (k + 1) % 3, j = (k + 2) % 3;
+        view[k] = r[k];
+        view[4 + k] = r[i] * rd[j] - r[j] * rd[i];
+        view[8 + k] = -rd[k];
+    }
+    for (int row = 0; row < 3; row++)
+        view[row*4 + 3] = -(view[row*4]*ro[0] + view[row*4 + 1]*ro[1] + view[row*4 + 2]*ro[2]);
+    view[15] = 1.0f;
+
+    // Triangles say where the ray itself lands; points need company.
+    const bool mesh = _num_mesh_idx > 0;
+    const float half = (mesh ? 0.5f : 1.5f) * 3.14159265f / 180.0f;
+    glx::BindFramebuffer(GL_FRAMEBUFFER, (GLuint)_probe_fbo);
+    glViewport(0, 0, kProbePx, kProbePx);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glx::UseProgram(_probe_prog);
+    glx::UniformMatrix4fv(_pu_view, 1, GL_TRUE, view);
+    glx::Uniform2f(_pu_s, 1.0f / std::tan(half), kProbePointPx);
+    if (mesh) {
+        glx::BindVertexArray(_vao_mesh);
+        glDrawElements(GL_TRIANGLES, (GLsizei)_num_mesh_idx, GL_UNSIGNED_INT, nullptr);
+    } else if (_num_points > 0) {
+        glEnable(GL_PROGRAM_POINT_SIZE);
+        glx::BindVertexArray(_vao_pts);
+        glDrawArrays(GL_POINTS, 0, (GLsizei)_num_points);
+        glDisable(GL_PROGRAM_POINT_SIZE);
+    }
+    glx::BindVertexArray(0);
+    glx::UseProgram(0);
+    glDisable(GL_DEPTH_TEST);
+    std::vector<float> dist((size_t)kProbePx * kProbePx);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, kProbePx, kProbePx, GL_RED, GL_FLOAT, dist.data());
+    glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    return dist;
+}
+
 bool PreviewRenderer::ensure_fbo(int W, int H) {
     if (_fbo && W == _fbo_w && H == _fbo_h) return true;
     if (!_fbo) {
@@ -1174,12 +1308,12 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
     // Point cloud (aux = vertex color; a_delta disabled -> seam kill no-op).
     // A soft point is blended rather than depth-written: splats of it
     // overlap, and a hard edge from the depth test is what it is avoiding.
-    const bool soft = st.point_shape == 2;
+    const bool blend_points = st.point_shape == 2 || st.point_px < 1.0f;
     glEnable(GL_PROGRAM_POINT_SIZE);
     glx::Uniform1i(_u_points, st.point_shape + 1);
-    glx::Uniform1f(_u_psize, std::max(st.point_px, 1.0f));
+    glx::Uniform1f(_u_psize, st.point_px);
     glx::Uniform1f(_u_pradius, st.point_shape == 3 ? st.point_radius : 0.0f);
-    if (soft) {
+    if (blend_points) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
@@ -1189,15 +1323,18 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
     glx::Uniform4f(_u_color, 0, 0, 0, 0);
     glx::BindVertexArray(_vao_pts);
     glx::BindBuffer(GL_ARRAY_BUFFER, _vbo_pts);
+    const int64_t plain = st.bold_from < 0 ? _num_points : std::min(st.bold_from, _num_points);
     for (int64_t begin = 0; begin < _num_points;) {
-        const GLsizei count = (GLsizei)std::min<int64_t>(_num_points - begin, std::numeric_limits<GLsizei>::max());
+        if (begin >= plain) glx::Uniform1f(_u_psize, std::max(st.point_px * st.bold, 1.0f));
+        const int64_t end = begin < plain ? plain : _num_points;
+        const GLsizei count = (GLsizei)std::min<int64_t>(end - begin, std::numeric_limits<GLsizei>::max());
         const size_t offset = (size_t)begin * sizeof(V);
         glx::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(offset));
         glx::VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(V), reinterpret_cast<void*>(offset + 3 * sizeof(float)));
         glDrawArrays(GL_POINTS, 0, count);
         begin += count;
     }
-    if (soft) {
+    if (blend_points) {
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
     }
@@ -1451,6 +1588,14 @@ void PreviewRenderer::destroy_gl() {
         _fbo = _color_tex = _depth_rb = 0;
         _fbo_w = _fbo_h = 0;
     }
+    if (_probe_fbo) {
+        GLuint fbo = (GLuint)_probe_fbo, tex = (GLuint)_probe_tex, rb = (GLuint)_probe_rb;
+        glx::DeleteFramebuffers(1, &fbo);
+        glDeleteTextures(1, &tex);
+        glx::DeleteRenderbuffers(1, &rb);
+        _probe_fbo = _probe_tex = _probe_rb = 0;
+    }
+    if (_probe_prog) { glx::DeleteProgram(_probe_prog); _probe_prog = 0; }
     _built = false;
     _num_points = _num_cam_verts = _num_cam_sel = _num_cam_bright = 0;
     std::vector<float>().swap(_pick_xyz);

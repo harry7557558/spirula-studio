@@ -39,7 +39,7 @@ set(SS_NN_SHADER_ROOT ${SS_SRC}/nn/shaders)
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS ss_nn_slangc=1)
 
 # ---------------------------------------------------------------------------
-# ss_nn_shaders(<tag> <shader_dir> <out_embed_sources>)
+# ss_nn_shaders(<tag> <shader_dir> <out_embed_sources> [<included file>...])
 #
 # Compiles every .slang in <shader_dir> (files starting with '_' are
 # include-only helpers) and emits the generated registration TU.
@@ -74,7 +74,7 @@ function(ss_nn_shaders tag shader_dir out_embed_sources)
         set(_out ${_spv_dir}/${_stem}.spv)
         add_custom_command(OUTPUT ${_out}
             COMMAND ${SS_NN_SLANGC} ${_src} -o ${_out} ${_args}
-            DEPENDS ${_shaders} ${_common}
+            DEPENDS ${_shaders} ${_common} ${ARGN}
             COMMENT "SPIR-V ${_stem}"
             JOB_POOL ss_nn_slangc
             VERBATIM)
@@ -154,8 +154,9 @@ set_property(TARGET ss_nn PROPERTY CXX_STANDARD 17)
 # ---------------------------------------------------------------------------
 # ss_swin -- the Swin backbone BiRefNet and Grounding DINO share; ss_birefnet,
 # ss_gdino, ss_ssnet -- subject masks, text boxes, Spirula's own networks.
-# No shaders of their own: every op they needed went into nn/.
+# Their forward passes are nn/ ops; ssnet's shaders turn its head into bytes.
 # ---------------------------------------------------------------------------
+ss_nn_shaders(ssnet ${SS_SRC}/ssnet/shaders SS_SSNET_EMBED)
 foreach(_lib swin birefnet gdino ssnet)
     file(GLOB_RECURSE _srcs CONFIGURE_DEPENDS ${SS_SRC}/${_lib}/*.cpp)
     list(FILTER _srcs EXCLUDE REGEX "/tests/")
@@ -167,6 +168,7 @@ endforeach()
 target_link_libraries(ss_swin PUBLIC ss_nn)
 target_link_libraries(ss_birefnet PUBLIC ss_swin)
 target_link_libraries(ss_gdino PUBLIC ss_swin)
+target_sources(ss_ssnet PRIVATE ${SS_SSNET_EMBED})
 target_link_libraries(ss_ssnet PUBLIC ss_nn)
 
 # ---------------------------------------------------------------------------
@@ -312,6 +314,29 @@ target_compile_options(ss_blur PRIVATE
 set_property(TARGET ss_blur PROPERTY CXX_STANDARD 17)
 
 # ---------------------------------------------------------------------------
+# ss_scandepth -- a laser scan's depth and normal maps on the device.
+# app/ScanDepth.cpp is the host copy every build has, and picks between them;
+# scan_depth_gpu_test holds the two together.
+# ---------------------------------------------------------------------------
+ss_nn_shaders(scandepth ${SS_SRC}/scandepth/shaders SS_SCANDEPTH_EMBED
+    ${SS_SRC}/shaders/projection_utils.slang)
+add_library(ss_scandepth STATIC ${SS_SRC}/scandepth/ScanDepthGpu.cpp ${SS_SCANDEPTH_EMBED})
+target_link_libraries(ss_scandepth PUBLIC ss_nn)
+target_compile_options(ss_scandepth PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+set_property(TARGET ss_scandepth PROPERTY CXX_STANDARD 17)
+
+add_executable(scan_depth_gpu_test ${SS_SRC}/scandepth/tests/scan_depth_gpu_test.cpp
+                                   ${SS_SRC}/app/ScanDepth.cpp
+                                   ${SS_SRC}/data/CameraMath.cpp
+                                   ${SS_SRC}/data/SourceCamera.cpp)
+target_link_libraries(scan_depth_gpu_test PRIVATE ss_scandepth)
+target_compile_definitions(scan_depth_gpu_test PRIVATE SS_HAVE_SCAN_GPU=1)
+set_property(TARGET scan_depth_gpu_test PROPERTY CXX_STANDARD 17)
+target_compile_options(scan_depth_gpu_test PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+
+# ---------------------------------------------------------------------------
 # ss_lpips -- LPIPS for the eval pass, which reaches it through the hook
 # app/EvalLpips.cpp installs: TrainerCore lives in the engine library and
 # cannot link this. Its one shader is the per-tap distance.
@@ -363,6 +388,11 @@ if(SS_ENABLE_PATENTED)
             set_tests_properties(${test_name} PROPERTIES LABELS "cpu;headless")
         else()
             target_link_libraries(${test_name} PRIVATE ss_video)
+        endif()
+        if(test_name MATCHES "^security_")
+            enable_testing()
+            add_test(NAME ${test_name} COMMAND ${test_name})
+            set_tests_properties(${test_name} PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
         endif()
         set_property(TARGET ${test_name} PROPERTY CXX_STANDARD 17)
         target_compile_options(${test_name} PRIVATE

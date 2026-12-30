@@ -36,6 +36,26 @@ struct TargetLayout {
     std::optional<std::array<int, 2>> calib_warp;
 };
 
+struct CheckpointLayout {
+    struct Bilagrid {
+        bool enabled = false;
+        std::array<int, 3> lhw{};
+        int channels = 0;
+        int value_bits = 16;
+    };
+
+    int64_t max_num_splats;
+    int64_t cur_num_splats;
+    int num_sh;
+    int sb_lobes;
+    std::array<Bilagrid, 3> bilagrids;  // RGB, depth, normal
+    std::optional<std::array<int, 2>> calib_warp;
+    int ppisp_params = 0;
+    bool ppisp = false;
+};
+
+CheckpointLayout read_checkpoint_layout(const JsonValue& state);
+
 // True when `state` (a checkpoint's state.json) disagrees with `t` in any way
 // that changes a buffer's shape.
 bool needs_adapt(const JsonValue& state, const TargetLayout& t);

@@ -34,7 +34,7 @@ struct FpboParams {
     float max_gauss_ratio, scale_regularization_weight;
     float mcmc_opacity_reg_weight, mcmc_scale_reg_weight;
     float erank_reg_weight, erank_reg_weight_s3;
-    float quat_norm_reg_weight, dc_reg_weight, sh_reg_weight;
+    float quat_norm_reg_weight, dc_reg_weight, sh_reg_weight, sb_reg_weight;
     float max_screen_size, max_screen_size_penalty;
     float eps_tr;
     int32_t scalar_step;
@@ -46,7 +46,7 @@ struct FpboParams {
     uint32_t has_visit, skip_unrendered_reg;
     uint32_t sb_base, surfel;
 };
-static_assert(sizeof(FpboParams) == 53 * 8 + 21 * 4 + 17 * 4,
+static_assert(sizeof(FpboParams) == 53 * 8 + 22 * 4 + 17 * 4 + 4 /*pad*/,
               "params layout must match the slang struct");
 
 using vkk::or_fallback;
@@ -84,6 +84,7 @@ void launch_fpbo_vk(
     const float erank_reg_weight, const float erank_reg_weight_s3,
     const float quat_norm_reg_weight, const bool surfel,
     const float dc_reg_weight, const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size, const float max_screen_size_penalty,
     bool use_scale_agnostic_mean, bool color_trust_linear, float eps_tr,
     bool sh_relative_step,
@@ -234,6 +235,7 @@ void launch_fpbo_vk(
     p.quat_norm_reg_weight = quat_norm_reg_weight / (float)N;
     p.dc_reg_weight = 2.0f * dc_reg_weight / 3.0f;
     p.sh_reg_weight = 2.0f * sh_reg_weight / (float)(3 * N);
+    p.sb_reg_weight = 2.0f * sb_reg_weight / (float)(3 * N);
     p.max_screen_size = max_screen_size;
     p.max_screen_size_penalty =
         radii.data_ptr() ? max_screen_size_penalty : 0.0f;
@@ -286,7 +288,8 @@ void launch_fpbo_vk(
         scale_regularization_weight,                                        \
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight, erank_reg_weight,   \
         erank_reg_weight_s3, quat_norm_reg_weight, surfel, dc_reg_weight,   \
-        sh_reg_weight, max_screen_size, max_screen_size_penalty,            \
+        sh_reg_weight, sb_reg_weight,                                       \
+        max_screen_size, max_screen_size_penalty,                           \
         use_scale_agnostic_mean, color_trust_linear,                        \
         eps_tr, sh_relative_step, step, quantization_level
 
@@ -320,6 +323,7 @@ void launch_fpbo_vk(
         const float erank_reg_weight_s3, const float quat_norm_reg_weight,  \
         const bool surfel,                                                  \
         const float dc_reg_weight, const float sh_reg_weight,               \
+        const float sb_reg_weight,                                          \
         const float max_screen_size, const float max_screen_size_penalty,   \
         bool use_scale_agnostic_mean, bool color_trust_linear,              \
         float eps_tr, bool sh_relative_step,                                \
@@ -339,7 +343,7 @@ static void _fpbo_call(bool eval3d, bool antialiased, _FPBO_PARAMS) {
                    scale_regularization_weight, mcmc_opacity_reg_weight,
                    mcmc_scale_reg_weight, erank_reg_weight,
                    erank_reg_weight_s3, quat_norm_reg_weight, surfel,
-                   dc_reg_weight, sh_reg_weight, max_screen_size,
+                   dc_reg_weight, sh_reg_weight, sb_reg_weight, max_screen_size,
                    max_screen_size_penalty,
                    use_scale_agnostic_mean, color_trust_linear, eps_tr,
                    sh_relative_step, step, quantization_level);

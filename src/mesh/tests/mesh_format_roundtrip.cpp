@@ -10,6 +10,7 @@
 #include "data/Json.h"
 #include "mesh/MeshExport.h"
 #include "mesh/MeshImport.h"
+#include "mesh/MeshOutputFiles.h"
 
 #include <cmath>
 #include <cstdio>
@@ -154,6 +155,139 @@ void test_gltf_json(const char* fmt) {
     }
 }
 
+// Counts a damaged PLY declares end in an error, not an allocation.
+void test_ply_counts() {
+    auto reads = [](const std::string& vertices, const std::string& list,
+                    const char* extra_element = "") {
+        const std::string path = (scratch() / "counts.ply").string();
+        std::ofstream(path, std::ios::binary)
+            << "ply\nformat ascii 1.0\nelement vertex " << vertices
+            << "\nproperty float x\nproperty float y\nproperty float z\nelement face 1\n"
+               "property list int int vertex_indices\n" << extra_element << "end_header\n"
+               "0 0 0\n1 0 0\n0 1 0\n" << list << " 0 1 2";
+        meshing::MeshData m;
+        std::string error;
+        try { return meshing::read_mesh(path, m, error) ? "ok" : "error"; }
+        catch (const std::exception&) { return "threw"; }
+    };
+    CHECK(reads("3", "3") == std::string("ok"));
+    CHECK(reads("1099511627776", "3") == std::string("error"));
+    CHECK(reads("9223372036854775807", "3") == std::string("error"));
+    CHECK(reads("-1", "3") == std::string("error"));
+    CHECK(reads("3", "3", "element edge -1\n") == std::string("error"));
+    CHECK(reads("3", "2147483647") == std::string("error"));
+}
+
+std::string bytes_of(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+meshing::MeshData moved_tetra(meshing::MeshColorMode mode) {
+    meshing::MeshData m = tetra(mode);
+    for (auto& v : m.V) v[0] += 3.0f;
+    for (auto& t : m.texture) t = 30;
+    return m;
+}
+
+// A save puts a new file in place; the old one is never written into.
+void test_replaces(const char* fmt, meshing::MeshColorMode mode) {
+    const auto spec = meshing::parse_one_mesh_format(fmt);
+    const std::string base = (scratch() / (std::string("replace_") + fmt)).string();
+    meshing::write_mesh(tetra(mode), mode, spec, base, /*verbose=*/false);
+    const auto paths = meshing::mesh_output_paths(spec, mode, base);
+    std::vector<std::string> old;
+    for (const auto& p : paths) {
+        fs::create_hard_link(p, p + ".link");
+        old.push_back(bytes_of(p));
+    }
+    meshing::write_mesh(moved_tetra(mode), mode, spec, base, /*verbose=*/false);
+    for (size_t i = 0; i < paths.size(); i++) CHECK(bytes_of(paths[i] + ".link") == old[i]);
+    CHECK(bytes_of(paths[0]) != old[0]);
+}
+
+void test_failed_sidecar() {
+    const auto mode = meshing::MeshColorMode::Texture;
+    const auto spec = meshing::parse_one_mesh_format("obj");
+    const fs::path dir = scratch() / "sidecar";
+    const std::string base = (dir / "m").string();
+    meshing::write_mesh(tetra(mode), mode, spec, base, /*verbose=*/false);
+    const std::string old = bytes_of(base + ".obj");
+    fs::remove(base + ".mtl");
+    fs::create_directory(base + ".mtl");
+    bool threw = false;
+    try { meshing::write_mesh(moved_tetra(mode), mode, spec, base, false); }
+    catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+    CHECK(bytes_of(base + ".obj") == old);
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 3);
+}
+
+void test_failed_main_publish() {
+    const auto mode = meshing::MeshColorMode::None;
+    const fs::path dir = scratch() / "publish";
+    const fs::path base = dir / "mesh";
+    const fs::path main = dir / "mesh.gltf", bin = dir / "mesh.bin";
+    const fs::path old_main = dir / "mesh.original", new_sidecar = dir / "mesh.png";
+    meshing::write_mesh(tetra(mode), mode, meshing::parse_one_mesh_format("gltf"), base.string(), false);
+    const std::string old_bin = bytes_of(bin);
+    {
+        meshing::MeshOutputFiles files;
+        files.add(main) << "new mesh";
+        files.add(bin) << "shorter buffer";
+        files.add(new_sidecar) << "new texture";
+        // Block the final rename after staging, on every supported filesystem.
+        fs::rename(main, old_main);
+        fs::create_directory(main);
+        bool threw = false;
+        try { files.publish(); }
+        catch (const std::exception&) { threw = true; }
+        CHECK(threw);
+        CHECK(bytes_of(bin) == old_bin);
+        CHECK(!fs::exists(new_sidecar));
+        CHECK(fs::is_directory(main));
+    }
+    fs::remove(main);
+    fs::rename(old_main, main);
+    meshing::MeshData saved;
+    std::string error;
+    CHECK(meshing::read_mesh(main.string(), saved, error));
+    CHECK(saved.F == tetra(mode).F);
+    CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 2);
+}
+
+void test_materials() {
+    auto load = [](const fs::path& path) {
+        meshing::MeshData m;
+        std::string error;
+        CHECK(meshing::read_mesh(path.string(), m, error));
+        return m.multi_material;
+    };
+    const fs::path obj = scratch() / "materials.obj";
+    const std::string head = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n";
+    std::ofstream(obj) << head << "usemtl a\nf 1 2 3\nusemtl b\nf 1 2 4\n";
+    CHECK(load(obj));
+    std::ofstream(obj) << head << "usemtl a\nf 1 2 3\nusemtl a\nf 1 2 4\n";
+    CHECK(!load(obj));
+
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::ofstream(scratch() / "materials.bin", std::ios::binary)
+        .write(reinterpret_cast<const char*>(pos), sizeof pos);
+    auto gltf = [](int second) {
+        return "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"materials.bin\","
+               "\"byteLength\":36}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+               "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,"
+               "\"type\":\"VEC3\"}],\"materials\":[{},{}],\"meshes\":[{\"primitives\":["
+               "{\"attributes\":{\"POSITION\":0},\"material\":0},"
+               "{\"attributes\":{\"POSITION\":0},\"material\":" + std::to_string(second) + "}]}]}";
+    };
+    const fs::path file = scratch() / "materials.gltf";
+    std::ofstream(file) << gltf(1);
+    CHECK(load(file));
+    std::ofstream(file) << gltf(0);
+    CHECK(!load(file));
+}
+
 // The plan is what decides where each file lands, so it is what has to be
 // right before a three-minute run writes anything.
 void test_plan() {
@@ -212,7 +346,15 @@ int main() {
         test_roundtrip(fmt, meshing::MeshColorMode::Texture);
     for (const char* fmt : {"gltf", "glb"})
         test_gltf_json(fmt);
+    test_ply_counts();
     test_plan();
+    for (const char* fmt : {"ply", "stl"})
+        test_replaces(fmt, meshing::MeshColorMode::None);
+    for (const char* fmt : {"obj", "gltf", "glb"})
+        test_replaces(fmt, meshing::MeshColorMode::Texture);
+    test_failed_sidecar();
+    test_failed_main_publish();
+    test_materials();
     fs::remove_all(scratch());
 
     if (g_fail) {

@@ -14,6 +14,8 @@
 #include <memory>
 #include <vector>
 
+#include "sfm/slam/FrameKeys.h"
+#include "sfm/slam/TrackLoops.h"
 #include "sfm/slam/TrackRig.h"
 #include "sfm/slam/Trajectory.h"
 
@@ -57,6 +59,12 @@ struct TrackerOptions {
     double bridge_parallax = 0.5;
     double bridge_turn_deg = 60.0;
     double min_chunk_seconds = 3.0;   // ... is no chunk.
+    // Given keypoints (setKeys), a place is kept each time the camera has moved
+    // this share of the scene's depth or turned so far, for closing loops.
+    double place_move = 0.15;
+    double place_turn_deg = 15.0;
+    int place_keys = 600;             // a lens
+    int max_places = 2400;            // past it every other goes, and they come half as often
     // The video's length in seconds, 0 unknown: a sensor log that runs on
     // past it is searched for where the video starts.
     double video_seconds = 0;
@@ -64,13 +72,14 @@ struct TrackerOptions {
 
 struct TrackerStats {
     int64_t frames = 0, tracked = 0, keyframes = 0, chunks = 0, bridged = 0;
-    double ms_track = 0, ms_pose = 0, ms_keyframe = 0, ms_bundle = 0;
+    double ms_track = 0, ms_pose = 0, ms_keyframe = 0, ms_bundle = 0, ms_keys = 0;
+    TrackLoopStats loops;
 };
 
-// What a viewer is told, on the thread that pushes frames: a frame was posed
-// or lost, a keyframe's bundle moved the map, a chunk closed with its frames
-// as they will be written. Rewrite: frames or points it has drawn were moved.
-enum class TrackEvent { Frame, Keyframe, ChunkEnd, Rewrite };
+// What a viewer is told, on the thread that pushes frames. ChunkEnd: closed, as
+// it will be written; Rewrite: frames or points it has drawn were moved; Loops:
+// at the end, every chunk was, and some may have become one.
+enum class TrackEvent { Frame, Keyframe, ChunkEnd, Rewrite, Loops };
 
 class Tracker {
 public:
@@ -80,10 +89,14 @@ public:
     Tracker(const Tracker&) = delete;
     Tracker& operator=(const Tracker&) = delete;
 
+    // Where keypoints come from; before the first push(). Without them the
+    // tracker follows corners alone and closes no loops.
+    void setKeys(KeySource keys);
+
     // One grey image per lens, each of its camera's width * height bytes.
     // Frames arrive in order; `t` is seconds from the first frame of the video.
     void push(int64_t index, double t, const std::vector<const uint8_t*>& grey);
-    // Closes the last chunk. Call once, after the last push().
+    // Closes the last chunk, then the loops. Call once, after the last push().
     void finish();
 
     const Trajectory& trajectory() const;
@@ -91,7 +104,7 @@ public:
     const TrackRig& rig() const;
     // The map points each chunk ended with, for a picture of the run.
     const std::vector<std::vector<Vec3>>& chunkPoints() const;
-    // ... and for each, which point of the map it is (mapPoint's index).
+    // ... and for each, which point it is: mapBase() plus mapPoint's index.
     const std::vector<std::vector<uint32_t>>& chunkPointIds() const;
 
     // For a picture of the run as it goes; read these from the callback only.
@@ -99,6 +112,7 @@ public:
     // The open chunk's map: how many points it holds, point `i` (false once
     // dropped), and those the current frame's features follow.
     size_t mapSize() const;
+    size_t mapBase() const;       // points the chunks before this one made
     bool mapPoint(size_t i, Vec3& X) const;
     void followedPoints(std::vector<size_t>& out) const;
     // The lens is still being worked out from the first frames.

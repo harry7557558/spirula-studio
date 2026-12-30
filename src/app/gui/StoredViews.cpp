@@ -2,10 +2,12 @@
 
 #include "app/gui/StoredViews.h"
 
+#include "app/LidarDataset.h"
 #ifdef SS_TOOL_SFM
 #include "app/TrackFile.h"
 #endif
 #include "data/ImageDiscovery.h"
+#include "data/Json.h"
 #include "data/SparseEdit.h"
 
 #include <algorithm>
@@ -61,6 +63,7 @@ std::unordered_set<std::string> stems(const fs::path& dir, const char* extension
     return out;
 }
 
+#ifdef SS_TOOL_SFM
 // The kept frames of one video by the source frame their names carry.
 std::vector<app::TrackLivePicture> kept_pictures(const fs::path& dir, const std::vector<fs::path>& skip,
                                                  const std::atomic<bool>& stop) {
@@ -82,6 +85,7 @@ std::vector<app::TrackLivePicture> kept_pictures(const fs::path& dir, const std:
     }
     return out;
 }
+#endif
 
 }  // namespace
 
@@ -201,6 +205,8 @@ void StoredViews::run(const StoredViewsJob& job) {
     if (job.features && !features.empty()) list(job.features, &features, true, true);
     if (job.masks && !masks.empty()) list(job.masks, &masks, false, true);
     if (job.tracks) list_tracks(job);
+    if (job.scans) list_scans(job);
+    if (job.align) read_align(job);
     if (job.frames) list(job.frames, nullptr, false, false);
     if (job.geometry && !_stop.load()) {
         const bool normals = fs::is_directory(ws / "normals", ec);
@@ -278,6 +284,46 @@ void StoredViews::list_tracks(const StoredViewsJob& job) {
                                  pass->live, error) &&
             !_stop.load())
             job.tracks->add(pass);
+    }
+#else
+    (void)job;
+#endif
+}
+
+// Only the steps of the alignment sparse/0 is now: a new reconstruction, or a
+// run without the scans, leaves an earlier one's file behind.
+void StoredViews::read_align(const StoredViewsJob& job) {
+    const fs::path ws(job.workspace), marker = ws / "sparse" / "0" / app::lidar::kAlignedMarker;
+    std::error_code ec;
+    if (!fs::exists(marker, ec)) return;
+    std::string of;
+    try {
+        const JsonValue v = json_parse_file(marker.string());
+        if (const JsonValue* s = v.find("signature")) of = s->as_string();
+    } catch (const std::exception&) {
+    }
+    if (!of.empty() && !_stop.load()) app::read_align_steps((ws / app::kAlignSteps).string(), of, *job.align);
+}
+
+// A LiDAR's own pass has no picture: its path and its map alone.
+void StoredViews::list_scans(const StoredViewsJob& job) {
+#ifdef SS_TOOL_SFM
+    const fs::path root = fs::path(job.workspace) / "lidar";
+    std::error_code ec;
+    int order = 1000;
+    for (const fs::path& f :
+         walk(root, {}, _stop, [](const fs::path& p) { return p.extension() == ".track"; })) {
+        if (_stop.load()) return;
+        const auto here = job.scans->passes();
+        if (std::any_of(here.begin(), here.end(),
+                        [&](const auto& p) { return fs::equivalent(p->file, f, ec); }))
+            continue;
+        auto pass = std::make_shared<app::TrackLiveSet::Pass>();
+        pass->file = f.string();
+        pass->name = f.stem().string();
+        pass->order = order++;
+        std::string error;
+        if (app::read_track_live(pass->file, {}, pass->live, error) && !_stop.load()) job.scans->add(pass);
     }
 #else
     (void)job;

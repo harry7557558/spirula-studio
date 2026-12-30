@@ -5,10 +5,13 @@
 #include "app/CubeLut.h"
 #include "app/FramePick.h"
 #include "app/gui/CommandPalette.h"
+#include "app/LidarDataset.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
+#include "core/FileStamp.h"
+#include "data/PointCloudFile.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Lidar.h"
@@ -199,11 +202,25 @@ bool GuiApp::run_preview_available() {
            !_dense_preview_error.empty() || _dense_live;
 }
 
-PreviewInput GuiApp::source_preview_input() const {
+PreviewInput GuiApp::source_preview_input() {
     PreviewInput in;
     if (const int k = selected_scan(); k >= 0) {
+        const LidarInput& l = _lidar[(size_t)k];
         in.kind = PreviewInput::Kind::Scan;
-        in.path = _lidar[(size_t)k].path;
+        in.path = l.path;
+        if (l.bag) {
+            const BagProbeInfo b = _bag_probe.get(l.path);
+            in.kind = PreviewInput::Kind::Bag;
+            in.bag = b.bag;
+            in.bag_scan = b.scan;
+            in.bag_error = b.error;
+            in.bag_progress = b.progress;
+            in.bag_select = l.select;
+            in.scan_bag = true;
+            in.tracking = true;
+            in.kept_fps = -1.0f;
+            in.clip_locked = dataset_busy();
+        }
         return in;
     }
     const int i = selected_source();
@@ -259,16 +276,21 @@ void GuiApp::update_source_preview_gpu() {
         nn::shutdown();
     }
 #endif
-    if (_ffmpeg_checked != _ffmpeg_exe) {
+    // While it is missing it is looked for again: it may be installed meanwhile.
+    const double now = ImGui::GetTime();
+    const bool same_exe = _ffmpeg_checked == _ffmpeg_exe;
+    if (!same_exe || (!_ffmpeg_found && now - _ffmpeg_checked_at > 2.0)) {
         _ffmpeg_checked = _ffmpeg_exe;
+        _ffmpeg_checked_at = now;
         _ffmpeg_found = command_exists(_ffmpeg_exe);
+        if (same_exe && _ffmpeg_found) mark_source_metadata_dirty();
     }
     // The inference device is one set of queues: nothing else may be on it,
     // and the choice of device must already be made, which a preview never
     // makes on its own (the button under the frame does, on request).
     const bool gpu = _native_device_frozen && !native_work_busy() && !_segment.is_open() &&
                      !_geometry_panel.is_open() && !_mask_editor.is_open();
-    _source_view.set_gpu(gpu, _ffmpeg_found);
+    _source_view.set_gpu(gpu, _ffmpeg_found, _ffmpeg_exe);
 }
 
 void GuiApp::note_lost_device(const std::string& detail) {
@@ -337,13 +359,21 @@ void GuiApp::draw_source_preview(float height) {
     PrepInput* lenses =
         video || (sel && sel->packed_lenses == 2 && sel->subcameras.empty()) ? sel : nullptr;
     PrepInput* clip = video ? video : sel && sel->is_bag ? sel : nullptr;
+    // A bag among the scans has its LiDAR and IMU to choose, and nothing else.
+    const int scan_row = selected_scan();
+    app::BagSelect* scan_bag = scan_row >= 0 && _lidar[(size_t)scan_row].bag && !dataset_busy()
+                                   ? &_lidar[(size_t)scan_row].select : nullptr;
+    // ... and the part of its sweeps to follow.
+    LidarInput* scan_clip = scan_row >= 0 && _lidar[(size_t)scan_row].bag ? &_lidar[(size_t)scan_row] : nullptr;
     ImGui::BeginChild("##sourcepreview", ImVec2(0, h));
     const app::BagSelect bag_before = bag ? bag->bag : app::BagSelect{};
     const SourcePreview::Result r =
-        _source_view.draw(ImGui::GetContentRegionAvail().y, clip ? &clip->clip_start : nullptr,
-                          clip ? &clip->clip_end : nullptr,
-                          lenses ? &lenses->active_lens : nullptr, bag ? &bag->bag : nullptr);
+        _source_view.draw(ImGui::GetContentRegionAvail().y,
+                          clip ? &clip->clip_start : scan_clip ? &scan_clip->clip_start : nullptr,
+                          clip ? &clip->clip_end : scan_clip ? &scan_clip->clip_end : nullptr,
+                          lenses ? &lenses->active_lens : nullptr, bag ? &bag->bag : scan_bag);
     ImGui::EndChild();
+    if (r.bag_changed && scan_bag) refresh_sources();
     if (r.bag_changed && bag) {
         if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
         // Each camera keeps its lens, whichever topic is now first.
@@ -376,6 +406,14 @@ void GuiApp::draw_source_preview(float height) {
         }
         return true;
     };
+    // click_seed_id would put a click on a topic no longer written onto another.
+    if (r.bag_changed && bag && i < (int)_sources.size()) {
+        const PrepInput& now = _sources[(size_t)i];   // refresh_sources() ran since
+        const std::vector<std::string> kept = bag_folders(now);
+        drop_clicks(now, [&](const MaskClick& c) {
+            return !kept.empty() && std::find(kept.begin(), kept.end(), c.camera) == kept.end();
+        });
+    }
     if (r.lens_changed && lenses) {
         if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
         // A 360 file's views follow its lenses, and a panorama masks the half off.
@@ -416,9 +454,17 @@ bool GuiApp::row_select_begin(float last_h, bool selected) {
 
 void GuiApp::draw_dataset_steps() {
     std::vector<RunStep> all;
+    if (scans_only()) {
+        if (!_sfm_job.lidar.bags.empty()) all.push_back({Stage::Frames, &dmsg::view_lidar_track});
+        if (_sfm_job.lidar.clouds.size() > 1)
+            all.push_back({Stage::Align, &spirula::i18n::msg::lidar::stage_merge});
+        all.push_back({Stage::Finishing, &dmsg::step_finishing});
+        draw_run_steps(*dataset_steps(), all);
+        return;
+    }
     for (int i = 0; i < kNumStages; i++) {
         // Only a run with a laser scan has the step at all.
-        if ((Stage)i == Stage::Align && _lidar.empty() &&
+        if ((Stage)i == Stage::Align && !_sfm_job.lidar.enabled() &&
             dataset_steps()->stage(Stage::Align).status == StageStatus::Pending)
             continue;
         all.push_back({(Stage)i, &step_name((Stage)i)});
@@ -501,7 +547,7 @@ void GuiApp::continue_frame_review() {
     bool made[kNumSteps] = {};
     made[(int)Step::Frames] = true;
     write_record_settings(_workspace, dataset_settings_json(capture_dataset_settings()),
-                          encode_record_inputs({_sources, _mask.clicks}, _workspace), made,
+                          encode_dataset_inputs(), made,
                           RecordSettingsSource::FrameReview);
     _sfm.continue_review();
 }
@@ -725,7 +771,8 @@ int GuiApp::preview_for_stage() {
         if (!_matrix.empty()) return 3;
         if (_film_features.has_frames()) return 2;
         if (_film_masks.has_frames()) return 1;
-        return _track_views.any() ? 8 : 0;
+        if (_track_views.any()) return 8;
+        return _cloud_view.any() ? 9 : 0;
     }
     switch (dataset_steps()->current()) {
         // Nothing is written while the motion is being measured, so the reel
@@ -738,7 +785,12 @@ int GuiApp::preview_for_stage() {
         case Stage::Masks:     return 1;
         case Stage::Features:  return 2;
         case Stage::Matching:  return 3;
+        // The scans are what there is to look at until the model is placed in
+        // them, and then the maps; the placing is played to its end first.
         case Stage::Align:
+            if (_align_view.placing()) return 10;
+            if (_film_geometry.has_frames()) return 5;
+            return _align_view.any() ? 10 : _cloud_view.any() ? 9 : 5;
         case Stage::Geometry:  return 5;
         case Stage::Dense:     return 4;
         case Stage::Mapping:
@@ -769,6 +821,7 @@ void GuiApp::sync_run_views() {
 
     PairMatrix pairs;
     if (_stored.take_matrix(pairs, _matches_mtime)) _matrix.set(pairs);
+    sync_cloud_view();
     LiveModel model;
     std::string error;
     if (_stored.take_model(model, error)) {
@@ -777,6 +830,43 @@ void GuiApp::sync_run_views() {
         if (_stored_model_error.empty() && !_model_attached)
             show_model(std::move(model), "stored:" + _views_ws);
     }
+}
+
+// The run's clouds as its folder has them now, looked for once a second: a
+// scan given as it is, each bag's once its pass wrote it, the scans merged,
+// and the model in them once it is aligned.
+void GuiApp::sync_cloud_view() {
+    const double now = ImGui::GetTime();
+    if (_cloud_listed_at >= 0.0 && now - _cloud_listed_at < 1.0) return;
+    _cloud_listed_at = now;
+    std::vector<CloudView::Entry> entries;
+    const bool here = !_workspace.empty() && (_views_ws == _workspace || _run_ws == _workspace);
+    std::error_code ec;
+    const fs::path ws = fs::u8path(_workspace);
+    const fs::path merged = ws / app::lidar::kMergedCloud;
+    const fs::path marker = ws / "sparse" / "0" / app::lidar::kAlignedMarker;
+    const bool made = here && (fs::exists(merged, ec) || fs::exists(marker, ec));
+    auto add = [&](const std::string& label, const fs::path& cloud, const fs::path& dataset, const fs::path& stamp) {
+        entries.push_back({label, cloud.u8string(), dataset.u8string(), spirula::size_time_stamp(stamp)});
+    };
+    // A scan as it was given shows once a run is on it, or has been.
+    if (here && (made || (dataset_busy() && _run_ws == _workspace)))
+        for (const LidarInput& l : _lidar)
+            if (!l.bag && spirula::cloud::is_cloud_path(l.path) && fs::exists(fs::u8path(l.path), ec))
+                add(fs::u8path(l.path).filename().u8string(), fs::u8path(l.path), {}, fs::u8path(l.path));
+    if (here) {
+        std::vector<fs::path> passes;
+        for (fs::directory_iterator it(ws / "lidar", ec), end; !ec && it != end; it.increment(ec)) {
+            fs::path poses = it->path();
+            poses.replace_extension(".poses.txt");
+            if (it->path().extension() == ".ply" && fs::exists(poses, ec)) passes.push_back(it->path());
+        }
+        std::sort(passes.begin(), passes.end());
+        for (const fs::path& p : passes) add(p.filename().u8string(), p, {}, p);
+        if (fs::exists(merged, ec)) add(dmsg::cloud_merged.get(), merged, {}, merged);
+        if (fs::exists(marker, ec)) add(dmsg::cloud_aligned.get(), {}, ws, marker);
+    }
+    _cloud_view.set(std::move(entries));
 }
 
 // Every view with nothing in it, from the output folder. While a run goes on
@@ -807,6 +897,7 @@ void GuiApp::load_stored_views() {
                          std::any_of(frames.fields.begin(), frames.fields.end(),
                                      [](const StepField& f) { return f.key == "track_camera"; });
     if (tracked) job.tracks = &_track_views.set();
+    job.scans = &_track_views.set();
     job.captures = frames.captures;
     // An interrupted step has its inputs and no captures yet; the form's may be another dataset's.
     if (job.captures.empty())
@@ -823,6 +914,7 @@ void GuiApp::load_stored_views() {
         if (!_film_frames.has_frames()) job.frames = &_film_frames;
         if (!_film_masks.has_frames()) job.masks = &_film_masks;
         if (!_film_geometry.has_frames()) job.geometry = &_film_geometry;
+        if (!_align_view.any()) job.align = &_align_view.live();
         if (!polled && !_film_features.has_frames()) job.features = &_film_features;
         job.matrix = !polled && _matrix.empty();
         job.model = !_model_attached;
@@ -960,16 +1052,21 @@ void GuiApp::clear_run_views(bool keep_tracks) {
         _track_views.clear();
         _track_views.destroy_gl();
     }
+    _align_view.clear();
+    _align_view.destroy_gl();
+    _cloud_view.clear();
+    _cloud_view.destroy_gl();
+    _cloud_listed_at = -1.0;
     _preview_tab = -1;
     _preview_last_stage = -1;
 }
 
-bool GuiApp::preview_has_content() const {
+bool GuiApp::preview_has_content() {
     return _film_frames.has_frames() || _film_masks.has_frames() ||
            _film_features.has_frames() || !_matrix.empty() || _model_attached ||
            _stored.has_model() ||
            _film_geometry.has_frames() || (_picks.any() && _picks_workspace == _workspace) ||
-           _track_views.any();
+           _track_views.any() || _cloud_view.any() || _align_view.any();
 }
 
 // The frames / match map / model area; it follows the running step until the
@@ -977,14 +1074,14 @@ bool GuiApp::preview_has_content() const {
 // column of its own hands its height down instead.
 void GuiApp::draw_dataset_preview(float height) {
     // Null where the view is not a reel: the match map, the model, the motion.
-    FilmReel* reels[9] = {&_film_frames, &_film_masks, &_film_features,
-                          nullptr, nullptr, &_film_geometry, nullptr, nullptr, nullptr};
-    const bool avail[9] = {_film_frames.has_frames(), _film_masks.has_frames(),
+    FilmReel* reels[11] = {&_film_frames, &_film_masks, &_film_features,
+                           nullptr, nullptr, &_film_geometry, nullptr, nullptr, nullptr, nullptr, nullptr};
+    const bool avail[11] = {_film_frames.has_frames(), _film_masks.has_frames(),
                            _film_features.has_frames(), !_matrix.empty(),
                            _model_attached || _stored.has_model(), _film_geometry.has_frames(),
                            _run_ws == _workspace && !dataset_steps()->scan().empty(),
                            _picks.any() && _picks_workspace == _workspace,
-                           _track_views.any()};
+                           _track_views.any(), _cloud_view.any(), _align_view.any()};
     bool any_avail = false;
     for (bool v : avail) any_avail = any_avail || v;
     if (!any_avail && _dense_preview_error.empty() && !_dense_live) return;
@@ -1023,14 +1120,16 @@ void GuiApp::draw_dataset_preview(float height) {
     _was_reviewing = _sfm.reviewing();
     const int implied = preview_for_stage();
     if (dataset_busy() && implied >= 0) _preview_last_stage = implied;
-    const Msg* names[9] = {&dmsg::view_frames, &dmsg::view_masks,
+    const Msg* names[11] = {&dmsg::view_frames, &dmsg::view_masks,
                            &dmsg::view_features, &dmsg::view_matrix,
                            &dmsg::view_model, &dmsg::view_geometry,
-                           &dmsg::view_motion, &dmsg::view_sharpness, &dmsg::view_track};
+                           &dmsg::view_motion, &dmsg::view_sharpness,
+                           _track_views.lidar_alone() ? &dmsg::view_lidar_track : &dmsg::view_track,
+                           &dmsg::view_cloud, &spirula::i18n::msg::lidar::view_align};
     // In the order a run reaches them: the frames are sorted before anything
     // is made from them.
-    const int order[9] = {0, 7, 6, 8, 1, 2, 3, 4, 5};
-    const int tab = draw_view_tabs(names, avail, order, 9, implied, _preview_tab);
+    const int order[11] = {0, 7, 6, 8, 9, 1, 2, 3, 4, 10, 5};
+    const int tab = draw_view_tabs(names, avail, order, 11, implied, _preview_tab);
     _preview_shown = tab;
     if (tab == 3) ui::help_on_hover(dmsg::matrix_help_edit, {dmsg::matrix_help.get()});
     if (tab == 6) ui::help_on_hover(dmsg::frame_spacing_help);
@@ -1071,6 +1170,18 @@ void GuiApp::draw_dataset_preview(float height) {
     if (tab == 8) {
         ImGui::BeginChild("##trackviews", ImVec2(0, h));
         _track_views.draw(h - px(8.0f));
+        ImGui::EndChild();
+        return;
+    }
+    if (tab == 9) {
+        ImGui::BeginChild("##cloudviews", ImVec2(0, h));
+        _cloud_view.draw(h - px(8.0f));
+        ImGui::EndChild();
+        return;
+    }
+    if (tab == 10) {
+        ImGui::BeginChild("##alignview", ImVec2(0, h));
+        _align_view.draw(h - px(8.0f));
         ImGui::EndChild();
         return;
     }

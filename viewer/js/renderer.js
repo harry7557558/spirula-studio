@@ -718,6 +718,7 @@ export class Renderer {
     const sh = m.shT || [];
     for (let c = 0; c < 4; c++) bind(u['uSh'+c], sh[c] || sh[0] || m.colT, 4+c);
     gl.uniform1i(u.uSbLobes, opts.sbLobes != null ? Math.min(opts.sbLobes, m.sbLobes) : m.sbLobes); // opts.showLobes === false ? 0 : m.sbLobes);
+    gl.uniform1i(u.uSbStored, m.sbLobes);
     gl.uniform2i(u.uSbDim, m.sbLay.W, m.sbLay.H);
     gl.uniform1i(u.uSbChunkLayers, Math.max(m.sbChunkLayers || 1, 1));
     const sb = m.sbT || [];

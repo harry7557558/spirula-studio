@@ -10,6 +10,7 @@
 
 #include "app/gui/PreviewRenderer.h"
 #include "app/gui/render/Panorama.h"
+#include "app/gui/render/ThinLens.h"
 #include "app/gui/render/TransitionFx.h"
 #include "app/gui/render/Trajectory.h"
 #include "app/webviewer/RenderWorker.h"
@@ -113,6 +114,12 @@ struct FxView {
 
 struct FrameSpec {
     CameraState cam;
+    // Cameras whose pictures average into the frame, in linear light, in
+    // place of `cam`'s own: a lens's aperture (lens_views).
+    std::vector<CameraState> views;
+    // The focus check, when both are > 0: splats tinted where they are off the
+    // `focus` by more than `sharp` dioptres, green before it and blue behind.
+    double focus = 0.0, sharp = 0.0;
     int width = 0, height = 0;
     double up[3] = {0, 0, 1};
     LayerSpec a, b;                     // a under b
@@ -148,6 +155,9 @@ public:
     void request(const FrameSpec& f);
     // Forget the frame in flight, for a cancelled export.
     void abandon() { _stage = Stage::Idle; _passes.clear(); }
+    // Enough views of the requested frame are in to be shown; the rest refine
+    // the picture where it is.
+    bool shown() const { return _shown; }
     // Collect the splat renders, draw the rest and composite. True once the
     // requested frame is finished; `wait` seconds may be spent blocking on
     // the engine, which an export wants and the preview does not.
@@ -161,6 +171,13 @@ public:
     int width() const { return _out_w; }
     int height() const { return _out_h; }
     void read(std::vector<uint8_t>& out, bool alpha);
+
+    // How far along `r` the first surface is, by a small picture of its own; a
+    // new one replaces the one asked before. A splat one holds up no frame.
+    void request_depth(const FocusRay& r);
+    bool depth_pending() const { return _probe.asked; }
+    // True once it is known: `out` in world units, 0 with nothing there.
+    bool poll_depth(double wait, double& out);
 
     // Effects that rewrite splats need them host-side: read on demand, in
     // the background. True once `source` has them (or needs none).
@@ -199,22 +216,44 @@ private:
         bool flip = false;              // rows top-down (a worker's) or GL's
         unsigned tex = 0;
     };
+    // One view of the frame: its passes sent, collected, and made into layers.
+    void start_view();
+    bool collect(double wait);
+    void draw_layers(std::vector<Pass>& passes);
     void submit(Pass& p);
+    bool ensure_gl(Slot& s);
     unsigned draw_gl_layer(Slot& s, const LayerSpec& l, const SourceStyle& style);
     bool ensure_compositor();
     // `dst` becomes mix(a, b, w), rows GL's way up; `b` may be 0.
     void blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w, unsigned dst);
+    // The textures a frame is made in: a pass each, a layer each, one view's
+    // picture, and the sum of the views in linear light.
+    enum { kPassTex = 0, kLayerTex = 4, kViewTex = 6, kSumTex, kPoolSize };
     unsigned target(int index);
+    // Draw into `tex`, the frame's size, from here on.
+    void bind_target(unsigned tex);
+    void ensure_output();
+    // The view just composited into the sum, and the mean of `done` out of it.
+    void add_view(int done, bool show);
     unsigned sky_of(int source);
     // The panorama as `layer` draws it, through its model's tone curve.
     unsigned image_of(int layer, int transfer, ckpt::SkyImageFrame& frame);
     void ensure_sky_rays();
+    // The layers over their backdrop, into the target bound.
     void composite();
 
     std::vector<std::unique_ptr<Slot>> _slots;
     FrameSpec _spec;
     Stage _stage = Stage::Idle;
     std::vector<Pass> _passes;
+    int _view = 0;                      // of _spec.views, in flight
+    bool _shown = false;
+    struct Probe {
+        bool asked = false;
+        uint64_t id = 0;                // a worker's, 0 when `depth` is known
+        FocusRay ray;
+        double depth = 0.0;
+    } _probe;
     unsigned _layer_tex[2] = {0, 0};
     bool _layer_flip[2] = {false, false};
     uint64_t _done = 0;
@@ -235,10 +274,11 @@ private:
     int _ray_n[2] = {0, 0};
     int _ray_w = 0, _ray_h = 0;
     Lens _ray_lens;
-    // The blend pass and the textures passes and layers land in.
-    unsigned _blend_prog = 0, _blend_fbo = 0;
-    int _bu[6] = {};
-    unsigned _tex_pool[6] = {};
+    double _ray_shift[2] = {0, 0};
+    // The blend pass, the mean of the views, and what both draw into.
+    unsigned _blend_prog = 0, _mean_prog = 0, _blend_fbo = 0;
+    int _bu[6] = {}, _mu[2] = {};
+    unsigned _tex_pool[kPoolSize] = {};
     int _pool_w = 0, _pool_h = 0;
 };
 

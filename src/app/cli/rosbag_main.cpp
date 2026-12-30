@@ -3,6 +3,7 @@
 // written by `spirula sam extract <bag>` (app/BagDecode.h).
 
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "data/rosbag/BagScan.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Cli.h"
@@ -20,7 +21,7 @@ namespace C = spirula::i18n::msg::cli;
 using spirula::i18n::format;
 
 void usage() {
-    std::fprintf(stderr, "%s rosbag <bag> [options]\n\n", app::program_name().c_str());
+    std::fprintf(stderr, "%s <bag> [options]\n\n", app::program_name().c_str());
     for (const std::string& l : spirula::i18n::wrap(R::help_about.get(), 80))
         std::fprintf(stderr, "%s\n", l.c_str());
     std::fprintf(stderr, "\n");
@@ -31,6 +32,7 @@ void usage() {
 }  // namespace
 
 int spirula_rosbag_main(int argc, char** argv) {
+    app::set_program_name(argc > 0 ? argv[0] : nullptr, "spirula rosbag");
     std::string path;
     unsigned threads = 0;
     for (int i = 1; i < argc; i++) {
@@ -38,17 +40,15 @@ int spirula_rosbag_main(int argc, char** argv) {
         if (a == "-h" || a == "--help") {
             usage();
             return 0;
-        } else if (a == "--threads" && i + 1 < argc) {
+        } else if (a == "--threads") {
+            if (i + 1 >= argc) return app::missing_value(a);
             threads = (unsigned)std::max(0, std::atoi(argv[++i]));
         } else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "%s\n", format(C::sam_unknown_option, {a}).c_str());
-            usage();
-            return 2;
+            return app::unknown_option(a);
         } else if (path.empty()) {
             path = a;
         } else {
-            std::fprintf(stderr, "%s\n", format(C::sam_unexpected_argument, {a}).c_str());
-            return 2;
+            return app::unexpected_argument(a);
         }
     }
     if (path.empty()) {

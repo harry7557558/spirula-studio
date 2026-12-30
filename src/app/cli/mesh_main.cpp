@@ -16,6 +16,7 @@
 #include "app/Tools.h"
 
 #include "backend/api/BackendRuntime.h"
+#include "checkpoint/Resume.h"
 #include "checkpoint/SplatPly.h"
 #include "mesh/Meshing.h"
 #include "app/MeshPreviewFile.h"
@@ -292,6 +293,8 @@ Options parse_args(int argc, char** argv) {
     for (; i < argc; ++i) {
         std::string key = argv[i];
         if (key == "--help" || key == "-h") { print_help(argv[0]); std::exit(0); }
+        if (key.empty() || key[0] != '-')
+            throw std::runtime_error("unexpected argument: " + key + " (see --help)");
         while (!key.empty() && key[0] == '-') key.erase(key.begin());
         for (auto& c : key) if (c == '-') c = '_';
         auto next = [&]() -> const char* {
@@ -476,6 +479,8 @@ int spirula_mesh_main(int argc, char** argv) {
         fs::path cfg_path = run_dir / "config.json";
         if (fs::is_regular_file(cfg_path))
             run_cfg = json_parse_file(cfg_path.string());
+        if (!ckpt::trained_for_meshing(run_cfg))
+            mlog::out(mlog::Stage::Loading, mmsg::tip_meshing_preset, {"meshing"});
 
         // ---- cameras ----
         MeshCameras cams;

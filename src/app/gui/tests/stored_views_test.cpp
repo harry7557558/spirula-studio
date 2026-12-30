@@ -1,6 +1,6 @@
 // The run pane filled from an output folder: which images, masks and features
-// are listed, a camera track with its map and its kept frames, and the model
-// an interrupted run left.
+// are listed, a camera track with its map and its kept frames, how the model
+// was placed in a scan, and the model an interrupted run left.
 
 #include "app/TrackFile.h"
 #include "app/gui/StoredViews.h"
@@ -86,6 +86,22 @@ bool wait_for(Done done) {
 
 }  // namespace
 
+void write_alignment(const fs::path& ws, const char* steps_of) {
+    app::AlignLive live;
+    app::AlignBody scan;
+    scan.scan = true;
+    scan.xyz = {0, 0, 0};
+    scan.rgb = {9, 9, 9};
+    live.add(scan);
+    app::AlignStep s;
+    s.gap = {7};
+    live.add(s);
+    live.finish();
+    check(app::write_align_steps((ws / app::kAlignSteps).string(), steps_of, live), "the alignment's steps are written");
+    fs::create_directories(ws / "sparse/0");
+    std::ofstream(ws / "sparse/0/lidar_alignment.json") << "{\"signature\": \"of this model\"}";
+}
+
 int main() {
     const fs::path ws = fs::temp_directory_path() /
         ("spirula-stored-views-" +
@@ -120,6 +136,9 @@ int main() {
 
     gui::FilmReel frames, masks, features, geometry;
     app::TrackLiveSet tracks;
+    app::AlignLive align;
+    app::AlignLive::View placed;
+    write_alignment(ws, "of this model");
     gui::StoredViews stored;
     gui::StoredViewsJob job;
     job.workspace = ws.string();
@@ -130,6 +149,7 @@ int main() {
     job.features = &features;
     job.geometry = &geometry;
     job.tracks = &tracks;
+    job.align = &align;
     job.matrix = job.model = true;
     job.captures = {{"clip", "/videos/walk.mp4"}};
     stored.start(job);
@@ -138,6 +158,9 @@ int main() {
     check(masks.size() == 1, "only an image with a mask is in the masks view");
     check(features.size() == 2, "only an image with a feature file is in the features view");
     check(stored.matrix_settled(), "a folder with no matches still settles");
+
+    check(align.read(placed) && placed.done && placed.steps.size() == 1 && placed.steps[0]->gap[0] == 7,
+          "how the model was placed is there");
 
     check(tracks.passes().size() == 1, "the video's track is there");
     if (!tracks.empty()) {
@@ -166,8 +189,17 @@ int main() {
           "the model is read when asked for");
 
     // Again over the same set, as after a run: nothing is listed twice.
+    app::AlignLive other_align;
+    app::AlignLive::View none;
+    gui::FilmReel again;
+    write_alignment(ws, "of an earlier model");
+    job.align = &other_align;
+    job.geometry = &again;
     stored.start(job);
+    check(wait_for([&] { return again.size() == 1; }), "the folder is read again");
     stored.stop();
+    other_align.read(none);
+    check(none.steps.empty(), "an earlier model's alignment is not shown");
     check(tracks.passes().size() == 1, "a track already shown is not added again");
     check(!stored.has_model(), "a stopped loader offers nothing");
 

@@ -67,3 +67,16 @@ void sb_lobe_vjp(float3 dir, float3 rgb, float3 tpb, float3 v_color,
     v_tpb.y += g * (dir.y * st * cp - dir.x * st * sp);
     v_tpb.z += s * w * n * log_d;
 }
+
+// Gradient of `--sb-reg` on a lobe's three raw amplitudes: weight/2 times the
+// squared tint (a - mean a) plus kSbRegGrey times the squared grey part. Why
+// not the axis and beta: docs/notes/spherical-beta.md.
+static const float kSbRegGrey = 1.0f / 30.0f;
+
+[ForceInline]
+float3 sb_reg_grad(float3 x, float weight) {
+    float3 a = float3(sb_softplus(x.x), sb_softplus(x.y), sb_softplus(x.z));
+    float mean = (a.x + a.y + a.z) / 3.0f;
+    return weight * (a - (1.0f - kSbRegGrey) * mean) /
+           (1.0f + exp(-kSbSoftplusBeta * x));
+}

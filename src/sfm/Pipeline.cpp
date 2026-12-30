@@ -333,7 +333,7 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg) {
             const slam::TrackedChunk& ch = tf.track.chunks[c];
             if (ch.first == SIZE_MAX) continue;
             chunks++;
-            const bool firm = tf.track.lens_from_file && ch.metric;
+            const bool firm = (tf.track.lens_from_file || tf.track.ranged) && ch.metric;
             const bool steady = ch.slips <= 0;
             if (cfg.track_use == "all" || (cfg.track_use != "none" && (firm || (cfg.track_use == "auto" && steady))))
                 used++;
@@ -353,55 +353,60 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg) {
 void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
                       const std::string& image_dir) {
     for (const TrackFile& tf : tracks) {
-        if (tf.track.lens_cameras.size() != 1 || tf.track.lenses.size() != 1) continue;
-        const Camera& lens = tf.track.lens_cameras[0];
-        bool given = cam.focal > 0 || !cam.params.empty();
-        CameraOverride* exact = nullptr;
-        for (CameraOverride& o : cam.overrides) {
-            if (!detail::cameraPrefixMatches(tf.prefix + "/x", o.prefix)) continue;
-            given = given || o.has_focal || !o.params.empty();
-            if (o.prefix == tf.prefix) exact = &o;
-        }
-        // A panorama has no lens to find, whatever an older track fitted to it.
-        const CamModel folder_model = exact && exact->has_model ? exact->model : cam.model;
-        if (given || lens.width <= 0 || folder_model == CamModel::Equirect) continue;
-        int w = 0, h = 0;
-        std::error_code ec;
-        std::vector<fs::path> files;
-        for (fs::directory_iterator it(fs::path(image_dir) / tf.prefix, ec), end; !ec && it != end;
-             it.increment(ec))
-            if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
-        std::sort(files.begin(), files.end());
-        for (const fs::path& f : files)
-            if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
-        if (w <= 0 || h <= 0) continue;
-        const Camera full = slam::scaledCamera(lens, w, h);
-        CameraOverride fresh;
-        fresh.prefix = tf.prefix;
-        CameraOverride& o = exact ? *exact : fresh;
-        o.from = FocalFrom::Track;
-        if (lens.model == CamModel::OpenCVFisheye) {
-            o.has_model = true;
-            o.model = CamModel::OpenCVFisheye;
-            o.params = {full.fx, full.fy, full.cx, full.cy, full.k1, full.k2, full.k3, full.k4};
-        } else {
-            o.has_focal = true;
-            o.focal = full.focal();
-            // Its radial terms too, where the folder's model has them first
-            // among its own and nobody set any.
-            const CamModel model = o.has_model ? o.model : cam.model;
-            const bool radial = model == CamModel::Radial || model == CamModel::OpenCV ||
-                                model == CamModel::FullOpenCV;
-            if (lens.model == CamModel::Radial && radial && !o.has_extra && cam.extra.empty()) {
-                o.has_extra = true;
-                o.extra = {full.k1, full.k2};
+        // One lens, or lenses with a folder each (a bag's cameras).
+        const bool apart = !tf.track.lens_folders.empty();
+        if (!apart && (tf.track.lens_cameras.size() != 1 || tf.track.lenses.size() != 1)) continue;
+        for (size_t li = 0; li < tf.track.lens_cameras.size(); li++) {
+            const Camera& lens = tf.track.lens_cameras[li];
+            const std::string prefix = slam::lensPrefix(tf.track, tf.prefix, li);
+            bool given = cam.focal > 0 || !cam.params.empty();
+            CameraOverride* exact = nullptr;
+            for (CameraOverride& o : cam.overrides) {
+                if (!detail::cameraPrefixMatches(prefix + "/x", o.prefix)) continue;
+                given = given || o.has_focal || !o.params.empty();
+                if (o.prefix == prefix) exact = &o;
             }
+            // A panorama has no lens to find, whatever an older track fitted to it.
+            const CamModel folder_model = exact && exact->has_model ? exact->model : cam.model;
+            if (given || lens.width <= 0 || folder_model == CamModel::Equirect) continue;
+            int w = 0, h = 0;
+            std::error_code ec;
+            std::vector<fs::path> files;
+            for (fs::directory_iterator it(fs::path(image_dir) / prefix, ec), end; !ec && it != end;
+                 it.increment(ec))
+                if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
+            std::sort(files.begin(), files.end());
+            for (const fs::path& f : files)
+                if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
+            if (w <= 0 || h <= 0) continue;
+            const Camera full = slam::scaledCamera(lens, w, h);
+            CameraOverride fresh;
+            fresh.prefix = prefix;
+            CameraOverride& o = exact ? *exact : fresh;
+            o.from = FocalFrom::Track;
+            if (lens.model == CamModel::OpenCVFisheye) {
+                o.has_model = true;
+                o.model = CamModel::OpenCVFisheye;
+                o.params = {full.fx, full.fy, full.cx, full.cy, full.k1, full.k2, full.k3, full.k4};
+            } else {
+                o.has_focal = true;
+                o.focal = full.focal();
+                // Its radial terms too, where the folder's model has them first
+                // among its own and nobody set any.
+                const CamModel model = o.has_model ? o.model : cam.model;
+                const bool radial = model == CamModel::Radial || model == CamModel::OpenCV ||
+                                    model == CamModel::FullOpenCV;
+                if (lens.model == CamModel::Radial && radial && !o.has_extra && cam.extra.empty()) {
+                    o.has_extra = true;
+                    o.extra = {full.k1, full.k2};
+                }
+            }
+            if (!exact) cam.overrides.push_back(fresh);
+            L::diag(Tag::Run, "[track] %s: lens from the camera track, %s, focal %.1f px of %d, k %.4f %.4f",
+                    prefix.empty() ? "." : prefix.c_str(),
+                    lens.model == CamModel::OpenCVFisheye ? "fisheye" : "rectilinear", full.focal(), w,
+                    full.k1, full.k2);
         }
-        if (!exact) cam.overrides.push_back(fresh);
-        L::diag(Tag::Run, "[track] %s: lens from the camera track, %s, focal %.1f px of %d, k %.4f %.4f",
-                tf.prefix.empty() ? "." : tf.prefix.c_str(),
-                lens.model == CamModel::OpenCVFisheye ? "fisheye" : "rectilinear", full.focal(), w,
-                full.k1, full.k2);
     }
 }
 
@@ -1881,7 +1886,7 @@ std::string featureDirDigest(const fs::path& featdir, bool legacy_full_paths = f
     for (auto it = fs::recursive_directory_iterator(featdir, walk);
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
         if (image_discovery::skip_hidden(it)) continue;
-        if (it->is_regular_file(ec))
+        if (!isSidecar(it->path()) && isStoredFeature(*it))
             rows.push_back(
                 (legacy_full_paths ? it->path() : relativeTo(it->path(), featdir)).generic_string() +
                 ":" +
@@ -1899,16 +1904,13 @@ std::string featureDirDigest(const fs::path& featdir, bool legacy_full_paths = f
     return buf;
 }
 
-// Anything under `outdir` that is not one of `live`: matching reads every .bin
-// in the tree, and one left for an image this run no longer has joins it as a
-// phantom view.
-void sweepStaleFeatures(const fs::path& outdir, const std::set<fs::path>& live) {
-    std::error_code walk, ec;
-    std::vector<fs::path> dead;
-    for (auto it = fs::recursive_directory_iterator(outdir, walk);
-         !walk && it != fs::recursive_directory_iterator(); it.increment(walk))
-        if (it->is_regular_file(ec) && !live.count(it->path())) dead.push_back(it->path());
-    for (const fs::path& p : dead) fs::remove(p, ec);
+bool containsImageDirectory(const fs::path& outdir, const fs::path& imagedir) {
+    const fs::path out = fs::weakly_canonical(outdir);
+    if (!fs::is_directory(out)) return false;
+    for (fs::path p = fs::canonical(imagedir); ; p = p.parent_path()) {
+        if (fs::equivalent(p, out)) return true;
+        if (p == p.root_path()) return false;
+    }
 }
 
 // Is `feat` a whole feature file that describes `img` as it stands now? By
@@ -1929,9 +1931,14 @@ bool featuresAreCurrent(const fs::path& feat, const fs::path& img,
 
 }  // namespace
 
-int extractDirectory(const std::string& imagedir, const fs::path& outdir,
-                     const SfmConfig& cfg, ExtractStats& stats, bool reuse,
-                     std::vector<fs::path>* trusted) {
+static int extractDirectoryImpl(const std::string& imagedir, const fs::path& outdir,
+                                const SfmConfig& cfg, ExtractStats& stats, bool reuse,
+                                std::vector<fs::path>* trusted, bool reset,
+                                const std::function<void()>& on_ready) {
+    if (containsImageDirectory(outdir, imagedir)) {
+        L::fail(Tag::Extract, M::extract_output_contains_images, {outdir.string()});
+        return 1;
+    }
     const SiftOptions& opt = cfg.sift;
     const std::string& maskdir = cfg.mask_dir;
     // Recursive: per-folder intrinsics (ppisp) keep images in images/<camera>/
@@ -1995,8 +2002,6 @@ int extractDirectory(const std::string& imagedir, const fs::path& outdir,
         sorted_dims[k] = dims[order[k]];
     }
 
-    fs::create_directories(outdir);
-
     ImageLoadOptions lopt;
     lopt.max_image_size = cfg.max_image_size;
     lopt.num_threads = cfg.decode_threads;
@@ -2048,12 +2053,25 @@ int extractDirectory(const std::string& imagedir, const fs::path& outdir,
     const size_t n_all = paths.size();
     std::vector<fs::path> outs(n_all);
     std::set<fs::path> live;
+    const bool replace_link = reset && isFeatureDirectoryLink(outdir);
     for (size_t k = 0; k < n_all; k++) {
         outs[k] = outdir / relativeTo(paths[k], imagedir);
         outs[k].replace_extension(".bin");
-        live.insert(outs[k]);
+        if (!replace_link && !canWriteFeatureFile(outs[k])) {
+            L::fail(Tag::Extract, M::extract_not_feature_file, {outs[k].string()});
+            return 1;
+        }
+        if (!reset) live.insert(outs[k]);
     }
-    sweepStaleFeatures(outdir, live);
+    try {
+        if (replace_link) fs::remove(outdir);
+        else sweepStaleFeatures(outdir, live);
+    } catch (const fs::filesystem_error& e) {
+        L::fail(Tag::Extract, M::extract_failed_file, {e.path1().string(), e.code().message()});
+        return 1;
+    }
+    fs::create_directories(outdir);
+    if (on_ready) on_ready();
 
     events::stage_begin(Stage::Extract, (int64_t)n_all);
     if (reuse) {
@@ -2217,7 +2235,11 @@ int extractDirectory(const std::string& imagedir, const fs::path& outdir,
     return 0;
 }
 
-
+int extractDirectory(const std::string& imagedir, const fs::path& outdir,
+                     const SfmConfig& cfg, ExtractStats& stats, bool reuse,
+                     std::vector<fs::path>* trusted) {
+    return extractDirectoryImpl(imagedir, outdir, cfg, stats, reuse, trusted, false, {});
+}
 
 int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_descriptors,
                    std::vector<FeatureSet>& feats, MatchesDatabase& db) {
@@ -2225,12 +2247,11 @@ int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_d
     // stable indices. The image name is the relative path without ".bin",
     // which is also COLMAP's convention for `images.bin` names.
     std::vector<fs::path> files;
-    std::error_code walk, ec;
+    std::error_code walk;
     for (auto it = fs::recursive_directory_iterator(featdir, walk);
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
         if (image_discovery::skip_hidden(it)) continue;
-        if (it->is_regular_file(ec) && it->path().extension() == ".bin" &&
-            !isSidecar(it->path()))
+        if (!isSidecar(it->path()) && isStoredFeature(*it))
             files.push_back(it->path());
     }
     std::sort(files.begin(), files.end());
@@ -2971,27 +2992,26 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
                            "\n" + extract_extra;
     const bool extract_current = old_extract == extract_sig || legacy_sig;
     std::error_code rm_ec;
-    bool reuse = cfg.reuse && cfg.reuse_features != "redo";
+    const bool reuse = cfg.reuse && cfg.reuse_features != "redo";
     const bool keep_features = reuse && cfg.reuse_features == "keep";
-    if (!reuse || (!keep_features && !extract_current)) {
-        // The pair list and the journal index the feature files, so they go
-        // wherever those go.
-        reuse = false;
-        workspace_lock.clear();
-        fs::remove_all(featdir, rm_ec);
-        fs::remove(matchpath, rm_ec);
-    } else if (!extract_current && fs::is_directory(featdir, rm_ec) &&
-               !fs::is_empty(featdir, rm_ec)) {
-        L::out(Tag::Extract, M::extract_kept_other_settings, {featdir.string()});
-    }
-    if (cfg.reuse) resume::store(rdir / resume::kExtractSig, extract_sig);
+    const bool reset_features = !reuse || (!keep_features && !extract_current);
+    const auto update_resume = [&] {
+        if (reset_features) {
+            workspace_lock.clear();
+            fs::remove(matchpath, rm_ec);
+        } else if (!extract_current && !fs::is_empty(featdir, rm_ec)) {
+            L::out(Tag::Extract, M::extract_kept_other_settings, {featdir.string()});
+        }
+        if (cfg.reuse) resume::store(rdir / resume::kExtractSig, extract_sig);
+    };
 
     // ---- 1. extract ----
     double t0 = now();
     ExtractStats est;
     std::vector<fs::path> trusted;
-    if (int rc = extractDirectory(_imagedir, featdir, cfg, est, reuse,
-                                  keep_features ? &trusted : nullptr)) {
+    if (int rc = extractDirectoryImpl(_imagedir, featdir, cfg, est, !reset_features,
+                                      keep_features ? &trusted : nullptr, reset_features,
+                                      update_resume)) {
         r.exit_code = rc;
         return r;
     }

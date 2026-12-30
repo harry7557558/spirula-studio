@@ -900,6 +900,27 @@ int main(int argc, char** argv) {
             }
             failed |= mean > .002 || worst > .06 || signal < 1;
             if (color) continue;
+            // Fewer lobes than the file stores, in the picture and its view-dependent part.
+            for (int lobes = 0; lobes < c.sb_lobes; ++lobes) {
+                forward_3dgs(primitives[primitive],3,false,false,0,false,lobes);
+                backend::device_synchronize();
+                std::vector<float> ref(W*H*3);
+                engine_copy_render_to_host(tv(ref,{1,H,W,3}),nil,nil,nil,nil);
+                for (auto& v : ref) v = std::clamp(v,0.f,1.f);
+                double removed = 0;
+                for (size_t i = 0; i < ref.size(); ++i) removed += std::clamp(compute[i],0.f,1.f)-ref[i];
+                removed /= double(ref.size());
+                for (Buffer buffer : {Buffer::Rgb, Buffer::Sh}) {
+                    if (buffer == Buffer::Sh) ref = compute_display(buffer,W,H,cameras[camera],intr,3);
+                    const auto tex = renderer.render(W,H,view,camera,fx,fy,primitive,3,gamut,transfer,linear,buffer,lobes);
+                    const char* name = buffer == Buffer::Sh ? "sh" : "rgb";
+                    const auto [error, worst] = gl_difference(tex,W,H,ref,.002,std::to_string(pose)+"-"+cameras[camera]+"-"+
+                                                              primitives[primitive]+"-"+name+"-lobes"+std::to_string(lobes));
+                    std::printf("pose%d %s %s %s lobes %d of %d mean %.7f max %.7f removed %.7f\n",pose,cameras[camera],
+                                primitives[primitive],name,lobes,c.sb_lobes,error,worst,removed);
+                    failed |= error > .002 || removed <= 0;
+                }
+            }
             forward_3dgs(primitives[primitive],3,false,false,0,primitive >= 2);
             backend::device_synchronize();
             for (const auto& [buffer, name] : kBuffers) {

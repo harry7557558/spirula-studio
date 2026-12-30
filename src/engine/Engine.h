@@ -146,7 +146,8 @@ void forward_3dgs(
     bool packed,
     bool output_median = false,
     int dist_type = 0,  // DistortionType (0=None,1=D,2=RGB_D,3=DN,4=RGB_DN)
-    bool output_normal = false
+    bool output_normal = false,
+    int sb_lobes = -1   // the first n lobes of each splat; < 0 = all
 );
 
 // Hand back the per-splat SCREEN buffers the last forward filled (the
@@ -742,7 +743,7 @@ bool engine_render_sample(int x, int y, float& depth, float& alpha);
 //
 // Several splat sets resident at once, one bound at a time; activating one is
 // a pointer swap. Viewer-only: a slot has no optimizer or densify state.
-constexpr int kMaxEngineScenes = 8;
+constexpr int kMaxEngineScenes = 10;  // Five comparison slots, one inspection, four render sources.
 
 // sh_value_bits is the slot's SH storage: 32, or 16 / 8 packed
 // (docs/notes/sh-quant-layout.md). 0 picks 16, or 8 when the free VRAM

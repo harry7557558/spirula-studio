@@ -25,7 +25,7 @@ Make the selected GPU control **built-in SfM, masking, and geometry**, in the GU
 
 | Native milestone | Required coverage |
 |---|---|
-| Built-in SfM | SIFT, brute-force matching and pair prefiltering, ALIKED/LightGlue, LoMa extraction/matching, mapper/BA, merge/refinement, bottom-up workers; GUI in-process and self-child modes plus CLI entry points |
+| Built-in SfM | SIFT, brute-force matching and pair prefiltering, ALIKED/LightGlue, LoMa extraction/matching, mapper/BA, merge/refinement, bottom-up workers; GUI worker and CLI entry points |
 | Masking | SAM 2 and SAM 3; GUI preview and dataset masking; native segment, track, mask, extract, and GPU-backed video paths |
 | Geometry | MoGe-2 and Metric3D v2; GUI preview, dataset-run child process, and CLI |
 | Supporting integration | Existing Vulkan training choice, early preview/capability probing, native decoder sharing of NN, and runtime teardown/recreation |
@@ -47,7 +47,7 @@ The implementation sources, rather than older architecture plans, establish this
 | Learned SfM | `src/sfm/feature/Extractor.cpp` and `LearnedMatcher.cpp` load ALIKED/LoMa/LightGlue through NN without applying their copied device fields. Setting SfM `--device` therefore does not select the learned models' GPU. |
 | BA selection errors | `src/sfm/ba/Solver.h`, `cachedDeviceCaps` and `BundleSolver::init`, cache capabilities by ordinal. A failed device lookup can become empty capabilities and then a CPU arithmetic fallback, rather than a selection error. |
 | Masking | `src/sam/Masking.cpp:176–182` places `MaskOptions.device` into `ModelParams.device_match`: a numeric track selector becomes a name substring. `sam_main.cpp` separately parses segment selectors and does not apply its video selector; `sam_extract.cpp` instead changes the process environment before decoding. These are different implementations of the same option. |
-| Native job propagation | `src/app/gui/SfmRunner.cpp`, `recon_args`, omits `--device`; the same arguments feed `SfmInProcess.cpp` and the self-child path. `GeometryRunner.cpp` also omits it. `SegmentPanel`, `DatasetPrep`, and `GeometryPanel` do not receive the training choice. |
+| Native job propagation | `src/app/gui/SfmRunner.cpp`, `recon_args`, omits `--device`; the GUI passes the arguments to its SfM worker. `GeometryRunner.cpp` also omits it. `SegmentPanel`, `DatasetPrep`, and `GeometryPanel` do not receive the training choice. |
 | Premature first use | With `SS_HAVE_VIDEO`, `DatasetPrep::backends()` caches a call to `VideoPipeline::availability()`, which creates the NN context. Video preview/open can also use NN before model loading. Merely presenting preprocessing capabilities can therefore consume the first-use decision. |
 | Teardown | `nn::shutdown()` destroys stream, pipelines, pools, allocations, and context. Dataset preparation invokes it at job end; preview panels can retain the context after unloading weights. A later context generation currently selects afresh. The training backend has a different, process-lifetime context. |
 | External processes | `Subprocess.cpp` uses an inherited environment (`CreateProcess` with a null environment block, or `execvp`). `ColmapRunner` provides no explicit GPU routing. COLMAP's existing `ba_use_gpu` boolean is not a device selection. |
@@ -89,7 +89,7 @@ UUID is used to correlate the current native run and its children, not promised 
 - Reusing an initialized context with the same resolved device succeeds; requesting another device produces a clear restart-required error. Ordinary default `get()` calls do not reinterpret Auto as a new request or retry environment selection.
 - The GUI freezes and snapshots the request on its control thread before any worker/preview starts. Workers consume immutable job data, not mutable GUI state. Capability-only enumeration/display must not create a logical device or lock the picker.
 - Stop the eager device probe in `DatasetPrep::backends()`: keep static build availability separate from runtime decoder availability, and perform the real native video probe at the first extraction/preview operation after selection is frozen. Reuse `VideoPipeline`'s actual capability checks then; preserve ffmpeg fallback and do not invent a second video-capability policy.
-- Native self-children receive `--device uuid:...` explicitly. The same SfM argument vector continues to feed both in-process parsing and the self-child; do not write two routing implementations. Child selection must override inherited `SS_VK_DEVICE`.
+- Native self-children receive `--device uuid:...` explicitly. Child selection must override inherited `SS_VK_DEVICE`.
 - Do not implement native routing by repeatedly mutating the parent process environment. That is racy in GUI workers, affects unrelated children, and loses the distinction between defaults and explicit selection.
 - Keep existing resource ownership and job sequencing. Destroy model/decoder owners before `nn::shutdown`; do not switch devices underneath pools, trackers, pipelines, cached capabilities, or resident weights.
 
@@ -114,13 +114,13 @@ The following lanes share Phase A's resolved-device contract. They may run concu
 
 #### B1. Built-in SfM
 
-**Files:** `src/sfm/SfmConfig.{h,cpp}`, `Pipeline.{h,cpp}`, `feature/Extractor.{h,cpp}`, `feature/LearnedMatcher.{h,cpp}`, SIFT/matcher/pair-selection options, mapper/BA/atom/merge device plumbing, `src/app/cli/sfm_main.cpp`, `sfm_ba.cpp`, and `src/app/gui/SfmRunner.{h,cpp}` / `SfmInProcess.cpp`.
+**Files:** `src/sfm/SfmConfig.{h,cpp}`, `Pipeline.{h,cpp}`, `feature/Extractor.{h,cpp}`, `feature/LearnedMatcher.{h,cpp}`, SIFT/matcher/pair-selection options, mapper/BA/atom/merge device plumbing, `src/app/cli/sfm_main.cpp`, `sfm_ba.cpp`, and `src/app/gui/SfmRunner.{h,cpp}`.
 
 - Resolve/freeze the request at the shared SfM entry boundary before extraction, matching, mapping, merge, or direct BA probes allocate or select hardware. `Pipeline::run_auto` and standalone stage/direct-BA commands must observe the same contract.
 - Apply the identity to every SfM context, including temporary prefilter matchers, both mapper scalar contexts, bottom-up worker contexts, merge/refinement, and directly constructed BA solvers.
 - Configure NN before the first ALIKED, LightGlue, or LoMa model allocation. Reuse their process-wide inference device; do not add a per-model Vulkan runtime or needless new model constructor parameters. Make the existing adapter device fields effective or remove them in favor of the shared request.
 - Key capability caches by resolved identity rather than an ordinal/Auto sentinel. Distinguish device-resolution failure from a valid device lacking a BA arithmetic mode; preserve the latter fallback.
-- Add the canonical selector to `SfmRunner`'s existing argument builder so both `parse_auto_args`/`run_auto` and the self-child receive it.
+- Add the canonical selector to `SfmRunner`'s existing argument builder so `parse_auto_args`/`run_auto` receive it.
 
 **Acceptance:** classical and learned SfM use the selected UUID in both SfM and NN contexts. Cover ALIKED/LightGlue and LoMa, not just SIFT. Exercise lazy GPU BA and worker-created contexts. An invalid explicit selection fails even on a BA-only path; a legitimate arithmetic fallback remains distinct and visible.
 
@@ -152,7 +152,7 @@ The following lanes share Phase A's resolved-device contract. They may run concu
 **Ownership:** shared `src/app/gui/GuiApp.{h,cpp}`, common application job integration, shared i18n catalogs/help, and build/documentation integration. Serialize edits to these files after the native lanes merge.
 
 1. Relocate/reuse the Vulkan picker in the common settings surface. Add an explicit Auto choice, show the resolved device after freeze, and keep driver-provided names raw through `ui::` wrappers.
-2. Populate the Phase B job fields from the one frozen choice. Cover dataset preparation, mask preview, geometry preview, SfM in-process/self-child, geometry child, ordinary training, and checkpoint-open/resume paths that can initialize the backend. `open_splat`/CompareView and mesh/render workers that acquire the engine also commit the same Vulkan choice before dispatch; they must not bypass the lock.
+2. Populate the Phase B job fields from the one frozen choice. Cover dataset preparation, mask preview, geometry preview, SfM child, geometry child, ordinary training, and checkpoint-open/resume paths that can initialize the backend. `open_splat`/CompareView and mesh/render workers that acquire the engine also commit the same Vulkan choice before dispatch; they must not bypass the lock.
 3. Remove the training-only interpretation of `_device_locked` and any duplicate picker state. Do not allow a later training action to disagree with a device already chosen by native preprocessing.
 4. Keep CUDA training selection separate when built; do not forward its indices into native jobs. Explicitly freeze its GUI picker before first engine use, including training, `open_splat`/CompareView, and mesh/render workers, and retain that lock thereafter. CUDA's `device_select` cannot enforce this lock by rejecting a later change, so the common GUI launch boundary must enforce it. Preserve backend compile guards without adding CUDA Auto, cross-API routing, or CUDA validation.
 5. Add localized selection, ambiguity, unavailable-device, scope, and restart-required messages through the existing catalogs; update native `--device` help in all 13 languages. Follow font-coverage generation when new catalog characters require it.

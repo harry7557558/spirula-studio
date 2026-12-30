@@ -54,6 +54,10 @@ void encode_sh_rows(QuantizedTensor<8, 256>& q, const float* rows, int64_t N, in
 void encode_sh_rows(QuantizedTensor<16, 256>& q, const float* rows, int64_t N, int K,
                     bool fpbo, int64_t first = 0, int64_t count = -1);
 
+// Moves the SH and its Adam state to the layout of the separate backward, in
+// place on the device. Before the first forward of a step that has FPBO off.
+void engine_leave_fused_path();
+
 // --- Raw-pointer image conversion helpers (ImageConvert.cu). ---
 void uint8_image_to_float_raw (const uint8_t*  d_in, float* d_out,
                                int B, int H, int W, int C);

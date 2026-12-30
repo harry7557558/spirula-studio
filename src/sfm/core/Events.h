@@ -2,13 +2,11 @@
 
 // What a run is doing, as data rather than as text.
 //
-// The in-process twin of core/Progress.h: that writes snapshots a child's
-// front end can poll, this hands the same facts straight to a front end in
-// the same process. Both are off by default and cost nothing unarmed.
+// The in-process twin of core/Progress.h, whose snapshots another process can
+// poll. Both are off by default and cost nothing unarmed.
 //
-// A front end must not need to read the log to know where a run is. Anything
-// a screen keys on -- the stage, the fraction through it, the outcome --
-// belongs here; prose belongs in core/Log.h.
+// Anything a screen keys on -- the stage, the fraction through it, the
+// outcome -- belongs here; prose belongs in core/Log.h.
 
 #include <cstdint>
 #include <functional>

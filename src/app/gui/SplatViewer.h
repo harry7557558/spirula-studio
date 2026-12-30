@@ -49,6 +49,7 @@ public:
     Kind kind() const { return _kind.load(); }
 
     std::string error();
+    std::string warning();       // what the file says that loading left out; "" for nothing
     std::string path();          // what was asked for
     std::string file();          // the .ply actually opened
     int64_t num_splats() const { return _num_splats.load(); }
@@ -68,6 +69,9 @@ public:
     // what puts two models on one camera.
     const float* frame_center() const { return _center; }
     float frame_unit() const { return _unit; }
+    // Subsampled solid points in the file's own coordinates, for model-to-model
+    // alignment. Valid once ready().
+    const std::vector<float>& align_points() const { return _align_pts; }
 
     // Valid once ready() with kind() == Points: the parsed cloud, plus the
     // dataset folder it came out of when it came out of one -- which is what
@@ -128,7 +132,7 @@ private:
     std::mutex* _engine_mutex = nullptr;
 
     std::mutex _mu;                    // guards everything below
-    std::string _error, _path, _file;
+    std::string _error, _warning, _path, _file;
     std::string _dataset_dir;          // "" unless a dataset folder was opened
     std::string _gamut;                // "" = Rec.709
     int _transfer = 0;                 // colorspace::Transfer
@@ -145,6 +149,8 @@ private:
     // Mesh only, same handoff.
     meshing::MeshData _mesh;
     float _mesh_t2n[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
+    // Subsampled solid geometry in file coordinates, written before Ready.
+    std::vector<float> _align_pts;
 };
 
 }  // namespace gui

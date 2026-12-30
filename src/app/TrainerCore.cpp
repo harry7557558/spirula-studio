@@ -60,6 +60,7 @@
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -218,6 +219,14 @@ float scheduled_lr(int step, int max_steps, float lr,
     if (warmup.has_value())
         s = std::min(s, lr * std::min((float)step / (float)std::max(*warmup, 1), 1.0f));
     return s;
+}
+
+// Rates without a final value stay put until late_lr_start, then fall to
+// late_lr_scale: the noise of one image per step settles, detail still forms.
+float late_lr_factor(int step, int max_steps, float scale, float start) {
+    const float t = std::min((float)step / (float)std::max(max_steps, 1), 1.0f);
+    if (!(t > start) || !(start < 1.0f)) return 1.0f;
+    return std::pow(scale, (t - start) / (1.0f - start));
 }
 
 
@@ -671,6 +680,8 @@ build_loss_weights(const TrainConfig& c, int step) {
         warmup_ramp(step, c.median_warmup, c.median_warmup_schedule);
     const float alpha_reg_factor =
         warmup_ramp(step, c.alpha_reg_warmup, c.alpha_reg_warmup_schedule);
+    const float alpha_loss_factor =
+        warmup_ramp(step, c.alpha_loss_warmup, c.alpha_loss_warmup_schedule);
     float mask = train_mask_applies_alpha_loss(c) ? 1.0f : 0.0f;
 
     float w_rgb_l1 = std::max(0.0f, c.l1_weight);
@@ -691,7 +702,7 @@ build_loss_weights(const TrainConfig& c, int step) {
     w[(int)LossWeightIndex::VSupL2]        = w_v_l2 * scale;
     w[(int)LossWeightIndex::DepthSup]      = c.depth_supervision_weight;
     w[(int)LossWeightIndex::NormalSup]     = c.normal_supervision_weight;
-    w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight;
+    w[(int)LossWeightIndex::AlphaSup]      = mask * c.alpha_loss_weight * alpha_loss_factor;
     w[(int)LossWeightIndex::AlphaSupUnder] = mask * c.alpha_loss_weight_under;
     w[(int)LossWeightIndex::NormalReg]     = c.normal_reg_weight * dist_factor;
     w[(int)LossWeightIndex::AlphaReg]      = c.alpha_reg_weight * alpha_reg_factor;
@@ -760,12 +771,23 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
                      LossWeightIndex::MedianDepthNormalReg,LossWeightIndex::MedianNormalSup,
                      LossWeightIndex::MedianRenderNormalReg})
         if (cfg.loss.weights[(int)loss] != 0) cfg.optim.projective_photometric = false;
-    cfg.optim.lr_quats       = scheduled_lr(step, max_steps_lr, c.quats_lr);
-    cfg.optim.lr_scales      = scheduled_lr(step, max_steps_lr, c.scales_lr, c.scales_lr_final);
-    cfg.optim.lr_opacities   = scheduled_lr(step, max_steps_lr, c.opacities_lr);
-    cfg.optim.lr_features_dc = scheduled_lr(step, max_steps_lr, c.features_dc_lr);
-    cfg.optim.lr_features_sh = scheduled_lr(step, max_steps_lr, c.features_sh_lr);
-    cfg.optim.lr_features_sb = scheduled_lr(step, max_steps_lr, c.features_sb_lr);
+    const float late = late_lr_factor(step, max_steps_lr, c.late_lr_scale, c.late_lr_start);
+    // What a short run raises to keep up; opacity lags the most, and position
+    // gains nothing from it. Past its steps the boost fades out over as many
+    // again, so a run made longer ends at the rates of a full one.
+    float boost = c.rate_boost;
+    if (c.rate_boost_steps > 0) {
+        const float left = 2.0f - (float)step / (float)c.rate_boost_steps;
+        boost = 1.0f + (boost - 1.0f) * std::clamp(left, 0.0f, 1.0f);
+    }
+    const float boost_opacity = boost * boost;
+    const float boost_color = std::sqrt(boost);
+    cfg.optim.lr_quats       = boost * late * scheduled_lr(step, max_steps_lr, c.quats_lr);
+    cfg.optim.lr_scales      = boost * scheduled_lr(step, max_steps_lr, c.scales_lr, c.scales_lr_final);
+    cfg.optim.lr_opacities   = boost_opacity * late * scheduled_lr(step, max_steps_lr, c.opacities_lr);
+    cfg.optim.lr_features_dc = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_dc_lr);
+    cfg.optim.lr_features_sh = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_sh_lr);
+    cfg.optim.lr_features_sb = boost_color * late * scheduled_lr(step, max_steps_lr, c.features_sb_lr);
     cfg.optim.max_gauss_ratio             = c.max_gauss_ratio;
     cfg.optim.scale_regularization_weight = c.scale_regularization_weight;
     // Front-loaded shape penalty. (p+1)(1-t)^p has unit integral over the run,
@@ -786,6 +808,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.optim.quat_norm_reg_weight        = c.quat_norm_reg;
     cfg.optim.dc_reg_weight               = c.dc_reg;
     cfg.optim.sh_reg_weight               = c.sh_reg;
+    cfg.optim.sb_reg_weight               = c.sb_reg;
     cfg.optim.max_screen_size             = c.max_screen_size;
     cfg.optim.max_screen_size_penalty     = c.max_screen_size_penalty;
     cfg.optim.use_scale_agnostic_mean     = c.use_scale_agnostic_mean;
@@ -817,7 +840,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.densify.growth_factor                 = c.growth_factor;
     cfg.densify.min_opacity                   = c.min_opacity;
     cfg.densify.dead_criterion = dead_criterion_enum(c.dead_criterion);
-    cfg.densify.max_weight_half_life = (float)std::max(c.max_batch_per_epoch, 1);
+    cfg.densify.max_weight_half_life = std::max(1.0f, c.batch_reference);
     cfg.densify.min_weight                    = c.min_weight;
     cfg.densify.max_dead_fraction             = c.max_dead_fraction;
     cfg.densify.max_screen_size               = c.max_screen_size;
@@ -845,6 +868,8 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.densify.max_split_fraction = c.max_split_fraction;
     cfg.densify.min_split_opacity = c.densify_min_split_opacity;
     cfg.densify.split_weight_by_renders = c.split_weight_by_renders;
+    cfg.densify.reset_split_parent = c.reset_split_parent;
+    cfg.densify.min_relocate_fraction = c.min_relocate_fraction;
     cfg.densify.dead_after_steps = c.dead_after_epochs > 0.0f
         ? (int)std::min(65535.0, std::max(1.0, std::round(
               (double)c.dead_after_epochs * (double)st.steps_per_epoch)))
@@ -933,7 +958,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.ppisp.run_before_color_space = c.apply_ppisp_before_color_space;
 
     // ---- background ----------------------------------------------------
-    if (c.background_transparency_suppression != "none") {
+    if (train_background_suppression(c) != "none") {
         float rw = std::min((float)step / std::max(c.background_noise_warmup, 1), 1.0f);
         cfg.background.randomize_weight =
             1.0f - (1.0f - c.background_noise_pre_warmup) * (1.0f - rw);
@@ -1110,6 +1135,14 @@ std::string train_config_error(const TrainConfig& c) {
                                                                  c.early_stop_min_delta},
                                   {"--early-stop-min-delta-ssim", c.early_stop_min_delta_ssim}})
         if (!std::isfinite(v) || v < 0.0f) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%g", (double)v);
+            return lfmt(lmsg::err_bad_flag_value, {flag, buf});
+        }
+    for (const auto& [flag, v, ok] : {
+             std::tuple<const char*, float, bool>{"--late-lr-scale", c.late_lr_scale, c.late_lr_scale > 0.0f},
+             {"--late-lr-start", c.late_lr_start, c.late_lr_start >= 0.0f && c.late_lr_start <= 1.0f}})
+        if (!std::isfinite(v) || !ok) {
             char buf[32];
             std::snprintf(buf, sizeof buf, "%g", (double)v);
             return lfmt(lmsg::err_bad_flag_value, {flag, buf});
@@ -1405,6 +1438,7 @@ void TrainerSession::seed_at_random() {
 
 void TrainerSession::load_dataset() {
     cfg_as_set = cfg;
+    train_scale_schedule(cfg);
     // Written back into cfg, so config.json names the cloud this run used.
     if (cfg.seed_pointcloud.empty() && cfg.resume.empty() && cfg.random_init != "always" &&
         (cfg.init_ply.empty() || cfg.init_ply_add_points)) {
@@ -1711,6 +1745,30 @@ static float estimate_views_per_point(const ParsedDataset& ds, float quantile) {
     return (float)counts[k];
 }
 
+// Images per step, for the whole run (docs/notes/batch-size.md).
+int TrainerSession::plan_batch_size(int64_t num_train) {
+    if (cfg.train_batch_size > 0)
+        return limit_batch_size(cfg.train_batch_size, num_train, 0);
+
+    const BatchRule rule{cfg.batch_reference, cfg.batch_exponent};
+    const double from_count = std::round(wanted_batch(rule, (double)num_train));
+    const int cap = cfg.max_train_batch_size;
+    const int base = limit_batch_size(from_count, num_train, cap);
+    if (cfg.min_renders_per_refine > 0.0f && num_train > 0) {
+        // A splat seen by V cameras is rendered B * refine_every * V / N_train
+        // times between two rounds; hold that above the floor for the
+        // poorly seen quantile, estimated from the seed points and frusta.
+        const float v_q = estimate_views_per_point(ds, cfg.render_quantile);
+        const double per_round = (double)std::max(cfg.refine_every, 1) * std::max(v_q, 1.0f);
+        const double need = std::ceil((double)cfg.min_renders_per_refine * (double)num_train / per_round);
+        const int images = limit_batch_size(std::max(from_count, need), num_train, cap);
+        log(lfmt(lmsg::batch_from_renders, {(double)v_q, (long long)base, (long long)images}));
+        return images;
+    }
+    log(lfmt(lmsg::batch_from_count, {base, (long long)num_train}));
+    return base;
+}
+
 void TrainerSession::setup_engine() {
     try {
         setup_engine_steps();
@@ -1753,7 +1811,9 @@ void TrainerSession::setup_engine_steps() {
     }
     fs::create_directories(out_dir);
     if (write_config_json) {
-        save_config_json(cfg, out_dir, preset);
+        TrainConfig as_set = cfg;
+        train_unscale_schedule(as_set, cfg_as_set);
+        save_config_json(as_set, out_dir, preset);
         save_scene_transform_json(ds, cfg, out_dir);
         _run_started = std::chrono::system_clock::now();
         _device_name = backend::device_info(backend::device_current()).name;
@@ -1822,9 +1882,6 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
                                   color.splat_linear);
-    engine_init_background_suppression(
-        background_suppression_from_name(cfg.background_transparency_suppression),
-        (int)color.splat_transfer, color.splat_linear);
 
     // Output transfer / wide-gamut color space.
     const bool splat_cs_on = color.splat_on();
@@ -1848,22 +1905,8 @@ void TrainerSession::setup_engine_steps() {
     // ---- DataManager ---------------------------------------------------
     const int64_t N = ds.num_cameras;
     const int64_t num_train = N - (int64_t)ds.val_indices.size();
-    // Batch-size policy.
-    const double n_batch = std::max((double)num_train / std::max(cfg.max_batch_per_epoch, 1), 1.0);
-    int train_bs = std::max(1, (int)(n_batch + 0.5));
-    if (cfg.min_renders_per_refine > 0.0f && num_train > 0) {
-        // A splat seen by V cameras is rendered B * refine_every * V / N_train
-        // times between two rounds; hold that above the floor for the
-        // poorly seen quantile, estimated from the seed points and frusta.
-        const float v_q = estimate_views_per_point(ds, cfg.render_quantile);
-        const double per_round = (double)std::max(cfg.refine_every, 1) * std::max(v_q, 1.0f);
-        const int bs_need = (int)std::ceil((double)cfg.min_renders_per_refine * (double)num_train / per_round);
-        const int bs_old = train_bs;
-        if (cfg.max_train_batch_size > 0)
-            train_bs = std::max(1, std::min(std::max(train_bs, bs_need), cfg.max_train_batch_size));
-        log(lfmt(lmsg::batch_from_renders,
-                 {(double)v_q, (long long)bs_old, (long long)train_bs}));
-    }
+    const int train_bs = plan_batch_size(num_train);
+    _batch_size = train_bs;
     _batches_per_epoch = (int)std::max<int64_t>(1, (num_train + train_bs - 1) / train_bs);
 
     DataManagerConfig dm;
@@ -1895,7 +1938,7 @@ void TrainerSession::setup_engine_steps() {
         if (!cfg.resume.empty()) {
             try {
                 const JsonValue state = ckpt::read_state_json(ckpt::resolve_checkpoint(cfg.resume).tar_path);
-                if (const JsonValue* saved = state.find("step")) dm.first_step = saved->as_int();
+                if (state.has("step")) dm.first_step = ckpt::read_state_int(state, "step", INT_MAX);
             } catch (const std::exception&) {}   // restore_checkpoint reports it
         }
         for (const auto& [from, divisor] : dm.resolution_stages)
@@ -2036,6 +2079,13 @@ void TrainerSession::setup_engine_steps() {
     // appearance channel the checkpoint carries must already exist as a
     // restore target, which is what everything above establishes.
     if (!cfg.resume.empty()) restore_checkpoint();
+
+    // After the resume, which can turn background_mode into a skybox.
+    const std::string suppression = train_background_suppression(cfg);
+    if (suppression != cfg.background_transparency_suppression)
+        log(lfmt(lmsg::warn_suppression_ignored, {cfg.background_mode}));
+    engine_init_background_suppression(background_suppression_from_name(suppression),
+                                       (int)color.splat_transfer, color.splat_linear);
 }
 
 // Where the run's first splats come from: the dataset's point cloud, an
@@ -2776,6 +2826,7 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
             p.total_steps = cfg.num_iterations;
             p.step_latency = latency;
             p.num_splats = engine_get_cur_num_splats();
+            p.batch_size = _batch_size;
             p.losses = std::move(losses);
             if (has_val_step) {
                 p.has_validation = true;
@@ -2906,6 +2957,7 @@ std::string TrainerSession::progress_json() {
     } else if (early_stopped.load()) {
         tail += ", \"early_stopped\": true";
     }
+    tail += ", \"batch_size\": " + std::to_string(_batch_size.load());
     tail += '}';
     char buf[256];
     if (eta >= 0.0) {
@@ -2942,7 +2994,7 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
                            cfg.normal_distortion_reg != 0.0f;
     const auto color = resolve_color(cfg);
     vc.color_space_on = color.splat_on();
-    vc.background_draw_on = cfg.background_transparency_suppression != "none";
+    vc.background_draw_on = train_background_suppression(cfg) != "none";
     // Segments are where background_mode is trained, so a view shows it there.
     vc.background_base_view = has_mask && train_mask_applies_alpha_loss(cfg);
     vc.centers = dsparse::scene_centers(ds);

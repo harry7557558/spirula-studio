@@ -443,9 +443,11 @@ int main(int argc, char** argv) {
                                  int64_t* num_dead = nullptr,
                                  float min_split_opacity = 0.0f,
                                  float min_weight = 0.0f,
-                                 float* sample = nullptr, float* score = nullptr) {
-        relocate_splats_with_long_axis_split_tensor(
-            N, min_opacity, /*split_opacity_k=*/0.6f, min_split_opacity,
+                                 float* sample = nullptr, float* score = nullptr,
+                                 bool reset_parent = false, float min_relocate_fraction = 0.0f) {
+        const int64_t moved = relocate_splats_with_long_axis_split_tensor(
+            N, min_opacity, /*split_opacity_k=*/0.6f, min_split_opacity, reset_parent,
+            min_relocate_fraction, /*low_cost_min_age=*/10.0f, /*adam_beta2=*/0.999f,
             dv<float3>(m.means, CAP), dv<float4>(m.quats, CAP),
             dv<float3>(m.scales, CAP), dv<float>(m.opacs, CAP),
             dv<float3>(m.dc, CAP),
@@ -479,15 +481,17 @@ int main(int argc, char** argv) {
             seed, /*max_relocate=*/0, num_dead);
         backend::device_synchronize();
         check_projective_state(m);
+        return moved;
     };
 
     auto call_add_las = [&](Model& m, int64_t num_add, uint32_t seed,
                             float* max_weight = nullptr,
                             float min_split_opacity = 0.0f,
                             float* oversize = nullptr, float oversize_blend = 0.0f,
-                            float* sample = nullptr, float* score = nullptr) {
+                            float* sample = nullptr, float* score = nullptr,
+                            bool reset_parent = false) {
         const int64_t added = add_splats_with_long_axis_split_tensor(
-            N, num_add, /*split_opacity_k=*/0.6f, min_split_opacity,
+            N, num_add, /*split_opacity_k=*/0.6f, min_split_opacity, reset_parent,
             dv<float3>(m.means, CAP), dv<float4>(m.quats, CAP),
             dv<float3>(m.scales, CAP), dv<float>(m.opacs, CAP),
             dv<float3>(m.dc, CAP),
@@ -678,6 +682,19 @@ int main(int argc, char** argv) {
         call_relocate_las(m, 0.005f, 33u);
         readback_model(m);
     }
+    {
+        // the split parent restarts its optimizer state too: fp32, then quantized
+        Model m = build_model(32, 32, false, false, 15, 15, /*lowopac=*/911, -1, -1);
+        call_relocate_las(m, 0.005f, 191u, nullptr, true, nullptr, 0.f, 0.f, nullptr, nullptr,
+                          /*reset_parent=*/true);
+        readback_model(m);
+    }
+    {
+        Model m = build_model(8, 16, true, true, 15, 15, /*lowopac=*/912, -1, -1);
+        call_relocate_las(m, 0.005f, 192u, nullptr, true, nullptr, 0.f, 0.f, nullptr, nullptr,
+                          /*reset_parent=*/true);
+        readback_model(m);
+    }
 
     {
         // dead-scale trigger: too small for exp() to stay normal
@@ -704,6 +721,76 @@ int main(int argc, char** argv) {
             revived_ok = false;
         }
         readback_model(m);
+    }
+
+    // Low-cost relocation: the cheapest judgeable splats top the dead up to
+    // the share, and do not count as dead. Self-checked, not dumped.
+    for (int test = 0; test < 6; test++) {
+        const int quant = test & 1;
+        // No dead splats, a 64th dead to top up, and more dead than the share.
+        const float min_opacity = test < 2 ? 1e-9f : 0.005f;
+        const float fraction = test < 4 ? 1.0f / 16.0f : 1.0f / 128.0f;
+        Model m = quant ? build_model(8, 16, true, true, 15, 15, -1, -1, -1)
+                        : build_model(32, 32, false, false, 15, 15, -1, -1, -1);
+        const float min_age = 10.0f, beta2 = 0.999f;
+        auto sg = [](float x) { return 1.0f / (1.0f + std::exp(-x)); };
+        std::vector<float> op(N), g2(N);
+        std::vector<int32_t> age(N), after(N);
+        backend::memcpy_sync(op.data(), m.opacs, N * sizeof(float), MemcpyKind::DeviceToHost);
+        backend::memcpy_sync(age.data(), m.bias_steps, N * sizeof(int32_t),
+                             MemcpyKind::DeviceToHost);
+        if (!quant)
+            backend::memcpy_sync(g2.data(), m.g2[3], N * sizeof(float),
+                                 MemcpyKind::DeviceToHost);
+        if (test >= 2) {
+            for (int64_t i = 0; i < N; i += 64) op[i] = -8.f;
+            backend::memcpy_sync(m.opacs, op.data(), N * sizeof(float),
+                                 MemcpyKind::HostToDevice);
+        }
+        int64_t judged = 0, dead = 0;
+        std::vector<float> cost(N, std::numeric_limits<float>::infinity());
+        for (int64_t i = 0; i < N; i++) {
+            const float o = sg(op[i]);
+            dead += o <= min_opacity;
+            if ((float)age[i] < min_age || o < kLowCostMinOpacity) continue;
+            judged++;
+            if (quant) continue;
+            const float v = g2[i] / (1.0f - std::pow(beta2, (float)age[i]));
+            if (v > 0.0f) cost[i] = v / std::max((1.0f - o) * (1.0f - o), 1e-6f);
+        }
+        int64_t num_dead = -1;
+        const int64_t moved = call_relocate_las(m, min_opacity, 211u + test, nullptr, true,
+                                                &num_dead, 0.f, 0.f, nullptr, nullptr, false,
+                                                fraction);
+        backend::memcpy_sync(after.data(), m.bias_steps, N * sizeof(int32_t),
+                             MemcpyKind::DeviceToHost);
+        int64_t restarted = 0, unjudged = 0;
+        float worst_moved = 0.0f, best_kept = std::numeric_limits<float>::infinity();
+        for (int64_t i = 0; i < N; i++) {
+            const bool was_dead = sg(op[i]) <= min_opacity;
+            if (after[i] == 0) {
+                restarted++;
+                if (was_dead) continue;
+                unjudged += (float)age[i] < min_age || sg(op[i]) < kLowCostMinOpacity;
+                if (!quant) worst_moved = std::max(worst_moved, cost[i]);
+            } else if (!quant && !was_dead) {
+                best_kept = std::min(best_kept, cost[i]);
+            }
+        }
+        const float top_up = fraction - (float)dead / (float)N;
+        const int64_t want = dead + (top_up > 0.0f ? (int64_t)(top_up * (float)judged) : 0);
+        const bool branch = test < 2 ? dead == 0
+                          : test < 4 ? dead > 0 && top_up > 0.0f : top_up <= 0.0f;
+        if (!branch || num_dead != dead || moved != restarted || unjudged != 0 ||
+            std::llabs(moved - want) > 2 || (!quant && worst_moved > best_kept * 1.001f)) {
+            std::printf("densify_parity: low-cost relocation (test %d) moved %lld of %lld "
+                        "judged (want %lld), %lld restarted, %lld unjudged, %lld dead of "
+                        "%lld, cost %g moved vs %g kept\n", test, (long long)moved,
+                        (long long)judged, (long long)want, (long long)restarted,
+                        (long long)unjudged, (long long)num_dead, (long long)dead,
+                        worst_moved, best_kept);
+            revived_ok = false;
+        }
     }
 
     // Three dead splats to every live one: each live splat revives exactly one,

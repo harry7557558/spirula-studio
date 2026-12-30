@@ -75,10 +75,8 @@ the fit's own, 0.5 of the projected growth per e-fold of work still to go
 (the trainer's is 0.3; a model whose solves outgrow its image count earns
 more), the swing of samples below the high-water, and 5% of it. Before a tenth
 of the work there is no slope: the rest may cost as much again as what is held,
-and sigma is that. Run in this process (the default), RAM is this process
-and VRAM is what the module's own devices hold -- `sfm::DeviceMemoryTally`
-counts every device-local buffer its contexts allocate, since nothing outside
-the module sees those devices. Run as a child, the child reports the same.
+and sigma is that. The worker reports its own RAM and VRAM use.
+`sfm::DeviceMemoryTally` counts device-local buffers allocated by its contexts.
 
 **Training** keeps its own model (`docs/notes/train-forecast.md`) and fills
 the same shape, adding the pool breakdown on hover.

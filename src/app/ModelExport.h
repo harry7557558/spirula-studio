@@ -47,6 +47,8 @@ std::string export_output_refusal(const ExportSource& source, const std::string&
 // What the export leaves behind or changes, translated.
 std::vector<std::string> export_warnings(const ExportSource& source, spirula::SplatFormat format,
                                          const ExportOptions& options);
+// What a file says that its reader left out, translated: the model may load wrong.
+std::vector<std::string> splat_read_warnings(const spirula::SplatFileInfo& info);
 bool export_y_up(const ExportSource& source, const ExportOptions& options);
 
 struct ExportResult {

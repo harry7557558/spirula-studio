@@ -43,14 +43,17 @@ public:
 
 private:
     void start();
-    void follow_format();
+    // `rename` changes the extension even where the name already suits the format.
+    void follow_format(bool rename = false);
+    void follow_name();
+    const char* extension() const;
     app::ExportOptions options() const;
 
     std::string _source;
     std::future<app::ExportSource> _inspecting;
     std::optional<app::ExportSource> _info;
     std::string _inspect_error;
-    int _format = 2, _frame = 0, _sh = 0, _spz = 0, _sog = 0;  // SPZ first: the widest-read small format
+    int _format = 2, _frame = 0, _sh = 0, _spz = 0, _sog = 0, _usd = 0;  // SPZ first: the widest-read small format
     float _disc = 0.01f;
     std::string _output;
     bool _output_auto = true;  // named after the source until the user names it

@@ -54,6 +54,32 @@ SS_MSG(file_out_of_memory,
     TR("{0} ({1} GB) okumak için yeterli bellek yok. Bellek açmak için diğer "
        "programları kapatıp yeniden deneyin."));
 
+SS_MSG(splat_file_cut_short,
+    EN("{0} is incomplete or damaged. Splats expected: {1}. Most the file can "
+       "hold: {2}. Copy or export it again."),
+    JA("{0} は不完全か破損しています。必要なスプラット数: {1}。ファイルに収まる最大数: {2}。"
+       "コピーまたはエクスポートをやり直してください。"),
+    ZH_HANS("{0} 不完整或已损坏。应有泼溅数：{1}。文件最多可容纳：{2}。请重新复制或导出。"),
+    ZH_HANT("{0} 不完整或已損壞。應有潑濺數：{1}。檔案最多可容納：{2}。請重新複製或匯出。"),
+    KO("{0} 파일이 불완전하거나 손상되었습니다. 필요한 스플랫 수: {1}. 파일에 담길 수 있는 "
+       "최대 수: {2}. 다시 복사하거나 내보내세요."),
+    DE("{0} ist unvollständig oder beschädigt. Erwartete Splats: {1}. In der "
+       "Datei höchstens möglich: {2}. Kopieren oder exportieren Sie sie erneut."),
+    FR("{0} est incomplet ou endommagé. Splats attendus : {1}. Maximum possible "
+       "dans le fichier : {2}. Copiez-le ou exportez-le à nouveau."),
+    ES("{0} está incompleto o dañado. Splats esperados: {1}. Máximo que cabe en "
+       "el archivo: {2}. Cópialo o expórtalo de nuevo."),
+    PT("{0} está incompleto ou danificado. Splats esperados: {1}. Máximo que "
+       "cabe no arquivo: {2}. Copie ou exporte novamente."),
+    IT("{0} è incompleto o danneggiato. Splat previsti: {1}. Massimo contenibile "
+       "nel file: {2}. Copialo o esportalo di nuovo."),
+    NL("{0} is onvolledig of beschadigd. Verwachte splats: {1}. Maximaal in het "
+       "bestand: {2}. Kopieer of exporteer het opnieuw."),
+    RU("Файл {0} неполон или повреждён. Ожидается сплатов: {1}. Максимум, "
+       "который вмещает файл: {2}. Скопируйте или экспортируйте его заново."),
+    TR("{0} eksik veya bozuk. Beklenen splat: {1}. Dosyanın alabileceği en "
+       "fazla: {2}. Yeniden kopyalayın veya dışa aktarın."));
+
 SS_MSG(batch_out_of_memory,
     EN("Out of memory while staging a training batch. Close other programs to free memory, then retry -- or stop, and train at a lower resolution."),
     JA("学習バッチの準備中にメモリが不足しました。ほかのプログラムを閉じてメモリを空けてからやり直すか、停止して解像度を下げて学習してください。"),

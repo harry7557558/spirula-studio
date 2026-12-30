@@ -249,7 +249,7 @@ accumulator, densify's copies -- treats the row as opaque cells, so the lobes
 ride through them unchanged. What knows the split:
 `backend/vulkan/shaders/view_color.slang` (the colour and its VJP, shared by
 the whole projection family through `ColorRow`), the per-cell optimizers
-(`sb_cells.slang`: their own rate, no regularizer, no colour trust region),
+(`sb_cells.slang`: their own rate and regularizer, no colour trust region),
 and FPBO, whose writeback walks the row's cells in order across the active
 bands, the warmup's zero bands and the lobes. Launchers resolve the lobes'
 first coefficient once (`color_spec`, core/ColorBasis.h) and pass it as

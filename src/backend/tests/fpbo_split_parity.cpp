@@ -73,7 +73,7 @@ static int run(int lobes) {
     SH_CELLS = N * NUM_SH * 3;
     const ColorBasis basis{MAX_DEG, lobes};
     SbOptimCells sb_cells;
-    if (lobes > 0) sb_cells = {45, kLrSb};
+    if (lobes > 0) sb_cells = {45, kLrSb, 0.05f * N};
     std::mt19937 rng(4242u);
     auto uf = [&](float lo, float hi) {
         return lo + (hi - lo) * (float)(rng() & 0xffffff) / 16777215.0f;
@@ -279,7 +279,7 @@ static int run(int lobes) {
             /*max_gauss_ratio=*/10.f,
             /*scale_reg=*/0.1f, /*mcmc_op=*/0.01f, /*mcmc_scale=*/0.01f,
             /*erank=*/0.1f, /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, /*surfel=*/false, kDcReg,
-            kShReg, /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
+            kShReg, /*sb_reg=*/0.05f * N, /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/false, cfg.ctl != 0, kEpsTr, rel,
             kStep, cfg.level);
         backend::device_synchronize();

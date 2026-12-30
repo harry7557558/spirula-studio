@@ -208,21 +208,22 @@ void Model::Impl::load(const std::string& path) {
                                    path.c_str(), name.c_str());
         nn::OnnxTensor t = f.read(name);
         if (shape.empty()) shape = t.shape;
-        int64_t want = 1, got = 1;
-        for (int64_t d : shape) want *= d;
-        for (int64_t d : t.shape) got *= d;
+        const int64_t want = (int64_t)nn::element_count(shape), got = t.numel();
         NN_CHECK(want == got, "'%s': '%s' has %lld values, expected %lld", path.c_str(),
                  name.c_str(), (long long)got, (long long)want);
         w.stage(name, shape, std::move(t.data), half && matrix);
     };
     auto linear = [&](const std::string& p, bool bias = true) {
         const std::vector<int64_t> s = f.entry(p + ".weight").shape;
-        take(p + ".weight", true, {s[0], s.size() == 4 ? s[1] * s[2] * s[3] : s[1]});
-        if (bias) take(p + ".bias");
+        NN_CHECK(s.size() == 2 || s.size() == 4, "'%s': '%s.weight' has rank %zu", path.c_str(),
+                 p.c_str(), s.size());
+        const int64_t in = s.size() == 4 ? (int64_t)nn::element_count({s[1], s[2], s[3]}) : s[1];
+        take(p + ".weight", true, {s[0], in});
+        if (bias) take(p + ".bias", false, {s[0]});
     };
     auto norm = [&](const std::string& p) {
         take(p + ".weight");
-        take(p + ".bias");
+        take(p + ".bias", false, f.entry(p + ".weight").shape);
     };
 
     const std::string bb = "extractor.backbone.";
@@ -236,7 +237,7 @@ void Model::Impl::load(const std::string& path) {
         for (int b = 0; b < kStageDepths[s]; ++b) {
             const std::string p = bb + fmt("stages.%d.%d.", s, b);
             take(p + "dwconv.weight", false, {kStageDims[s], 7, 7});
-            take(p + "dwconv.bias");
+            take(p + "dwconv.bias", false, {kStageDims[s]});
             norm(p + "norm");
             linear(p + "pwconv1");
             linear(p + "pwconv2");
@@ -245,7 +246,7 @@ void Model::Impl::load(const std::string& path) {
     const std::string hd = "extractor.head.";
     norm(hd + "stem.0");
     take(hd + "stem.1.weight", true);
-    take(hd + "stem.1.bias");
+    take(hd + "stem.1.bias", false, {f.entry(hd + "stem.1.weight").shape.at(0)});
     norm(hd + "stem.2");
     linear(hd + "fine_proj");
     for (int i = 0; i < 3; ++i) {
@@ -263,8 +264,8 @@ void Model::Impl::load(const std::string& path) {
         const std::string sa = fmt("matcher.transformers.%d.self_attn.", l);
         // Wqkv's rows are (head, dim, 3): q, k and v interleaved per element.
         nn::OnnxTensor wq = f.read(sa + "Wqkv.weight"), bq = f.read(sa + "Wqkv.bias");
-        NN_CHECK(wq.data.size() == (size_t)3 * kDim * kDim, "'%s': %sWqkv is not [1536, 512]",
-                 path.c_str(), sa.c_str());
+        NN_CHECK(wq.data.size() == (size_t)3 * kDim * kDim && bq.data.size() == (size_t)3 * kDim,
+                 "'%s': %sWqkv is not [1536, 512]", path.c_str(), sa.c_str());
         for (int j = 0; j < 3; ++j) {
             std::vector<float> m((size_t)kDim * kDim), b(kDim);
             for (int r = 0; r < kDim; ++r) {

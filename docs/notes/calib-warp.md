@@ -22,7 +22,8 @@ bilateral grid and PPISP in the GUI's basic options; the `synthetic` preset
 sets it to `off`. The GUI's compare view shows the
 ground truth through the warp, as the loss reads it, while its "Calibration
 warp" box is ticked and "Original file" is not. Where the loss would take the
-render (off the edge, or wholly inside the mask), it shows the unwarped photo.
+render (off the edge, or wholly inside the mask), it holds the unwarped photo,
+marked as the mask is. Without masks it still marks the strip off the edge.
 
 ## Model
 
@@ -42,14 +43,17 @@ The mask, depth and normal ground truth go through the same table at their own
 resolution. Depth and normals are bilinear over the valid taps, renormalized,
 the way the loss resamples them (`core/Interpolation.cuh`), so a hole does not
 bleed; with no valid tap the pixel is invalid. The mask takes the nearest tap,
-clamped to the image. Alpha supervision reads a masked pixel as "should be
-empty", so a 0 is a label, not a gap: written off the edge, it carves a slab
-through an object that crosses the frame border, a visible slice in other
-views. For the same reason the mask is cut by the unwarped one only when the
-forward skipped the tiles that one excludes, which it does only without alpha
-supervision; the cut keeps the warped mask out of those tiles. On a masked
-object capture (`centered-object`, two seeds), alcc LPIPS-A 0.368 with both 0s,
-0.364 clamped, 0.362 clamped and uncut. With a depth or normal bilateral grid,
+and off the image it is 0, ignored: no term of the loss reads the strip the warp
+pulled in from past the photo's edge. Alpha supervision must not take that 0 for
+"should be empty", which carves a slab through an object that crosses the frame
+border, a visible slice in other views. A cut-out's background is therefore
+class 2 or 3 (`DataManager`), and with the warp on the loss reads 0 as ignored
+in every mask mode, past a fisheye's lens too. The mask is cut by the unwarped
+one only when the forward skipped the tiles that one excludes, which it does
+only without alpha supervision; the cut keeps the warped mask out of those
+tiles. A run without masks gets none for this: the render's own values carry no
+per-pixel colour loss there, but SSIM windows next to the strip still read them.
+With a depth or normal bilateral grid,
 its gradient comes back at the warped positions, a sub-pixel shift on a grid
 that smooth.
 

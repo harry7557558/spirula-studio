@@ -56,6 +56,16 @@ struct MaskClick {
     std::string camera;
 };
 
+// How the frame a click was drawn on is found among the files a run masks:
+// one of their ids, the same share of the way through its camera's, or the
+// frame number their names end with.
+enum class ClickMatch { Id, Position, FrameNumber };
+// The id that seeds a click, among its own camera's files (`cameras` per file;
+// all of them when it has none). `numbers` per file, for FrameNumber.
+int64_t click_seed_id(const MaskClick& c, const std::vector<std::string>& cameras,
+                      const std::vector<int64_t>& ids, const std::vector<int64_t>& numbers,
+                      ClickMatch match);
+
 // Whether a lens model name the panel offers is a fisheye, as the camera
 // track's stated lens needs to know it.
 inline bool stated_fisheye(const std::string& camera_model) {
@@ -345,6 +355,7 @@ struct PrepCapture {
     bool lockstep = false;
     // Seconds stem 0 stands for; legacy resampling starts at the clip's start.
     double time_offset = 0;
+    std::string lidar_file{}, lidar_stamp{};  // cloud produced alongside these frames, under lidar/
     bool source_indices() const { return fps == 0.0 && time_offset == 0.0; }
 };
 
@@ -466,7 +477,6 @@ struct PrepJob {
     // the mask is written, so the PNGs on disk carry it. SIGNED as
     // sam::MaskOptions::dilate_ratio is: negative trims inward.
     float mask_dilate_ratio = 0.05f;
-    int  mask_max_image_size = 1600;
     float mask_threshold = 0.5f;     // detection score a match must reach
     // Box IoU above which the weaker of two detections of one phrase is
     // dropped. Low values thin out a crowd: two people who overlap by a fifth
@@ -806,12 +816,13 @@ bool ffmpeg_extract_frame(const std::string& ffmpeg_exe, const std::string& vide
                           const std::atomic<bool>& cancel,
                           const FfmpegStillOpts& opts = {});
 // Track `tracks[i]` to `out_paths[i]` from ONE run, so a rig's streams cost one
-// seek. `opts.track` is unused; a 360 canvas fills `out_paths[0]` alone.
+// seek. `opts.track` is unused; a 360 canvas fills `out_paths[0]` alone. `said`
+// is the first thing ffmpeg complained of when it fails.
 bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& video,
                            double seconds, const std::vector<int>& tracks,
                            const std::vector<std::string>& out_paths,
                            const std::atomic<bool>& cancel,
-                           const FfmpegStillOpts& opts = {});
+                           const FfmpegStillOpts& opts = {}, std::string* said = nullptr);
 
 // The 360 packing a video carries (app/Pano360Probe.h). `builtin` lets its
 // frames be decoded in process where a MAX 2's tags fit both packings.
@@ -964,6 +975,7 @@ struct WorkspaceState {
     // sparse/0 aligned to laser scans by `spirula lidar`, and with what.
     bool aligned = false;
     std::vector<std::string> aligned_clouds;
+    std::string aligned_bag_settings;
     bool aligned_kept_frame = false;
     // blur_rule_text of the rule the frames are sorted by; "" for none.
     std::string sorted_rule;

@@ -144,7 +144,7 @@ void GuiApp::adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag:
     for (size_t k = 0; k < folders.size(); k++)
         if (stated_fisheye(lenses[k])) fisheyes.push_back(folders[k]);
     if (fisheyes.empty()) return;
-    _border_enable = true;
+    if (_ds_presets.builtin != "360-camera") _border_enable = true;
     if (!s.stencil.empty()) return;
     if (fisheyes.size() == folders.size()) s.stencil.detect_border = true;
     else
@@ -153,7 +153,11 @@ void GuiApp::adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag:
 
 void GuiApp::pump_source_probes() {
     if (native_work_busy()) return;
+    move_scan_bags();
     bool pending = false;
+    for (const LidarInput& in : _lidar)
+        if (in.bag && in.readable && in.select.lidar != "none")
+            pending = !_bag_probe.get(in.path).done || pending;
     bool pano_changed = false, lut_changed = false;
     for (size_t i = 0; i < _sources.size(); i++) {
         PrepInput& s = _sources[i];
@@ -208,7 +212,7 @@ void GuiApp::pump_source_probes() {
         pano_changed = pano_changed || packed != s.packed_lenses;
         if (detected_packed && packed != s.packed_lenses) {
             // What add_sources does for a fisheye file it knows by its name.
-            _border_enable = true;
+            if (_ds_presets.builtin != "360-camera") _border_enable = true;
             if (s.stencil.empty()) s.stencil.detect_border = true;
         }
         if (s.lut_detected != info.lut) {
@@ -318,12 +322,11 @@ bool GuiApp::add_sources(const std::vector<std::string>& paths, bool replace) {
         _sources.push_back(make_source(path, _use_found_masks));
         _source_path_edits.push_back(_sources.back().path);
     }
-    // A 360 camera's own files always carry the lens border, so they tick the
-    // box themselves -- only on arrival, so unticking it sticks.
+    // Seed a lens circle for new fisheyes. The 360 preset owns the checkbox.
     for (size_t i = first_new; i < _sources.size(); i++) {
         PrepInput& in = _sources[i];
         if (!has_fisheye_lens(in)) continue;
-        _border_enable = true;
+        if (_ds_presets.builtin != "360-camera") _border_enable = true;
         if (in.stencil.empty()) in.stencil.detect_border = true;
     }
     std::vector<bool> fisheye;
@@ -366,7 +369,7 @@ void GuiApp::clear_sources() {
 }
 
 void GuiApp::add_existing_dataset(const std::string& dir) {
-    if (dir.empty() || add_xgrids_export(dir)) return;
+    if (dir.empty() || reopen_scan_workspace(dir) || add_xgrids_export(dir)) return;
     add_dataset_folder(dir);
 }
 
@@ -768,7 +771,7 @@ void GuiApp::draw_dataset_source() {
     if (ui::IconTextButton(ldmsg::add_scan, Icon::Points)) {
         _pick_lidar = -1;
         open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
-                  {".e57", ".las", ".ply"}, "", /*multi_select=*/true);
+                  {".e57", ".las", ".ply", ".bag", ".mcap", ".db3"}, "", /*multi_select=*/true);
     }
     ui::help_on_hover(ldmsg::add_scan_help);
     if (_sources.empty() && _lidar.empty()) {
@@ -802,7 +805,7 @@ void GuiApp::draw_dataset_source() {
                                (!_lidar.empty() && !_lidar_in_frame));
     }
 
-    form_label(dmsg::output_folder.get());
+    form_label(scans_only() ? msg::pick_output_folder.get() : dmsg::output_folder.get());
     {
         const ImGuiStyle& st = ImGui::GetStyle();
         const float browse = ui::IconTextButtonWidth(dmsg::browse);

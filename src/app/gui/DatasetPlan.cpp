@@ -491,6 +491,7 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
         set(al, Act::Run);
         al.lock = Lock::Nothing;
     } else if (ws.aligned_clouds == job.lidar_clouds &&
+               ws.aligned_bag_settings == job.lidar_bag_settings &&
                ws.aligned_kept_frame == job.lidar_in_frame) {
         set(al, Act::Reuse);
     } else {
@@ -844,6 +845,11 @@ StepFields frames_fields(const PrepJob& job) {
             for (const std::string& t : in.bag.topics) topics += (topics.empty() ? "" : ",") + t;
             add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
             add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
+            if (in.bag.lidar != "auto" || in.bag.lidar_imu != "auto" ||
+                (in.bag_scan && spirula::rosbag::default_lidar(*in.bag_scan) >= 0)) {
+                const bool nested_anchors = in.bag.lidar != "none" && !in.subdir.empty();
+                add(f, "bag_lidar", scope, in.bag.lidar + " " + in.bag.lidar_imu + (nested_anchors ? " v3" : " v2"));
+            }
             if (!in.bag.rig) add(f, "bag_rig", scope, "off");
             const float fps = input_fps(job, in);
             spirula::rosbag::Choice c;
@@ -973,7 +979,6 @@ StepFields masks_fields(const PrepJob& job) {
         if (in.color || !color.gamut.empty() || color.linear)
             add_source_color(f, scope_of(in.subdir), color);
     }
-    add(f, "mask_max_size", "", num(job.mask_max_image_size));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
     add(f, "mask_threshold", "", num(job.mask_threshold));
     add(f, "mask_nms", "", num(job.mask_nms));
@@ -1200,6 +1205,7 @@ PlanJob plan_job(const SfmJob& job) {
     if (job.lidar.enabled()) p.geometry.enable = false;
     p.staged = true;
     p.lidar_clouds = job.lidar.clouds;
+    p.lidar_bag_settings = job.lidar.bag_settings;
     p.lidar_in_frame = job.lidar.in_frame;
     p.dense = job.dense;
     p.dense.config.image_colors = source_colors(p.prep);
@@ -1239,6 +1245,11 @@ DatasetRecord read_plan_record(const std::string& workspace, const PrepJob& job)
                                     return f.key == "max_frames" && f.value == retired_cap;
                                 }),
                  frames.end());
+    // The retired mask size cap: masks made under it are still the frame's size.
+    StepFields& masks = rec.steps[(int)Step::Masks].fields;
+    masks.erase(std::remove_if(masks.begin(), masks.end(),
+                               [](const StepField& f) { return f.key == "mask_max_size"; }),
+                masks.end());
     migrate_model_fields(rec.steps[(int)Step::Model].fields);
     return rec;
 }

@@ -68,6 +68,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
@@ -156,6 +157,7 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
@@ -213,7 +215,7 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
             densify_score.data_ptr(), \
             lr_means, lr_quats, lr_scales, lr_opacs, lr_features_dc, lr_features_sh, \
             lr_features_sb, max_gauss_ratio, scale_regularization_weight, \
-            mcmc_opacity_reg_weight, mcmc_scale_reg_weight, erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel, dc_reg_weight, sh_reg_weight, \
+            mcmc_opacity_reg_weight, mcmc_scale_reg_weight, erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel, dc_reg_weight, sh_reg_weight, sb_reg_weight, \
             max_screen_size, max_screen_size_penalty, \
             eps_tr, sh_relative_step, \
             scalar_step, steps_ptr \
@@ -294,6 +296,7 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     bool use_scale_agnostic_mean,
@@ -350,7 +353,7 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
         erank_reg_weight_s3, \
         quat_norm_reg_weight, surfel, \
         dc_reg_weight, \
-        sh_reg_weight, \
+        sh_reg_weight, sb_reg_weight, \
         max_screen_size, \
         max_screen_size_penalty, \
         eps_tr, sh_relative_step, \
@@ -438,6 +441,7 @@ void fused_projection_bwd_optimizer_3dgs(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     bool use_scale_agnostic_mean,
@@ -458,7 +462,7 @@ void fused_projection_bwd_optimizer_3dgs(
         lr_features_sh, lr_features_sb, max_gauss_ratio, scale_regularization_weight,
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight,
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
-        dc_reg_weight, sh_reg_weight,
+        dc_reg_weight, sh_reg_weight, sb_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
         color_trust_linear, eps_tr, sh_relative_step, step,
         quantization_level);
@@ -508,6 +512,7 @@ void fused_projection_bwd_optimizer_mip(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     bool use_scale_agnostic_mean,
@@ -528,7 +533,7 @@ void fused_projection_bwd_optimizer_mip(
         lr_features_sh, lr_features_sb, max_gauss_ratio, scale_regularization_weight,
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight,
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
-        dc_reg_weight, sh_reg_weight,
+        dc_reg_weight, sh_reg_weight, sb_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
         color_trust_linear, eps_tr, sh_relative_step, step,
         quantization_level);
@@ -578,6 +583,7 @@ void fused_projection_bwd_optimizer_3dgut(
     const bool surfel,
     const float dc_reg_weight,
     const float sh_reg_weight,
+    const float sb_reg_weight,
     const float max_screen_size,
     const float max_screen_size_penalty,
     bool use_scale_agnostic_mean,
@@ -598,7 +604,7 @@ void fused_projection_bwd_optimizer_3dgut(
         lr_features_sh, lr_features_sb, max_gauss_ratio, scale_regularization_weight,
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight,
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
-        dc_reg_weight, sh_reg_weight,
+        dc_reg_weight, sh_reg_weight, sb_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
         color_trust_linear, eps_tr, sh_relative_step, step,
         quantization_level);

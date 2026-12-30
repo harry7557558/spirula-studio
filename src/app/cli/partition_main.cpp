@@ -3,6 +3,7 @@
 // (checkpoint/SplatMerge.h). Host-only; every build has it.
 
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 
 #include "checkpoint/SplatMerge.h"
 #include "checkpoint/SplatPly.h"
@@ -78,10 +79,7 @@ int run_split(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s needs a value\n", a.c_str());
-                std::exit(2);
-            }
+            if (i + 1 >= argc) std::exit(app::missing_value(a));
             return argv[++i];
         };
         if (a == "--help" || a == "-h") { usage(); return 0; }
@@ -111,11 +109,9 @@ int run_split(int argc, char** argv) {
         } else if (a == "--roi-region") roi_setting = next();
         else if (a == "-o" || a == "--output") output = next();
         else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "unknown option '%s'\n\n", a.c_str());
-            usage();
-            return 2;
+            return app::unknown_option(a);
         } else if (dataset.empty()) dataset = a;
-        else { usage(); return 2; }
+        else return app::unexpected_argument(a);
     }
     if (dataset.empty()) {
         std::fprintf(stderr, "%s\n", format(P::err_usage, {app::program_name()}).c_str());
@@ -191,10 +187,7 @@ int run_merge(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s needs a value\n", a.c_str());
-                std::exit(2);
-            }
+            if (i + 1 >= argc) std::exit(app::missing_value(a));
             return argv[++i];
         };
         if (a == "--help" || a == "-h") { usage(); return 0; }
@@ -206,11 +199,9 @@ int run_merge(int argc, char** argv) {
             given.emplace_back(part, next());
         } else if (a == "-o" || a == "--output") output = next();
         else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "unknown option '%s'\n\n", a.c_str());
-            usage();
-            return 2;
+            return app::unknown_option(a);
         } else if (json.empty()) json = a;
-        else { usage(); return 2; }
+        else return app::unexpected_argument(a);
     }
     if (json.empty()) {
         std::fprintf(stderr, "%s\n", format(P::err_usage, {app::program_name()}).c_str());
@@ -265,6 +256,5 @@ int spirula_partition_main(int argc, char** argv) {
     // A bare dataset path means split.
     std::error_code ec;
     if (fs::is_directory(verb, ec)) return run_split(argc, argv);
-    std::fprintf(stderr, "%s\n", format(P::err_usage, {app::program_name()}).c_str());
-    return 2;
+    return !verb.empty() && verb[0] == '-' ? app::unknown_option(verb) : app::not_command_or_path(verb);
 }

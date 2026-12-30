@@ -46,27 +46,21 @@ GaussianPrimitives find_gaussian_primitives(const JsonValue& gltf) {
     return found;
 }
 
-// The SH sign flips of a half turn about Z: every coefficient with odd |m|.
-bool odd_m(int coefficient) {
-    int l = 1;
-    while ((l + 1) * (l + 1) - 1 <= coefficient) ++l;
-    const int m = coefficient - (l * l - 1) - l;
-    return (m < 0 ? -m : m) % 2 == 1;
-}
-
-// (w, x, y, z) times the half turn about Z, on the left.
-void half_turn(float* mean, float* q) {
-    mean[0] = -mean[0];
-    mean[1] = -mean[1];
-    const float w = q[0], x = q[1], y = q[2], z = q[3];
-    q[0] = -z; q[1] = -y; q[2] = x; q[3] = w;
-}
-
 struct Accessor {
     const uint8_t* base = nullptr;
     size_t stride = 0;
     int type = kFloat, components = 1;
     bool normalized = false;
+
+    // An unsigned integer component, exact above 2^24 where get() is not.
+    uint32_t index(int64_t row) const {
+        const uint8_t* p = base + size_t(row) * stride;
+        if (type == kUnsignedByte) return p[0];
+        if (type == kUnsignedShort) { uint16_t v; std::memcpy(&v, p, 2); return v; }
+        uint32_t v;
+        std::memcpy(&v, p, 4);
+        return v;
+    }
 
     float get(int64_t row, int c) const {
         const uint8_t* p = base + size_t(row) * stride;
@@ -192,14 +186,23 @@ public:
                 throw fail(name + " has no buffer view");
             const JsonValue& view = views->arr[size_t(view_index)];
             if (view.find("buffer") && view.find("buffer")->as_int(-1) != 0) throw fail(name + " is not in the embedded buffer");
-            const uint64_t offset = uint64_t(view.get_double("byteOffset", 0)) + uint64_t(a.get_double("byteOffset", 0));
-            const uint64_t view_length = uint64_t(view.get_double("byteLength", 0));
-            out.stride = view.find("byteStride") ? size_t(view.find("byteStride")->as_int()) : element;
+            // Each term is at most bin_size, so no sum below can wrap.
+            auto bytes = [&](const JsonValue& o, const char* key, size_t def) {
+                const double v = o.get_double(key, double(def));
+                if (!(v >= 0 && v <= double(bin_size))) throw fail(name + " lies outside the buffer");
+                return size_t(v);
+            };
+            const size_t view_offset = bytes(view, "byteOffset", 0);
+            const size_t view_length = bytes(view, "byteLength", 0);
+            const size_t offset = view_offset + bytes(a, "byteOffset", 0);
+            out.stride = view.find("byteStride") ? bytes(view, "byteStride", 0) : element;
             if (out.stride < element) throw fail(name + " has an invalid byte stride");
-            const uint64_t span = count ? uint64_t(count - 1) * out.stride + element : 0;
-            const uint64_t view_end = uint64_t(view.get_double("byteOffset", 0)) + view_length;
-            if (offset + span > view_end || view_end > bin_size) throw fail(name + " lies outside the buffer");
-            out.base = &_bytes[bin + size_t(offset)];
+            const size_t view_end = view_offset + view_length;
+            if (view_end > bin_size || offset > view_end ||
+                (count && (element > view_end - offset ||
+                           uint64_t(count - 1) > (view_end - offset - element) / out.stride)))
+                throw fail(name + " lies outside the buffer");
+            out.base = _bytes.data() + bin + offset;
             return std::make_pair(out, count);
         };
         auto named = [&](const std::string& name, const std::string& type) {
@@ -247,17 +250,14 @@ public:
             if (_indices.type == kFloat || _indices.type == kByte || _indices.type == kShort)
                 throw fail("indices must be unsigned integers");
             _indexed = true;
-            _vertices = count;
+            for (int64_t k = 0; k < info.num; ++k)
+                if (_indices.index(k) >= uint64_t(count)) throw fail("GLB index out of range");
         }
         info.format = SplatFormat::Glb;
     }
 
     void read_row(int64_t i, SplatCloud& dst, int64_t at, bool want_sh) const override {
-        if (_indexed) {
-            const float v = _indices.get(i, 0);
-            if (!(v >= 0 && v < float(_vertices))) throw std::runtime_error("GLB index out of range");
-            i = int64_t(v);
-        }
+        if (_indexed) i = _indices.index(i);
         const size_t o = size_t(at);
         float* mean = &dst.means[o * 3];
         float* q = &dst.quats[o * 4];
@@ -269,7 +269,9 @@ public:
         q[0] = _rotation.get(i, 3);
         for (int a = 0; a < 3; ++a) q[a + 1] = _rotation.get(i, a);
         dst.opacities[o] = logit(_opacity.get(i, 0));
-        half_turn(mean, q);
+        mean[0] = -mean[0];
+        mean[1] = -mean[1];
+        half_turn(q);
         if (!want_sh) return;
         const size_t K = _sh.size();
         for (size_t k = 0; k < K; ++k)
@@ -284,7 +286,6 @@ private:
     Accessor _position, _rotation, _scale, _opacity, _dc, _indices;
     std::vector<Accessor> _sh;
     bool _indexed = false;
-    int64_t _vertices = 0;
 };
 
 }  // namespace
@@ -347,7 +348,9 @@ void write_glb(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     for (size_t i = 0; i < n; ++i) {
         float mean[3] = {c.means[i * 3], c.means[i * 3 + 1], c.means[i * 3 + 2]}, q[4];
         normalize_quat(&c.quats[i * 4], q);
-        half_turn(mean, q);
+        mean[0] = -mean[0];
+        mean[1] = -mean[1];
+        half_turn(q);
         if (std::isfinite(mean[0]) && std::isfinite(mean[1]) && std::isfinite(mean[2])) {
             for (int a = 0; a < 3; ++a) {
                 lo[a] = any ? std::min(lo[a], mean[a]) : mean[a];
