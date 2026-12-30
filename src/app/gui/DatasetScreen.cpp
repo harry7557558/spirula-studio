@@ -479,7 +479,7 @@ void GuiApp::draw_new_dataset() {
     }
     ImGui::EndChild();
 
-    if (memory_strip) {
+    if (memory_strip && _run_memory.visible()) {
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(3.0f));
         const float x0 = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
         _run_memory.draw(memory_step == Stage::Dense ? spirula::i18n::msg::dense::memory_help
