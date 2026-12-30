@@ -636,9 +636,6 @@ void GuiApp::draw_sfm_advanced(bool locked) {
 
     ui::Checkbox(dmsg::sfm_ba_cpu, &_sfm_job.ba_cpu);
     ui::help_on_hover(dmsg::sfm_ba_cpu_help);
-
-    ui::Checkbox(dmsg::sfm_subprocess, &_sfm_job.subprocess);
-    ui::help_on_hover(dmsg::sfm_subprocess_help);
     // Settings of the application, not of the run, so never locked.
     ImGui::EndDisabled();
     ui::SeparatorText(dmsg::section_tool_locations);

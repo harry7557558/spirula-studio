@@ -856,7 +856,6 @@ if(SS_BUILD_GUI)
         # The option table as the dataset panel reads it, against the real one.
         add_executable(sfm_options_test
             ${SS_SRC}/app/gui/tests/sfm_options_test.cpp
-            ${SS_SRC}/app/gui/SfmInProcess.cpp
             ${SS_SRC}/app/gui/SfmOptions.cpp)
         ss_configure_app(sfm_options_test)
         target_link_libraries(sfm_options_test PRIVATE ss_sfm)

@@ -4,8 +4,6 @@
 
 #include "app/gui/SfmOptions.h"
 
-#include "app/gui/SfmInProcess.h"
-
 #include "sfm/core/FeatureFiles.h"
 #include "sfm/core/WorkspaceLock.h"
 
@@ -23,8 +21,8 @@
 #include "core/RelativePath.h"
 #include "app/LidarDataset.h"
 #ifdef SS_TOOL_SFM
-// The stage tags the child prints and the manifest it reads; a build without the
-// module has no child to run (see availability()).
+// The stage tags a run logs and the manifest it reads; a build without the
+// module cannot run one (see availability()).
 #include "sfm/core/Log.h"
 #include "sfm/core/Manifest.h"
 #include "i18n/catalog/Sfm.h"
@@ -69,17 +67,17 @@ namespace gui {
 
 namespace {
 
-// A failed Vulkan call is the child's own English diagnostic -- a result name
+// A failed Vulkan call is the module's own English diagnostic -- a result name
 // and a source line -- not interface copy, so it is matched as one.
-bool child_line_is_gpu_failure(const std::string& l) {
+bool line_is_gpu_failure(const std::string& l) {
     return l.find("VK_ERROR_DEVICE_LOST") != std::string::npos ||
            l.find("VK_ERROR_OUT_OF_DEVICE_MEMORY") != std::string::npos;
 }
 
-// Worth showing to somebody who is not debugging: the child's own [run] block
-// and anything it flagged. Both halves are asked of the catalog the child
-// printed from, so a `--lang ja` run classifies as well as an English one.
-bool child_line_is_notable(const std::string& l) {
+// Worth showing to somebody who is not debugging: the run's own [run] block
+// and anything it flagged. Both halves are asked of the catalog the lines are
+// printed from, so a Japanese run classifies as well as an English one.
+bool line_is_notable(const std::string& l) {
 #ifndef SS_TOOL_SFM
     (void)l;
     return false;
@@ -443,16 +441,11 @@ void SfmRunner::set_stage(Stage st, const std::string& s) {
     log("==== " + s + " ====", /*detail=*/false);
 }
 
-// Where the run is, from the snapshot the child writes (status.bin) rather
-// than from its translated stdout. Cheap to call per output line: one stat,
-// and a read only when the file actually moved.
 void SfmRunner::poll_status() {
     RunStatus st;
     if (read_status(_progress_dir, _status_mtime, st)) apply_status(st);
 }
 
-// One consumer for both transports: the child's status.bin and the in-process
-// event fold say the same thing in the same shape.
 void SfmRunner::apply_status(const RunStatus& st) {
     switch (st.stage) {
         case 0: set_stage_if_new(Stage::Features, lmsg::stage_finding_features.get());
@@ -1103,7 +1096,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         if (makes(plan[Step::Frames].act))
             record.begin(Step::Frames, frames_fields(job.prep));
 
-        // Where the child will write its snapshots, and the two files it
+        // Where the run will write its snapshots, and the two files it
         // leaves behind. Published before the stages that produce them, so the
         // screen is already watching when the first one lands.
         {
@@ -1244,30 +1237,27 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             set_stage(Stage::Features, lmsg::stage_reconstructing_features.get());
             const fs::path progress = ws / ".progress";
             // An old snapshot must not attest that this child admitted extraction.
-            if (job.subprocess) {
-                const fs::path status = progress / "status.bin";
-                fs::remove(status, ec);
-                if (ec) {
-                    const std::string error = fmt(spirula::i18n::msg::sfm::extract_failed_file,
-                                                  {status.string(), ec.message()});
-                    log(error, false);
-                    return fail(error);
-                }
+            const fs::path status = progress / "status.bin";
+            fs::remove(status, ec);
+            if (ec) {
+                const std::string error = fmt(spirula::i18n::msg::sfm::extract_failed_file,
+                                              {status.string(), ec.message()});
+                log(error, false);
+                return fail(error);
             }
             remove_tree(progress);
-            // What the run is asked for, the same list either way.
-            std::vector<std::string> settings = {
-                prep.image_dir, "-o", ws.string(),
-                "--progress-dir", progress.string(),
+            std::vector<std::string> argv = {
+                app::exe_path(), "--lang", spirula::i18n::code(spirula::i18n::current()),
+                "sfm", "auto", prep.image_dir, "-o", ws.string(),
             };
             for (size_t k = 0; k < now.size(); k++) {
-                settings.push_back(now[k]);
+                argv.push_back(now[k]);
                 if (now[k] != "--manifest" || k + 1 >= now.size()) continue;
                 // Dotted and prefixed: the workspace is the user's, and a
                 // plain manifest.yaml there could be theirs.
                 const fs::path mf = ws / ".spirula_manifest.yaml";
                 std::ofstream(mf, std::ios::binary | std::ios::trunc) << now[++k];
-                settings.push_back(mf.string());
+                argv.push_back(mf.string());
             }
             // What the user kept or asked again of `spirula sfm`'s own stages;
             // the rest it decides by its signatures, as the plan predicted.
@@ -1276,14 +1266,14 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                 const StepPlan& sp = plan[part];
                 if ((part == ModelPart::Features && prep.frames_rebuilt) ||
                     (sp.act == Act::Redo && sp.why == Why::Requested))
-                    settings.insert(settings.end(), {flag, "redo"});
-                else if (sp.act == Act::Keep) settings.insert(settings.end(), {flag, "keep"});
+                    argv.insert(argv.end(), {flag, "redo"});
+                else if (sp.act == Act::Keep) argv.insert(argv.end(), {flag, "keep"});
             }
-            // Explicit for both in-process and self-child runs.
             if (!job.device_selector.empty()) {
-                settings.push_back("--device");
-                settings.push_back(job.device_selector);
+                argv.insert(argv.end(), {"--device", job.device_selector});
             }
+            // Keep the GUI's status channel when extra arguments name a directory.
+            argv.insert(argv.end(), {"--progress-dir", progress.string()});
 
             // What to advise on failure depends on which stage lost the
             // device: a CPU bundle adjustment is no answer to one lost while
@@ -1291,7 +1281,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             bool mapping = false, gpu_failure = false;
             auto note_line = [&](const std::string& l) {
                 mapping = mapping || _prog.current() == Stage::Mapping;
-                if (mapping && child_line_is_gpu_failure(l)) gpu_failure = true;
+                if (mapping && line_is_gpu_failure(l)) gpu_failure = true;
             };
             bool admitted = false;
             auto note_admission = [&] {
@@ -1311,52 +1301,27 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                 if (_prog.stage(Stage::Mapping).status != StageStatus::Pending)
                     record.note(Step::Model, kMadeMatches);
             };
-            int rc = 0;
-            if (job.subprocess) {
-                std::vector<std::string> argv = {
-                    // The child is this same executable, so it has the same
-                    // thirteen languages -- tell it which one, or its output
-                    // lands in the log in whatever the machine's locale is.
-                    app::exe_path(), "--lang",
-                    spirula::i18n::code(spirula::i18n::current()), "sfm", "auto",
-                };
-                argv.insert(argv.end(), settings.begin(), settings.end());
-                std::string cmd;
-                for (const auto& a : argv) cmd += (cmd.empty() ? "$ " : " ") + a;
-                log(cmd);
-                const ChildFile inherited{sfm::resume::kInheritedLockEnv, workspace_lock->native_handle()};
-                rc = run_process(argv, "", [&](const std::string& l) {
-                    log(l, !child_line_is_notable(l));
-                    note_line(l);
-                }, _cancel, [&] { poll_status(); note_admission(); }, &inherited);
-                // The last snapshot the child wrote, which is the one carrying
-                // its verdict; the loop above may have missed it between lines.
-                _status_mtime = 0;
-                poll_status();
-                note_stages();
-                if (rc == kSpawnFailed)
-                    return fail(fmt(lmsg::err_spawn_recon, {argv[0]}));
-            } else {
-                const InProcessResult r = run_sfm_in_process(
-                    settings,
-                    [&](const std::string& l) {
-                        log(l, !child_line_is_notable(l));
-                        note_line(l);
-                    },
-                    [&](const RunStatus& st) { apply_status(st); note_admission(); },
-                    _cancel, *workspace_lock);
-                note_stages();
-                rc = r.exit_code;
-                if (r.cancelled) rc = kCancelled;
-                if (!r.error.empty()) return fail(r.error);
-            }
+            std::string cmd;
+            for (const auto& a : argv) cmd += (cmd.empty() ? "$ " : " ") + a;
+            log(cmd);
+            const ChildFile lock{sfm::resume::kInheritedLockEnv, workspace_lock->native_handle()};
+            const int rc = run_process(argv, "", [&](const std::string& l) {
+                log(l, !line_is_notable(l));
+                note_line(l);
+            }, _cancel, [&] { poll_status(); note_admission(); }, &lock);
+            // The final snapshot may have landed after the last poll.
+            _status_mtime = 0;
+            poll_status();
+            note_stages();
             if (rc == kCancelled || _cancel.load())
                 return fail(lmsg::err_cancelled.get());
+            if (rc == kSpawnFailed)
+                return fail(fmt(lmsg::err_spawn_recon, {argv[0]}));
             // Neither 3 (under half the images registered, or a high
             // reprojection error) nor 4 (no metric frame) is a failure here:
             // the model still trains, and it cost an hour (src/sfm/README.md).
             if (rc == 3 || rc == 4) {
-                // status.bin reports both facts; the exit code can carry only
+                // The status reports both facts; the exit code can carry only
                 // one of them, and 3 wins when a run is partial AND unscaled.
                 if (!_have_status) {
                     _partial = rc == 3;

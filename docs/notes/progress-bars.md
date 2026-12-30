@@ -106,7 +106,5 @@ to calibration, 15% to relative poses, 5% to rotations, 5% to tracks and 65%
 to positioning and filtering. Components divide the last share by track count;
 a possible sensor-constrained second solve is reserved in advance. These are
 work estimates, not measured time shares; early convergence jumps forward.
-The same `GlobalInitialize` events feed both status.bin and the in-process
-consumer without resetting the mapping clock.
-Child-process runs poll status even without log output, so a silent solve
-reports at the same cadence as the snapshot writer.
+`GlobalInitialize` events reach the GUI through `status.bin` without resetting
+the mapping clock. The GUI polls even when the worker produces no log output.

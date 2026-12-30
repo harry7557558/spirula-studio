@@ -2,15 +2,12 @@
 
 // Snapshots of a run in progress, for a front end that is watching it.
 //
-// Off unless `--progress-dir` was given, so an ordinary CLI run writes nothing
-// and pays for nothing. The GUI passes one and polls the files; that is the
-// whole of the channel, because the reconstruction is a child process and its
-// stdout already belongs to the user (SfmRunner.h says why it still is one).
+// Off unless `--progress-dir` was given, so an ordinary CLI run writes nothing.
+// The GUI polls status, models, matches and thumbnails from the worker.
 //
 // Every file is written whole to a `.tmp` and renamed, so a reader never sees
-// half of one, and every write is rate-limited by wall clock -- the mapper
-// registers an image every few milliseconds on a small capture and every few
-// seconds on a large one, and a screen wants the same cadence from both.
+// half of one, and rate-limited by wall clock: a screen wants one cadence
+// whether the mapper registers an image in milliseconds or in seconds.
 
 #include "sfm/core/Events.h"
 
@@ -74,11 +71,7 @@ void pair(uint32_t image1, uint32_t image2, uint32_t inliers);
 
 // status.bin: "VKPS", u32 version=1, u32 stage, u32 flags (1 finished,
 // 2 partial, 4 metric), i64 done, total, registered, images, points, models,
-// f64 mean_reproj.
-//
-// Where the run is and how it ended, so a front end watching a child reads the
-// same facts an in-process one gets from the event stream instead of parsing
-// the log. Rate-limited like the rest; a stage change or a result forces it.
+// f64 mean_reproj. A stage change or a result forces a write.
 void status(const Event& e);
 
 // thumbs/<rel_stem>.jpg: the working copy the extractor has already decoded and

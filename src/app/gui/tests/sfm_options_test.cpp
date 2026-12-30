@@ -2,7 +2,6 @@
 // quality and frontend, which overrides reach a run, and that every detector,
 // matcher and mapper row is filed where the panel will find it.
 
-#include "app/gui/SfmInProcess.h"
 #include "app/gui/SfmOptions.h"
 #include "app/gui/Subprocess.h"
 #include "i18n/Locale.h"
@@ -31,11 +30,11 @@ bool has(const std::vector<std::string>& argv, const std::string& a, const std::
     return false;
 }
 
-void test_lock_transports(const char* cli) {
+void test_workspace_lock(const char* cli) {
     namespace fs = std::filesystem;
     namespace M = spirula::i18n::msg::sfm;
     const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path ws = fs::temp_directory_path() / ("spirula_sfm_transport_" + std::to_string(tick));
+    const fs::path ws = fs::temp_directory_path() / ("spirula_sfm_lock_" + std::to_string(tick));
     if (!fs::create_directory(ws)) throw std::runtime_error("cannot create isolated workspace");
     {
         const sfm::resume::WorkspaceLock held(ws.string());
@@ -43,12 +42,6 @@ void test_lock_transports(const char* cli) {
         const std::string expected = spirula::i18n::format(M::run_not_a_directory, {missing});
         const std::atomic<bool> cancel{false};
         const std::vector<std::string> settings{missing, "-o", held.workspace()};
-        bool reached = false;
-        const auto r = run_sfm_in_process(settings, [&](const std::string& line) {
-            reached |= line.find(expected) != std::string::npos;
-        }, {}, cancel, held);
-        expect(reached && r.exit_code == 1 && r.error.empty(), "in-process auto borrows the GUI lock");
-
         std::vector<std::string> argv{cli, "--lang", spirula::i18n::code(spirula::i18n::current()),
                                      "sfm", "auto"};
         argv.insert(argv.end(), settings.begin(), settings.end());
@@ -73,7 +66,7 @@ void test_lock_transports(const char* cli) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2) test_lock_transports(argv[1]);
+    if (argc == 2) test_workspace_lock(argv[1]);
     // ---- the boxes show what the quality preset picked ----------------------
     {
         SfmReconSettings s;

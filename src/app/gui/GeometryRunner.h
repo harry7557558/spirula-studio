@@ -2,12 +2,9 @@
 
 #include "data/ImageColors.h"
 
-// The depth-and-normal step of a dataset run: `spirula geometry` over the
-// dataset the reconstruction just wrote, or over one that was already there.
-//
-// A child process for the reasons SfmRunner gives, and a free function rather
-// than a class because both runners end with it -- one copy of the argument
-// list, so a flag cannot reach only the built-in path.
+// The depth-and-normal step of a dataset run, new or existing: `spirula
+// geometry` as a child process, so its VRAM is all back when it exits. A free
+// function, so both runners share one copy of the argument list.
 
 #include "app/gui/FilmReel.h"
 #include "app/gui/ModelCache.h"

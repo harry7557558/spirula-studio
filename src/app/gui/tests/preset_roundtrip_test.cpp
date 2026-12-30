@@ -172,7 +172,6 @@ static void test_dataset_preset() {
     s.sfm.exif_attitude = 1;
     s.sfm.keep_intermediate = false;
     s.sfm.ba_cpu = true;
-    s.sfm.subprocess = true;
     s.sfm.extra_args = "--some-flag 3";
 
     s.colmap.camera_model = "FULL_OPENCV";
@@ -300,7 +299,6 @@ static void test_dataset_preset() {
     CHECK_EQ(b.sfm.exif_attitude, s.sfm.exif_attitude);
     CHECK_EQ(b.sfm.keep_intermediate, s.sfm.keep_intermediate);
     CHECK_EQ(b.sfm.ba_cpu, s.sfm.ba_cpu);
-    CHECK_EQ(b.sfm.subprocess, s.sfm.subprocess);
     CHECK_EQ(b.sfm.extra_args, s.sfm.extra_args);
 
     CHECK_EQ(b.colmap.camera_model, s.colmap.camera_model);
@@ -475,7 +473,7 @@ static void test_unknown_key_ignored() {
     CHECK(f != nullptr);
     if (!f) return;
     std::fputs("{\"spirula_preset\": 1, \"kind\": \"dataset\", \"name\": \"old\", "
-               "\"settings\": {\"mask_enable\": true, "
+               "\"settings\": {\"mask_enable\": true, \"sfm_subprocess\": false, "
                "\"force_external_masking\": true}}", f);
     std::fclose(f);
     try {

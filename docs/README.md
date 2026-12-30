@@ -37,7 +37,7 @@ the detail.
 | [notes/color-transfer.md](notes/color-transfer.md) | linear storage vs the output tone curve, how linear colour is stepped (`--sh-relative-step`), the dynamic range a curve buys, why its clip is straight-through, and what a blown photo pixel is taken to measure (`--loss-saturation-threshold`) |
 | [notes/gui-editing-plan.md](notes/gui-editing-plan.md) | editing in the GUI: the selection seam every tool shares, transforms, mask editing, trajectories, and the order to build them in |
 | [notes/gui-automation.md](notes/gui-automation.md) | driving the GUI from a script: the imgui item hooks, the loopback control surface, `tools/guictl.py` and the MCP server |
-| [notes/sfm-in-process-plan.md](notes/sfm-in-process-plan.md) | running SfM inside the GUI: the library seam, the input manifest, and what manual ties need |
+| [notes/sfm-in-process-plan.md](notes/sfm-in-process-plan.md) | the SfM worker, library seam, input manifest, and what manual ties need |
 | [notes/sfm-quality-review.md](notes/sfm-quality-review.md) | initial source review, ranked hypotheses for SfM quality and merge robustness, and the prototype evaluation protocol |
 | [notes/sfm-quality-experiments.md](notes/sfm-quality-experiments.md) | selected SfM defaults, ranked prototype tradeoffs, calibration/rendering results, regressions, and resource costs |
 | [notes/gpu-crashes.md](notes/gpu-crashes.md) | crashes that start outside the program: what crash.log records, the Vulkan layers turned off at startup, and a device lost while decoding video |

@@ -11,15 +11,12 @@
 //   DatasetPrep  (frames, sharpest-frame selection, .insv track split, masks)
 //   spirula sfm auto  ->  <workspace>/sparse/0/{cameras,images,points3D}.bin
 //
-// The reconstruction runs in this process (app/gui/SfmInProcess.h). `subprocess`
-// runs it as a child of this same executable instead -- the escape hatch for a
-// driver that resets under a long solve. Either way the screen reads the same
-// typed status, from the event stream or from the snapshot the child writes.
+// Reconstruction runs in an owned child process so Stop can terminate it
+// and a fatal fault in the worker leaves the GUI alive.
 
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/LensTable.h"
-#include "core/Env.h"
 #include "app/gui/SfmProgress.h"
 #ifdef SS_TOOL_SFM
 // Reaches the Vulkan headers, which a build without the module may not have.
@@ -109,12 +106,6 @@ inline const char* sfm_matcher_for(int features, int matcher) {
     if (features == 0 || matcher != 1) return "bruteforce";
     const std::string f = sfm_pick(kSfmFeatures, features);
     return f.rfind("loma", 0) == 0 ? sfm_pick(kSfmFeatures, features) : "lightglue";
-}
-
-// SS_SFM_SUBPROCESS=1 starts a session with the escape hatch below on.
-inline bool sfm_subprocess_default() {
-    const char* v = spirula::env("SFM_SUBPROCESS");
-    return v && *v && *v != '0';
 }
 
 // `spirula sfm` options the panel edits without a member of their own, by flag
@@ -207,13 +198,8 @@ struct SfmJob : SfmReconSettings {
     // What the user asked to redo or keep; the plan (DatasetPlan.h) decides
     // the rest, step by step, against what the workspace records.
     PlanRequest request;
-    // Reconstruct in a child process instead of this one: the escape hatch for
-    // a driver that resets under a long solve. SS_SFM_SUBPROCESS=1 starts a
-    // session with it on.
-    bool subprocess = sfm_subprocess_default();
 
-    // Canonical UUID passed to in-process and child runs; empty uses shared
-    // precedence.
+    // Canonical UUID of the GPU to run on; empty uses shared precedence.
     std::string device_selector;
 
     // What colour space the photographs are in. Everything that reads pixels --
@@ -328,7 +314,7 @@ public:
     bool mask_flipped() const;
     // 0..1 within the current stage, or -1 when it cannot be estimated.
     float progress() const;
-    // Where the child is writing its snapshots, and the two folders the screen
+    // Where the run is writing its snapshots, and the two folders the screen
     // reads alongside them. Set once the run has decided its workspace; empty
     // before that and for a run that produced neither.
     std::string progress_dir();
@@ -371,11 +357,9 @@ private:
     void take_dense(SfmJob& job);
     void log(const std::string& line, bool detail = true);
     void set_stage(Stage st, const std::string& s);
-    // Stage changes driven by the child's output, which repeats a stage's
-    // lines many times over. `relabel` keeps the running step's bar.
+    // Stage changes driven by the run's status, which repeats a stage many
+    // times over. `relabel` keeps the running step's bar.
     void set_stage_if_new(Stage st, const char* s, bool relabel = false);
-    // Where the run is: polled from the child's status.bin, or handed over
-    // by the in-process run. apply_status is what both feed.
     void poll_status();
     void apply_status(const RunStatus& st);
 #ifdef SS_TOOL_SFM
@@ -396,7 +380,7 @@ private:
     std::atomic<bool> _reviewing{false}, _review_go{false};
     std::atomic<bool> _partial{false};
     std::atomic<bool> _not_metric{false};
-    // The child said how it ended, so the exit code need not be interpreted.
+    // The run said how it ended, so the exit code need not be interpreted.
     bool _have_status = false;
     int64_t _status_mtime = 0;
     MappingWork _map_work;

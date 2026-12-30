@@ -7,9 +7,6 @@
 // stream of log lines with the three things the screen actually asks: which
 // step is running, how far through it is, and which lines a user who is not
 // debugging should be shown.
-//
-// SfmRunner fills it by parsing the child's stdout; when the SfM module
-// becomes a library (docs/notes/sfm-port-plan.md phase 3) only that parser goes.
 
 #include "app/gui/ProgressClock.h"
 

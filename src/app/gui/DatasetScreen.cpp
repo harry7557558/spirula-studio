@@ -8,7 +8,6 @@
 
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/MaskPrompt.h"
-#include "app/gui/SfmInProcess.h"
 #include "app/gui/Ui.h"
 #include "data/rosbag/BagScan.h"
 #include "dense/Artifact.h"
@@ -431,12 +430,7 @@ void GuiApp::draw_new_dataset() {
         _run_memory.poll_report(spirula::dense::progress_dir(_workspace).string());
     } else if (memory_step == Stage::Mapping) {
         const double work = std::max(0.0f, dataset_steps()->stage(Stage::Mapping).fraction);
-        if (_sfm_job.subprocess)
-            _run_memory.poll_report(_sfm.progress_dir(), work);
-        else
-            _run_memory.poll_self(work, [](spirula::RunReporter::Device& d) {
-                return sfm_device_memory(d.ours, d.others, d.capacity);
-            });
+        _run_memory.poll_report(_sfm.progress_dir(), work);
     }
     const bool memory_strip = memory_step != Stage::Frames;
     const float strip_h = memory_strip ? ImGui::GetTextLineHeightWithSpacing() + px(6.0f) : 0.0f;
