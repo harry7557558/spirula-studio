@@ -269,9 +269,11 @@ public:
             p.cameras[i] = (!free_camera_gauge_ && i == 0)
                 ? anchor_camera_ : origin_ + get(vars, 3 * i) * scale_;
         for (uint32_t i = 0; i < np_; i++) p.points[i] = origin_ + get(vars, 3 * (nc_ + i)) * scale_;
+        // The shader bounds these in normalized units, validateGlobalPosition in the caller's.
         for (uint32_t i = 0; i < no_; i++)
             p.log_scales[i] = (!metric_scale_ && i == 0)
-                ? anchor_log_scale_ : (double)vars[3 * nodes_ + i] - log_scale_shift_;
+                ? anchor_log_scale_
+                : std::clamp((double)vars[3 * nodes_ + i] - log_scale_shift_, -20.0, 20.0);
         result.final_cost = globalPositionCost(p, opt.huber);
         return result;
     }
