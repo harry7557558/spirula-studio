@@ -230,6 +230,20 @@ void set_lpips_hooks(LpipsHooks hooks);
 // Whether a run of `cfg` holds views out and scores them with LPIPS.
 bool lpips_wanted(const TrainConfig& cfg);
 
+// Marks the sky in photos; app/SkyFinder.cpp is the one the application installs.
+class SkyFinder {
+public:
+    virtual ~SkyFinder() = default;
+    // The model it would use, and that file's identity; false when no model that
+    // can is on this computer.
+    virtual bool installed(std::string& model, std::string& identity) = 0;
+    virtual bool open(std::string& error) = 0;
+    // An upright RGBA image's sky, nonzero in `sky` [w*h].
+    virtual bool find(const uint8_t* rgba, int w, int h, std::vector<uint8_t>& sky,
+                      std::string& error) = 0;
+};
+void set_sky_finder(std::function<std::unique_ptr<SkyFinder>()> make);
+
 struct TrainerCallbacks {
     // Called after every completed step, engine mutex released.
     std::function<void(const TrainerProgress&)> on_step;
@@ -298,6 +312,12 @@ public:
     // Clear before stop_requested to end the run without writing the final
     // checkpoint: whatever the last periodic save left on disk is the result.
     std::atomic<bool> save_on_stop{true};
+    // Photos read for the skybox's starting colours, 0 of 0 when not at it; the
+    // dataset is loaded and settled by then. Setting `skip_sky_photos` starts it grey.
+    std::atomic<int>  sky_photos_done{0};
+    std::atomic<int>  sky_photos_total{0};
+    std::atomic<int>  sky_photos_stage{0};   // skyprior::Params::Stage
+    std::atomic<bool> skip_sky_photos{false};
     std::atomic<bool> render_pending{false};
     std::atomic<int>  cur_step{0};
     std::atomic<bool>  early_stopped{false};
@@ -407,6 +427,10 @@ private:
     // `own_masks`, written under `dir`. False, d untouched, without a region.
     bool apply_region_masks(ParsedDataset& d, bool own_masks, const std::filesystem::path& dir);
     skyprior::Result build_sky_prior(const std::filesystem::path& out_dir);
+    // A resumed checkpoint's skybox into cfg, before anything reads the mode.
+    void adopt_checkpoint_background();
+    bool masks_mark_segments() const;
+    void settle_background();
     // Logs training images the DataManager found fully masked: the first few by
     // name, the total when training ends. Region masks counted theirs up front.
     void report_empty_masks(const std::vector<int32_t>& found);

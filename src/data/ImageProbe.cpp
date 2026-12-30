@@ -1,6 +1,7 @@
 #include "data/ImageProbe.h"
 
 #include "core/ImageFile.h"
+#include "data/MaskClasses.h"
 #include "external/stb_image.h"
 
 #include <cctype>
@@ -72,4 +73,16 @@ std::vector<uint8_t> probe_alpha_masks(const std::vector<std::string>& paths) {
     for (size_t k : {(size_t)0, n / 2, n - 1})
         if (any_transparent(paths[with_alpha[k]])) return flags;
     return {};
+}
+
+bool mask_has_segment(const std::string& path, bool segment_and_ignore, bool flip) {
+    int w = 0, h = 0, ch = 0;
+    stbi_uc* px = stbi_load(path.c_str(), &w, &h, &ch, 1);
+    if (!px) return true;
+    const uint8_t segment = segment_and_ignore ? 2 : (flip ? 1 : 0);
+    bool found = false;
+    for (size_t i = 0, n = (size_t)w * h; i < n && !found; i++)
+        found = spirula::decode_mask_byte(px[i], segment_and_ignore) == segment;
+    stbi_image_free(px);
+    return found;
 }

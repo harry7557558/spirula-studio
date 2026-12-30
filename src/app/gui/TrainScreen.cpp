@@ -11,11 +11,11 @@
 #include "app/gui/VramForecastView.h"
 #include "app/webviewer/RegionOverlay.h"
 #include "core/ColorBasis.h"
+#include "data/ImageProbe.h"
 #include "data/RegionMesh.h"
 #include "data/ScenePartition.h"
 #include "dense/Artifact.h"
 #include "dense/Clouds.h"
-#include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
@@ -495,11 +495,31 @@ bool GuiApp::segments_train_background() {
     // As TrainerCore resolves auto: cut out when the only masks are alpha.
     if (c.mask_mode == "auto" && !c.apply_loss_for_mask.has_value())
         c.apply_loss_for_mask = alpha && !files;
-    return train_mask_preserves_background(c);
+    return train_mask_preserves_background(c) &&
+           (alpha || probe_mask_segments(s->ds.mask_filenames, train_mask_is_segment_and_ignore(c)));
+}
+
+// Up to ten masks across the dataset; the trainer itself reads on until one
+// marks a segment.
+bool GuiApp::probe_mask_segments(const std::vector<std::string>& masks, bool segment_and_ignore) {
+    std::vector<const std::string*> files;
+    for (const std::string& f : masks)
+        if (!f.empty()) files.push_back(&f);
+    const std::string key = _cfg.data + '\n' + _cfg.mask_dir + '\n' +
+        std::to_string((int)segment_and_ignore) + std::to_string((int)_cfg.flip_mask) + '\n' +
+        std::to_string(files.size());
+    if (key == _bg_segment_probe_key) return _bg_segment_probe_found;
+    _bg_segment_probe_key = key;
+    _bg_segment_probe_found = false;
+    const size_t picks = std::min(files.size(), (size_t)10);
+    for (size_t k = 0; k < picks && !_bg_segment_probe_found; k++)
+        _bg_segment_probe_found =
+            mask_has_segment(*files[files.size() * k / picks], segment_and_ignore, _cfg.flip_mask);
+    return _bg_segment_probe_found;
 }
 
 // Under a transparency draw, background_mode shows on segments only: say so
-// when the dataset and the mask mode leave none. Decodes at most three masks.
+// when the dataset and the mask mode leave none.
 void GuiApp::draw_background_warning() {
     if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none" ||
         (_cfg.background_mode == "skybox" && !segments_train_background()))
@@ -509,10 +529,8 @@ void GuiApp::draw_background_warning() {
     if (!s || ph == TrainRunner::Phase::Loading || ph == TrainRunner::Phase::LoadError ||
         s->cfg.data != _cfg.data)
         return;
-    std::vector<const std::string*> files;
-    for (const std::string& f : s->ds.mask_filenames)
-        if (!f.empty()) files.push_back(&f);
-    const bool alpha = std::count(s->alpha_images.begin(), s->alpha_images.end(), 1) > 0;
+    const std::vector<std::string>& files = s->ds.mask_filenames;
+    const bool alpha = !s->alpha_images.empty();
     const std::string& bg = _cfg.background_mode;
     if (files.empty() && !alpha) {
         ui::TextColoredWrapped(kWarn, msg::bg_unused_no_masks, {bg});
@@ -529,33 +547,9 @@ void GuiApp::draw_background_warning() {
         return;
     }
     const bool seg_ign = m == ResolvedMaskMode::SegmentAndIgnore;
-    if (!alpha) {
-        const std::string key = _cfg.data + '\n' + _cfg.mask_dir + '\n' +
-            std::to_string((int)seg_ign) + std::to_string((int)_cfg.flip_mask) + '\n' +
-            std::to_string(files.size());
-        if (key != _bg_segment_probe_key) {
-            _bg_segment_probe_key = key;
-            _bg_segment_probe_found = false;
-            const size_t num_picks = std::min(files.size(), (size_t)10);
-            for (size_t k = 0; k < num_picks && !_bg_segment_probe_found; k++) {
-                int w = 0, h = 0, ch = 0;
-                size_t file_idx = std::min(files.size() * k / num_picks, files.size() - 1);
-                stbi_uc* px = stbi_load(files[file_idx]->c_str(), &w, &h, &ch, 1);
-                if (!px) { _bg_segment_probe_found = true; break; }  // unknown: say nothing
-                for (size_t i = 0; i < (size_t)w * h && !_bg_segment_probe_found; i++) {
-                    const uint8_t v = px[i];
-                    _bg_segment_probe_found = seg_ign ? (v >= 128 && v <= 250)
-                                                      : ((v != 0) == _cfg.flip_mask);
-                }
-                stbi_image_free(px);
-            }
-        }
-        if (!_bg_segment_probe_found) {
-            ui::TextColoredWrapped(kWarn, seg_ign ? msg::bg_unused_no_grey
-                                                  : msg::bg_unused_no_masked, {bg});
-            return;
-        }
-    }
+    if (!alpha && !probe_mask_segments(files, seg_ign))
+        ui::TextColoredWrapped(kWarn, seg_ign ? msg::bg_unused_no_grey
+                                              : msg::bg_unused_no_masked, {bg});
 }
 
 // Masks, depths and normals, each offered only once the parse has found it.
@@ -906,6 +900,14 @@ void GuiApp::draw_train_controls() {
             ui::TextColored(kDim, msg::parsing_dataset);
             break;
         case TrainRunner::Phase::Preparing: {
+            if (spirula::TrainerSession* s = _runner.session(); s && s->sky_photos_total > 0) {
+                ui::TextColoredWrapped(kDim, msg::building_sky_photos);
+                ImGui::BeginDisabled(s->skip_sky_photos);
+                if (ui::Button(msg::skip_sky_photos, ImVec2(-px(8.0f), px(32.0f)))) s->skip_sky_photos = true;
+                ImGui::EndDisabled();
+                ui::help_on_hover(msg::skip_sky_photos_help);
+                break;
+            }
             const std::string fetching = _runner.fetch_line();
             if (fetching.empty()) ui::TextColored(kDim, msg::preparing_engine);
             else ui::TextColoredWrappedRaw(kDim, fetching);
@@ -1169,6 +1171,9 @@ void GuiApp::draw_status_strip() {
     spirula::TrainerProgress p = _runner.latest_progress();
     const double now = progress_now();
     if (ph != TrainRunner::Phase::Evaluating) _eval_clock = ProgressClock{};
+    const spirula::TrainerSession* s = _runner.session();
+    const int sky_total = ph == TrainRunner::Phase::Preparing && s ? s->sky_photos_total.load() : 0;
+    if (sky_total <= 0) _sky_clock = ProgressClock{};
     const double elapsed = tick_train_clock(ph, p);
     if (ph == TrainRunner::Phase::Training && p.total_steps > 0) {
         ui::ProgressBar(_train_clock.fraction(), ImVec2(-8, 0), msg::status_step,
@@ -1188,6 +1193,17 @@ void GuiApp::draw_status_strip() {
         ImGui::SameLine();
         ui::TextDisabled(msg::status_explore);
         draw_timing_link();
+    } else if (sky_total > 0) {
+        using Stage = skyprior::Params::Stage;
+        const int done = s->sky_photos_done, stage = s->sky_photos_stage;
+        if (stage != _sky_stage) _sky_clock = ProgressClock{};
+        _sky_stage = stage;
+        if (!_sky_clock.started()) _sky_clock.start(now);
+        const Msg& what = stage == (int)Stage::Search ? msg::status_sky_search
+                        : stage == (int)Stage::More   ? msg::status_sky_more : msg::status_sky_photos;
+        _sky_clock.work(now, std::clamp((double)done / sky_total, 0.0, 1.0));
+        timed_progress_bar(_sky_clock, spirula::i18n::format(what,
+                           {done, sky_total, (int)(_sky_clock.fraction() * 100.0f)}).c_str(), -8);
     } else if (ph == TrainRunner::Phase::Preparing) {
         const std::string fetching = _runner.fetch_line();
         const float frac = _runner.fetch_progress();

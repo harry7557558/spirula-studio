@@ -781,7 +781,8 @@ private:
     float batch_task_fraction(double& remaining);
     double batch_task_elapsed() const;
     ProgressClock _batch_queue_clock, _batch_task_clock;
-    ProgressClock _train_clock, _eval_clock;
+    ProgressClock _train_clock, _eval_clock, _sky_clock;
+    int _sky_stage = -1;   // the one _sky_clock times
     double tick_train_clock(TrainRunner::Phase phase, const spirula::TrainerProgress& p);
     int _batch_clock_task = -1;
     // The row the running task belongs to, null when nothing is running.
@@ -1354,6 +1355,7 @@ private:
     void draw_background_warning();
     // Whether a few of the dataset's masks hold a segment; keyed by what
     // decides it, so a frame redraw does not decode them again.
+    bool probe_mask_segments(const std::vector<std::string>& masks, bool segment_and_ignore);
     std::string _bg_segment_probe_key;
     bool _bg_segment_probe_found = true;
     void draw_seed_cloud();

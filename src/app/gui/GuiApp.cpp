@@ -696,7 +696,10 @@ void GuiApp::frame() {
         if (!_images.attached() && _runner.session())
             _images.attach(*_runner.session());
     } else if (_runner.phase() == TrainRunner::Phase::Ready ||
-               _runner.phase() == TrainRunner::Phase::Done) {
+               _runner.phase() == TrainRunner::Phase::Done ||
+               (_runner.phase() == TrainRunner::Phase::Preparing && _runner.session() &&
+                _runner.session()->sky_photos_total > 0)) {
+        // The sky's photos can take minutes to read, by when the dataset is in.
         // Done without the engine: a model opened since took it, and coming
         // back shows the dataset rather than an empty view.
         if (!_viewport.preview_active() && _runner.session()) {

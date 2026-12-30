@@ -207,6 +207,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
     X(int, background_sv_cells, 256, "splats", "advanced", "")               \
     X(bool, background_from_photos, true, "splats", "advanced", "")          \
+    X(bool, background_find_sky, true, "splats", "advanced", "")             \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(bool, background_export_y_up, true, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \
@@ -869,9 +870,13 @@ inline std::string validation_variant(const TrainConfig& c) {
 
 // The transparency draw hides a skybox everywhere but on segments. Where no
 // segment would train it, the draw goes off, whatever a preset or the user set.
-inline void train_settle_background(TrainConfig& c, bool has_masks) {
-    if (c.background_mode == "skybox" && !(has_masks && train_mask_preserves_background(c)))
-        c.background_transparency_suppression = "none";
+// `has_segments`: some training mask marks one. True when it turned a draw off.
+inline bool train_settle_background(TrainConfig& c, bool has_segments) {
+    if (c.background_mode != "skybox" || c.background_transparency_suppression == "none" ||
+        (has_segments && train_mask_preserves_background(c)))
+        return false;
+    c.background_transparency_suppression = "none";
+    return true;
 }
 
 // background_mode once also held the suppression draws, and `sh` for skybox.

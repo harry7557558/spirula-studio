@@ -259,7 +259,8 @@ static void background_options() {
         TrainConfig c;
         c.background_mode = mode;
         c.background_transparency_suppression = "random";
-        train_settle_background(c, false);
+        const bool off = train_settle_background(c, false);
+        check(off == (c.background_mode == "skybox"), "turning the draw off is reported");
         check((c.background_transparency_suppression == "none") == (c.background_mode == "skybox"),
               "without masks a skybox, and only a skybox, turns the transparency draw off");
     }

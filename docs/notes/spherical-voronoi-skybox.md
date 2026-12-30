@@ -49,13 +49,49 @@ float from tau * s_hat, so they carry ~1e-7 tau of rounding (1e-4 at tau =
 
 The colours start from the photos (`background_from_photos`, on by default;
 off, or when no photo can be read, they start grey). `data/SkyPrior.cpp` stacks
-every photo by direction, takes a weighted median, and averages that over 8
-degrees. Each cell takes the map's colour at its site, and the run folder
-keeps the map as `sky_prior.png`. A cell whose colour already fits leaves
+training photos by direction, never the held-out ones, takes a weighted median,
+and averages that over 8 degrees. It reads only enough photos to give each
+direction 64 views where it has that many, spread over the camera positions.
+Where little of the 8-degree window has direct support, the map fades to its
+average colour. Each cell takes the map's colour at its site, and the run folder
+keeps the map as `sky_prior.png`, laid out as `background.webp`
+(`background_export_y_up`). The app counts the photos as they are read and can
+skip the rest, which starts the cells grey. A cell whose colour already fits leaves
 splats nothing to gain from standing in for the sky, or for a plain wall. The
 map is smooth because parallax puts any sharp edge in the wrong place for
-most views. It ignores masks: the median outvotes what moves between photos.
-A resumed run keeps the checkpoint's sky and builds no map.
+most views. Pixels a mask file ignores stay out of it. A resumed run keeps the
+checkpoint's sky and builds no map.
+
+The map is also kept in the dataset, as `.spirula-sky/<key>.png` with its
+figures in a `.json` beside it (`data/SkyCache.cpp`), and a run that would build
+the same one reads it instead, without decoding a photo or loading a model. The
+key covers the training photos (path in the dataset, size and time), their
+cameras, their masks by content and how the settings read them, the masking
+model's file, and the settings of the map. It does not cover the code: raise
+`kRevision` there when `skyprior::build` changes its result. The 16 used last
+are kept; the folder can be deleted at any time. A skipped map, or one whose
+masking model failed, is not kept.
+
+Sky comes first (`background_find_sky`, on by default). Left to a vote, roofs,
+trees and rooms outnumber the sky in most directions of a capture that frames a
+building. So sky pixels are told apart: background marked in the dataset's
+masks, or else what a masking model already installed finds as "sky"
+(`spirula-masks-small` first, then SAM 3;
+`app/SkyFinder.cpp`; nothing is downloaded, and without one the map is as
+above). `data/SkyFirst.cpp` then does three things:
+
+- It searches at most 350 photos, skipping those that stay under 10 degrees
+  above the horizon and stopping after 100 without any sky. Half of each batch
+  is random, half is near cameras whose photos showed sky. On two captures (705
+  and 1249 photos, the second mostly indoors) this found 98% and 94% of the sky
+  that searching every photo did, against 98% and 69% for a random pick
+  (with SAM 3).
+- A direction at least two photos saw as sky takes only those views, and
+  everything above the lowest sky on a bearing counts as sky.
+- Sky no photo reaches is predicted by a fit of degree 2 to what was seen, held
+  to its 10th to 90th percentile colours. With the sky above 45 degrees hidden,
+  the error was 18 of 255 on a blue sky and 7 on an overcast one, against 41 and
+  11 for the average colour.
 
 Each parameter group has its own Adam rate: `background_sv_color_lr`,
 `background_sv_site_lr`, `background_sv_sharpness_lr` (defaults 1e-3, 2e-3,

@@ -6,13 +6,16 @@
 #include "data/CameraMath.h"
 #include "data/DatasetParser.h"
 #include "data/DownscaleCache.h"
+#include "data/SkyFirst.h"
 #include "external/stb_image.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <random>
 
 namespace skyprior {
 namespace {
@@ -21,6 +24,8 @@ using Vec3 = std::array<double, 3>;
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kMaxKeep = 64;
 constexpr int kSmoothFace = 32;         // the average is taken on this cube, then interpolated
+constexpr double kSkyEdge = 3;         // sigma of the blend from sky to the rest, degrees
+constexpr double kFullCover = 0.5;      // share of the window with support that counts as covered
 constexpr int kVigBins = 91;            // degrees off axis, 0..90
 constexpr float kLogScale = 10000.0f;   // lightness is 2 ln(max(1, 10000 L)) / ln 10000 - 1
 
@@ -212,6 +217,60 @@ Image read_image(const std::string& path, const std::string& image_dir, int s, i
     return r;
 }
 
+// `im` without the pixels a mask file ignores, or that touch one. `background`
+// gets the pixels it marks as such, left empty when there are none.
+void apply_mask(Image& im, const std::string& file, int turns,
+                const std::function<uint8_t(uint8_t)>& mask_class, std::vector<uint8_t>& background) {
+    int w = 0, h = 0, ch = 0;
+    uint8_t* raw = stbi_load(file.c_str(), &w, &h, &ch, 1);
+    if (!raw) return;
+    uint8_t of[256];
+    for (int v = 0; v < 256; ++v) of[v] = mask_class((uint8_t)v);
+    const int W = im.w, H = im.h, t = turns & 3;
+    std::vector<uint8_t> cls((size_t)W * H);
+    bool any = false;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            // The upright pixel's place in the file as stored.
+            const double u = (x + 0.5) / W, v = (y + 0.5) / H;
+            const double fu = t == 0 ? u : t == 1 ? v : t == 2 ? 1 - u : 1 - v;
+            const double fv = t == 0 ? v : t == 1 ? 1 - u : t == 2 ? 1 - v : u;
+            const uint8_t c = of[raw[(size_t)std::min((int)(fv * h), h - 1) * w + std::min((int)(fu * w), w - 1)]];
+            cls[(size_t)y * W + x] = c;
+            any = any || c == 2;
+        }
+    stbi_image_free(raw);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            for (int j = std::max(y - 1, 0); j <= std::min(y + 1, H - 1); ++j)
+                for (int i = std::max(x - 1, 0); i <= std::min(x + 1, W - 1); ++i)
+                    if (cls[(size_t)j * W + i] == 0) im.px[((size_t)y * W + x) * 4 + 3] = 0;
+    if (!any) return;
+    for (uint8_t& c : cls) c = c == 2;
+    background = std::move(cls);
+}
+
+// `im` with only its sky, or only the rest, holding data; a band along the
+// outline belongs to neither.
+Image part_of(const Image& im, const std::vector<uint8_t>& sky, bool want_sky) {
+    constexpr int R = 2;
+    const int W = im.w, H = im.h;
+    std::vector<uint8_t> row(sky.size());
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            bool other = false;
+            for (int i = std::max(x - R, 0); i <= std::min(x + R, W - 1); ++i)
+                other = other || (sky[(size_t)y * W + i] != 0) != want_sky;
+            row[(size_t)y * W + x] = other;
+        }
+    Image out = im;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            for (int j = std::max(y - R, 0); j <= std::min(y + R, H - 1); ++j)
+                if (row[(size_t)j * W + x]) { out.px[((size_t)y * W + x) * 4 + 3] = 0; break; }
+    return out;
+}
+
 camhost::Camera camera_of(const ParsedDataset& ds, size_t i) {
     camhost::Camera c;
     c.model = ds.camera_models[i];
@@ -371,13 +430,6 @@ float weighted_median(float* v, float* w, int n, float total) {
     return v[n - 1];
 }
 
-// Per texel: median (3), agreement, views.
-struct Stat {
-    float m[3] = {};
-    float agree = 0;
-    uint32_t views = 0, kept = 0;
-};
-
 // `lift`, when set, is subtracted from each sample's lightness by its angle off axis.
 std::vector<Stat> stats(const std::vector<Sample>& samples, const std::vector<uint32_t>& counts, const Params& p,
                         const std::vector<float>* lift) {
@@ -414,6 +466,7 @@ std::vector<Stat> stats(const std::vector<Sample>& samples, const std::vector<ui
                 if (std::abs(c[0][i] - s.m[0]) + std::abs(c[1][i] - s.m[1]) + std::abs(c[2][i] - s.m[2]) < p.tau)
                     agree += wt[i];
             s.agree = agree / total;
+            s.support = total / n * s.views;
         }
     }, (unsigned)spirula::omp_threads(), 256);
     return st;
@@ -476,67 +529,175 @@ std::vector<float> fit_vignetting(const std::vector<Sample>& samples, const std:
     return vig;
 }
 
-// A colour per texel of a cube, in the working space.
+// A cube of colours whose faces carry one texel more on every side, so that
+// interpolating within a face meets its neighbours without a seam.
 struct Field {
-    int face = 0;
+    int face = 0;   // without the border
     std::vector<std::array<float, 3>> v;
-    std::vector<uint8_t> seen;
 };
 
-Field median_field(const std::vector<Stat>& st, int F) {
-    Field g{F, {}, {}};
-    g.v.resize(st.size());
-    g.seen.resize(st.size());
-    for (size_t t = 0; t < st.size(); ++t) {
-        g.v[t] = {st[t].m[0], st[t].m[1], st[t].m[2]};
-        g.seen[t] = st[t].views > 0;
-    }
-    return g;
-}
-
-// The medians under a Gaussian window of `sigma` radians, weighted by solid
-// angle, from about 64 x 64 of each face. Fills gaps narrower than 3 sigma.
+// The medians under a Gaussian window of `sigma` radians, weighted by solid angle
+// and by support up to one full view, sky and the rest apart. Where little of
+// the window has support the average colour takes over, and it fills the gaps.
 Field smooth_field(const std::vector<Stat>& st, int F, double sigma) {
-    struct Source { float d[3], c[3], area; };
+    struct Source { float d[3], c[3], area, support; bool sky; };
     std::vector<Source> src;
+    double mean[3] = {}, mean_w = 0;
     const int step = std::max(1, F / 64), n = F / step;
     for (int f = 0; f < 6; ++f)
         for (int y = 0; y < n; ++y)
             for (int x = 0; x < n; ++x) {
                 const int fx = x * step + step / 2, fy = y * step + step / 2;
                 const Stat& s = st[((size_t)f * F + fy) * F + fx];
-                if (s.views == 0) continue;
                 const Vec3 d = cube_dir(f, 2.0 * (fx + 0.5) / F - 1, 2.0 * (fy + 0.5) / F - 1);
                 src.push_back({{(float)d[0], (float)d[1], (float)d[2]}, {s.m[0], s.m[1], s.m[2]},
-                               (float)solid_angle(n, x, y)});
+                               (float)solid_angle(n, x, y), std::min(s.support, 1.0f), s.sky});
+                // What no photo looks at takes the average of what is not sky.
+                if (s.views == 0 || s.sky) continue;
+                float rgb[3];
+                feature_to_srgb(s.m, rgb);
+                const double w = (double)src.back().area * src.back().support;
+                for (int k = 0; k < 3; ++k) mean[k] += w * rgb[k];
+                mean_w += w;
             }
+    if (mean_w == 0)
+        for (const Source& s : src) {
+            float rgb[3];
+            feature_to_srgb(s.c, rgb);
+            const double w = (double)s.area * s.support;
+            for (int k = 0; k < 3; ++k) mean[k] += w * rgb[k];
+            mean_w += w;
+        }
+    float fill_rgb[3];
+    for (int k = 0; k < 3; ++k) fill_rgb[k] = (float)(mean_w > 0 ? mean[k] / mean_w : 0.5);
+    const std::array<float, 3> fill = feature(fill_rgb);
     // 2 (1 - cos) is the squared chord, close to the squared angle.
     const float inv = (float)(1 / (sigma * sigma)), cut = (float)std::cos(3 * sigma);
-    const int G = kSmoothFace;
-    const int64_t T = 6ll * G * G;
-    Field g{G, std::vector<std::array<float, 3>>((size_t)T), std::vector<uint8_t>((size_t)T, 0)};
-    spirula::parallel_for(T, [&](int64_t lo, int64_t hi) {
+    const double soft = std::min(kSkyEdge * kPi / 180, sigma);
+    const float edge = (float)(1 / (soft * soft));
+    constexpr int G = kSmoothFace, B = G + 2;
+    Field g{G, std::vector<std::array<float, 3>>(6ull * B * B, fill)};
+    spirula::parallel_for((int64_t)g.v.size(), [&](int64_t lo, int64_t hi) {
         for (int64_t t = lo; t < hi; ++t) {
-            const int f = (int)(t / (G * G)), y = (int)(t / G % G), x = (int)(t % G);
-            const Vec3 d = cube_dir(f, 2.0 * (x + 0.5) / G - 1, 2.0 * (y + 0.5) / G - 1);
+            const int f = (int)(t / (B * B)), y = (int)(t / B % B), x = (int)(t % B);
+            const Vec3 d = cube_dir(f, 2.0 * (x - 0.5) / G - 1, 2.0 * (y - 0.5) / G - 1);
             const float dx = (float)d[0], dy = (float)d[1], dz = (float)d[2];
-            double sum = 0, acc[3] = {};
+            // [1] of the sky, [0] of the rest; `share` is the sky's near the direction.
+            double window[2] = {}, sum[2] = {}, acc[2][3] = {}, share[2] = {};
             for (const Source& s : src) {
                 const float dot = dx * s.d[0] + dy * s.d[1] + dz * s.d[2];
                 if (dot < cut) continue;
-                const float w = std::exp(-(1 - dot) * inv) * s.area;
-                sum += w;
-                for (int k = 0; k < 3; ++k) acc[k] += w * s.c[k];
+                const float a = std::exp(-(1 - dot) * inv) * s.area, w = a * s.support;
+                window[s.sky] += a;
+                sum[s.sky] += w;
+                for (int k = 0; k < 3; ++k) acc[s.sky][k] += w * s.c[k];
+                share[s.sky] += std::exp(-(1 - dot) * edge) * s.area;
             }
-            if (sum <= 0) continue;
-            for (int k = 0; k < 3; ++k) g.v[(size_t)t][(size_t)k] = (float)(acc[k] / sum);
-            g.seen[(size_t)t] = 1;
+            const double part = share[1] / std::max(share[0] + share[1], 1e-12);
+            for (int q = 0; q < 2; ++q) {
+                if (sum[q] <= 0) continue;
+                const double c = std::min(sum[q] / window[q] / kFullCover, 1.0);
+                const double trust = c * c * (3 - 2 * c) * (q ? part : 1 - part);
+                for (int k = 0; k < 3; ++k)
+                    g.v[(size_t)t][(size_t)k] += (float)(trust * (acc[q][k] / sum[q] - fill[(size_t)k]));
+            }
         }
     }, (unsigned)spirula::omp_threads(), 64);
     return g;
 }
 
+// A coarse cube of directions, to reckon with what photos cover.
+constexpr int kCoarse = 12, kCoarseDirs = 6 * kCoarse * kCoarse;
+Vec3 coarse_dir(int d) {
+    constexpr int G = kCoarse;
+    return cube_dir(d / (G * G), 2 * (d % G + 0.5) / G - 1, 2 * (d / G % G + 0.5) / G - 1);
+}
+std::vector<float> coarse_area() {
+    std::vector<float> a((size_t)kCoarseDirs);
+    for (int d = 0; d < kCoarseDirs; ++d)
+        a[(size_t)d] = (float)solid_angle(kCoarse, d % kCoarse, d / kCoarse % kCoarse);
+    return a;
+}
+
+bool pixel_along(const View& v, const Vec3& w, double px[2]) {
+    const double* R = v.R;
+    const double X[3] = {R[0] * w[0] + R[1] * w[1] + R[2] * w[2],
+                         R[3] * w[0] + R[4] * w[1] + R[5] * w[2],
+                         R[6] * w[0] + R[7] * w[1] + R[8] * w[2]};
+    return camhost::ray_in_frame(v.cam, X, px);
+}
+
+// The coarse directions each photo covers.
+std::vector<std::vector<uint16_t>> coverage(const std::vector<View>& views) {
+    std::vector<std::vector<uint16_t>> sees(views.size());
+    spirula::parallel_for((int64_t)views.size(), [&](int64_t lo, int64_t hi) {
+        for (int64_t i = lo; i < hi; ++i)
+            for (int d = 0; d < kCoarseDirs; ++d) {
+                double px[2];
+                if (pixel_along(views[(size_t)i], coarse_dir(d), px)) sees[(size_t)i].push_back((uint16_t)d);
+            }
+    }, (unsigned)spirula::omp_threads());
+    return sees;
+}
+
+// Which way is up: the mean of the cameras' own, or zero when they disagree.
+Vec3 mean_up(const std::vector<View>& views) {
+    Vec3 up{};
+    for (const View& v : views) for (size_t k = 0; k < 3; ++k) up[k] -= v.R[3 + k] / (double)views.size();
+    const double n = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (n < 0.3) return {};
+    return {up[0] / n, up[1] / n, up[2] / n};
+}
+
+// Indices of photos that give each direction `target` views where there are
+// that many, the most useful first; the farther from those taken, the better.
+// The `taken` ones are read already and count toward it.
+std::vector<int> pick_views(const std::vector<std::vector<uint16_t>>& sees,
+                            const std::vector<std::array<double, 3>>& at, int target,
+                            std::vector<uint8_t> taken) {
+    const int N = (int)sees.size();
+    const std::vector<float> area = coarse_area();
+    std::vector<int> need((size_t)kCoarseDirs, target), out;
+    std::vector<double> gap((size_t)N, INFINITY);
+    for (int j = 0; j < N; ++j) {
+        if (!taken[(size_t)j]) continue;
+        for (const uint16_t d : sees[(size_t)j]) --need[d];
+        for (int i = 0; i < N; ++i) {
+            const auto &a = at[(size_t)i], &b = at[(size_t)j];
+            gap[(size_t)i] = std::min(gap[(size_t)i], std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+        }
+    }
+    for (;;) {
+        double far_ = 0;
+        for (int i = 0; i < N; ++i)
+            if (!taken[(size_t)i] && std::isfinite(gap[(size_t)i])) far_ = std::max(far_, gap[(size_t)i]);
+        int best = -1;
+        double top = 0;
+        for (int i = 0; i < N; ++i) {
+            if (taken[(size_t)i]) continue;
+            double gain = 0;
+            for (const uint16_t d : sees[(size_t)i])
+                if (need[d] > 0) gain += area[d];
+            if (far_ > 0) gain *= 0.1 + gap[(size_t)i] / far_;
+            if (gain > top) { top = gain; best = i; }
+        }
+        if (best < 0) return out;
+        taken[(size_t)best] = 1;
+        out.push_back(best);
+        for (const uint16_t d : sees[(size_t)best]) --need[d];
+        for (int i = 0; i < N; ++i) {
+            const auto &a = at[(size_t)i], &b = at[(size_t)best];
+            gap[(size_t)i] = std::min(gap[(size_t)i], std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+        }
+    }
+}
+
 }  // namespace
+
+// A dataset direction in the axes the image is laid out by.
+static Vec3 image_axes(const Vec3& d, bool y_up) {
+    return y_up ? Vec3{-d[0], d[2], -d[1]} : d;
+}
 
 Result build(const ParsedDataset& ds, const std::string& image_dir, const Params& p_in) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -545,53 +706,160 @@ Result build(const ParsedDataset& ds, const std::string& image_dir, const Params
     const int F = p.face, K = p.keep;
     const size_t T = 6ull * F * F;
     Result res;
-    const int N = (int)ds.num_cameras;
-    if (N <= 0 || F < 2) return res;
+    if (ds.train_indices.empty() || F < 2) return res;
 
-    std::vector<View> views((size_t)N);
+    std::vector<View> views(ds.train_indices.size());
+    std::vector<std::array<double, 3>> at(views.size());
     size_t max_px = 1;
-    for (int i = 0; i < N; ++i) {
-        View& v = views[(size_t)i];
-        v.cam = camera_of(ds, (size_t)i);
+    for (size_t k = 0; k < views.size(); ++k) {
+        const size_t i = (size_t)ds.train_indices[k];
+        View& v = views[k];
+        v.cam = camera_of(ds, i);
         v.wraps = camhost::full_longitude(v.cam);
         if (!v.wraps) v.widest = widest_angle(v.cam);
         // c2w columns are right, up and back (OpenGL); the rows below are
         // right, down and forward.
-        const float* m = &ds.c2w[(size_t)i * 12];
-        for (int k = 0; k < 3; ++k) {
-            v.R[k] = m[k * 4];
-            v.R[3 + k] = -m[k * 4 + 1];
-            v.R[6 + k] = -m[k * 4 + 2];
+        const float* m = &ds.c2w[i * 12];
+        for (int c = 0; c < 3; ++c) {
+            v.R[c] = m[c * 4];
+            v.R[3 + c] = -m[c * 4 + 1];
+            v.R[6 + c] = -m[c * 4 + 2];
+            at[k][(size_t)c] = m[c * 4 + 3];
         }
         max_px = std::max(max_px, (size_t)v.cam.width * v.cam.height);
     }
-
-    std::vector<Sample> samples(T * K);
-    std::vector<uint32_t> counts(T, 0);
+    std::vector<Sample> samples(T * K), sky_samples;
+    std::vector<uint32_t> counts(T, 0), sky_counts;
+    Params sky_p = p;
+    sky_p.keep = std::min(K, 32);
     // Decoded a few at a time in parallel, about 2 GB of full images at once.
     const int B = (int)std::clamp<size_t>(2000000000ull / (max_px * 4), 1, 16);
-    for (int b0 = 0; b0 < N; b0 += B) {
-        const int nb = std::min(B, N - b0);
-        std::vector<Image> batch((size_t)nb);
-        spirula::parallel_for(nb, [&](int64_t lo, int64_t hi) {
-            for (int64_t k = lo; k < hi; ++k) {
-                const size_t i = (size_t)(b0 + k);
-                const int turns = i < ds.exif_quarter_turns.size() ? ds.exif_quarter_turns[i] : 0;
-                batch[(size_t)k] = read_image(ds.image_filenames[i], image_dir, p.shrink, turns, ds.widths[i],
-                                              ds.heights[i], p.black);
+    std::atomic<int> read{0};
+    std::atomic<bool> stop{false};
+    int planned = 0;
+    Params::Stage stage = Params::Stage::Read;
+    bool finding = p.find_sky != nullptr;
+    const std::vector<std::vector<uint16_t>> sees = coverage(views);
+    std::vector<uint8_t> taken(views.size(), 0);
+
+    // Stacks photos, their sky apart from the rest where it is known: from a
+    // mask file, or with `search` from find_sky. `done` gets each searched photo.
+    using Searched = std::function<void(int pick, const Image& im, const std::vector<uint8_t>& sky)>;
+    auto stack = [&](const std::vector<int>& picks, bool search, const Searched& done) {
+        const int N = (int)picks.size();
+        for (int b0 = 0; b0 < N && !stop; b0 += B) {
+            const int nb = std::min(B, N - b0);
+            std::vector<Image> batch((size_t)nb);
+            std::vector<std::vector<uint8_t>> sky((size_t)nb);
+            spirula::parallel_for(nb, [&](int64_t lo, int64_t hi) {
+                for (int64_t k = lo; k < hi && !stop; ++k) {
+                    const size_t i = (size_t)ds.train_indices[(size_t)picks[(size_t)(b0 + k)]];
+                    const int turns = i < ds.exif_quarter_turns.size() ? ds.exif_quarter_turns[i] : 0;
+                    Image& im = batch[(size_t)k];
+                    im = read_image(ds.image_filenames[i], image_dir, p.shrink, turns, ds.widths[i],
+                                    ds.heights[i], p.black);
+                    if (p.mask_class && !im.px.empty() && i < ds.mask_filenames.size() && !ds.mask_filenames[i].empty())
+                        apply_mask(im, ds.mask_filenames[i], turns, p.mask_class, sky[(size_t)k]);
+                    if (!search && p.progress && !p.progress(stage, ++read, planned)) stop = true;
+                }
+            }, (unsigned)spirula::omp_threads());
+            for (int k = 0; k < nb && !stop; ++k) {
+                const int pick = picks[(size_t)(b0 + k)];
+                Image& im = batch[(size_t)k];
+                std::vector<uint8_t>& s = sky[(size_t)k];
+                taken[(size_t)pick] = 1;
+                const bool ok = !im.px.empty();
+                if (search && ok && s.empty() && finding) {
+                    finding = p.find_sky(im.px.data(), im.w, im.h, s) && s.size() == (size_t)im.w * im.h;
+                    if (!finding) s.clear();
+                }
+                if (search && p.progress && !p.progress(stage, ++read, planned)) stop = true;
+                if (!ok) { ++res.left_out; continue; }
+                ++res.images;
+                const int id = ds.train_indices[(size_t)pick];
+                const View& v = views[(size_t)pick];
+                const bool some = std::any_of(s.begin(), s.end(), [](uint8_t c) { return c != 0; });
+                res.sky_searched += search;
+                res.sky_found += some;
+                if (done) done(pick, im, s);
+                if (!some) { stack_image(v, im, id, p, samples, counts); continue; }
+                if (sky_samples.empty()) {
+                    sky_samples.resize(T * (size_t)sky_p.keep);
+                    sky_counts.assign(T, 0);
+                }
+                stack_image(v, part_of(im, s, true), id, sky_p, sky_samples, sky_counts);
+                stack_image(v, part_of(im, s, false), id, p, samples, counts);
             }
-        }, (unsigned)spirula::omp_threads());
-        for (int k = 0; k < nb; ++k) {
-            if (batch[(size_t)k].px.empty()) { ++res.left_out; continue; }
-            stack_image(views[(size_t)(b0 + k)], batch[(size_t)k], b0 + k, p, samples, counts);
-            ++res.images;
+        }
+    };
+
+    const Vec3 up = mean_up(views);
+    const bool has_up = up != Vec3{};
+    if (finding && has_up) {
+        std::vector<std::vector<uint16_t>> high(views.size());
+        std::vector<Vec3> dir((size_t)kCoarseDirs);
+        std::vector<uint8_t> is_high((size_t)kCoarseDirs);
+        for (int d = 0; d < kCoarseDirs; ++d) {
+            const Vec3 w = dir[(size_t)d] = coarse_dir(d);
+            // A photo that stays lower than this shows next to no sky.
+            is_high[(size_t)d] = w[0] * up[0] + w[1] * up[1] + w[2] * up[2] > std::sin(10 * kPi / 180);
+        }
+        int able = 0;
+        for (size_t i = 0; i < views.size(); ++i) {
+            for (const uint16_t d : sees[i]) if (is_high[d]) high[i].push_back(d);
+            able += !high[i].empty();
+        }
+        planned = std::min(able, p.sky_photos);
+        stage = Params::Stage::Search;
+        stop = p.progress && !p.progress(stage, 0, planned);
+        SkyPicker picker(high, coarse_area(), at, p.sky_photos);
+        while (!stop && finding) {
+            const std::vector<int> picks = picker.next();
+            if (picks.empty()) break;
+            stack(picks, true, [&](int pick, const Image& im, const std::vector<uint8_t>& sky) {
+                std::vector<uint16_t> in;
+                const View& v = views[(size_t)pick];
+                for (const uint16_t d : high[(size_t)pick]) {
+                    double px[2];
+                    if (sky.empty() || !pixel_along(v, dir[d], px)) continue;
+                    const int x = std::clamp((int)(px[0] * im.w / v.cam.width), 0, im.w - 1);
+                    const int y = std::clamp((int)(px[1] * im.h / v.cam.height), 0, im.h - 1);
+                    if (sky[(size_t)y * im.w + x]) in.push_back(d);
+                }
+                picker.searched(pick, in);
+            });
         }
     }
+    std::vector<int> picks;
+    if (p.views > 0) picks = pick_views(sees, at, p.views, taken);
+    else for (size_t k = 0; k < views.size(); ++k) if (!taken[k]) picks.push_back((int)k);
+    planned = (int)picks.size();
+    stage = read > 0 ? Params::Stage::More : Params::Stage::Read;
+    read = 0;
+    if (!stop && p.progress && !p.progress(stage, 0, planned)) stop = true;
+    stack(picks, false, nullptr);
+    if (stop) return Result{};
     if (res.images == 0) return res;
 
     std::vector<Stat> st = stats(samples, counts, p, nullptr);
-    if (p.vignette) fit_vignetting(samples, counts, p, st);
+    std::vector<float> lift;
+    if (p.vignette) lift = fit_vignetting(samples, counts, p, st);
     samples = {};
+    if (!sky_samples.empty()) {
+        const std::vector<Stat> sky = stats(sky_samples, sky_counts, sky_p, lift.empty() ? nullptr : &lift);
+        sky_samples = {};
+        std::vector<Dir> dirs(T);
+        std::vector<float> area(T);
+        for (size_t t = 0; t < T; ++t) {
+            const int r = (int)(t % ((size_t)F * F));
+            dirs[t] = cube_dir((int)(t / ((size_t)F * F)), 2 * (r % F + 0.5) / F - 1, 2 * (r / F + 0.5) / F - 1);
+            area[t] = (float)solid_angle(F, r % F, r / F);
+        }
+        if (has_up) res.sky_seen = sky_first(st, sky, dirs, area, up, p.lower);
+        // Too little sky to go by, or no telling up: whatever is seen most.
+        for (size_t t = 0; t < T && res.sky_seen == 0; ++t)
+            if (sky[t].views > st[t].views) st[t] = sky[t];
+    }
 
     double seen = 0, agree = 0;
     for (size_t t = 0; t < T; ++t) {
@@ -604,43 +872,34 @@ Result build(const ParsedDataset& ds, const std::string& image_dir, const Params
     res.seen = seen / (4 * kPi);
     res.agreement = seen > 0 ? agree / seen : 0;
 
-    const Field field = p.smooth > 0 ? smooth_field(st, F, p.smooth * kPi / 180) : median_field(st, F);
-    const int S = field.face;
+    const Field field = smooth_field(st, F, p.smooth * kPi / 180);
+    const int S = field.face, B2 = S + 2;
 
-    // Equirectangular in the dataset frame: longitude atan2(x, z) across,
-    // latitude atan2(y, sqrt(x^2 + z^2)) down, as background.webp.
+    // Equirectangular, laid out as background.webp with the same `y_up`.
+    res.y_up = p.y_up;
     res.width = std::max(p.width, 2);
     res.height = res.width / 2;
-    res.rgba.assign((size_t)res.width * res.height * 4, 0);
+    res.rgb.resize((size_t)res.width * res.height * 3);
     spirula::parallel_for(res.height, [&](int64_t lo, int64_t hi) {
         for (int64_t py = lo; py < hi; ++py)
             for (int px = 0; px < res.width; ++px) {
                 const double lat = (0.5 - (py + 0.5) / res.height) * kPi;
                 const double lon = ((px + 0.5) / res.width - 0.5) * 2 * kPi;
-                const Vec3 d = {std::cos(lat) * std::sin(lon), std::sin(lat), std::cos(lat) * std::cos(lon)};
+                const Vec3 e = {std::cos(lat) * std::sin(lon), std::sin(lat), std::cos(lat) * std::cos(lon)};
                 double u, v;
-                const int f = face_uv(d, u, v);
-                const double x = std::clamp((u + 1) * 0.5 * S - 0.5, 0.0, S - 1.0);
-                const double y = std::clamp((v + 1) * 0.5 * S - 0.5, 0.0, S - 1.0);
-                const int x0 = std::min((int)x, S - 2), y0 = std::min((int)y, S - 2);
-                const double fx = x - x0, fy = y - y0;
-                const size_t base = (size_t)f * S * S;
-                const size_t tap[4] = {base + (size_t)y0 * S + x0, base + (size_t)y0 * S + x0 + 1,
-                                       base + (size_t)(y0 + 1) * S + x0, base + (size_t)(y0 + 1) * S + x0 + 1};
-                const double w[4] = {(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
-                double total = 0, acc[3] = {};
-                for (int q = 0; q < 4; ++q) {
-                    if (!field.seen[tap[q]] || w[q] <= 0) continue;
-                    total += w[q];
-                    for (int k = 0; k < 3; ++k) acc[k] += w[q] * field.v[tap[q]][(size_t)k];
-                }
-                if (total <= 0) continue;
-                const float m[3] = {(float)(acc[0] / total), (float)(acc[1] / total), (float)(acc[2] / total)};
-                float rgb[3];
+                const int f = face_uv(p.y_up ? Vec3{-e[0], -e[2], e[1]} : e, u, v);
+                const double x = (u + 1) * 0.5 * S + 0.5, y = (v + 1) * 0.5 * S + 0.5;
+                const int x0 = std::min((int)x, S), y0 = std::min((int)y, S);
+                const float fx = (float)(x - x0), fy = (float)(y - y0);
+                const auto* tap = &field.v[((size_t)f * B2 + y0) * B2 + x0];
+                float m[3], rgb[3];
+                for (int k = 0; k < 3; ++k)
+                    m[k] = (1 - fy) * ((1 - fx) * tap[0][k] + fx * tap[1][k]) +
+                           fy * ((1 - fx) * tap[B2][k] + fx * tap[B2 + 1][k]);
                 feature_to_srgb(m, rgb);
-                uint8_t* o = &res.rgba[((size_t)py * res.width + px) * 4];
-                for (int k = 0; k < 3; ++k) o[k] = (uint8_t)std::clamp(rgb[k] * 255.0f + 0.5f, 0.0f, 255.0f);
-                o[3] = 255;
+                for (int k = 0; k < 3; ++k)
+                    res.rgb[((size_t)py * res.width + px) * 3 + k] =
+                        (uint8_t)std::clamp(rgb[k] * 255.0f + 0.5f, 0.0f, 255.0f);
             }
     }, (unsigned)spirula::omp_threads());
     res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -650,30 +909,18 @@ Result build(const ParsedDataset& ds, const std::string& image_dir, const Params
 std::vector<float> colors_along(const Result& r, const float* dirs, int n, int transfer,
                                 bool is_linear) {
     std::vector<float> out(3 * (size_t)n, 0.0f);
-    if (r.rgba.empty()) return out;
-    std::vector<uint8_t> hit((size_t)n, 0);
-    double mean[3] = {};
-    int hits = 0;
+    if (r.rgb.empty()) return out;
     for (int k = 0; k < n; ++k) {
-        const float* d = dirs + 3 * (size_t)k;
+        const Vec3 d = image_axes({dirs[3 * k], dirs[3 * k + 1], dirs[3 * k + 2]}, r.y_up);
         const double lon = std::atan2(d[0], d[2]), lat = std::atan2(d[1], std::hypot(d[0], d[2]));
         // The nearest pixel will do: the map is smooth over many of them.
         const int x = std::clamp((int)((lon / (2 * kPi) + 0.5) * r.width), 0, r.width - 1);
         const int y = std::clamp((int)((0.5 - lat / kPi) * r.height), 0, r.height - 1);
-        const uint8_t* s = &r.rgba[((size_t)y * r.width + x) * 4];
-        if (s[3] < 128) continue;
-        hit[(size_t)k] = 1;
-        ++hits;
-        for (int c = 0; c < 3; ++c) {
-            const float v = colorspace::display_to_working(
+        const uint8_t* s = &r.rgb[((size_t)y * r.width + x) * 3];
+        for (int c = 0; c < 3; ++c)
+            out[3 * (size_t)k + c] = colorspace::display_to_working(
                 s[c] / 255.0f, (colorspace::Transfer)transfer, is_linear) - 0.5f;
-            out[3 * (size_t)k + c] = v;
-            mean[c] += v;
-        }
     }
-    for (int k = 0; k < n && hits > 0; ++k)
-        for (int c = 0; c < 3 && !hit[(size_t)k]; ++c)
-            out[3 * (size_t)k + c] = (float)(mean[c] / hits);
     return out;
 }
 

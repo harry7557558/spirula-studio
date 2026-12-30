@@ -289,6 +289,7 @@ ignored pixels -- so half-transparent splats cost more; a segment keeps
 `background_mode`. A skybox therefore needs segments that train it
 (`preserve_background`) to be used with a draw; without them the draw is turned
 off, whatever the preset or the setting says, since it would hide the skybox.
+The same goes for masks that mark no segment anywhere. The log says when and why.
 `pseudorandom` suppresses harder than `noise`, `random` more gently. The viewer
 has no mask: `rgb` shows the draw as flat grey, or `background_mode` when the
 run trains segments, and `rgb_raw` the step's draw.

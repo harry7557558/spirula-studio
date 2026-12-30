@@ -223,7 +223,7 @@ if(SS_BUILD_SAM)
     list(APPEND SS_TOOL_LIBS ss_metric3d ss_moge ss_marigold ss_ssnet ss_roma)
 
     # ---- LPIPS in the eval pass, installed into TrainerCore by Main.cpp ----
-    list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/EvalLpips.cpp)
+    list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/EvalLpips.cpp ${SS_SRC}/app/SkyFinder.cpp)
     list(APPEND SS_TOOL_DEFS SS_HAVE_LPIPS=1)
     list(APPEND SS_TOOL_LIBS ss_lpips)
 endif()
