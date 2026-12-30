@@ -304,6 +304,48 @@ static bool checkNarrowParallaxSchur() {
     return ok;
 }
 
+static bool checkOrphanedNodesAndSaturatedDamping() {
+    // Connected graph whose extra camera and point underflow to zero FP32 Hessian diagonal.
+    GlobalPositionProblem underflow;
+    underflow.cameras = {{0, 0, 0}, {1, 0, 0}, {3, -2, 1}};
+    underflow.points = {{0.3, 0.1, 2.0}, {7, -5, 4}};
+    underflow.observations = {
+        {0, 0, Vec3{0.3, 0.1, 2.0}.normalized(), 1},
+        {1, 0, Vec3{-0.7, 0.1, 2.0}.normalized(), 1},
+        {2, 0, Vec3{-2.7, 2.1, 1.0}.normalized(), 1e-25},
+        {0, 1, Vec3{7, -5, 4}.normalized(), 1e-25},
+        {1, 1, Vec3{6, -5, 4}.normalized(), 1e-25}};
+    underflow.log_scales = {0, 0, -20, -20, -20};
+    GlobalPositionOptions opt;
+    opt.max_iterations = 40;
+    opt.cg_iterations = 80;
+    const Vec3 dead_cam = underflow.cameras[2], dead_pt = underflow.points[1];
+    const auto dead_res = solveGlobalPositionGpu(underflow, opt);
+    const bool dead_ok = std::isfinite(dead_res.final_cost) &&
+        (underflow.cameras[2] - dead_cam).norm() == 0.0 &&
+        (underflow.points[1] - dead_pt).norm() == 0.0;
+    std::printf("GPU zero-support nodes pinned: %s\n", dead_ok ? "PASS" : "FAIL");
+
+    // Re-solving with saturated damping stops after the first rejected step.
+    GlobalPositionProblem stuck;
+    stuck.cameras = {{0, 0, 0}, {1, 0, 0}};
+    stuck.points = {{0.3, 0.1, 2.0}};
+    stuck.observations = {{0, 0, Vec3{0.3, 0.1, 2.0}.normalized(), 1},
+                          {1, 0, Vec3{-0.9, -0.4, 1.5}.normalized(), 1}};
+    stuck.log_scales = {0, 0};
+    GlobalPositionOptions solve_opt = opt;
+    solveGlobalPositionGpu(stuck, solve_opt);
+    GlobalPositionOptions sat_opt = opt;
+    sat_opt.initial_damping = 1e12;
+    sat_opt.max_iterations = 50;
+    const auto sat_res = solveGlobalPositionGpu(stuck, sat_opt);
+    const bool sat_ok = std::isfinite(sat_res.final_cost) && sat_res.accepted == 0 &&
+                        sat_res.iterations == 1;
+    std::printf("GPU saturated damping early stop (iters=%d): %s\n",
+                sat_res.iterations, sat_ok ? "PASS" : "FAIL");
+    return dead_ok && sat_ok;
+}
+
 static int testGlobalPositionGpu(int, char**) {
     const std::vector<Vec3> truth = {{0, 0, 0}, {1, 0.1, 0.05}, {0.1, 1, 0.1},
                                      {0.8, 0.9, 0.2}, {0.4, -0.3, 0.3}};
@@ -394,7 +436,8 @@ static int testGlobalPositionGpu(int, char**) {
                 long_actual.final_cost, long_ok ? "PASS" : "FAIL");
     return checkSingleStep(false) && checkSingleStep(true) && checkRigPositioning() &&
            checkPositionPriorsGpu() && checkGpuReduction() && checkGpuNormalization() &&
-           checkSolveAgainWithPriors() && checkNarrowParallaxSchur() && ok && long_ok ? 0 : 1;
+           checkSolveAgainWithPriors() && checkNarrowParallaxSchur() &&
+           checkOrphanedNodesAndSaturatedDamping() && ok && long_ok ? 0 : 1;
 }
 
 int main(int argc, char** argv) { return sfmTestMain(argc, argv, testGlobalPositionGpu); }
