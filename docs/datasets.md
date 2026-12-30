@@ -514,6 +514,10 @@ Two paths, both gathering per destination pixel:
 
 ## The split
 
+[InstantGS](notes/instantgs.md#cameras-and-insv) supports native fisheye
+training. It selects uniform faces when fisheye splitting is enabled
+or when the dataset contains an equisolid lens.
+
 A wide camera is rendered as pinhole faces, one per frame of a fixed table:
 five around the optical axis for a fisheye (front, +x, +y, -x, -y), the six
 cube faces for a panorama. **Never more than one face per frame.** A frame is

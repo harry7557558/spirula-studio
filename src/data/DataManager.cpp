@@ -6,6 +6,7 @@
 #include "core/DistanceTransform.h"
 #include "core/ExrImage.h"
 #include "core/HardwareThreads.h"
+#include "core/HostMemory.h"
 #include "core/ImageOrient.h"
 #include "core/TiffImage.h"
 #include "data/DownscaleCache.h"
@@ -99,11 +100,19 @@ public:
 
     // pop() with a deadline, so a consumer can check on the decode workers
     // instead of blocking forever behind one that is parked on a file error.
-    Pop pop_for(T& out, std::chrono::milliseconds wait) {
+    template<class Publish>
+    void publish(Publish fn) {
+        std::lock_guard<std::mutex> lk(_m);
+        fn();
+        _cv_not_empty.notify_one();
+    }
+
+    template<class Ready>
+    Pop pop_for(T& out, std::chrono::milliseconds wait, Ready ready) {
         std::unique_lock<std::mutex> lk(_m);
-        if (!_cv_not_empty.wait_for(lk, wait, [&]{ return _closed || !_q.empty(); }))
+        if (!_cv_not_empty.wait_for(lk, wait, [&]{ return _closed || (!_q.empty() && ready(_q.front())); }))
             return Pop::Timeout;
-        if (_q.empty()) return Pop::Closed;
+        if (_q.empty() || !ready(_q.front())) return Pop::Closed;
         out = std::move(_q.front());
         _q.pop_front();
         _cv_not_full.notify_one();
@@ -168,6 +177,7 @@ struct IndexGroup {
 // One homogeneous sub-batch of a training step: a group index plus the
 // dataset-global image indices drawn from that group.
 struct SubBatchSpec {
+    unsigned precompute_maps = 0, release_maps = 0;
     int32_t              group = 0;   // index into the train IndexGroup vector
     std::vector<int32_t> picks;       // dataset-global image indices
     int32_t              divisor = 1; // progressive resolution of its epoch
@@ -176,6 +186,33 @@ struct SubBatchSpec {
 // single sub-batch; cross-group remainder packing produces multi-sub-batch
 // (heterogeneous) steps. See TrainStep in DataManager.h.
 using StepSpec = std::vector<SubBatchSpec>;
+
+// InstantGS batches are homogeneous. Keep pixels and heap-backed pick lists out of the plan.
+struct PlannedStep {
+    static constexpr int max_views = 32;
+    std::array<int32_t, max_views> picks{};
+    int32_t group, divisor;
+    uint8_t count;
+    uint32_t precompute_maps = 0, release_maps = 0;
+
+    explicit PlannedStep(const SubBatchSpec& s)
+        : group(s.group), divisor(s.divisor), count(static_cast<uint8_t>(s.picks.size())) {
+        if (s.picks.size() > picks.size())
+            throw std::logic_error("DataManager: camera plan exceeds batch capacity");
+        std::copy(s.picks.begin(), s.picks.end(), picks.begin());
+    }
+
+    StepSpec unpack() const {
+        StepSpec step(1);
+        auto& s = step.front();
+        s.group = group;
+        s.divisor = divisor;
+        s.precompute_maps = precompute_maps;
+        s.release_maps = release_maps;
+        s.picks.assign(picks.begin(), picks.begin() + count);
+        return step;
+    }
+};
 
 // ===========================================================================
 // Image decoders
@@ -979,8 +1016,24 @@ PixelDType probe_pixel_dtype(const std::string& path,
 
 
 // ===========================================================================
-// DecodedBatch::build_views
+// DecodedBatch
 // ===========================================================================
+void DecodedBatch::post_camera_indices(std::vector<int32_t>& ids) const {
+    ids.resize(num);
+    for (int j = 0; j < input_num; ++j)
+        for (int k = 0; k < K; ++k)
+            ids[j * K + k] = post_offsets[j] + k;
+}
+
+// The schedule tracks one bit per input. Each rendered face owns a separate map.
+unsigned DecodedBatch::face_map_mask(unsigned inputs) const {
+    if (K == 1) return inputs;
+    unsigned faces = 0;
+    for (int j = 0; j < num && j < std::numeric_limits<unsigned>::digits; ++j)
+        faces |= ((inputs >> (j / K)) & 1u) << j;
+    return faces;
+}
+
 void DecodedBatch::build_views() {
     // Start from nothing. A batch is a reused object -- the prefetch pools
     // recycle their slots and the preview keeps one static batch across
@@ -1085,6 +1138,7 @@ public:
     void set_view_stats(std::vector<float> cam_sum, std::vector<uint32_t> cam_cnt);
 
     int last_train_divisor() const { return _last_train_divisor.load(); }
+    int planned_camera_steps() const { return int(_plan.size()); }
 
     int max_face_passes() const {
         int n = 1;
@@ -1206,6 +1260,7 @@ private:
     // end the schedule is rebuilt (reshuffled) for the next epoch. Built by
     // build_train_schedule_locked() under _sampling_mu.
     std::vector<StepSpec>     _train_schedule;
+    std::vector<PlannedStep>  _plan;
     size_t                    _train_sched_cursor = 0;
     int64_t                   _issued = 0;   // steps handed out since first_step
     std::atomic<int>          _last_train_divisor{1};
@@ -1225,6 +1280,8 @@ private:
     std::thread               _cpu_filler;
 
     // ---- DISK mode: prefetch pipeline ------------------------------------
+    struct DiskStep : TrainStep { bool ready = false; };
+    using StepQueue = BoundedQueue<std::shared_ptr<DiskStep>>;
     struct DecodeJob {
         int64_t              batch_id   = 0;
         int32_t              slot       = 0;   // row inside batch buffer
@@ -1232,7 +1289,7 @@ private:
         std::shared_ptr<DecodedBatch>     batch;
         std::shared_ptr<std::atomic<int>> remaining;  // decrement on done
         // The last completing job publishes the step.
-        std::shared_ptr<TrainStep>                   step;
+        std::shared_ptr<DiskStep> step;
     };
 
     bool _disk_started = false;
@@ -1249,7 +1306,7 @@ private:
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_mask;
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_depth;
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_normal;
-    std::unique_ptr<BoundedQueue<std::shared_ptr<TrainStep>>>    _q_ready_train;
+    std::unique_ptr<StepQueue> _q_ready_train;
 
     std::vector<std::thread> _workers;
     std::thread              _scheduler;
@@ -1331,6 +1388,7 @@ private:
     // (non-warp groups only) across resolutions into <=B-image steps. Caller
     // must hold _sampling_mu.
     void build_train_schedule_locked();
+    void plan_train_steps();
     std::vector<float> view_weights_locked() const;
     // Return the next scheduled step, rebuilding the schedule at epoch
     // boundaries. Thread-safe (locks _sampling_mu).
@@ -1526,6 +1584,8 @@ DataManagerImpl::DataManagerImpl(
     {
         std::lock_guard<std::mutex> lk(_sampling_mu);
         build_train_schedule_locked();
+        if (!_cfg.deficit_sampling && !_cfg.fetch_only && _cfg.planned_steps > 0)
+            plan_train_steps();
     }
 
     if (_cfg.fetch_only) return;
@@ -2294,7 +2354,9 @@ void DataManagerImpl::build_train_schedule_locked() {
     _train_sched_cursor = 0;
     if (_train_groups.empty()) return;
 
-    const int B = std::max(1, _cfg.train_batch_size);
+    const int64_t at = _cfg.first_step + _issued;
+    const int B = std::max(1, _cfg.batch_stages.empty() ? _cfg.train_batch_size
+        : progressive::divisor_at(_cfg.batch_stages, at));
 
     // Fresh shuffle of every group for this epoch.
     for (auto& g : _train_groups)
@@ -2364,7 +2426,7 @@ void DataManagerImpl::build_train_schedule_locked() {
             s.group = (int32_t)gi;
             s.picks.reserve(n - off);
             for (size_t t = off; t < n; ++t) s.picks.push_back(idx[t]);
-            if (_train_groups[gi].K > 1 || _train_groups[gi].redistort)
+            if (!_cfg.batch_stages.empty() || _train_groups[gi].K > 1 || _train_groups[gi].redistort)
                 _train_schedule.push_back(StepSpec{ std::move(s) });
             else
                 remainders.push_back(std::move(s));
@@ -2405,8 +2467,10 @@ void DataManagerImpl::build_train_schedule_locked() {
     // One divisor per epoch, so each image trains equally often at each size. An
     // epoch that would cross a stage switch ends at it, which keeps the switch on
     // its planned step after a mid-epoch resume or a pass of uneven length.
-    const int64_t at = _cfg.first_step + _issued;
     const int divisor = progressive::divisor_at(_cfg.resolution_stages, at);
+    for (const auto& [first, batch] : _cfg.batch_stages)
+        if (first > at && (int64_t)_train_schedule.size() > first - at)
+            _train_schedule.resize((size_t)(first - at));
     for (const auto& [first, d] : _cfg.resolution_stages)
         if (first > at) {
             if ((int64_t)_train_schedule.size() > first - at) _train_schedule.resize((size_t)(first - at));
@@ -2414,9 +2478,68 @@ void DataManagerImpl::build_train_schedule_locked() {
         }
     for (auto& step : _train_schedule)
         for (auto& sub : step) sub.divisor = divisor;
-    // CPU mode builds schedules only while its filler, the one reading these rows, is idle.
-    for (auto it = _rgb_cache_scaled.begin(); it != _rgb_cache_scaled.end();)
-        it = it->first > divisor ? _rgb_cache_scaled.erase(it) : std::next(it);
+}
+
+// Preplan indices only. Pixel storage stays in the bounded CPU/disk pipeline.
+void DataManagerImpl::plan_train_steps() {
+    const auto count = int64_t(_cfg.planned_steps) - _cfg.first_step;
+    if (count <= 0 || _train_schedule.empty()) return;
+    if (_cfg.batch_stages.empty()) {
+        if (_cfg.train_batch_size > PlannedStep::max_views ||
+            (_cfg.train_batch_size > 1 && _train_groups.size() > 1)) return;
+    }
+    for (const auto& stage : _cfg.batch_stages)
+        if (stage.second > PlannedStep::max_views) return;
+
+    struct Use { int first = -1, last = -1; };
+    const size_t views = _cfg.frequency_period > 0 ? _image_filenames.size() : 0;
+    const size_t available = spirula::availableRamBytes();
+    const size_t budget = available ? std::min<size_t>(256ull << 20, available / 8) : 32ull << 20;
+    if (views > budget / sizeof(Use) ||
+        uint64_t(count) > (budget - views * sizeof(Use)) / sizeof(PlannedStep)) return;
+
+    _plan.reserve(count);
+    for (;;) {
+        for (const auto& step : _train_schedule) {
+            if (step.size() != 1)
+                throw std::logic_error("DataManager: expected a homogeneous camera batch");
+            _plan.emplace_back(step.front());
+            if (int64_t(_plan.size()) == count) break;
+        }
+        if (int64_t(_plan.size()) == count) break;
+        _issued = _plan.size();
+        build_train_schedule_locked();
+    }
+    _issued = 0;
+    _train_schedule.clear();
+    _train_sched_cursor = 0;
+    if (!views) return;
+
+    // Map lifetimes end at resolution switches. The frequency probe uses one-based steps.
+    std::vector<Use> uses(views);
+    const int end = int(std::min(count, int64_t(_cfg.frequency_end) - _cfg.first_step));
+    for (int begin = 0; begin < end;) {
+        int next = begin;
+        while (next < end && _plan[next].divisor == _plan[begin].divisor) {
+            const auto& s = _plan[next];
+            const bool probe = (_cfg.first_step + next + 1) % _cfg.frequency_period == 0;
+            for (int j = 0; j < s.count; ++j) {
+                auto& use = uses[s.picks[j]];
+                if (use.first < begin) use = {next, -1};
+                if (probe) use.last = next;
+            }
+            ++next;
+        }
+        for (int i = begin; i < next; ++i) {
+            auto& s = _plan[i];
+            for (int j = 0; j < s.count; ++j) {
+                const auto& use = uses[s.picks[j]];
+                if (i == use.first && i < use.last) s.precompute_maps |= 1u << j;
+                if (i == use.last) s.release_maps |= 1u << j;
+            }
+        }
+        begin = next;
+    }
 }
 
 // One draw weight per input image from the post-split view stats; empty when
@@ -2460,10 +2583,20 @@ StepSpec DataManagerImpl::next_train_step_spec() {
     std::lock_guard<std::mutex> lk(_sampling_mu);
     if (_train_groups.empty())
         throw std::runtime_error("DataManager: no training indices configured");
-    if (_train_sched_cursor >= _train_schedule.size())
-        build_train_schedule_locked();   // next epoch
+    StepSpec spec;
+    if (_issued < int64_t(_plan.size())) {
+        spec = _plan[_issued].unpack();
+    } else {
+        if (_train_sched_cursor >= _train_schedule.size())
+            build_train_schedule_locked();
+        spec = _train_schedule[_train_sched_cursor++];
+    }
     ++_issued;
-    return _train_schedule[_train_sched_cursor++];
+    if (_cfg.cache_mode == CacheMode::CPU && !spec.empty()) {
+        for (auto it = _rgb_cache_scaled.begin(); it != _rgb_cache_scaled.end();)
+            it = it->first > spec.front().divisor ? _rgb_cache_scaled.erase(it) : std::next(it);
+    }
+    return spec;
 }
 
 // The step after the one handed out is filled while the caller trains on it.
@@ -2524,6 +2657,8 @@ void DataManagerImpl::fill_cpu_step(TrainStep& st, const StepSpec& spec) {
         DecodedBatch& b = *st.subs[i];
         allocate_batch(b, _train_groups[spec[i].group], spec[i].picks, spec[i].divisor,
                        /*zero_pixels=*/false);
+        b.precompute_maps = spec[i].precompute_maps;
+        b.release_maps = spec[i].release_maps;
         fill_batch_from_cache(b);
         b.build_views();
     }
@@ -2534,7 +2669,26 @@ void DataManagerImpl::fill_cpu_step(TrainStep& st, const StepSpec& spec) {
 // DISK mode pipeline
 // ===========================================================================
 void DataManagerImpl::start_disk_pipeline() {
-    int prefetch = std::max(1, _cfg.prefetch_batches);
+    int prefetch = _cfg.prefetch_batches > 0 ? _cfg.prefetch_batches : 4;
+    if (!_plan.empty() && _cfg.prefetch_batches == 0) {
+        // Ordered slots include work still decoding. Leave enough slots for the RGB workers.
+        const int batch = std::max(1, _cfg.train_batch_size);
+        const int lanes = std::min(_cfg.workers_rgb, int(spirula::hardware_threads()));
+        const int target = (lanes + batch - 1) / batch;
+        size_t largest = 1;
+        for (const auto& g : _train_groups) {
+            size_t component = 1;
+            for (int i : g.indices)
+                component = std::max(component, size_t(pixel_dtype_size(_rgb_dtype[i])));
+            const size_t rgb = size_t(g.width) * g.height * 3 * component;
+            const size_t aux = size_t(g.mask_w) * g.mask_h + 2ull * g.depth_w * g.depth_h +
+                               3ull * g.normal_w * g.normal_h;
+            // Full images, decode scratch and buffers across the modality pools.
+            largest = std::max(largest, (3 * rgb + 2 * aux) * batch);
+        }
+        const size_t budget = std::min<size_t>(size_t(3) << 30, spirula::availableRamBytes() / 8);
+        prefetch = std::max(prefetch, int(std::min<size_t>(target, budget / largest)));
+    }
     // Job queues are sized generously — each batch enqueues B jobs per
     // modality so cap = prefetch * batch_size keeps the scheduler from
     // running ahead of the consumer.
@@ -2543,7 +2697,7 @@ void DataManagerImpl::start_disk_pipeline() {
     _q_mask   = std::make_unique<BoundedQueue<DecodeJob>>((size_t)job_cap);
     _q_depth  = std::make_unique<BoundedQueue<DecodeJob>>((size_t)job_cap);
     _q_normal = std::make_unique<BoundedQueue<DecodeJob>>((size_t)job_cap);
-    _q_ready_train = std::make_unique<BoundedQueue<std::shared_ptr<TrainStep>>>((size_t)prefetch);
+    _q_ready_train = std::make_unique<StepQueue>((size_t)prefetch);
 
     int n_rgb_workers = std::max(1, _cfg.workers_rgb);
     for (int t = 0; t < n_rgb_workers; ++t)
@@ -2718,7 +2872,12 @@ void DataManagerImpl::publish_if_done(DecodeJob& job) {
     // took the counter to zero: we own publishing.
     if (job.remaining->fetch_sub(1) != 1) return;
     for (auto& sub : job.step->subs) sub->build_views();
-    _q_ready_train->push(std::move(job.step));
+    if (!_plan.empty())
+        _q_ready_train->publish([&]{ job.step->ready = true; });
+    else {
+        job.step->ready = true;
+        _q_ready_train->push(std::move(job.step));
+    }
 }
 
 
@@ -2726,7 +2885,7 @@ void DataManagerImpl::publish_if_done(DecodeJob& job) {
 // drives it to zero publishes the TrainStep. RGB is always queued, so it cannot
 // reach zero before every job is queued.
 void DataManagerImpl::enqueue_step(const StepSpec& spec) {
-    auto stepp = std::make_shared<TrainStep>();
+    auto stepp = std::make_shared<DiskStep>();
     stepp->subs.resize(spec.size());
 
     int per_image = 1;
@@ -2743,6 +2902,8 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
     for (size_t i = 0; i < spec.size(); ++i) {
         stepp->subs[i] = std::make_shared<DecodedBatch>();
         allocate_batch(*stepp->subs[i], _train_groups[spec[i].group], spec[i].picks, spec[i].divisor);
+        stepp->subs[i]->precompute_maps = spec[i].precompute_maps;
+        stepp->subs[i]->release_maps = spec[i].release_maps;
     }
 
     auto decrement_absent = [&]() {
@@ -2787,6 +2948,8 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
     for (auto& jb : mask_jobs)   if (!_q_mask->push(std::move(jb))) return;
     for (auto& jb : depth_jobs)  if (!_q_depth->push(std::move(jb))) return;
     for (auto& jb : normal_jobs) if (!_q_normal->push(std::move(jb))) return;
+    // Planned statistics belong to a specific iteration, regardless of decode order.
+    if (!_plan.empty()) _q_ready_train->push(std::move(stepp));
 }
 
 
@@ -2799,13 +2962,14 @@ const TrainStep& DataManagerImpl::next_train_step() {
     if (_cfg.cache_mode == CacheMode::CPU) {
         return next_step_cpu();
     }
-    std::shared_ptr<TrainStep> s;
+    std::shared_ptr<DiskStep> s;
     for (;;) {
-        auto r = _q_ready_train->pop_for(s, std::chrono::milliseconds(100));
-        if (r == BoundedQueue<std::shared_ptr<TrainStep>>::Pop::Ok) break;
+        auto r = _q_ready_train->pop_for(s, std::chrono::milliseconds(100),
+                                          [](const auto& step){ return step->ready; });
+        if (r == StepQueue::Pop::Ok) break;
         std::string err = data_error();
         if (!err.empty()) throw DataDecodeError(err);
-        if (r == BoundedQueue<std::shared_ptr<TrainStep>>::Pop::Closed)
+        if (r == StepQueue::Pop::Closed)
             throw std::runtime_error("DataManager: train prefetch queue closed");
     }
     _last_train_step_held = s;
@@ -2943,6 +3107,7 @@ bool      DataManager::has_normals()    const              { return _impl->has_n
 int64_t   DataManager::max_input_batch_size() const         { return _impl->max_input_batch_size(); }
 int       DataManager::max_face_passes() const              { return _impl->max_face_passes(); }
 int       DataManager::last_train_divisor() const           { return _impl->last_train_divisor(); }
+int       DataManager::planned_camera_steps() const         { return _impl->planned_camera_steps(); }
 void      DataManager::set_view_stats(std::vector<float> cam_sum, std::vector<uint32_t> cam_cnt) {
     _impl->set_view_stats(std::move(cam_sum), std::move(cam_cnt));
 }

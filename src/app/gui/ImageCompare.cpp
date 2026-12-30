@@ -350,7 +350,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
     spirula::TrainerSession& s = *_session;
     out.step = s.cur_step.load();
 
-    const int sh_deg = out.step / std::max(s.cfg.sh_degree_warmup_every, 1);
+    const int sh_deg = spirula::scheduled_sh_degree(out.step, s.cfg.sh_degree_warmup_every, train_sh_steps(s.cfg));
     out.mark_segments = !train_mask_is_segment_and_ignore(s.cfg);
     // Members, not locals: a 4K pair is ~200 MB of readback, and freshly
     // mapped scratch is faulted in and zeroed by the kernel on every job.

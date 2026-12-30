@@ -33,6 +33,7 @@ struct ViewerRenderConfig {
     std::string primitive = "3dgs";
     bool  packed = false;
     int   sh_degree_warmup_every = 1000;
+    std::array<int, 3> sh_steps{-1,-1,-1};
     std::optional<float> relative_scale;
     // Median-depth buffers are rendered only when a median loss is
     // configured; requesting them otherwise 400s.

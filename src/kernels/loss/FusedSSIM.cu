@@ -9,10 +9,15 @@
 #include "kernels/loss/FusedSSIM.cuh"
 #include "kernels/loss/PerPixelLoss.cuh"  // SsimLossMapMode
 #include "core/PixelFormat.h"
+#include "backend/api/InstantImage.h"
+#ifdef SS_INSTANTGS
+#include "external/instantgs/common/launch_graph.h"
+#endif
 
 
 #include <cooperative_groups.h>
 #include <algorithm>
+#include <deque>
 #include <type_traits>
 #include <iostream>
 
@@ -108,7 +113,7 @@ __device__ __forceinline__ bool get_pix_value(
     const uint8_t* img,
     int b, int y, int x,
     int B_mask, int H_mask, int W_mask,
-    int H, int W
+    int H, int W, bool foreground_only = false
 ) {
     if (img == nullptr)
         return true;  // not masked
@@ -124,7 +129,8 @@ __device__ __forceinline__ bool get_pix_value(
         xs = max(0, min(W_mask - 1, (int)floorf(u + 0.5f)));
         ys = max(0, min(H_mask - 1, (int)floorf(v + 0.5f)));
     }
-    return (img[b * H_mask * W_mask + ys * W_mask + xs] & 1) != 0;
+    const auto label = img[b * H_mask * W_mask + ys * W_mask + xs];
+    return foreground_only ? label == 1 : (label & 1) != 0;
 }
 
 // An image the memory-efficient kernel reads, in the form it is stored in.
@@ -179,6 +185,15 @@ __constant__ float cGaussSum = 0.9999999f;
 #define COV_T 16
 #define COV_S (COV_T + 2 * HALO)
 
+// Keep tile coordinates fixed. Both passes and mask normalization use the same taps.
+template<int Radius>
+__device__ __forceinline__ float ssim_tap(int distance) {
+    if constexpr (Radius == 1)
+        return distance == 0 ? 0.384397341753f : 0.307801329123f;
+    return cGauss[HALO - distance];
+}
+
+template<int Radius>
 __global__ void _ssim_mask_coverage_kernel(
     int B, int H, int W,
     const SsimImg img1,
@@ -204,8 +219,8 @@ __global__ void _ssim_mask_coverage_kernel(
         int ly = i / COV_T, lx = i % COV_T;
         float acc = 0.0f;
         #pragma unroll
-        for (int d = -HALO; d <= HALO; ++d)
-            acc += cGauss[HALO - abs(d)] * sm[ly][lx + HALO + d];
+        for (int d = -Radius; d <= Radius; ++d)
+            acc += ssim_tap<Radius>(abs(d)) * sm[ly][lx + HALO + d];
         sx[ly][lx] = acc;
     }
     __syncthreads();
@@ -214,19 +229,20 @@ __global__ void _ssim_mask_coverage_kernel(
     if (x >= W || y >= H) return;
     float acc = 0.0f;
     #pragma unroll
-    for (int d = -HALO; d <= HALO; ++d) {
+    for (int d = -Radius; d <= Radius; ++d) {
         int yy = y + d;
         // A row off the top or bottom of the image is entirely outside the mask
         // buffer, so its horizontal pass would have summed all-unmasked taps.
         float row = ((unsigned)yy < (unsigned)H)
-            ? sx[threadIdx.y + HALO + d][threadIdx.x] : cGaussSum;
-        acc += cGauss[HALO - abs(d)] * row;
+            ? sx[threadIdx.y + HALO + d][threadIdx.x] : (Radius == 1 ? 1.f : cGaussSum);
+        acc += ssim_tap<Radius>(abs(d)) * row;
     }
     out[((size_t)b * H + y) * W + x] = acc;
 }
 
 // Returns null when nothing is masked out -- the caller then skips the divide
 // and reproduces the unmasked result bit for bit.
+template<int Radius = HALO>
 static float* _ssim_mask_coverage(
     int B, int H, int W,
     SsimImg img1, SsimImg img2, float sat,
@@ -235,7 +251,7 @@ static float* _ssim_mask_coverage(
     if (masks == nullptr && sat <= 0.0f) return nullptr;
     const size_t n = (size_t)B * H * W;
     float* out = DevicePool::global().acquire_reused<float>(PoolSlot::SsimMaskWeight, n);
-    _ssim_mask_coverage_kernel<<<_LAUNCH_ARGS_3D(W, H, B, COV_T, COV_T, 1)>>>(
+    _ssim_mask_coverage_kernel<Radius><<<_LAUNCH_ARGS_3D(W, H, B, COV_T, COV_T, 1)>>>(
         B, H, W, img1, img2, sat, masks, B_mask, H_mask, W_mask, out);
     CHECK_DEVICE_ERROR(cudaGetLastError());
     return out;
@@ -685,7 +701,7 @@ __global__ void ssim_backward_kernel(
 
 // kF1 / kF2 >= 0 fix the images' formats at compile time: a format switch
 // on every tap made this kernel ~65% slower.
-template<bool inplace, int kF1 = -1, int kF2 = -1>
+template<bool inplace, int kF1 = -1, int kF2 = -1, int Radius = HALO>
 __global__ void memory_efficient_ssim_backward_kernel(
     int B, int H, int W,
     SsimImg img1,                      // [B, H, W, 3]
@@ -782,7 +798,7 @@ __global__ void memory_efficient_ssim_backward_kernel(
     block.sync();
 
     // ------------------------------------------------------------------
-    // 2) Horizontal convolution (11x1) in shared memory
+    // 2) Horizontal convolution in shared memory
     //    We'll accumulate symmetrical pairs around center.
     // ------------------------------------------------------------------
     #if 0
@@ -800,10 +816,9 @@ __global__ void memory_efficient_ssim_backward_kernel(
         float sumY2  = 0.0f;
         float sumXY  = 0.0f;
 
-        // #pragma unroll for those 5 pairs
         #pragma unroll
-        for (int d = 1; d <= HALO; ++d) {
-            float w = cGauss[HALO - d];
+        for (int d = 1; d <= Radius; ++d) {
+            float w = ssim_tap<Radius>(d);
             float Xleft  = sTile(ly, lx - d, 0);
             float Yleft  = sTile(ly, lx - d, 1);
             float Xright = sTile(ly, lx + d, 0);
@@ -819,7 +834,7 @@ __global__ void memory_efficient_ssim_backward_kernel(
         {
             float centerX = sTile(ly, lx, 0);
             float centerY = sTile(ly, lx, 1);
-            float wc = cGauss[HALO];
+            float wc = ssim_tap<Radius>(0);
             sumX  += centerX * wc;
             sumX2 += (centerX * centerX) * wc;
             sumY  += centerY * wc;
@@ -838,7 +853,7 @@ __global__ void memory_efficient_ssim_backward_kernel(
     block.sync();
 
     // ------------------------------------------------------------
-    // 3) Vertical convolution (1x11) + final SSIM
+    // 3) Vertical convolution + final SSIM
     // ------------------------------------------------------------
     #if 0
     for (int ly = threadIdx.y + HALO; ly + HALO < LOAD_Y_ME; ly += BLOCK_Y_ME)
@@ -852,8 +867,8 @@ __global__ void memory_efficient_ssim_backward_kernel(
         float out0 = 0.0f, out1 = 0.0f, out2 = 0.0f, out3 = 0.0f, out4 = 0.0f;
 
         #pragma unroll
-        for (int d = 1; d <= HALO; ++d) {
-            float w = cGauss[HALO - d];
+        for (int d = 1; d <= Radius; ++d) {
+            float w = ssim_tap<Radius>(d);
 
             out0 += (xconv(ly-d, lx, 0) + xconv(ly+d, lx, 0)) * w;
             out1 += (xconv(ly-d, lx, 1) + xconv(ly+d, lx, 1)) * w;
@@ -863,7 +878,7 @@ __global__ void memory_efficient_ssim_backward_kernel(
         }
         // center
         {
-            float wC = cGauss[HALO];
+            float wC = ssim_tap<Radius>(0);
             out0 += xconv(ly, lx, 0) * wC;
             out1 += xconv(ly, lx, 1) * wC;
             out2 += xconv(ly, lx, 2) * wC;
@@ -980,8 +995,8 @@ __global__ void memory_efficient_ssim_backward_kernel(
                 float accum0 = 0.0f, accum1 = 0.0f, accum2 = 0.0f;
 
                 #pragma unroll
-                for (int d = 1; d <= HALO; ++d) {
-                    float w = cGauss[HALO - d];
+                for (int d = 1; d <= Radius; ++d) {
+                    float w = ssim_tap<Radius>(d);
                     float left0  = sData(0, yy, lx - d);
                     float left1  = sData(1, yy, lx - d);
                     float left2  = sData(2, yy, lx - d);
@@ -996,7 +1011,7 @@ __global__ void memory_efficient_ssim_backward_kernel(
                 }
                 // center
                 {
-                    float wc = cGauss[HALO];
+                    float wc = ssim_tap<Radius>(0);
                     float c0 = sData(0, yy, lx);
                     float c1 = sData(1, yy, lx);
                     float c2 = sData(2, yy, lx);
@@ -1021,15 +1036,15 @@ __global__ void memory_efficient_ssim_backward_kernel(
         float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f;
 
         #pragma unroll
-        for (int d = 1; d <= HALO; ++d) {
-            float w = cGauss[HALO - d];
+        for (int d = 1; d <= Radius; ++d) {
+            float w = ssim_tap<Radius>(d);
             sum0 += (sScratch(ly - d, lx, 0) + sScratch(ly + d, lx, 0)) * w;
             sum1 += (sScratch(ly - d, lx, 1) + sScratch(ly + d, lx, 1)) * w;
             sum2 += (sScratch(ly - d, lx, 2) + sScratch(ly + d, lx, 2)) * w;
         }
         // center
         {
-            float wc = cGauss[HALO];
+            float wc = ssim_tap<Radius>(0);
             sum0 += sScratch(ly, lx, 0) * wc;
             sum1 += sScratch(ly, lx, 1) * wc;
             sum2 += sScratch(ly, lx, 2) * wc;
@@ -1092,17 +1107,29 @@ struct BtTaps {
     int r;
 };
 
+struct InstantRgb {
+    float l1, l2;
+    float grad_weight;
+    float* sums;  // weighted loss, clipped MSE, valid pixels, SSIM
+    float* map;
+};
+
 // Forward: out = B(m img1) / B(m) and norm = B(m), m the kept pixels (in the
 // image, unmasked, unclipped). Adjoint: out += m B^T g, g already over norm.
 // The adjoint is its own pass because it needs g beyond a tile.
-template<bool adjoint, int kF1 = -1, int kF2 = -1>
+template<bool adjoint, int kF1 = -1, int kF2 = -1, bool rgb = false>
 __global__ void _ssim_bt_blur_kernel(
     int B, int H, int W, SsimImg img1, SsimImg img2, const uint8_t* __restrict__ masks,
     int B_mask, int H_mask, int W_mask, float sat, const float* __restrict__ g,
-    BtTaps t, float* __restrict__ out, float* __restrict__ norm
+    BtTaps t, float* __restrict__ out, float* __restrict__ norm, InstantRgb loss = {}
 ) {
     if constexpr (kF1 >= 0) img1.f = (PixelFormat)kF1;
     if constexpr (kF2 >= 0) img2.f = (PixelFormat)kF2;
+    if constexpr (rgb) {
+        static_assert(kSsimBlurTolerance == 1.5f && BT_R >= 5);
+        t.r = 5;
+        sat = -1.f;
+    }
     constexpr int kMax = BT_T + 2 * BT_R;
     constexpr int kC = adjoint ? 3 : 4;
     __shared__ float st[kMax * kMax * kC];
@@ -1139,6 +1166,20 @@ __global__ void _ssim_bt_blur_kernel(
     __syncthreads();
     const int tx = tid % BT_T, ty = tid / BT_T;
     const int x = blockIdx.x * BT_T + tx, y = blockIdx.y * BT_T + ty;
+    if constexpr (rgb && !adjoint) {
+        float3 v = {};
+        const float* center = st + ((ty+t.r)*S + tx+t.r)*4;
+        if (x < W && y < H && center[3] != 0.f) {
+            const size_t p = ((size_t)b * H + y) * W + x;
+            const float3 d = pixel_load3(img2.p, img2.f, p) - make_float3(center[0],center[1],center[2]);
+            const float mse = (d.x*d.x + d.y*d.y + d.z*d.z) * (1.f/3);
+            v.x = loss.l1 * ((fabsf(d.x) + fabsf(d.y) + fabsf(d.z)) * (1.f/3)) + loss.l2 * mse;
+            v.y = fminf(mse, 1.f);
+            v.z = 1.f;
+            if (loss.map) loss.map[p] = fabsf(v.x);
+        }
+        atomicAddFVec<BT_T * BT_T>(reinterpret_cast<float3*>(loss.sums), v);
+    }
     if (x >= W || y >= H) return;
     float a[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     for (int d = -t.r; d <= t.r; ++d) {
@@ -1172,10 +1213,109 @@ __device__ __forceinline__ float _bt_ssim(float mu1, float mu2, float s11, float
     return (C * D) / (A * Bv);
 }
 
+#ifdef SS_INSTANTGS
+// Each warp filters a row. The vertical pass reuses 14 rows to produce four outputs per thread.
+namespace instant_bt {
+constexpr int side = 32, warps = 8, span = side + 2*HALO;
+constexpr int plane = side*span;
+template<bool backward>
+__global__ void __launch_bounds__(256,2) windows(
+    int H, int W, const float* __restrict__ x, const uint8_t* __restrict__ y,
+    const float* __restrict__ blur, const float* __restrict__ norm,
+    float* __restrict__ dx, float* __restrict__ db, float* __restrict__ partial,
+    float weight, float inv_count, InstantRgb loss) {
+    constexpr int fields = backward ? 6 : 8, inputs = backward ? 6 : 3;
+    __shared__ float sm[fields*plane+warps*inputs*span];
+    const int warp = threadIdx.x / side, lane = threadIdx.x % side;
+    const int left = blockIdx.x * side, top = blockIdx.y * side, channel = blockIdx.z;
+    const int pixels = W*H;
+    partial += channel*6*pixels;
+    float* line = sm + fields*plane + warp*inputs*span;
+    for (int r = warp; r < span; r += warps) {
+        const int py = top + r - HALO;
+        for (int j = lane; j < span; j += side) {
+            const int px = left + j - HALO;
+            const bool valid = unsigned(px) < unsigned(W) && unsigned(py) < unsigned(H);
+            const int p = py*W+px;
+            if constexpr (backward) {
+                #pragma unroll
+                for (int c=0;c<6;++c) line[j+c*span] = valid ? partial[c*pixels+p] : 0.f;
+            } else {
+                const int i = p*3+channel;
+                line[j] = valid ? x[i] : 0.f;
+                line[span+j] = valid ? pixel_load1(y,PixelFormat::U8,i) : 0.f;
+                line[2*span+j] = valid ? blur[i] : 0.f;
+            }
+        }
+        __syncwarp();
+        float s[fields] = {};
+        #pragma unroll
+        for (int k=0;k<=2*HALO;++k) {
+            const float w = cGauss[HALO-abs(k-HALO)];
+            if constexpr (backward) {
+                #pragma unroll
+                for (int j=0;j<6;++j) s[j] += w*line[j*span+lane+k];
+            } else {
+                const float a = line[lane+k], b = line[span+lane+k], c = line[2*span+lane+k];
+                s[0] += w*a; s[1] += w*(a*a); s[2] += w*(a*b);
+                s[3] += w*b; s[4] += w*(b*b);
+                s[5] += w*c; s[6] += w*(c*c); s[7] += w*(c*b);
+            }
+        }
+        #pragma unroll
+        for (int j=0;j<fields;++j) sm[j*plane+r*side+lane] = s[j];
+        __syncwarp();
+    }
+    __syncthreads();
+    constexpr int lines = side/warps;
+    const int px = left+lane, row = warp*lines;
+    float sums[lines][fields] = {};
+    #pragma unroll
+    for (int j=0;j<fields;++j) {
+        #pragma unroll
+        for (int k=0;k<lines+2*HALO;++k) {
+            const float a = sm[j*plane+(row+k)*side+lane];
+            #pragma unroll
+            for (int l=0;l<lines;++l)
+                if (k>=l && k<=l+2*HALO) sums[l][j] += cGauss[HALO-abs(k-l-HALO)]*a;
+        }
+    }
+    float value = 0.f;
+    #pragma unroll
+    for (int l=0;l<lines;++l) {
+        const int py = top+row+l;
+        if (px>=W || py>=H) continue;
+        const int p = py*W+px;
+        const float* s = sums[l];
+        if constexpr (backward) {
+            const int i = 3*p+channel;
+            const float ref = pixel_load1(y,PixelFormat::U8,i), d = x[i]-ref;
+            const float sign = float(d>0.f)-float(d<0.f);
+            const float inv = (loss.grad_weight/3)/fmaxf(loss.sums[2],1.f);
+            dx[i] = (loss.l1*sign+2.f*loss.l2*d)*inv + (s[0]+2.f*x[i]*s[1]+ref*s[2]);
+            db[i] = (s[3]+2.f*blur[i]*s[4]+ref*s[5])/norm[p];
+        } else {
+            float cs, a[6];
+            const float yy = s[4]-s[3]*s[3];
+            const float raw = _bt_ssim(s[0],s[3],s[1]-s[0]*s[0],yy,s[2]-s[0]*s[3],a[0],a[1],a[2],cs);
+            const float soft = _bt_ssim(s[5],s[3],s[6]-s[5]*s[5],yy,s[7]-s[5]*s[3],a[3],a[4],a[5],cs);
+            const float best = fmaxf(raw,soft);
+            const float f = __expf(BT_TEMP*(raw-best)), g = __expf(BT_TEMP*(soft-best));
+            const float w = f/(f+g);
+            value += best + (__logf(f+g)-.69314718f)/BT_TEMP;
+            #pragma unroll
+            for (int j=0;j<6;++j) partial[j*pixels+p] = a[j]*(j<3 ? w : 1.f-w)*weight;
+        }
+    }
+    if constexpr (!backward) atomicAddFVec<256>(loss.sums+3, value*inv_count);
+}
+} // namespace instant_bt
+#endif
+
 // The render's window sums wait in registers while the blurred render's take
 // the same shared buffer: 30 KB at T = 16. T = 24 (47.7 KB) needs 198
 // registers here, one block per SM, and ran 10% slower; Vulkan takes it.
-template<int T, int kF1 = -1, int kF2 = -1>
+template<int T, int kF1 = -1, int kF2 = -1, bool rgb = false>
 __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     int B, int H, int W,
     SsimImg img1, SsimImg img2,
@@ -1191,13 +1331,14 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     float* __restrict__ out_val,
     float map_weight,
     float* __restrict__ loss_map,
-    int map_mode
+    int map_mode, InstantRgb loss = {}
 ) {
     if constexpr (kF1 >= 0) img1.f = (PixelFormat)kF1;
     if constexpr (kF2 >= 0) img2.f = (PixelFormat)kF2;
     constexpr int kThreads = 256;
     constexpr int S = T + 2 * HALO, L = T + 4 * HALO;
     constexpr int NW = (S * S + kThreads - 1) / kThreads;
+    if constexpr (rgb) sat = -1.f;
     __shared__ float sm[2 * L * L + 5 * L * S];
     __shared__ float smap[T * T];
     // get_pix_mask over the L tile, one bit a pixel: it was evaluated ~10x per pixel.
@@ -1372,7 +1513,15 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
                 float Y = get_pix_value(img2, b, py, px, ci, H, W);
                 if (br == 0) {
                     float X = get_pix_value(img1, b, py, px, ci, H, W);
-                    dL_dimg1[o] += keep ? a[0] + 2.0f * X * a[1] + Y * a[2] : 0.0f;
+                    const float g = keep ? a[0] + 2.0f * X * a[1] + Y * a[2] : 0.0f;
+                    if constexpr (rgb) {
+                        const float d = X - Y;
+                        const float sign = float(d > 0.f) - float(d < 0.f);
+                        const float inv = (loss.grad_weight/3) / fmaxf(loss.sums[2], 1.f);
+                        dL_dimg1[o] = keep ? (loss.l1 * sign + 2.f * loss.l2 * d) * inv + g : 0.f;
+                    } else {
+                        dL_dimg1[o] += g;
+                    }
                 } else {
                     g_blur[o] = keep ? (a[0] + 2.0f * blurred[o] * a[1] + Y * a[2]) / norm[pix]
                                      : 0.0f;
@@ -1384,8 +1533,16 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     if (lm_out) {
         for (int l = tid; l < T * T; l += kThreads) {
             int px = sx0 + l % T, py = sy0 + l / T;
-            if (px < W && py < H)
-                lm_out[((size_t)b * H + py) * W + px] += map_weight * (1.0f - smap[l] / 3.0f);
+            if (px < W && py < H) {
+                const size_t p = ((size_t)b * H + py) * W + px;
+                // Class 3 trains RGB, but only foreground contributes to densification.
+                if (rgb && !get_pix_value(masks, b, py, px, B_mask, H_mask, W_mask, H, W, true))
+                    lm_out[p] = 0.f;
+                else if (rgb && !loss.map)
+                    lm_out[p] = map_weight * (1.0f - smap[l] / 3.0f);
+                else
+                    lm_out[p] += map_weight * (1.0f - smap[l] / 3.0f);
+            }
         }
     }
     if (out_val)
@@ -2223,11 +2380,12 @@ void fused_ssim_backward(
     }
 }
 
+template<bool rgb = false>
 static void _launch_ssim_bt(
     int B, int H, int W, SsimImg img1, SsimImg img2, const uint8_t* masks,
     int B_mask, int H_mask, int W_mask, float sat, const float* mask_w,
     float dL_dmap, float* dL_dimg1, float* val, float map_weight, float* map,
-    int map_mode, float sigma
+    int map_mode, float sigma, InstantRgb loss = {}
 ) {
     BtTaps t{};
     t.r = std::min(BT_R, (int)std::ceil(3.0f * sigma));
@@ -2256,16 +2414,60 @@ static void _launch_ssim_bt(
             else go(f1, std::integral_constant<int, (int)PixelFormat::F32>{});
         });
     };
+#ifdef SS_INSTANTGS
+    if constexpr (rgb) {
+        // Keep the blur and coverage independent. Rebind pooled pointers on each launch.
+        static thread_local launch_graph::Graph graph;
+        static thread_local launch_graph::List chain;
+        chain.count = 0;
+        if (masks) {
+            static_assert(COV_T == BT_T);
+            chain.add(_ssim_mask_coverage_kernel<HALO>, grid, dim3(COV_T,COV_T), 0, B,H,W,img1,img2,sat,
+                      masks,B_mask,H_mask,W_mask,const_cast<float*>(mask_w));
+        }
+        with_f12([&](auto f1, auto f2) {
+            constexpr int x = decltype(f1)::value, y = decltype(f2)::value;
+            chain.add(_ssim_bt_blur_kernel<false,x,y,true>, grid, dim3(BT_T*BT_T), 0,
+                      B,H,W,img1,img2,masks,B_mask,H_mask,W_mask,sat,nullptr,t,blurred,norm,loss);
+            chain.setDependencies(chain.count-1, 0);
+            if (!masks && !map && img1.f == PixelFormat::F32 && img2.f == PixelFormat::U8 &&
+                B <= 8 && int64_t(H)*W <= (1<<20)) {
+                using namespace instant_bt;
+                static_assert(2+2*8 <= launch_graph::kMaxRecords);
+                // Without a mask the coverage slot can hold one view of FP32 window derivatives.
+                auto* tmp = pool.acquire_reused<float>(PoolSlot::SsimMaskWeight, size_t(18)*H*W);
+                const dim3 tiles((W+side-1)/side,(H+side-1)/side,3);
+                for (int i=0;i<B;++i) {
+                    const int off = i*H*W;
+                    for (bool bwd : {false,true})
+                        chain.add(bwd ? windows<true> : windows<false>,tiles,dim3(256),0,H,W,
+                                  static_cast<const float*>(img1.p)+3*off,static_cast<const uint8_t*>(img2.p)+3*off,
+                                  blurred+3*off,norm+off,dL_dimg1+3*off,g_blur+3*off,tmp,
+                                  dL_dmap/(3.f*B*W*H),1.f/(3.f*B*W*H),loss);
+                }
+            } else {
+                chain.add(_ssim_bt_kernel<16,x,y,true>, grid, dim3(256), 0,
+                          B,H,W,img1,img2,blurred,norm,masks,B_mask,H_mask,W_mask,sat,mask_w,
+                          dL_dmap,dL_dimg1,g_blur,val,map_weight,map,map_mode,loss);
+            }
+            chain.setDependencies(chain.count-1, (1u << (chain.count-1)) - 1u);
+            chain.add(_ssim_bt_blur_kernel<true,x,y,true>, grid, dim3(BT_T*BT_T), 0,
+                      B,H,W,img1,img2,masks,B_mask,H_mask,W_mask,sat,g_blur,t,dL_dimg1,nullptr,InstantRgb{});
+        });
+        CHECK_DEVICE_ERROR(graph.launch(chain, nullptr));
+        return;
+    }
+#endif
     with_f12([&](auto f1, auto f2) {
-        _ssim_bt_blur_kernel<false, decltype(f1)::value, decltype(f2)::value>
+        _ssim_bt_blur_kernel<false, decltype(f1)::value, decltype(f2)::value, rgb>
             <<<grid, BT_T * BT_T>>>(B, H, W, img1, img2, masks, B_mask, H_mask, W_mask,
-                                    sat, nullptr, t, blurred, norm);
+                                    sat, nullptr, t, blurred, norm, loss);
     });
     CHECK_DEVICE_ERROR(cudaGetLastError());
     with_f12([&](auto f1, auto f2) {
-        _ssim_bt_kernel<16, decltype(f1)::value, decltype(f2)::value><<<grid, 256>>>(
+        _ssim_bt_kernel<16, decltype(f1)::value, decltype(f2)::value, rgb><<<grid, 256>>>(
             B, H, W, img1, img2, blurred, norm, masks, B_mask, H_mask, W_mask, sat, mask_w,
-            dL_dmap, dL_dimg1, g_blur, val, map_weight, map, map_mode);
+            dL_dmap, dL_dimg1, g_blur, val, map_weight, map, map_mode, loss);
     });
     CHECK_DEVICE_ERROR(cudaGetLastError());
     if (g_blur != nullptr) {
@@ -2278,9 +2480,48 @@ static void _launch_ssim_bt(
     }
 }
 
+LossValues spirula::instant_rgb_bt(BufferView<4> rgb, BufferView<4> ref, BufferView<4> mask,
+                                    float l1, float l2, float ssim, float* grad, float* map,
+                                    DensifyLossMapMode mode, float grad_weight, int pass) {
+    pool_begin_phase(PoolPhase::Loss);
+    const int B = rgb.shape[0], H = rgb.shape[1], W = rgb.shape[2];
+    const SsimImg x{rgb.data, pixel_format(rgb)}, y{ref.data, pixel_format(ref)};
+    const auto* m = _nullable_u8(mask);
+    const int mb = m ? mask.shape[0] : 0, mh = m ? mask.shape[1] : 0, mw = m ? mask.shape[2] : 0;
+#ifdef SS_INSTANTGS
+    auto* coverage = m ? DevicePool::global().acquire_reused<float>(PoolSlot::SsimMaskWeight, (size_t)B*H*W)
+                       : nullptr;
+#else
+    const auto* coverage = _ssim_mask_coverage(B, H, W, x, y, -1.f, m, mb, mh, mw);
+#endif
+    float* sums = DevicePool::global().acquire<float>(PoolSlot::PplRawLosses, 4);
+    CHECK_DEVICE_ERROR(cudaMemsetAsync(sums, 0, 4 * sizeof(float)));
+    const bool full = mode == DensifyLossMapMode::LossFull;
+    const auto kind = mode == DensifyLossMapMode::SsimContrastStruct ? SsimLossMapMode::SsimCs :
+                      mode == DensifyLossMapMode::SsimStructure ? SsimLossMapMode::SsimStr :
+                      SsimLossMapMode::SsimFull;
+    _launch_ssim_bt<true>(B, H, W, x, y, m, mb, mh, mw, -1.f, coverage, -ssim * grad_weight, grad,
+                          sums + 3, full || ssim > 0.f ? ssim : 1.f, map, (int)kind,
+                          kSsimBlurTolerance, {l1, l2, grad_weight, sums, full ? map : nullptr});
+    // Each pass reads its own previous step, without waiting for the preceding pass.
+    static std::deque<AsyncReadout<float>> slots;
+    while (int(slots.size()) <= pass) slots.emplace_back(4);
+    auto& readout = slots[pass];
+    LossValues result{};
+    const float* prev = readout.read_previous();
+    readout.issue(sums);
+    // On the first BT step there is no previous sample for this pass.
+    if (!prev) prev = readout.read_previous();
+    result.rgb_loss = prev[0] / std::max(1.f, prev[2]);
+    result.rgb_psnr = prev[2] > 0 ? -10.f * std::log10(std::max(1e-10f, prev[1] / prev[2])) : 0.f;
+    result.ssim = prev[3];
+    return result;
+}
+
 // Common kernel-launch helper: write SSIM scalar to ssim_buf if non-null,
 // accumulate gradient into dL_dimg1, optionally write loss map.
 // Internal: not exported through the auto-header generator.
+template<int Radius = HALO>
 static inline void _launch_fused_ssim_inplace(
     BufferView<4> img1,
     BufferView<4> img2,
@@ -2315,7 +2556,7 @@ static inline void _launch_fused_ssim_inplace(
     // Without an image mask the clip coverage is the whole coverage.
     const float* mask_w = clip_keep && mask_ptr == nullptr
         ? clip_keep
-        : _ssim_mask_coverage(B, H, W, p_img1, p_img2, saturation_threshold,
+        : _ssim_mask_coverage<Radius>(B, H, W, p_img1, p_img2, saturation_threshold,
                               mask_ptr, B_mask, H_mask, W_mask);
 
     if (blur_tolerance > 0.0f) {
@@ -2326,7 +2567,7 @@ static inline void _launch_fused_ssim_inplace(
         return;
     }
     auto launch = [&](auto f1, auto f2) {
-        memory_efficient_ssim_backward_kernel<true, decltype(f1)::value, decltype(f2)::value>
+        memory_efficient_ssim_backward_kernel<true, decltype(f1)::value, decltype(f2)::value, Radius>
             <<<_LAUNCH_ARGS_3D(W, H, B, BLOCK_X_ME, BLOCK_Y_ME, 1)>>>(
             B, H, W,
             p_img1,
@@ -2441,9 +2682,24 @@ float fused_ssim_inplace_async(
         ssim_loss_map_mode, saturation_threshold, blur_tolerance, clip_keep);
 
     const float* prev = readout.read_previous();
-    float val = prev ? prev[0] : 0.0f;
     readout.issue(ssim_buf);
-    return val;
+    return prev ? *prev : *readout.read_previous();
+}
+
+/*[AutoHeaderGeneratorExport]*/
+float instant_ssim3_inplace(
+    BufferView<4> rgb, BufferView<4> ref, BufferView<4> mask,
+    float dL_dmap, BufferView<4> grad, BufferView<4> map,
+    float map_weight, int map_mode, float saturation, AsyncReadout<float>* report
+) {
+    float* score = report ? DevicePool::global().acquire<float>(PoolSlot::SsimScalar, 1) : nullptr;
+    if (score) CHECK_DEVICE_ERROR(cudaMemsetAsync(score, 0, sizeof(float)));
+    _launch_fused_ssim_inplace<1>(rgb, ref, mask, dL_dmap, grad, score, map,
+                                  map_weight, map_mode, saturation, 0.f, nullptr);
+    if (!score) return 0.f;
+    const float* prev = report->read_previous();
+    report->issue(score);
+    return prev ? *prev : *report->read_previous();
 }
 
 static inline void _launch_fused_scielab_inplace(

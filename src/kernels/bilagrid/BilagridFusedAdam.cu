@@ -23,6 +23,7 @@
 #include "kernels/bilagrid/BilagridConfig.cuh"
 #include "kernels/bilagrid/BilagridReader.cuh"
 #include "core/Tensor.h"
+#include "backend/api/InstantImage.h"
 #include <cuda_runtime.h>
 #include <cooperative_groups.h>
 #include <cooperative_groups/reduce.h>
@@ -586,5 +587,230 @@ void fused_bilagrid_tv_adagrad(
     }
     #undef LAUNCH
     #undef LAUNCH_C
+    CHECK_DEVICE_ERROR(cudaGetLastError());
+}
+
+namespace {
+constexpr int kGridThreads = 512;
+constexpr int kGridCells = 8 * 16 * 16 * 9;
+
+// Each CTA owns one camera. Replay TV-only steps with both the grid and its
+// AdaGrad history resident, using the same snapshot for all six neighbours.
+__global__ void __launch_bounds__(kGridThreads) instant_grid_adagrad(float* grids, float* accum, const float* grad,
+    const int* indices, int cameras, int batch, float lr, float tv, float scale,
+    int* applied, int target, bool flush) {
+    constexpr int rows = kGridCells / kGridThreads;
+    extern __shared__ float x[];
+    const int cam = flush || !indices ? blockIdx.x : indices[blockIdx.x];
+    if (cam < 0 || cam >= cameras) return;
+    unsigned slots = 0;
+    for (int b = 0; b < batch; ++b)
+        if (cam == (indices ? indices[b] : b)) slots |= 1u << b;
+    if (!flush && __ffs(slots) != int(blockIdx.x) + 1) return;
+    __shared__ int remaining;
+    if (!threadIdx.x) {
+        remaining = target - (applied ? applied[cam] : 0);
+        if (applied) applied[cam] = flush ? 0 : target;
+    }
+    __syncthreads();
+    if (remaining <= 0) return;
+    const size_t base = size_t(cam) * kGridCells;
+    bool active = grad && slots;
+    #pragma unroll
+    for (int j = 0; j < rows; ++j) {
+        const int i = j * kGridThreads + threadIdx.x;
+        x[i] = grids[base + i];
+        active |= x[i] != 0.f;
+    }
+    if (!__syncthreads_or(active)) return;
+    const float s = tv / (6.f * float(cameras));
+    const float xy = s / (8 * 16 * 15), z = s / (7 * 16 * 16);
+    float a[rows], next[rows];
+    #pragma unroll
+    for (int j = 0; j < rows; ++j)
+        a[j] = accum[base + j * kGridThreads + threadIdx.x];
+    for (int step = remaining; step > 0; --step) {
+        #pragma unroll
+        for (int j = 0; j < rows; ++j) {
+            const int i = j * kGridThreads + threadIdx.x;
+            const int cell = i / 9, w = cell % 16, h = (cell / 16) % 16, l = cell / 256;
+            const float v = x[i];
+            float g = 0.f;
+            if (w > 0)  g += (v - x[i - 9]) * xy;
+            if (w < 15) g += (v - x[i + 9]) * xy;
+            if (h > 0)  g += (v - x[i - 144]) * xy;
+            if (h < 15) g += (v - x[i + 144]) * xy;
+            if (l > 0)  g += (v - x[i - 2304]) * z;
+            if (l < 7)  g += (v - x[i + 2304]) * z;
+            if (grad && step == 1 && slots) {
+                float image = 0.f;
+                for (unsigned mask = slots; mask; mask &= mask - 1)
+                    image += grad[(__ffs(mask) - 1) * kGridCells + i];
+                g += scale * image;
+            }
+            if (!isfinite(g)) g = 0.f;
+            a[j] += g * g;
+            next[j] = v - lr * g / (sqrtf(a[j]) + 1e-15f);
+        }
+        if (step > 1) {
+            __syncthreads();
+            #pragma unroll
+            for (int j = 0; j < rows; ++j) x[j * kGridThreads + threadIdx.x] = next[j];
+            __syncthreads();
+        }
+    }
+    #pragma unroll
+    for (int j = 0; j < rows; ++j) {
+        const size_t p = base + j * kGridThreads + threadIdx.x;
+        grids[p] = next[j];
+        accum[p] = a[j];
+    }
+}
+}
+
+bool spirula::instant_grid_supported() {
+    int device, bytes;
+    CHECK_DEVICE_ERROR(cudaGetDevice(&device));
+    CHECK_DEVICE_ERROR(cudaDeviceGetAttribute(&bytes, cudaDevAttrMaxSharedMemoryPerBlockOptin, device));
+    return bytes >= int(kGridCells * sizeof(float) + sizeof(int));
+}
+
+void spirula::instant_grid_step(float* grid, float* accum, const float* grad, const int* indices,
+                                int cameras, int batch, float lr, float tv, float scale,
+                                int* applied, int target, bool flush) {
+    constexpr int bytes = kGridCells * sizeof(float);
+    static const auto status = cudaFuncSetAttribute(instant_grid_adagrad,
+        cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
+    CHECK_DEVICE_ERROR(status);
+    instant_grid_adagrad<<<flush ? cameras : batch, kGridThreads, bytes>>>(
+        grid, accum, grad, indices, cameras, batch, lr, fmaxf(tv, 0.f), scale, applied, target, flush);
+    CHECK_DEVICE_ERROR(cudaGetLastError());
+}
+
+namespace {
+constexpr int kCompactThreads = 576;
+constexpr int kGroups = kGridCells / (8 * kCompactThreads);
+static_assert(kGridCells == 8 * kGroups * kCompactThreads);
+
+__device__ __forceinline__ float2 gridRange(const float* values) {
+    float lo = values[0], hi = lo;
+    #pragma unroll
+    for (int i = 1; i < 8; ++i) {
+        lo = fminf(lo, values[i]);
+        hi = fmaxf(hi, values[i]);
+    }
+    #pragma unroll
+    for (int i = 16; i; i /= 2) {
+        lo = fminf(lo, __shfl_xor_sync(0xffffffff, lo, i));
+        hi = fmaxf(hi, __shfl_xor_sync(0xffffffff, hi, i));
+    }
+    return {lo,hi};
+}
+
+// One warp owns 256 codec entries. Requantize on every replay, including TV-only steps.
+__global__ void __launch_bounds__(kCompactThreads) compactGridStep(uint16_t* grid, float2* bounds,
+    uint8_t* accum, float2* logs, const float* grad, const int* indices, int cameras, int batch,
+    float lr, float tv, float scale, int* applied, int target, bool flush) {
+    using Codec = QuantizedTensorLog<8,256>;
+    extern __shared__ float x[];
+    const int cam = flush || !indices ? blockIdx.x : indices[blockIdx.x];
+    if (cam < 0 || cam >= cameras) return;
+    unsigned slots = 0;
+    for (int b = 0; b < batch; ++b)
+        if (cam == (indices ? indices[b] : b)) slots |= 1u << b;
+    if (!flush && __ffs(slots) != int(blockIdx.x) + 1) return;
+    __shared__ int remaining;
+    if (!threadIdx.x) {
+        remaining = target - (applied ? applied[cam] : 0);
+        if (applied) applied[cam] = flush ? 0 : target;
+    }
+    __syncthreads();
+    if (remaining <= 0) return;
+    const int lane = threadIdx.x % 32;
+    const int first = threadIdx.x / 32 * 256 + lane;
+    const size_t base = size_t(cam) * kGridCells;
+    const auto reader = BilagridReader::from_q16(grid, bounds);
+    bool active = grad && slots;
+    float a[kGroups][8], next[kGroups][8];
+    #pragma unroll
+    for (int j = 0; j < kGroups; ++j) {
+        const int start = first + j * kCompactThreads * 8;
+        const float2 ab = logs[(base+start)/256];
+        #pragma unroll
+        for (int k = 0; k < 8; ++k) {
+            const int i = start + 32*k;
+            x[i] = reader[base+i];
+            active |= x[i] != 0.f;
+            a[j][k] = Codec::decode_v(accum, base+i, ab);
+        }
+    }
+    if (!__syncthreads_or(active)) return;
+    const float s = tv / (6.f * cameras);
+    const float xy = s / (8*16*15), z = s / (7*16*16);
+    for (int step = remaining; step > 0; --step) {
+        #pragma unroll
+        for (int j = 0; j < kGroups; ++j) {
+            #pragma unroll
+            for (int k = 0; k < 8; ++k) {
+                const int i = first + j * kCompactThreads * 8 + k * 32;
+                const int cell = i / 9, w = cell % 16, h = cell / 16 % 16, l = cell / 256;
+                const float v = x[i];
+                float g = 0.f;
+                if (w > 0)  g += (v - x[i - 9]) * xy;
+                if (w < 15) g += (v - x[i + 9]) * xy;
+                if (h > 0)  g += (v - x[i - 144]) * xy;
+                if (h < 15) g += (v - x[i + 144]) * xy;
+                if (l > 0)  g += (v - x[i - 2304]) * z;
+                if (l < 7)  g += (v - x[i + 2304]) * z;
+                if (grad && step == 1 && slots) {
+                    float image = 0.f;
+                    for (unsigned mask = slots; mask; mask &= mask-1)
+                        image += grad[(__ffs(mask)-1)*kGridCells+i];
+                    g += scale * image;
+                }
+                if (!isfinite(g)) g = 0.f;
+                const float acc = a[j][k] + g*g;
+                next[j][k] = v - lr*g/(sqrtf(acc)+1e-15f);
+                a[j][k] = Codec::forward_v(acc);
+            }
+        }
+        __syncthreads();
+        #pragma unroll
+        for (int j = 0; j < kGroups; ++j) {
+            const int start = first + j * kCompactThreads * 8;
+            const float2 xb = gridRange(next[j]), ab = gridRange(a[j]);
+            if (step == 1 && !lane) {
+                bounds[(base+start)/256] = xb;
+                logs[(base+start)/256] = ab;
+            }
+            #pragma unroll
+            for (int k = 0; k < 8; ++k) {
+                const int i = start + k*32;
+                if (step == 1) {
+                    bilagrid_encode_q16(grid, base+i, next[j][k], xb);
+                    Codec::encode_log(accum, base+i, a[j][k], ab);
+                } else {
+                    uint16_t value;
+                    uint8_t history;
+                    bilagrid_encode_q16(&value, 0, next[j][k], xb);
+                    Codec::encode_log(&history, 0, a[j][k], ab);
+                    x[i] = xb.x + (xb.y-xb.x) * (value * (1.f/65535.f));
+                    a[j][k] = Codec::decode_v(&history, 0, ab);
+                }
+            }
+        }
+        __syncthreads();
+    }
+}
+}
+
+void spirula::instant_grid_compact(uint16_t* grid, float2* bounds, uint8_t* accum, float2* log_bounds,
+                                   const float* grad, const int* indices, int cameras, int batch, float lr,
+                                   float tv, float scale, int* applied, int target, bool flush) {
+    constexpr int bytes = kGridCells * sizeof(float);
+    static const auto status = cudaFuncSetAttribute(compactGridStep, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
+    CHECK_DEVICE_ERROR(status);
+    compactGridStep<<<flush ? cameras : batch, kCompactThreads, bytes>>>(grid, bounds, accum, log_bounds,
+        grad, indices, cameras, batch, lr, fmaxf(tv,0.f), scale, applied, target, flush);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

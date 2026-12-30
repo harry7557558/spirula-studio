@@ -1,6 +1,7 @@
 // RenderWorker.cpp -- see RenderWorker.h.
 
 #include "app/webviewer/RenderWorker.h"
+#include "config/InstantSchedule.h"
 
 #include "backend/api/BackendRuntime.h"
 #include "core/HardwareThreads.h"
@@ -407,7 +408,7 @@ struct RenderWorker::Impl {
         int sh_deg = q.sh_degree >= 0
             ? q.sh_degree
             : (hooks.current_step
-                   ? hooks.current_step() / std::max(cfg.sh_degree_warmup_every, 1)
+                   ? spirula::scheduled_sh_degree(hooks.current_step(), cfg.sh_degree_warmup_every, cfg.sh_steps)
                    : 100);
         const std::string& primitive =
             q.primitive.empty() ? cfg.primitive : q.primitive;

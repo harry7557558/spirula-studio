@@ -84,12 +84,12 @@ __global__ void bilagrid_uniform_sample_backward_v2_kernel(
 
 #ifdef PATCHED
     bool inside = (wi < w && hi < h && idx < (N*m));
-    // if (!inside) return;
+    if (!inside) return;
     int mi = idx % m;
     int ni = idx / m;
 #else
     bool inside = (wi < w && hi < h && idx < N);
-    // if (!inside) return;
+    if (!inside) return;
     int ni = idx;
     // Reads use g_id (camera grid slot); writes use ni (per-batch grad buffer).
     int g_id = (grid_indices != nullptr) ? grid_indices[ni] : ni;

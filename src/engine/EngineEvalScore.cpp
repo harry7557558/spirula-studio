@@ -258,22 +258,24 @@ std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg) {
     const bool align = aligns(cfg), fit = align || wants(cfg, "cc_");
 
     DevicePool& pool = DevicePool::global();
-    pool.begin_phase(PoolPhase::Loss, score_reserve(H, W, has_mask, cfg));
+    const size_t reserve = score_reserve(H, W, has_mask, cfg);
     const size_t img_bytes = (size_t)(H * W * 3) * sizeof(float);
     auto buffer = [&](const char* key, size_t size) {
         return (uint64_t)pool.acquire_dynamic(VramCategory::Pixel, std::string("eng.eval_score.") + key,
                                               size, PoolPhase::Loss);
     };
-    const uint64_t mask01 = has_mask ? buffer("mask", (size_t)(H * W)) : 0;
-    const uint64_t cc = fit ? buffer("cc", img_bytes) : 0;
-    const uint64_t cc_m = fit && has_mask ? buffer("cc_m", img_bytes) : 0;
-    const uint64_t al = align ? buffer("al", img_bytes) : 0;
-    const uint64_t alcc = align ? buffer("alcc", img_bytes) : 0;
-    const uint64_t alcc_m = align && has_mask ? buffer("alcc_m", img_bytes) : 0;
     const uint32_t gt_elem = gt.elem_size;
 
     std::vector<EngineScoredView> views((size_t)B);
     for (int64_t b = 0; b < B; ++b) {
+        // Alignment allocates pyramid scratch per face. Only host results survive the iteration.
+        pool.begin_phase(PoolPhase::Loss, reserve);
+        const uint64_t mask01 = has_mask ? buffer("mask", (size_t)(H * W)) : 0;
+        const uint64_t cc = fit ? buffer("cc", img_bytes) : 0;
+        const uint64_t cc_m = fit && has_mask ? buffer("cc_m", img_bytes) : 0;
+        const uint64_t al = align ? buffer("al", img_bytes) : 0;
+        const uint64_t alcc = align ? buffer("alcc", img_bytes) : 0;
+        const uint64_t alcc_m = align && has_mask ? buffer("alcc_m", img_bytes) : 0;
         EngineScoredView& v = views[(size_t)b];
         v.H = (int)H;
         v.W = (int)W;

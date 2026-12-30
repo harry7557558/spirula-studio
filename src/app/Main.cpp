@@ -303,6 +303,7 @@ void print_licenses() {
     std::printf("AprilTag\n\n%s", spirula::i18n::ascii_copy(lic::kAprilTagBsd));
     std::printf("\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",
                 spirula::i18n::ascii_copy(lic::kAprilTagOpenCvApache));
+    print_licence("InstantGS (Jongyoon Kim, Jungdam Won)", lic::kInstantGsApache);
     print_licence("Zstandard", lic::kZstdBsd);
     print_licence("GP-Log2 LUT generator (GoPro Labs)", lic::kGoProLabsApache);
 #ifdef SS_HAVE_ROMA

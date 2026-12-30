@@ -39,6 +39,90 @@ namespace field {
 // Run & Output
 // ===========================================================================
 
+SS_MSG(training_strategy,
+    EN("Training strategy"),
+    JA("学習戦略"),
+    ZH_HANS("训练策略"),
+    ZH_HANT("訓練策略"),
+    KO("훈련 전략"),
+    DE("Trainingsstrategie"),
+    FR("Stratégie d’entraînement"),
+    ES("Estrategia de entrenamiento"),
+    PT("Estratégia de treinamento"),
+    IT("Strategia di addestramento"),
+    NL("Trainingsstrategie"),
+    RU("Стратегия обучения"),
+    TR("Eğitim stratejisi"));
+SS_MSG(training_strategy_help,
+    EN("InstantGS uses CUDA and exports PLY. Training cannot resume."),
+    JA("InstantGS は CUDA を使用。PLY 出力可。学習の再開はできません。"),
+    ZH_HANS("InstantGS 使用 CUDA，可导出 PLY，不支持断点续训。"),
+    ZH_HANT("InstantGS 使用 CUDA，可匯出 PLY，不支援斷點續訓。"),
+    KO("InstantGS는 CUDA를 사용하며 PLY로 내보냅니다. 훈련을 재개할 수 없습니다."),
+    DE("InstantGS nutzt CUDA und exportiert PLY. Kein Fortsetzen des Trainings."),
+    FR("InstantGS utilise CUDA et exporte en PLY. Pas de reprise de l’entraînement."),
+    ES("InstantGS usa CUDA y exporta PLY. No se puede reanudar el entrenamiento."),
+    PT("InstantGS usa CUDA e exporta PLY. Não é possível retomar o treino."),
+    IT("InstantGS usa CUDA ed esporta PLY. Non è possibile riprendere il training."),
+    NL("InstantGS gebruikt CUDA en exporteert PLY. Hervatten is niet mogelijk."),
+    RU("InstantGS использует CUDA и экспортирует PLY. Возобновление обучения недоступно."),
+    TR("InstantGS CUDA kullanır ve PLY dışa aktarır. Eğitime devam edilemez."));
+SS_MSG(strategy_default,
+    EN("Standard"),
+    JA("標準"),
+    ZH_HANS("标准"),
+    ZH_HANT("標準"),
+    KO("표준"),
+    DE("Standard"),
+    FR("Standard"),
+    ES("Estándar"),
+    PT("Padrão"),
+    IT("Standard"),
+    NL("Standaard"),
+    RU("Стандартная"),
+    TR("Standart"));
+SS_MSG(strategy_fast,
+    EN("InstantGS"),
+    JA("InstantGS"),
+    ZH_HANS("InstantGS"),
+    ZH_HANT("InstantGS"),
+    KO("InstantGS"),
+    DE("InstantGS"),
+    FR("InstantGS"),
+    ES("InstantGS"),
+    PT("InstantGS"),
+    IT("InstantGS"),
+    NL("InstantGS"),
+    RU("InstantGS"),
+    TR("InstantGS"));
+SS_MSG(strategy_default_help,
+    EN("All losses and checkpoint resume."),
+    JA("全損失と再開に対応。"),
+    ZH_HANS("支持全部损失和断点续训。"),
+    ZH_HANT("支援全部損失與續訓。"),
+    KO("모든 손실 및 이어서 훈련 지원."),
+    DE("Alle Verluste und Fortsetzen."),
+    FR("Toutes les pertes et reprise."),
+    ES("Todas las pérdidas y reanudación."),
+    PT("Todas as perdas e retomada."),
+    IT("Tutte le perdite e la ripresa."),
+    NL("Alle verliezen en hervatten."),
+    RU("Все функции потерь и возобновление."),
+    TR("Tüm kayıplar ve devam etme."));
+SS_MSG(strategy_fast_help,
+    EN("Default 1000 steps. Leave fisheye splitting off for native training."),
+    JA("既定は 1000 ステップ。魚眼画像を直接学習するには分割をオフにします。"),
+    ZH_HANS("默认 1000 步。关闭鱼眼拆分可直接训练原始鱼眼图。"),
+    ZH_HANT("預設 1000 步。關閉魚眼分割可直接訓練原始魚眼影像。"),
+    KO("기본 1000단계. 원본 어안 이미지로 학습하려면 분할을 끄세요."),
+    DE("Standardmäßig 1000 Schritte. Für direktes Fisheye-Training die Aufteilung deaktivieren."),
+    FR("1000 étapes par défaut. Désactivez le découpage pour utiliser les images fisheye originales."),
+    ES("1000 pasos por defecto. Desactiva la división para entrenar con el ojo de pez original."),
+    PT("1000 passos por padrão. Desative a divisão para treinar com imagens olho de peixe originais."),
+    IT("1000 passi predefiniti. Disattiva la divisione per usare le immagini fisheye originali."),
+    NL("Standaard 1000 stappen. Schakel splitsen uit om originele fisheyebeelden te gebruiken."),
+    RU("По умолчанию 1000 шагов. Отключите разбиение для обучения на исходных кадрах «рыбий глаз»."),
+    TR("Varsayılan 1000 adım. Özgün balıkgözü görüntüleri için bölmeyi kapatın."));
 SS_MSG(data,
     EN("Dataset folder"), JA("データセットのフォルダ"),
     ZH_HANS("数据集文件夹"), ZH_HANT("資料集資料夾"), KO("데이터셋 폴더"),
@@ -2687,7 +2771,7 @@ SS_MSG(seed_pointcloud_help,
 
 SS_MSG(init_ply,
     EN("Initial splat PLY"), JA("初期スプラットの PLY"),
-    ZH_HANS("初始泼溅 PLY"), ZH_HANT("初始潑濺 PLY"), KO("초기 스플랫 PLY"),
+    ZH_HANS("初始高斯 PLY"), ZH_HANT("初始潑濺 PLY"), KO("초기 스플랫 PLY"),
     DE("Start-PLY der Splats"), FR("PLY de splats initial"),
     ES("PLY de splats inicial"), PT("PLY de splats inicial"),
     IT("PLY di splat iniziale"), NL("Start-PLY met splats"),
@@ -2695,7 +2779,7 @@ SS_MSG(init_ply,
 SS_MSG(init_ply_help,
     EN("Starts from a trained splat PLY with a fresh optimizer at step 0. It must use the same photos and scene settings to align correctly."),
     JA("学習済みスプラットPLYから、ステップ0と新しい最適化状態で開始します。位置を合わせるには同じ写真とシーン設定が必要です。"),
-    ZH_HANS("从已训练的泼溅 PLY 开始，使用新优化器并从第 0 步训练。必须使用相同照片和场景设置才能对齐。"),
+    ZH_HANS("从已训练的高斯 PLY 初始化，重置优化器，从第 0 步训练。请使用相同照片和场景设置以保持对齐。"),
     ZH_HANT("從已訓練的潑濺 PLY 開始，使用新最佳化器並從第 0 步訓練。必須使用相同照片和場景設定才能對齊。"),
     KO("학습된 스플랫 PLY에서 새 최적화기로 0스텝부터 시작합니다. 올바르게 정렬하려면 같은 사진과 장면 설정을 사용해야 합니다."),
     DE("Startet aus einer trainierten Splat-PLY mit neuem Optimierer bei Schritt 0. Zur Ausrichtung sind dieselben Fotos und Szeneneinstellungen nötig."),
@@ -10103,6 +10187,8 @@ struct ChoiceText {
 };
 
 inline constexpr ChoiceText kChoiceText[] = {
+    {"training_strategy", "standard", &strategy_default},
+    {"training_strategy", "instantgs", &strategy_fast},
     {"quality", "low",    &choice_low},
     {"quality", "medium", &choice_medium},
     {"quality", "high",   &choice_high},
@@ -10199,6 +10285,14 @@ inline constexpr ChoiceText kChoiceText[] = {
 };
 inline constexpr size_t kNumChoiceText =
     sizeof(kChoiceText) / sizeof(kChoiceText[0]);
+
+inline const Msg* choice_help(const char* flag, const char* value) {
+    if (std::strcmp(flag, "training_strategy") == 0) {
+        if (std::strcmp(value, "standard") == 0) return &strategy_default_help;
+        if (std::strcmp(value, "instantgs") == 0) return &strategy_fast_help;
+    }
+    return nullptr;
+}
 
 inline const Msg* choice_label(const char* flag, const char* value) {
     for (const ChoiceText& c : kChoiceText)

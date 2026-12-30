@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/api/Instant.h"
 
 // EngineState -- all persistent device-resident state shared across the
 // engine_* entrypoints. State is a singleton struct accessed via `engine()`.
@@ -174,6 +175,8 @@ struct ForwardCache {
     // The rasterizer's own colour; renders.rgb is what the appearance stages
     // made of it, and the raster backward needs the former.
     DeviceTensor3D<float3>            raw_rgb;
+    spirula::InstantFrame             instant_frame{};
+    DeviceTensor3D<float3>            geometry_rgb;
     // A float16 copy of it, made by the appearance chain of a forward that
     // stores its images compact; the backward then reads only this one.
     DeviceTensor3D<float3>            raw_rgb16;
@@ -817,6 +820,37 @@ struct EngineState {
     } stochastic;
 
     WorldSplats    world;
+    std::shared_ptr<spirula::InstantCore> instant;
+    int instant_pass_limit = 8, instant_pass_index = 0;
+    float instant_pass_weight = 1.f;
+    spirula::InstantWorld instant_world() {
+        return {reinterpret_cast<float*>(world.means.data_ptr()),
+                reinterpret_cast<float*>(world.quats.data_ptr()),
+                reinterpret_cast<float*>(world.scales.data_ptr()), world.opacities.data_ptr(),
+                reinterpret_cast<float*>(world.features_dc.data_ptr()),
+                reinterpret_cast<float*>(world.features_sh.data_ptr())};
+    }
+    void allocate_instant_snapshot();
+    void prepare_instant_pass(bool auxiliary, int degree, bool multi);
+    void ensure_instant_snapshot() {
+        if (instant) {
+            allocate_instant_snapshot();
+            instant->snapshot(instant_world());
+        }
+    }
+    struct Geometry {
+        DeviceVector<float3> means;
+        DeviceVector<float4> quats;
+        DeviceVector<float3> scales;
+        DeviceVector<float> opacities;
+    };
+    Geometry training_geometry() {
+        if (!instant) return {world.means, world.quats, world.scales, world.opacities};
+        auto p = instant->parameters();
+        return {{reinterpret_cast<float3*>(p.xyz), cur_num_splats},
+                {reinterpret_cast<float4*>(p.quats), cur_num_splats},
+                {reinterpret_cast<float3*>(p.scales), cur_num_splats}, {p.opacity, cur_num_splats}};
+    }
     CameraTable    camera;
     ForwardCache   fwd;
     GTData         gt;
@@ -861,6 +895,11 @@ struct EngineState {
     } learned_score;
 
     BilagridRGB    bilagrid_rgb;
+    struct InstantGridWindow {
+        DeviceVector<int32_t> applied;
+        int steps = 0;
+        float lr = 0, tv = 0;
+    } instant_grid;
     BilagridDepth  bilagrid_depth;
     BilagridNormal bilagrid_normal;
     // Per-image-in-batch camera indices for the current step (shared by

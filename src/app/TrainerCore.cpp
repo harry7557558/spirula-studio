@@ -1,6 +1,7 @@
 // TrainerCore.cpp -- see TrainerCore.h.
 
 #include "app/TrainerCore.h"
+#include "i18n/catalog/Instant.h"
 #include "app/EarlyStopping.h"
 #include "app/RunName.h"
 #include "checkpoint/RegionCameras.h"
@@ -94,11 +95,23 @@ int progressive_short_side(const PostSplitCameras& post, const std::vector<int32
     return sides[sides.size() / 2];
 }
 
-progressive::Setpoints resolution_setpoints(const TrainConfig& c, int short_side) {
+progressive::Setpoints resolution_setpoints(const TrainConfig& c, int short_side,
+                                           int64_t native_fisheye_epoch_steps) {
     const bool unset = !c.progressive_resolution.has_value();
     if (!unset && !*c.progressive_resolution) return {};
     if (!c.progressive_resolution_schedule.empty())
         return progressive::parse_setpoints(c.progressive_resolution_schedule);
+    const InstantSchedule schedule(c.training_strategy, c.num_iterations);
+    if (unset && schedule.enabled && schedule.long_run() &&
+        short_side >= 3072 && native_fisheye_epoch_steps > 0) {
+        // Keep at least eight nominal passes and 2,000 full-size updates.
+        // The last structure event sees at least half resolution.
+        const int64_t tail = std::max<int64_t>(2000, 8 * native_fisheye_epoch_steps);
+        const int64_t full = std::min<int64_t>(schedule.at(800), schedule.steps - tail);
+        if (full >= schedule.structure_end())
+            return {{0,4}, {schedule.at(300),3}, {schedule.at(500),2}, {full,1}};
+    }
+    if (schedule.enabled && unset) return schedule.resolution(short_side);
     const int start = unset
         ? progressive::automatic_start_divisor(short_side, c.progressive_resolution_min_pixels)
         : c.progressive_resolution_start;
@@ -178,6 +191,35 @@ static WarpFaceFit resolve_face_fit(const TrainConfig& c) {
     if (c.warp_face_fit == "uniform")  return WarpFaceFit::Uniform;
     if (c.warp_face_fit == "per-face") return WarpFaceFit::PerFace;
     throw std::runtime_error("unknown warp_face_fit: " + c.warp_face_fit);
+}
+
+PostSplitCameras resolve_training_cameras(TrainConfig& cfg, const ParsedDataset& ds) {
+    const bool instant = InstantSchedule(cfg.training_strategy, cfg.num_iterations).enabled;
+    if (instant) {
+        for (int model : ds.camera_models) {
+            if (model == int(CameraModelType::EQUISOLID)) cfg.warp_to_pinhole = true;
+            if (model == int(CameraModelType::EQUISOLID) ||
+                (model == int(CameraModelType::FISHEYE) && cfg.warp_to_pinhole))
+                cfg.warp_face_fit = "uniform";
+        }
+    }
+
+    auto post = bake_post_split(
+        ds, cfg.warp_to_pinhole, cfg.warp_spherical_to_pinhole,
+        resolve_face_fit(cfg), cfg.warp_back_face);
+
+    if (instant) {
+        for (size_t j = 0; j < post.post_models.size(); ++j) {
+            const auto model = CameraModelType(post.post_models[j]);
+            const auto distortion = CameraDistortionType(post.post_distortions[j]);
+            if (model == CameraModelType::PINHOLE && distortion == CameraDistortionType::None) continue;
+            if (model == CameraModelType::FISHEYE &&
+                (distortion == CameraDistortionType::ThinPrism || distortion == CameraDistortionType::OpenCV ||
+                 distortion == CameraDistortionType::None)) continue;
+            throw std::runtime_error(i18n::msg::instant::camera.get());
+        }
+    }
+    return post;
 }
 
 // What `depths/` measures when the flag does not say. `spirula geometry`
@@ -360,9 +402,9 @@ static void suppress_initial_scales(SeedSplats& s, int64_t n_distinct,
     for (int64_t i = 0; i < num * 3; i++) s.scales[(size_t)i] += re_offset;
 }
 
-SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
-                       const ColorResolution& color,
-                       const PostSplitCameras* post) {
+static SeedSplats seed_points(const ColmapPoints3D& pts, const TrainConfig& cfg,
+                              const ColorResolution& color, const PostSplitCameras* post,
+                              bool positions_and_dc_only) {
     std::mt19937 rng(42);
     std::normal_distribution<float> gauss(0.f, 1.f);
     std::uniform_real_distribution<float> uni(0.f, 1.f);
@@ -392,7 +434,7 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
     }
     const int64_t n_distinct = std::min<int64_t>((int64_t)pick.size(), n_src);
     const int64_t num = (int64_t)pick.size();
-    const int64_t cap = cfg.preallocate_splat_tensors
+    const int64_t cap = !positions_and_dc_only && cfg.preallocate_splat_tensors
         ? std::max<int64_t>(num, cfg.cap_max) : num;
     const ColorBasis basis{cfg.sh_degree, cfg.sb_lobes};
     const int64_t K = basis.coeffs();
@@ -400,11 +442,13 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
     SeedSplats s;
     s.num = num;
     s.means.assign(cap * 3, 0.f);
-    s.quats.assign(cap * 4, 0.f);
-    s.scales.assign(cap * 3, 0.f);
-    s.opacities.assign(cap * 1, 0.f);
     s.features_dc.assign(cap * 3, 0.f);
-    s.features_sh.assign(cap * K * 3, 0.f);
+    if (!positions_and_dc_only) {
+        s.quats.assign(cap * 4, 0.f);
+        s.scales.assign(cap * 3, 0.f);
+        s.opacities.assign(cap, 0.f);
+        s.features_sh.assign(cap * K * 3, 0.f);
+    }
 
     // `pts` is in the training frame already: load_dataset() applied
     // relative_scale to it along with the cameras.
@@ -412,27 +456,34 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
         for (int d = 0; d < 3; d++)
             s.means[i*3 + d] = (float)pts.xyz[pick[i]*3 + d];
 
-    // log(scale_init * sqrt(mean d^2 of 4-NN)) over xyz, over the DISTINCT
-    // points: a repeat is its own zero-distance neighbor, and would seed
-    // every splat at log(1e-8).
-    std::vector<float> nn = knn::mean_knn_dist(s.means, n_distinct, 4);
-    for (int64_t i = 0; i < num; i++) {
-        float d = nn[i % n_distinct];
-        // Scatter the repeats through the neighborhood they copy.
-        if (i >= n_distinct)
-            for (int k = 0; k < 3; k++)
-                s.means[i*3 + k] += 0.25f * d * gauss(rng);
-        float v = std::log(scale_init * d + 1e-8f);
-        s.scales[i*3+0] = s.scales[i*3+1] = s.scales[i*3+2] = v;
+    // Camera-based scale suppression needs the host KNN estimates.
+    const bool suppress = cfg.suppress_initial_scales && post && post->n_post > 0;
+    const bool host_scales = !positions_and_dc_only || suppress;
+    if (positions_and_dc_only && suppress) s.scales.resize(num * 3);
+    if (host_scales || num > n_distinct) {
+        // log(scale_init * sqrt(mean d^2 of 4-NN)) over xyz, over the DISTINCT
+        // points: a repeat is its own zero-distance neighbor, and would seed
+        // every splat at log(1e-8).
+        std::vector<float> nn = knn::mean_knn_dist(s.means, n_distinct, 4);
+        for (int64_t i = 0; i < num; i++) {
+            float d = nn[i % n_distinct];
+            // Scatter the repeats through the neighborhood they copy.
+            if (i >= n_distinct)
+                for (int k = 0; k < 3; k++)
+                    s.means[i*3 + k] += 0.25f * d * gauss(rng);
+            if (!host_scales) continue;
+            float v = std::log(scale_init * d + 1e-8f);
+            s.scales[i*3+0] = s.scales[i*3+1] = s.scales[i*3+2] = v;
+        }
     }
-    if (cfg.suppress_initial_scales && post && post->n_post > 0)
-        suppress_initial_scales(s, n_distinct, *post);
-
-    for (int64_t i = 0; i < num; i++) {
-        float q[4] = {gauss(rng), gauss(rng), gauss(rng), gauss(rng)};
-        float qn = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
-        for (int d = 0; d < 4; d++) s.quats[i*4 + d] = q[d] / std::max(qn, 1e-12f);
-        s.opacities[i] = std::log(opacity_init / (1.f - opacity_init));
+    if (suppress) suppress_initial_scales(s, n_distinct, *post);
+    if (!positions_and_dc_only) {
+        for (int64_t i = 0; i < num; i++) {
+            float q[4] = {gauss(rng), gauss(rng), gauss(rng), gauss(rng)};
+            float qn = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+            for (int d = 0; d < 4; d++) s.quats[i*4 + d] = q[d] / std::max(qn, 1e-12f);
+            s.opacities[i] = std::log(opacity_init / (1.f - opacity_init));
+        }
     }
 
     // Seed colors. Uniform-color clouds are randomized.
@@ -449,12 +500,19 @@ SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
         for (int d = 0; d < 3; d++)
             s.features_dc[i*3 + d] = (col[d] - 0.5f) / 0.28209479177387814f;
     }
+    if (positions_and_dc_only) return s;
     for (int64_t i = 0; i < num; i++)
         for (int l = 0; l < basis.sb_lobes; l++)
             sb::init_lobe(uni(rng), uni(rng),
                           &s.features_sh[(size_t)((i * K + basis.sh_coeffs()) * 3 +
                                                   sb::kLobeFloats * l)]);
     return s;
+}
+
+SeedSplats seed_splats(const ColmapPoints3D& pts, const TrainConfig& cfg,
+                       const ColorResolution& color,
+                       const PostSplitCameras* post) {
+    return seed_points(pts, cfg, color, post, false);
 }
 
 SeedSplats seed_splats_from_ply(const std::string& path, const TrainConfig& cfg,
@@ -481,7 +539,8 @@ SeedSplats seed_splats_from_ply(const std::string& path, const TrainConfig& cfg,
     }
 
     const int64_t num = (int64_t)pick.size();
-    const int64_t cap = cfg.preallocate_splat_tensors
+    // InstantGS owns the device capacity separately and uploads only live rows.
+    const int64_t cap = cfg.preallocate_splat_tensors && cfg.training_strategy == "standard"
         ? std::max<int64_t>(num, cfg.cap_max) : num;
     const ColorBasis basis{cfg.sh_degree, cfg.sb_lobes};
     const int64_t K = basis.coeffs();
@@ -736,7 +795,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     // blend >= 1: world-grad score only, loss map has no consumer.
     if (c.densify_score_blend_world_grad >= 1.0f) loss_map_mode = 0;
     // Error maps and world-grad scores are only consumed while densification can run.
-    const bool densify_ongoing = densify_scoring_active(
+    const bool densify_ongoing = c.training_strategy == "standard" && densify_scoring_active(
         c.refine_every, c.refine_stop_iter, c.refine_stop_num_iter, step, c.num_iterations);
     cfg.loss.loss_map_mode = loss_map_mode;
     cfg.loss.compute_loss_map = (loss_map_mode != 0) && densify_ongoing;
@@ -1106,6 +1165,22 @@ std::string train_config_error(const TrainConfig& c) {
         !error.empty()) return error;
     SS_CONFIG_FIELDS(SS_CHECK_CHOICE)
 #undef SS_CHECK_CHOICE
+    if (c.training_strategy != "standard") {
+        if (!(c.max_world_size > 0.f))
+            return lfmt(lmsg::err_bad_flag_value, {"--max-world-size", std::to_string(c.max_world_size)});
+        if (c.scale_init && (!std::isfinite(*c.scale_init) || *c.scale_init <= 0.f))
+            return lfmt(lmsg::err_bad_flag_value, {"--scale-init", std::to_string(*c.scale_init)});
+        if (!engine_instant_available()) return i18n::msg::instant::backend.get();
+        if (c.primitive != "3dgs" || c.sb_lobes ||
+            c.sh_degree < 0 || c.sh_degree > InstantSchedule::max_sh_degree)
+            return i18n::msg::instant::camera.get();
+        if (!c.resume.empty() || c.split_batch || !c.preallocate_splat_tensors ||
+            (!c.roi_region.empty() && !resolve_roi_setting(c.roi_region, {}).off))
+            return i18n::msg::instant::fresh.get();
+        // The one-based schedule allocates num_iterations + 1 entries.
+        if (c.num_iterations < 1 || c.num_iterations == INT_MAX)
+            return lfmt(lmsg::err_bad_flag_value, {"--num-iterations", std::to_string(c.num_iterations)});
+    }
     if (c.max_resolution < 0 || c.max_resolution > 32768)
         return lfmt(lmsg::err_bad_flag_value,
                     {"--max-resolution", std::to_string(c.max_resolution)});
@@ -1259,7 +1334,7 @@ void TrainerSession::check_config() {
         find_splat_ply(cfg.init_ply);  // before the dataset is parsed, not after
     // Before the dataset: the largest size checks the most stages an unset setting can take.
     if (const progressive::Setpoints steps = resolution_setpoints(cfg, INT_MAX);
-        !steps.empty() && cfg.progressive_splat_budget)
+        cfg.training_strategy == "standard" && !steps.empty() && cfg.progressive_splat_budget)
         progressive::resolve_budget(steps, cfg.progressive_splat_budget_schedule, 1, cfg.cap_max);
     const bool orient_ok = (cfg.orientation_method == "up" ||
                             cfg.orientation_method == "pca" ||
@@ -1410,6 +1485,8 @@ void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
 // with. Into ds.points itself: the GUI's preview draws the seed that is used.
 void TrainerSession::seed_at_random() {
     random_seeded = false;
+    if (cfg.training_strategy == "instantgs" && !cfg.init_ply.empty() && !cfg.init_ply_add_points)
+        return;
     const std::string& mode = cfg.random_init;
     if (mode != "never" && mode != "auto" && mode != "always")
         throw std::runtime_error("unknown random_init '" + mode + "'");
@@ -1537,10 +1614,7 @@ void TrainerSession::load_dataset() {
 
     seed_at_random();
 
-    // POST-split camera bake (identity when no warp flag applies).
-    post = bake_post_split(
-        ds, cfg.warp_to_pinhole, cfg.warp_spherical_to_pinhole,
-        resolve_face_fit(cfg), cfg.warp_back_face);
+    post = resolve_training_cameras(cfg, ds);
 
     // Warp-path guards, plus: a modality no weight reads is not loaded at all.
     alpha_images = probe_alpha_masks(ds.image_filenames);
@@ -1841,22 +1915,91 @@ void TrainerSession::setup_engine_steps() {
     engine_reset();
 
     ColorResolution color = resolve_color(cfg);
-    SeedSplats seed = seed_world(color);
-    int64_t cap = (int64_t)seed.opacities.size();
-    if (cfg.primitive == "2dgs")
-        for (int64_t i = 0; i < cap; i++) seed.scales[(size_t)i * 3 + 2] = kSurfelLogScaleZ;
-    const int64_t K = ColorBasis{cfg.sh_degree, cfg.sb_lobes}.coeffs();
-    auto tv = [cap](std::vector<float>& v, int64_t width) {
-        return BufferView<2>(v.data(), 4, {cap, width});
-    };
-    set_data_3dgs(seed.num,
-                  tv(seed.means,       3),
-                  tv(seed.quats,       4),
-                  tv(seed.scales,      3),
-                  tv(seed.opacities,   1),
-                  tv(seed.features_dc, 3),
-                  BufferView<3>(seed.features_sh.data(), 4, {cap, K, 3}),
-                  cfg.sb_lobes);
+    const InstantSchedule plan(cfg.training_strategy, cfg.num_iterations);
+    uint64_t instant_available = 0;
+    int64_t instant_pixels = 0;
+    bool wide_run = false;
+    if (plan.enabled) {
+        const auto mem = backend::memory_usage();
+        if (mem.has_total && mem.has_used && mem.total_bytes > 0) {
+            for (size_t j = 0; j < post.post_widths.size(); ++j)
+                instant_pixels = std::max(instant_pixels, int64_t(post.post_widths[j]) * post.post_heights[j]);
+            instant_available = mem.total_bytes - std::min(mem.total_bytes, mem.used_bytes);
+        }
+        std::vector<float> centres;
+        wide_run = plan.long_run() && !ds.train_indices.empty() &&
+            std::all_of(ds.train_indices.begin(), ds.train_indices.end(), [&](int i) {
+                return ds.camera_models[i] == int(CameraModelType::FISHEYE);
+            });
+        if (wide_run) {
+            centres.reserve(3 * ds.train_indices.size());
+            for (int i : ds.train_indices)
+                for (int r = 0; r < 3; ++r)
+                    centres.push_back(ds.c2w[12 * size_t(i) + 4 * r + 3]);
+        }
+        const bool warm = !cfg.init_ply.empty();
+        SeedSplats seed = warm ? seed_world(color) : seed_points(ds.points, cfg, color, &post, true);
+        InstantGaussianSeed gaussians{};
+        if (warm) {
+            gaussians = {seed.quats.data(), seed.opacities.data(), seed.features_dc.data(), seed.features_sh.data()};
+        } else {
+            for (float& value : seed.features_dc) value = value * 0.28209479177f + 0.5f;
+        }
+        const bool rgb_only = !warm && !has_depth && !has_normal && !has_mask && !post.any_fov_mask &&
+            cfg.pca_reg_neighbors == 0 &&
+            std::all_of(ds.train_indices.begin(), ds.train_indices.end(), [&](int i) {
+                return ds.camera_models[i] == int(CameraModelType::PINHOLE);
+            });
+        if (instant_available) {
+            // FP32 replaces two FP8 moments per axis, including gather scratch and growth.
+            const uint64_t extra = 2ull * (3 + 4 + 1) * 6 * (cfg.cap_max + cfg.cap_max / 2);
+            instant_available -= std::min(instant_available - 1, extra);
+        }
+        const uint64_t cache_bytes = rgb_only && instant_pixels && !color.image_on() &&
+                ds.train_indices.size() <= (1536ull << 20) / (3 * instant_pixels)
+            ? ds.train_indices.size() * 3 * instant_pixels : 0;
+        const bool cache_fits = cache_bytes && instant_available > cache_bytes &&
+            InstantSchedule::memory_batch_limit(instant_available-cache_bytes, cfg.cap_max,
+                                               cfg.sh_degree, instant_pixels, 8) == 8;
+        if (cache_fits) instant_available -= cache_bytes;
+        engine_init_instant({(int)seed.num, cfg.cap_max, cfg.num_iterations, cfg.sh_degree,
+                             ds.train_frame_scale, cfg.scale_init.value_or(0.5f),
+                             cfg.max_world_size * ds.train_frame_scale,
+                             cfg.max_screen_size, cfg.max_screen_size_penalty,
+                             seed.scales.empty() ? nullptr : seed.scales.data(),
+                             seed.means.data(), warm ? nullptr : seed.features_dc.data(),
+                             (uint64_t)std::max(0, cfg.sampling_seed),
+                             centres.data(), int(centres.size()/3),
+                             cfg.refine_every, cfg.max_screen_size_clip_hardness,
+                             {cfg.refine_start_iter,
+                              densify_stop_step(cfg.refine_stop_iter, cfg.refine_stop_num_iter, cfg.num_iterations),
+                              cfg.max_steps.value_or(cfg.num_iterations), cfg.long_axis_split_opacity_k,
+                              cfg.min_opacity, cfg.densify_min_split_opacity, cfg.scales_lr,
+                              cfg.scales_lr_final.value_or(cfg.scales_lr), cfg.features_dc_lr,
+                              cfg.opacities_lr, cfg.quats_lr, cfg.features_sh_lr,
+                              cfg.use_per_splat_bias_correction, cfg.reg_rendered_only,
+                              int(ds.train_indices.size()), cfg.dead_after_epochs, cfg.min_weight,
+                              cfg.max_dead_fraction, cfg.dead_criterion != "max_weight",
+                              cfg.dead_criterion != "opacity"}, gaussians,
+                             rgb_only ? int(ds.train_indices.size()) : 0, cache_fits ? cache_bytes : 0});
+    } else {
+        SeedSplats seed = seed_world(color);
+        int64_t cap = (int64_t)seed.opacities.size();
+        if (cfg.primitive == "2dgs")
+            for (int64_t i = 0; i < cap; i++) seed.scales[(size_t)i * 3 + 2] = kSurfelLogScaleZ;
+        const int64_t K = ColorBasis{cfg.sh_degree, cfg.sb_lobes}.coeffs();
+        auto tv = [cap](std::vector<float>& v, int64_t width) {
+            return BufferView<2>(v.data(), 4, {cap, width});
+        };
+        set_data_3dgs(seed.num,
+                      tv(seed.means,       3),
+                      tv(seed.quats,       4),
+                      tv(seed.scales,      3),
+                      tv(seed.opacities,   1),
+                      tv(seed.features_dc, 3),
+                      BufferView<3>(seed.features_sh.data(), 4, {cap, K, 3}),
+                      cfg.sb_lobes);
+    }
 
     // Binning granularity for the splat-tile intersection (0 = automatic).
     engine_set_bin_tile_size(cfg.bin_tile_size);
@@ -1902,11 +2045,34 @@ void TrainerSession::setup_engine_steps() {
     // ---- DataManager ---------------------------------------------------
     const int64_t N = ds.num_cameras;
     const int64_t num_train = N - (int64_t)ds.val_indices.size();
-    const int train_bs = plan_batch_size(num_train);
+    int train_bs = plan_batch_size(num_train);
+    DataManagerConfig dm;
+    const bool auto_coverage = plan.enabled && cfg.min_renders_per_refine <= 0 &&
+        cfg.train_batch_size <= 0 && cfg.batch_reference == TrainConfig{}.batch_reference &&
+        cfg.batch_exponent == TrainConfig{}.batch_exponent &&
+        !spirula::env_on("INSTANTGS_FIXED_COVERAGE");
+    if (plan.enabled) {
+        const bool adaptive = auto_coverage && spirula::env_on("INSTANTGS_ADAPTIVE_BATCH");
+        const int limit = cfg.train_batch_size > 0 ? 0 : cfg.max_train_batch_size;
+        dm.batch_stages = plan.batches(num_train, limit, post.any_warp, train_bs, wide_run, adaptive);
+        int& first_batch = dm.batch_stages.front().second;
+        const int capacity = std::max(cfg.cap_max, int(engine_get_cur_num_splats()));
+        dm.instant_pass_limit = instant_available
+            ? InstantSchedule::memory_batch_limit(instant_available, capacity, cfg.sh_degree, instant_pixels, first_batch)
+            : InstantSchedule::projection_batch_limit(capacity, 32ull << 20);
+        if (const char* v = spirula::env("INSTANTGS_PASS_LIMIT"); v && *v >= '1' && *v <= '8' && !v[1])
+            dm.instant_pass_limit = std::min(dm.instant_pass_limit, *v - '0');
+        if (auto_coverage && !adaptive && cfg.max_train_batch_size <= 0)
+            first_batch = InstantSchedule::aligned_batch(first_batch, dm.instant_pass_limit);
+        train_bs = first_batch;
+        dm.planned_steps = cfg.num_iterations;
+        dm.prefetch_batches = 0;
+        dm.frequency_period = plan.frequency_period();
+        dm.frequency_end = plan.structure_end();
+    }
     _batch_size = train_bs;
     _batches_per_epoch = (int)std::max<int64_t>(1, (num_train + train_bs - 1) / train_bs);
 
-    DataManagerConfig dm;
     dm.cache_mode  = (cfg.cache_images == "disk") ? CacheMode::DISK : CacheMode::CPU;
     dm.seed = (uint64_t)std::max(cfg.sampling_seed,0);
     // A split needs a mask even when none is on disk: the synthesized
@@ -1924,11 +2090,17 @@ void TrainerSession::setup_engine_steps() {
     dm.deficit_sampling  = cfg.view_sampling == "deficit";
     dm.deficit_power     = cfg.view_deficit_power;
     dm.deficit_max_ratio = cfg.view_deficit_max_ratio;
-    const progressive::Setpoints resolution_steps =
-        resolution_setpoints(cfg, progressive_short_side(post, ds.train_indices));
+    int64_t native_fisheye_epoch_steps = 0;
+    if (wide_run && !post.any_warp) {
+        const int final_batch = dm.batch_stages.back().second;
+        native_fisheye_epoch_steps = (num_train + final_batch - 1) / final_batch;
+    }
+    const progressive::Setpoints resolution_steps = resolution_setpoints(
+        cfg, progressive_short_side(post, ds.train_indices), native_fisheye_epoch_steps);
     _resolution_stages.clear();
     if (!resolution_steps.empty()) {
-        for (const auto& [epoch, divisor] : progressive::to_epochs(resolution_steps, _batches_per_epoch))
+        if (plan.enabled) dm.resolution_stages = resolution_steps;
+        else for (const auto& [epoch, divisor] : progressive::to_epochs(resolution_steps, _batches_per_epoch))
             dm.resolution_stages.emplace_back(epoch * _batches_per_epoch, divisor);
         for (const auto& [from, divisor] : dm.resolution_stages)
             _resolution_stages.emplace_back((int)std::min<int64_t>(from, INT_MAX), divisor);
@@ -1943,7 +2115,7 @@ void TrainerSession::setup_engine_steps() {
                             : lfmt(lmsg::progressive_stage_full, {(long long)from}));
     }
     set_downscale_cache(dm);
-    engine_setup_data_manager(
+    const int planned_camera_steps = engine_setup_data_manager(
         dm, ds.camera_models, ds.camera_distortions,
         ds.image_filenames,
         has_mask ? ds.mask_filenames : std::vector<std::string>{},
@@ -1959,6 +2131,12 @@ void TrainerSession::setup_engine_steps() {
         post.input_intrins, post.input_dist_coeffs,
         post.redistort_models, post.redistort_params,
         ds.train_indices, ds.val_indices);
+    if (!dm.batch_stages.empty())
+        log(cfg.training_strategy + " (CUDA)  train_batch_size=" + std::to_string(train_bs)
+            + "  final_batch_size=" + std::to_string(dm.batch_stages.back().second)
+            + "  pass_batch_size=" + std::to_string(std::min(train_bs, dm.instant_pass_limit))
+            + "  passes=" + std::to_string(1 + (train_bs - 1) / dm.instant_pass_limit)
+            + "  planned_camera_steps=" + std::to_string(planned_camera_steps));
     engine_set_view_stats(dm.deficit_sampling);
     setup_val_views();
 
@@ -1968,7 +2146,7 @@ void TrainerSession::setup_engine_steps() {
     st = RunState{};
     st.train_frame_scale = ds.train_frame_scale;
     st.steps_per_epoch   = _batches_per_epoch;
-    if (!resolution_steps.empty() && cfg.progressive_splat_budget) {
+    if (!plan.enabled && !resolution_steps.empty() && cfg.progressive_splat_budget) {
         // Per stage on the requested switches, then moved to the epoch boundaries the
         // stages really start at; stages that land together keep the later value.
         const int64_t seeded = engine_get_cur_num_splats();
@@ -2007,10 +2185,11 @@ void TrainerSession::setup_engine_steps() {
         (cfg.use_adagrad_bilagrid_optim ? cfg.bilagrid_adagrad_lr
                                         : cfg.bilagrid_lr) > 0.0f) {
         // bilagrid_shape is (X, Y, W) -> engine (L=W, H=Y, W=X).
+        const bool compact_grid = plan.enabled && !spirula::env_on("INSTANTGS_FP32_GRID");
         engine_init_bilagrid_rgb(n_grids, cfg.bilagrid_type,
                                  cfg.bilagrid_shape[2], cfg.bilagrid_shape[1],
                                  cfg.bilagrid_shape[0],
-                                 optim_bits, value_bits,
+                                 compact_grid ? 8 : optim_bits, compact_grid ? 16 : value_bits,
                                  cfg.use_adagrad_bilagrid_optim);
         st.bilagrid_rgb_init = true;
     }
@@ -2173,6 +2352,7 @@ void TrainerSession::save_checkpoint(int step, bool full) {
 }
 
 std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool periodic) {
+    if (cfg.training_strategy != "standard") full = false;
     const std::string run_name = checkpoint_run_name(out_dir);
     std::string basename = run_name;
     if (!cfg.save_only_latest_checkpoint) {
@@ -2215,7 +2395,8 @@ void TrainerSession::prune_checkpoints() {
 // One step. Split out of train() so a front-end that keeps its own loop
 // shares this per-step config rather than rebuilding it.
 std::map<std::string, float> TrainerSession::train_step(int step) {
-    int sh_degree_to_use = step / std::max(cfg.sh_degree_warmup_every, 1);
+    const int sh_degree_to_use = std::min(cfg.sh_degree,
+        scheduled_sh_degree(step, cfg.sh_degree_warmup_every, train_sh_steps(cfg)));
     EngineStepConfig sc = build_step_config(cfg, st, step);
     auto losses = engine_train_step_managed(
         step, cfg.num_iterations, cfg.primitive, sh_degree_to_use,
@@ -2461,9 +2642,9 @@ ValidationMetrics TrainerSession::evaluate_validation(int completed_step) {
     const std::vector<int32_t>& idx = ds.val_indices;
     if (idx.empty()) return vm;
 
-    const int sh_deg = cfg.sh_degree_warmup_every > 0
-        ? std::min(cfg.sh_degree, std::max(0, completed_step - 1) / cfg.sh_degree_warmup_every)
-        : cfg.sh_degree;
+    const int sh_deg = cfg.training_strategy == "standard" && cfg.sh_degree_warmup_every <= 0
+        ? cfg.sh_degree : std::min(cfg.sh_degree, scheduled_sh_degree(
+            std::max(0, completed_step - 1), cfg.sh_degree_warmup_every, train_sh_steps(cfg)));
     const std::string variant = validation_variant(cfg);
     ViewScoring how;
     how.variants = {variant};
@@ -2978,6 +3159,7 @@ ViewerRenderConfig TrainerSession::make_viewer_config() const {
     vc.primitive = cfg.primitive;
     vc.packed = cfg.packed;
     vc.sh_degree_warmup_every = cfg.sh_degree_warmup_every;
+    vc.sh_steps = train_sh_steps(cfg);
     vc.sh_degree = cfg.sh_degree;
     vc.sb_lobes = cfg.sb_lobes;
     vc.refinement_score = true;

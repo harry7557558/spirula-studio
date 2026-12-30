@@ -78,7 +78,7 @@ struct DataManagerConfig {
     int workers_normal = 8;
 
     // How many batches to keep in flight in the prefetch pipeline (DISK only).
-    // Hard upper bound on RAM consumed by ready / partially-ready batches.
+    // Zero sizes the ordered queue to the decode pool and available host memory.
     int prefetch_batches = 4;
 
     // Swap keep and ignore in every mask file, before mask_boundary_offset.
@@ -127,7 +127,10 @@ struct DataManagerConfig {
     // empty trains at the loaded size. `first_step` is the step a resumed run
     // continues from. fetch_one always uses divisor 1.
     std::vector<std::pair<int64_t, int>> resolution_stages;
+    std::vector<std::pair<int64_t, int>> batch_stages;
     int64_t first_step = 0;
+    int instant_pass_limit = 8;
+    int planned_steps = 0, frequency_period = 0, frequency_end = 0;
 };
 
 
@@ -171,6 +174,7 @@ struct DecodedBatch {
 
     // Selected camera indices, in input batch order (length = input B).
     std::vector<int32_t>   indices;
+    unsigned precompute_maps = 0, release_maps = 0;
 
     // Camera parameters at POST-split resolution, host-contiguous.
     // Length = 16 / 4 / 8 * num (= B*K).
@@ -253,6 +257,9 @@ struct DecodedBatch {
     BufferView<4>          mask_view;
     BufferView<4>          depth_view;
     BufferView<4>          normal_view;
+
+    void post_camera_indices(std::vector<int32_t>& ids) const;
+    unsigned face_map_mask(unsigned inputs) const;
 
     // Populate the *_view fields from the *_buffer fields. Idempotent.
     void build_views();
@@ -420,6 +427,9 @@ public:
 
     // The progressive-resolution divisor of the last training step handed out.
     int last_train_divisor() const;
+
+    // Zero when batches are sampled one epoch at a time.
+    int planned_camera_steps() const;
 
 private:
     std::unique_ptr<DataManagerImpl> _impl;

@@ -8,6 +8,7 @@
 
 #include "external/stb_image_write.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -114,6 +115,7 @@ void data_manager(const std::string& image, CacheMode mode, const char* name) {
     DataManagerConfig cfg;
     cfg.cache_mode = mode;
     cfg.cache_downscaled_images = true;
+    cfg.planned_steps = 64;
     cfg.load_masks = cfg.load_depths = cfg.load_normals = false;
     cfg.resolution_stages = {{0, 2}, {1, 1}};
     std::vector<float> viewmat(16, 0.0f);
@@ -130,8 +132,6 @@ void data_manager(const std::string& image, CacheMode mode, const char* name) {
     };
     const std::string tag = std::string(name) + ": ";
     if (mode == CacheMode::DISK) {
-        // Decode workers publish steps as they finish, so steps arrive out of order
-        // by up to the pipeline's depth (ready, queued and decoding: ~30 here).
         auto dm = make(0);
         int halves = 0, fulls = 0;
         bool shapes = true;
@@ -139,6 +139,7 @@ void data_manager(const std::string& image, CacheMode mode, const char* name) {
         for (int k = 0; k < 64; ++k) {
             const DecodedBatch& b = *dm->next_train_step().subs[0];
             if (b.resolution_divisor == 2) {
+                shapes &= k == 0;
                 ++halves;
                 // Within a JPEG q95 copy's error of the 2x2 area average.
                 shapes &= b.width == 4 && b.intrins == std::vector<float>{5.0f, 6.0f, 2.0f, 1.5f} &&
@@ -202,22 +203,39 @@ void stage_steps(const std::string& image, CacheMode mode, const char* name) {
     DataManagerConfig cfg;
     cfg.cache_mode = mode;
     cfg.load_masks = cfg.load_depths = cfg.load_normals = false;
-    std::vector<float> viewmats(48, 0.0f);
-    for (int k = 0; k < 3; ++k)
-        for (int d = 0; d < 4; ++d) viewmats[k * 16 + d * 5] = 1.0f;
-    auto widths = [&](int64_t first_step, std::vector<std::pair<int64_t, int>> stages, int steps) {
+    cfg.seed = 42;
+    cfg.workers_rgb = 1;
+    std::vector<int> order;
+    std::vector<unsigned> marks;
+    auto widths = [&](int64_t first_step, std::vector<std::pair<int64_t, int>> stages, int steps, int n = 3) {
         cfg.first_step = first_step;
+        order.clear();
+        marks.clear();
         cfg.resolution_stages = std::move(stages);
-        DataManager dm(cfg, std::vector<int32_t>(3, 0), std::vector<int32_t>(3, 0),
-            std::vector<std::string>(3, image), std::vector<std::string>{}, std::vector<std::string>{},
-            std::vector<std::string>{}, std::vector<int32_t>(3, W), std::vector<int32_t>(3, H),
+        std::vector<float> viewmats(n*16, 0.f), intr;
+        std::vector<int32_t> ids;
+        for (int k = 0; k < n; ++k) {
+            for (int j = 0; j < 4; ++j) viewmats[k*16+j*5] = 1.f;
+            intr.insert(intr.end(), {10.f,12.f,4.f,3.f});
+            ids.push_back(k);
+        }
+        DataManager dm(cfg, std::vector<int32_t>(n, 0), std::vector<int32_t>(n, 0),
+            std::vector<std::string>(n, image), std::vector<std::string>{}, std::vector<std::string>{},
+            std::vector<std::string>{}, std::vector<int32_t>(n, W), std::vector<int32_t>(n, H),
             std::vector<int32_t>{}, std::vector<int32_t>{}, viewmats,
-            std::vector<float>{10.0f, 12.0f, 4.0f, 3.0f, 10.0f, 12.0f, 4.0f, 3.0f, 10.0f, 12.0f, 4.0f, 3.0f},
-            std::vector<float>(24, 0.0f), std::vector<int32_t>{}, std::vector<int32_t>{}, std::vector<float>{},
+            intr,
+            std::vector<float>(8*n, 0.0f), std::vector<int32_t>{}, std::vector<int32_t>{}, std::vector<float>{},
             std::vector<float>{}, std::vector<float>{}, std::vector<int32_t>{}, std::vector<float>{},
-            std::vector<int32_t>{0, 1, 2}, std::vector<int32_t>{});
+            ids, std::vector<int32_t>{});
+        if (cfg.planned_steps == 100000)
+            check(dm.planned_camera_steps() == 100000, std::string(name) + ": all 100k steps planned before training");
         std::vector<int> out;
-        for (int k = 0; k < steps; ++k) out.push_back(dm.next_train_step().subs[0]->width);
+        for (int k = 0; k < steps; ++k) {
+            const auto& batch = *dm.next_train_step().subs[0];
+            order.insert(order.end(), batch.indices.begin(), batch.indices.end());
+            marks.push_back(batch.precompute_maps | (batch.release_maps << 16));
+            out.push_back(cfg.batch_stages.empty() ? batch.width : batch.num);
+        }
         return out;
     };
     const std::string tag = std::string(name) + ": ";
@@ -225,6 +243,42 @@ void stage_steps(const std::string& image, CacheMode mode, const char* name) {
           tag + "resumed at step 1, the switch still lands on step 3");
     check(widths(0, {{0, 2}, {2, 1}}, 5) == std::vector<int>{4, 4, W, W, W},
           tag + "a switch inside a pass ends that pass early");
+    cfg.train_batch_size = 3;
+    cfg.batch_stages = {{0, 3}, {2, 1}};
+    check(widths(0, {{0, 2}, {2, 1}}, 5) == std::vector<int>{3, 3, 1, 1, 1},
+          tag + "a batch size switch coincides with the resolution change");
+    const auto expected = order;
+    cfg.planned_steps = 5;
+    cfg.workers_rgb = 8;
+    check(widths(0, {{0, 2}, {2, 1}}, 5) == std::vector<int>{3, 3, 1, 1, 1} && order == expected,
+          tag + "planning preserves the seeded sequence across stages");
+    cfg.prefetch_batches = 0;
+    check(widths(0, {{0, 2}, {2, 1}}, 5) == std::vector<int>{3, 3, 1, 1, 1} && order == expected,
+          tag + "automatic prefetch keeps planned batch order");
+    cfg.batch_stages = {{0,3}};
+    cfg.frequency_period = cfg.frequency_end = 3;
+    widths(0, {{0,1}}, 5);
+    check(marks == std::vector<unsigned>{7,0,7u<<16,0,0}, tag + "structure map lifetime");
+
+    cfg.planned_steps = 100000;
+    cfg.batch_stages = {{0,15}};
+    check(widths(0, {{0,1}}, 3, 15) == std::vector<int>{15,15,15} &&
+          marks == std::vector<unsigned>{0x7fffu,0,0x7fff0000u},
+          tag + "100k plan keeps structure flags across the 8+7 boundary");
+    cfg.batch_stages = {{0,3},{60000,1}};
+    cfg.frequency_period = 40;
+    cfg.frequency_end = 60000;
+    const auto batches = widths(0, {{0,4},{20000,2},{35000,1}}, cfg.planned_steps);
+    check(std::all_of(batches.begin(), batches.begin()+60000, [](int n){ return n == 3; }) &&
+          std::all_of(batches.begin()+60000, batches.end(), [](int n){ return n == 1; }),
+          tag + "100k camera plan respects the batch change");
+    bool lifetime = true;
+    for (int i = 0; i < cfg.planned_steps; ++i) {
+        const bool first = i == 0 || i == 20000 || i == 35000;
+        const bool last = i == 19999 || i == 34999 || i == 59999;
+        lifetime &= marks[i] == (first ? 7u : last ? 7u << 16 : 0u);
+    }
+    check(lifetime, tag + "100k plan marks first and last use at each resolution");
 }
 
 // A fisheye split into two 6x6 faces: faces render at 1/divisor, the input it
@@ -255,6 +309,18 @@ void split_camera(const std::string& image) {
     check(b.input_width == 4 && b.input_intrins == std::vector<float>{1.25f, 1.25f, 2.0f, 2.0f} &&
           b.rgb_buffer.size() == 4 * 4 * 3, "the input image and its camera are resampled together");
     check(b.face_axes == axes, "face frames are untouched");
+    check(b.face_map_mask(1) == 3 && b.face_map_mask(0) == 0,
+          "structure map lifetimes cover both faces");
+    DecodedBatch pair;
+    pair.input_num = 2;
+    pair.post_offsets = {15,5};
+    pair.num = 10;
+    pair.K = 5;
+    std::vector<int32_t> ids;
+    pair.post_camera_indices(ids);
+    check(ids == std::vector<int32_t>{15,16,17,18,19,5,6,7,8,9}, "per-face cache ids follow camera order");
+    check(pair.face_map_mask(1) == 31 && pair.face_map_mask(2) == (31u << 5),
+          "fisheye structure map bits stay with the input image");
 }
 
 }  // namespace
@@ -270,6 +336,7 @@ int main() {
     data_manager(image, CacheMode::CPU, "cpu cache");
     data_manager(image, CacheMode::DISK, "disk stream");
     stage_steps(image, CacheMode::CPU, "cpu cache");
+    stage_steps(image, CacheMode::DISK, "disk stream");
     split_camera(image);
     fs::remove_all(dir);
     fs::remove_all(copies);

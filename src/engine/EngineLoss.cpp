@@ -1,6 +1,8 @@
 // Engine loss + combined backward pass.
 
 #include "engine/Engine.h"
+#include "backend/api/InstantImage.h"
+#include "core/Env.h"
 #include "engine/EngineCommon.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
@@ -666,40 +668,108 @@ static std::map<std::string, float> _engine_loss(
         pixel_grads.v_normal_dist = _pool_img<float3>(PoolSlot::EngVNormalDist, C, H, W);
 
     // --- Compute per-pixel losses + SSIM, get gradients ---
-    LossValues lv = compute_multi_scale_per_pixel_losses(
-        num_loss_scales,
-        render_rgb,
-        engine().gt.rgb,
-        render_depth,
-        engine().gt.depth,
-        render_normal,
-        depth_normal,
-        engine().gt.normal,
-        render_Ts,
-        rgb_dist,
-        depth_dist,
-        normal_dist,
-        median_depth,
-        median_normal,
-        engine().gt.alpha,
-        engine().gt.has_mask,
-        loss_weights,
-        w_ssim,
-        perceptual_loss,
-        saturation_threshold,
-        v_losses_buf,
-        needs_input_grad,
-        -1,  // num_train_images: -1 means use batch size
-        DeviceVector<int64_t>(),  // camera_indices: null means identity
-        loss_map_buf,
-        loss_map_mode,
-        robust_edge_aware_quantile,
-        nms_falloff,
-        pixel_grads,
-        // The warped mask's 0 off the photo's edge is no label. A cut-out's
-        // background is class 2 or 3 (DataManager), so 0 is free to mean ignore.
-        segment_and_ignore_mask || engine().calib_warp.enabled
-    );
+    const auto& e = engine();
+    static const char* const fused_setting = spirula::env("INSTANTGS_FUSED_LOSS");
+    static const bool enable_fusion = !fused_setting || fused_setting[0] != '0';
+    static const bool force_strip = fused_setting && fused_setting[0] == '1' && !fused_setting[1];
+    const bool instant_train = e.instant && e.in_train_step && !map_only;
+    if (instant_train && force_strip && perceptual_loss == (int)PerceptualLoss::Ssim)
+        perceptual_loss = (int)PerceptualLoss::InstantSsim3;
+    const bool small_window = perceptual_loss == (int)PerceptualLoss::InstantSsim3;
+    const bool instant_map = instant_train && loss_map_mode != 0 && e.instant->wants_error_map();
+    if (instant_map && !compute_loss_map)
+        loss_map_buf = _pool_img_zero<float>(PoolSlot::EngLossMap, C, H, W);
+
+    // Map samples and auxiliary losses use the same 3x3 weights in the general kernel.
+    const bool use_instant_loss = instant_train && enable_fusion && small_window &&
+        num_loss_scales == 1 && !loss_map_buf.data_ptr() &&
+        !has_rgb_dist && !has_depth_dist && !has_normal_dist && !compute_depth_normal &&
+        !e.gt.has_mask && !e.calib_warp.enabled && !e.background.enabled && saturation_threshold <= 0.f &&
+        !e.fwd.geometry_rgb.data_ptr() && !render_depth.data_ptr() && !render_normal.data_ptr() &&
+        !e.bilagrid_depth.enabled && !e.bilagrid_normal.enabled && !has_median &&
+        (render_rgb.elem_size == 2 || render_rgb.elem_size == 4) && e.gt.rgb.elem_size == 1 &&
+        render_rgb.shape == e.gt.rgb.shape && render_rgb.data != pixel_grads.v_render_rgb.data_ptr() &&
+        !e.gt.depth.data_ptr() && !e.gt.normal.data_ptr() &&
+        std::all_of(loss_weights.begin() + (int)LossWeightIndex::YSupL1,
+                    loss_weights.begin() + (int)LossWeightIndex::DepthSup, [](float x) { return x == 0.f; }) &&
+        std::all_of(loss_weights.begin() + (int)LossWeightIndex::NormalReg, loss_weights.end(),
+                    [](float x) { return x == 0.f; });
+    LossValues lv{};
+    bool fused_bt = false, weighted_rgb = false;
+#ifndef SS_BACKEND_VULKAN
+    const auto mode = (DensifyLossMapMode)loss_map_mode;
+    fused_bt = instant_train && enable_fusion &&
+        perceptual_loss == (int)PerceptualLoss::SsimBlurTolerant && num_loss_scales == 1 &&
+        saturation_threshold <= 0.f && render_rgb.shape == e.gt.rgb.shape &&
+        render_rgb.data != pixel_grads.v_render_rgb.data_ptr() &&
+        !e.gt.depth.data_ptr() && !e.gt.normal.data_ptr() && !compute_depth_normal &&
+        !e.bilagrid_depth.enabled && !e.bilagrid_normal.enabled && !has_median &&
+        !has_rgb_dist && !has_depth_dist && !has_normal_dist && !render_normal.data_ptr() &&
+        e.gt.has_mask == (e.gt.alpha.data_ptr() != nullptr) &&
+        (!loss_map_buf.data_ptr() || (mode >= DensifyLossMapMode::LossFull &&
+                                      mode <= DensifyLossMapMode::SsimStructure)) &&
+        std::all_of(loss_weights.begin() + (int)LossWeightIndex::YSupL1,
+                    loss_weights.begin() + (int)LossWeightIndex::DepthSup, [](float x) { return x == 0.f; }) &&
+        std::all_of(loss_weights.begin() + (int)(e.gt.has_mask ? LossWeightIndex::AlphaSup :
+                                                               LossWeightIndex::NormalReg),
+                    loss_weights.end(), [](float x) { return x == 0.f; });
+    if (fused_bt) {
+        weighted_rgb = !e.calib_warp.active_this_step && color_shift_reg_weight == 0.f;
+        lv = spirula::instant_rgb_bt(render_rgb, e.gt.rgb, as_view(e.gt.alpha),
+            loss_weights[(int)LossWeightIndex::RgbSupL1], loss_weights[(int)LossWeightIndex::RgbSupL2],
+            w_ssim, reinterpret_cast<float*>(pixel_grads.v_render_rgb.data_ptr()), loss_map_buf.data_ptr(), mode,
+            weighted_rgb ? e.instant_pass_weight : 1.f, e.instant_pass_index);
+        pixel_grads.v_render_Ts.zero();
+        if (pixel_grads.v_render_depth.data_ptr()) pixel_grads.v_render_depth.zero();
+    } else
+#endif
+    if (use_instant_loss) {
+        const float l1 = loss_weights[(int)LossWeightIndex::RgbSupL1];
+        const float l2 = loss_weights[(int)LossWeightIndex::RgbSupL2];
+        float metrics[3];
+        e.instant->rgb_loss(render_rgb.data, render_rgb.elem_size, static_cast<const uint8_t*>(e.gt.rgb.data),
+                            reinterpret_cast<float*>(pixel_grads.v_render_rgb.data_ptr()), l1, l2, w_ssim, metrics);
+        lv.rgb_loss = l1 * metrics[0] + l2 * metrics[1];
+        lv.rgb_psnr = -10.f * std::log10(std::max(metrics[1], 1e-12f));
+        lv.ssim = metrics[2];
+        pixel_grads.v_render_Ts.zero();
+    } else {
+        if (instant_train) pixel_grads.instant_pass = e.instant_pass_index;
+        lv = compute_multi_scale_per_pixel_losses(
+            num_loss_scales,
+            render_rgb,
+            engine().gt.rgb,
+            render_depth,
+            engine().gt.depth,
+            render_normal,
+            depth_normal,
+            engine().gt.normal,
+            render_Ts,
+            rgb_dist,
+            depth_dist,
+            normal_dist,
+            median_depth,
+            median_normal,
+            engine().gt.alpha,
+            engine().gt.has_mask,
+            loss_weights,
+            w_ssim,
+            perceptual_loss,
+            saturation_threshold,
+            v_losses_buf,
+            needs_input_grad,
+            -1,  // num_train_images: -1 means use batch size
+            DeviceVector<int64_t>(),  // camera_indices: null means identity
+            loss_map_buf,
+            loss_map_mode,
+            robust_edge_aware_quantile,
+            nms_falloff,
+            pixel_grads,
+            // The warped mask's 0 off the photo's edge is no label. A cut-out's
+            // background is class 2 or 3 (DataManager), so 0 is free to mean ignore.
+            segment_and_ignore_mask || engine().calib_warp.enabled
+        );
+    }
 
     // The one place the error map is conditioned, so the preview copy below
     // and the raster backward read the same picture; a learned-score step
@@ -708,7 +778,7 @@ static std::map<std::string, float> _engine_loss(
     if (!map_only)
         score_fit = _img_or_empty(engine().fwd.render_score.data_ptr(), C, H, W);
     const bool has_map = compute_loss_map && loss_map_buf.data_ptr() != nullptr;
-    if (has_map)
+    if (has_map || instant_map)
         normalize_clip_map_inplace_tensor(loss_map_buf, loss_map_normalize,
                                           loss_map_clip_quantile,
                                           loss_map_power, score_fit);
@@ -781,6 +851,31 @@ static std::map<std::string, float> _engine_loss(
                 cs.steps += 1;
             }
         }
+    }
+
+    // Each pass returned a mean. Weight before appearance VJPs and geometry backward.
+    if (e.instant && e.instant_pass_weight != 1.f) {
+        const float weight = e.instant_pass_weight;
+        auto scale = [weight](auto& g) {
+            if (auto* p = g.data_ptr())
+                ppisp_add_into_grad(nullptr, reinterpret_cast<float*>(p), weight,
+                                    g.numel() * sizeof(*p) / sizeof(float), backend::kDefaultStream);
+        };
+        if (!weighted_rgb) scale(pixel_grads.v_render_rgb);
+        if (!fused_bt) {
+            scale(pixel_grads.v_render_Ts);
+            scale(pixel_grads.v_render_depth);
+        }
+        scale(pixel_grads.v_render_normal);
+        scale(pixel_grads.v_depth_normal);
+        scale(pixel_grads.v_median_depth);
+        scale(pixel_grads.v_median_normal);
+        scale(pixel_grads.v_ref_depth);
+        scale(pixel_grads.v_ref_normal);
+        scale(pixel_grads.v_rgb_dist);
+        scale(pixel_grads.v_depth_dist);
+        scale(pixel_grads.v_normal_dist);
+        overexposure_reg_weight *= weight;
     }
 
     // Backward hooks, in the inverse of the forward order: each rewrites
@@ -892,23 +987,38 @@ static std::map<std::string, float> _engine_loss(
     // Build accum_weight_map from loss_map (pixel-space -> per-splat mapping in raster bwd)
     DeviceTensor3D<float> accum_weight_map;
     if (compute_loss_map) accum_weight_map = loss_map_buf;
-    _engine_raster_proj_backward(
-        pixel_grads.v_render_rgb,
-        pixel_grads.v_render_depth,
-        pixel_grads.v_render_Ts,
-        accum_weight_map,
-        (DensifyAccumMode)loss_map_accum_mode,
-        has_median ? pixel_grads.v_median_depth : DeviceTensor3D<float>(),
-        pixel_grads.v_rgb_dist,
-        pixel_grads.v_depth_dist,
-        pixel_grads.v_normal_dist,
-        v_dist_rgb_per_depth,
-        pixel_grads.v_render_normal);
+    if (engine().instant && engine().in_train_step) {
+        engine().instant->gradient(reinterpret_cast<const float*>(pixel_grads.v_render_rgb.data_ptr()),
+                                   pixel_grads.v_render_depth.data_ptr(), pixel_grads.v_render_Ts.data_ptr(),
+                                   instant_map ? loss_map_buf.data_ptr() : nullptr);
+        if (engine().fwd.geometry_rgb.data_ptr()) {
+            pixel_grads.v_render_rgb.zero();
+            engine().fwd.raw_rgb = engine().fwd.geometry_rgb;
+        }
+    }
+    if (!engine().instant || !engine().in_train_step || engine().fwd.geometry_rgb.data_ptr()) {
+        _engine_raster_proj_backward(
+            pixel_grads.v_render_rgb,
+            pixel_grads.v_render_depth,
+            pixel_grads.v_render_Ts,
+            accum_weight_map,
+            (DensifyAccumMode)loss_map_accum_mode,
+            has_median ? pixel_grads.v_median_depth : DeviceTensor3D<float>(),
+            pixel_grads.v_rgb_dist,
+            pixel_grads.v_depth_dist,
+            pixel_grads.v_normal_dist,
+            v_dist_rgb_per_depth,
+            pixel_grads.v_render_normal);
+    }
 
     // --- Build loss dict for display ---
     auto sdiv = [](float x, float y) -> float { return y != 0.0f ? x / y : 0.0f; };
 
     std::map<std::string, float> loss_dict;
+    if (instant_train && (small_window || perceptual_loss == (int)PerceptualLoss::SsimBlurTolerant))
+        loss_dict["instantgs_ssim_window"] = small_window ? 3.f : 11.f;
+    if (instant_map) loss_dict["instantgs_error_map"] = 1.f;
+    if (use_instant_loss || fused_bt) loss_dict["instantgs_fused_loss"] = 1.f;
     loss_dict["psnr"] = lv.rgb_psnr;
     if (perceptual_loss == (int)PerceptualLoss::SCielab) {
         loss_dict["rgb_loss"] = lv.rgb_loss + w_ssim * kScielabLossPerDeltaE * lv.delta_e;

@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/api/Instant.h"
 
 #include "core/Tensor.h"
 
@@ -45,6 +46,8 @@
 // -- without it the new run inherits the previous run's world splats,
 // camera table, bilagrid / PPISP / background config, optimizer moments, and
 // color-space matrices, which produces broken renders and wrong metrics.
+bool engine_instant_available();
+void engine_init_instant(const spirula::InstantOptions& options);
 void engine_reset();
 
 // --- Setup ---
@@ -485,7 +488,8 @@ std::map<std::string, float> engine_train_step_hetero(
 // This is the "engine handles data loading" entrypoint: the caller does not
 // construct per-step GT/camera tensors.
 
-void engine_setup_data_manager(
+// Returns the number of camera batches prepared for this run.
+int engine_setup_data_manager(
     DataManagerConfig         cfg,
     // Per-camera model enum value (int; cast to CameraModelType internally).
     // Mixed pinhole + fisheye datasets just produce extra index groups.

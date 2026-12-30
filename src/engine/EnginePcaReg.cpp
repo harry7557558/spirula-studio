@@ -127,6 +127,7 @@ void run_pass(const PcaRegConfig& cfg, const Plan& plan, uint8_t* base, Pass& pa
               PartTimer* timer) {
     auto& e = engine();
     const int64_t n = pass.n;
+    auto geometry = e.training_geometry();
     const float inv_n = pass.scale / (float)n;
     if (timer) timer->mark(0);
     DeviceVector<int32_t> perm = pass.perm, ranges;
@@ -136,9 +137,9 @@ void run_pass(const PcaRegConfig& cfg, const Plan& plan, uint8_t* base, Pass& pa
     if (plan.sorted) sorted = work_view<float4>(base, plan.sorted_at, n);
     if (plan.sort)
         std::tie(perm, box) = pca_reg_order_tensor(
-            n, e.world.means, work_view<int32_t>(base, 0, 6 * n), sorted, pass.keep);
+            n, geometry.means, work_view<int32_t>(base, 0, 6 * n), sorted, pass.keep);
     else if (plan.sorted)
-        pca_reg_gather_tensor(n, e.world.means, perm, sorted);
+        pca_reg_gather_tensor(n, geometry.means, perm, sorted);
     if (timer) timer->mark(1);
     if (plan.mode == PcaRegMode::Tree)
         std::tie(nodes, meta, ranges) = pca_reg_tree_tensor(n, sorted, box);
@@ -158,8 +159,8 @@ void run_pass(const PcaRegConfig& cfg, const Plan& plan, uint8_t* base, Pass& pa
 
     const int window = cfg.window > 0 ? cfg.window : 4 * (pass.k + 1);
     pca_reg_neighborhood_tensor(
-        n, (int)plan.mode, pass.k, window, e.world.means, e.world.quats, e.world.scales,
-        e.world.opacities, (int)cfg.covariance, perm, sorted, nodes, meta, ranges, pass.nbrs,
+        n, (int)plan.mode, pass.k, window, geometry.means, geometry.quats, geometry.scales,
+        geometry.opacities, (int)cfg.covariance, perm, sorted, nodes, meta, ranges, pass.nbrs,
         plan.store, e.optim.radii, cfg.rendered_means_only, cfg.scale_agnostic, pass.v_means,
         pass.v_quats, pass.v_scales, pass.v_opacities, cfg.w_pca * inv_n,
         cfg.w_pca * cfg.tangent * inv_n, cfg.w_normal * inv_n, cfg.w_surfel * inv_n,

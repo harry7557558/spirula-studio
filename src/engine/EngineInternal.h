@@ -189,6 +189,7 @@ void _engine_bilagrid_backward_hook(
     const DeviceTensor3D<float>& v_ref_depth,
     const DeviceTensor3D<float3>& v_ref_normal);
 void _ensure_bilagrid_optim_state();
+void _engine_instant_grid_flush();
 // Split-batch steps: `total` cameras over the step's passes (0 ends it), then
 // each pass's first row, after its set_camera_params. See BilagridStepRows.
 void _engine_bilagrid_step_rows(int64_t total);
@@ -243,6 +244,10 @@ DeviceTensor3D<float3> _engine_appearance_replay();
 // formats and fused stages -- armed after the GT is installed. A preview arms the
 // same, filling the buffers the step sized rather than float32 twins of them.
 struct EngineStepConfig;
+struct DecodedBatch;
+std::map<std::string,float> _engine_instant_batch(
+    int step, int max_steps, const std::string& primitive, int sh_degree, bool packed,
+    const DecodedBatch& batch, BufferView<1> indices, const EngineStepConfig& cfg);
 enum class DistortionType;
 struct StepRender {
     bool normal = false;

@@ -203,6 +203,94 @@ naive estimate, read 23% to 66% low on these runs while the count still grew.
 
 ## VRAM
 
+[InstantGS](instantgs.md) keeps its CUDA allocations outside the standard
+phase arena. The process memory sample includes them when available.
+Its tile cache holds up to 32 MiB plus per-batch collision scratch, and
+its structure map cache holds up to 64 MiB plus the live computation.
+The RGB-only pinhole target cache reserves up to 1.5 GiB of the pass
+budget based on the training view count and largest loaded image.
+Only visited images at the active resolution are resident. The loss
+phase uses up to 72 MiB of window derivatives for a single image in
+the unmasked RGB graph, within the 256-byte pass pixel allowance.
+The contributor buffer uses eight bytes per pixel rounded to even height.
+The same pass budget covers four bytes per pixel for a reusable copy
+of the error map during backward propagation.
+Each CUDA pass can keep up to eight views at full resolution. The
+planner budgets up to 256 MiB for slot indices using the larger of the
+initial count and the splat cap. It uses 32 MiB when free memory is
+unknown and always permits at least one view. Image storage
+scales with pass pixels. Within the fixed reserve, allow up to 8 MiB
+or one pass, whichever is larger, for grouped host RGB8 and mask uploads
+plus one 32-bit progress counter per camera for deferred grid updates.
+Large draws retain a four-byte dense row map
+per view and splat. Geometry and projected gradients use 24 and 40 bytes
+per packed row, plus one opacity gradient per world splat. The initial
+allocation covers about 1/64 of the pairs and grows to the visible
+high-water mark with up to 12.5% headroom, bounded by the dense count.
+Mapped buffers grow with a further 6.25% margin. Packed gradients
+reuse the sort buffer after the aligned 32-bit point IDs. Count the
+larger of sorting and IDs plus gradients for that allocation. The tile sorter uses
+a 1.25 multiplier on observed pair counts and retries overflow before loss.
+A multi-pass update reuses 61 bytes per splat for FP32 gradients, flags
+and closest distance, about 465 MiB at eight million splats. During SH
+warmup that allocation can grow to 66 bytes per row for reuse by the
+paired moment and exponent gather. Fused passes
+allocate 12 bytes per active non-DC coefficient per splat for accumulated
+gradients and borrow the full SH snapshot storage at the final degree.
+A separate snapshot needs 56 bytes per splat for geometry and DC plus
+12 bytes per configured non-DC coefficient per splat. Checkpoint capture
+releases raster and batch scratch first. Auxiliary passes may need both
+the snapshot and separate gradients. The bilateral grid retains one gradient row per
+camera in the effective batch. The detail pass keeps two FP32 values per
+splat and two for the batch. Per-splat regularization now runs in the
+Adam kernel and needs no separate gradient buffer.
+Long runs reset the packed row peak and release mapped geometry and
+projected gradients, sorting and sampling space at 20%, 35% and 60%
+of the schedule. Probe planes use 216 bytes per allocated row together.
+Count twice that during compaction. For planes of 64 MiB or more, keep
+all four allocations on the GPU if they fit in one quarter of free VRAM
+and one sixteenth of total VRAM. Otherwise prefer mapped host memory
+when its budget permits. The planner retains the GPU fallback budget.
+The final structure event retires covariance and depth statistics
+(five floats per packed row, plus growth headroom). Deferred RGB
+grid updates use one 32-bit counter per camera in the appearance pool.
+Before model allocation the CUDA pass planner estimates a 2 GiB
+reserve plus 1,638 bytes per capacity slot and 12 bytes per additional
+SH coefficient per slot. Each view adds 128 bytes per slot and 256
+bytes per full-size pixel. This empirical allowance covers overlapping
+storage and scratch on dense workloads. It is independent of
+the standard forecast and cannot bound scene-dependent tile counts.
+The estimate includes 54 bytes per capacity slot for the change from
+packed scale moments to FP32. Each of three axes adds six bytes per
+allocated row. The planner keeps a conservative 1.5x growth allowance
+for temporary splits and storage retries. Detail history adds 48 bytes
+per capacity slot with the same allowance. The planner tries eight views
+down to one for all splat budgets. For every InstantGS run, the trainer
+reserves another 144 bytes per capacity slot for FP32 position, rotation
+and opacity moments. This covers eight more components at six additional
+bytes each, a conservative allowance for reordering and the same growth
+factor. The planner budgets a separate multi-pass SH buffer at the configured
+degree so a switch to auxiliary rendering still fits the estimate.
+
+Long runs initially limit dense storage to 1.1 times the requested
+splat cap, rounded up to 128 rows. This leaves room for the 10% structure
+turnover. An event can still grow storage when it needs more space.
+At SH0 each allocated row saves 47 bytes of packed higher bands and
+60 bytes of Adam state, about 0.88 GiB at 8.8 million rows. Higher
+degrees keep their packed layout. Density statistics use 32 bytes per
+allocated splat including a 32-bit Adam start step. Morton reordering
+borrows the largest available SH, sorting or multi-pass gradient buffer
+after Adam. A fallback workspace needs up to 66 bytes per live row rounded
+to 32 rows, including the packed SH moment and exponent pair. Each field
+is copied back before the next field reuses that space.
+The InstantGS split budget and opacity cutoff run separately. Each uses
+one temporary byte mask and a four-byte score per candidate, plus a
+20 KiB histogram and one counter per 8,192 candidates.
+Resolution changes release cached views. Peak usage can also include
+temporary image stacks, multiscale blur buffers, graph instances and
+the export snapshot. The standard arena model cannot predict these
+allocations before they appear in the process sample.
+
 Only `splat x pixel` grows during training (docs/notes/vram-splat-x-pixel.md),
 so ours at a future step is everything else now plus that category,
 projected. It is projected from what its buffers hold, not from its total:

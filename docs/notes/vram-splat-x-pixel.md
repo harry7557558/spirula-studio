@@ -256,6 +256,24 @@ GiB of per-splat slices against the raster backward's 0.65).
 
 ## The phase arena
 
+InstantGS owns FP32 geometry moments, packed projection
+records, their dense index map and the FP32 gradient buffer shared
+by CUDA passes of a single step outside this arena. Packed backward
+gradients reuse sorting space beyond the sorted point IDs. The next
+sort clears its lookback state. Fused passes keep only active gradient
+bands, sharing the full SH allocation with the snapshot at full degree.
+Checkpoint capture can release raster scratch before decoding the world.
+After Adam, Morton reordering reuses SH, sorting or batch gradient space
+one field at a time, with fallback storage for larger fields. A reusable FP32
+error map for the current pass outlives the engine's loss arena.
+Cached RGB targets also live outside the arena until the resolution
+changes. During split updates the camera table spans the logical batch.
+For grouped uploads, GtRgb and GtAlpha hold consecutive passes up to
+8 MiB combined or one larger pass. Only the current slice enters loss. In the loss phase the no-mask RGB graph uses SsimMaskWeight
+for a single view of window derivatives, up to 18 floats per pixel.
+Coverage and window derivatives never share a launch. See the
+[InstantGS VRAM forecast](train-forecast.md#vram).
+
 `isect.ids_a/b` and the tile counts are allocated, used and dead inside
 `do_intersect_tile_generic` -- no caller reads the key array it returns.
 `raster_bwd.v_screen` does not exist until the backward, and is gone by the

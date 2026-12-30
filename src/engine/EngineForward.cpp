@@ -241,6 +241,33 @@ int64_t engine_bin_finer_isects() {
     return (int64_t)((double)engine().isect_train_count * ratio);
 }
 
+static void finish_render(bool ppisp_in_forward, bool ppisp_after_encode) {
+    auto& e = engine();
+    auto& f = e.fwd;
+    f.geometry_rgb = {};
+    if (f.instant_frame.rgb) {
+        // Only the extra geometry pass owns the depth, distortion and transmittance gradients.
+        f.geometry_rgb = f.raw_rgb;
+        f.raw_rgb = DeviceTensor3D<float3>(reinterpret_cast<float3*>(f.instant_frame.rgb),
+            e.camera.num, e.camera.height, e.camera.width);
+        std::get<0>(f.renders) = f.raw_rgb;
+        f.instant_frame = {};
+    }
+    // render -> bg -> [PPISP] -> encode -> [PPISP] -> bilagrid -> [PPISP] ->
+    // loss. The stages before the grid run here, so eval and viewer renders get
+    // them too; only the arming flags let PPISP in.
+    const AppearancePpisp fused_ppisp =
+        ppisp_in_forward     ? AppearancePpisp::BeforeEncode
+        : ppisp_after_encode ? AppearancePpisp::AfterEncode
+                             : AppearancePpisp::Off;
+    if (!_engine_appearance_forward(fused_ppisp)) {
+        if (engine().background.enabled) _engine_background_forward();
+        if (ppisp_in_forward) _engine_ppisp_forward_current();
+        _engine_color_space_forward();
+    }
+
+}
+
 void forward_3dgs(
     std::string primitive,   // "3dgs", "mip", "3dgut", "2dgs"
     int sh_degree,
@@ -287,6 +314,8 @@ void forward_3dgs(
     engine().fwd.accum_weight = DeviceVector<float>();
     engine().fwd.accum_mode = DensifyAccumMode::None;
 
+    if (!engine().fwd.instant_frame.rgb || !engine().optim.use_fused_proj_bwd_optim)
+        engine().ensure_instant_snapshot();
     std::vector<DeviceTensorFloat2D> in_splats = {
         DeviceTensorFloat2D(engine().world.means),         // [N, 3]
         DeviceTensorFloat2D(engine().world.quats),         // [N, 4]
@@ -313,6 +342,24 @@ void forward_3dgs(
     engine().optim.radii.resize(PoolSlot::EngRadii, engine().max_num_splats);
     if (!engine().optim.skip_grad_zero) {
         engine().optim.radii.zero();
+    }
+
+    if (engine().fwd.instant_frame.rgb && engine().optim.use_fused_proj_bwd_optim) {
+        auto& f = engine().fwd;
+        f.renders = {};
+        f.distortions = {};
+        f.rgb_fmt = PixelFormat::F32;
+        f.raw_rgb = {};
+        f.raw_rgb16 = {};
+        f.dist_type = DistortionType::None;
+        if (f.instant_frame.depth)
+            std::get<1>(f.renders) = DeviceTensor3D<float>(f.instant_frame.depth, engine().camera.num,
+                engine().camera.height, engine().camera.width);
+        f.render_Ts = DeviceTensor3D<float>(f.instant_frame.transmission, engine().camera.num,
+            engine().camera.height, engine().camera.width);
+        f.render_median = {};
+        finish_render(ppisp_in_forward, ppisp_after_encode);
+        return;
     }
 
     // SH VALUE-quant pointers. When sh_value_bits != 32, the canonical SH
@@ -641,18 +688,7 @@ void forward_3dgs(
 
     timing.reset();
 
-    // render -> bg -> [PPISP] -> encode -> [PPISP] -> bilagrid -> [PPISP] ->
-    // loss. The stages before the grid run here, so eval and viewer renders get
-    // them too; only the arming flags let PPISP in.
-    const AppearancePpisp fused_ppisp =
-        ppisp_in_forward     ? AppearancePpisp::BeforeEncode
-        : ppisp_after_encode ? AppearancePpisp::AfterEncode
-                             : AppearancePpisp::Off;
-    if (!_engine_appearance_forward(fused_ppisp)) {
-        if (engine().background.enabled) _engine_background_forward();
-        if (ppisp_in_forward) _engine_ppisp_forward_current();
-        _engine_color_space_forward();
-    }
+    finish_render(ppisp_in_forward, ppisp_after_encode);
 
     // Results stay in pool — use engine_copy_render_to_host to fetch
 }

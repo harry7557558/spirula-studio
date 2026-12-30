@@ -2,10 +2,16 @@
 // loss/bwd + bilagrid forward/optim + ppisp forward/optim + splat optim + densify.
 
 #include "engine/Engine.h"
+#include "core/Camera.h"
+#include "data/DataManager.h"
+
+#include <algorithm>
+#include <cmath>
 
 #include <chrono>
 #include "engine/EngineInternal.h"
 #include "core/Env.h"
+#include "config/InstantSchedule.h"
 #include "engine/EngineCommon.h"
 #include "engine/EngineState.h"
 #include "shaders/screen_layout.h"
@@ -79,7 +85,7 @@ StepRender _engine_arm_step_forward(const EngineStepConfig& cfg,
         cfg.optim.image_bits == 16 && engine().appearance.allow
             ? PixelFormat::F16 : PixelFormat::F32;
     engine().appearance.transient_pending =
-        image_stages && engine().fwd.image_fmt_pending == PixelFormat::F16 &&
+        !engine().instant && image_stages && engine().fwd.image_fmt_pending == PixelFormat::F16 &&
         engine().bilagrid_rgb.enabled;
     engine().background.match_luma_pending = cfg.background.match_luminance;
     return render;
@@ -125,8 +131,10 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     // a sync and the wall time here is the step's device time.
     const auto step_t0 = std::chrono::steady_clock::now();
     const double alloc_t0 = DevicePool::global().alloc_seconds();
-    engine_bin_tile_claim();
-    if (!cfg.optim.use_fused_proj_bwd_optim) engine_leave_fused_path();
+    if (!engine().instant) {
+        engine_bin_tile_claim();
+        if (!cfg.optim.use_fused_proj_bwd_optim) engine_leave_fused_path();
+    }
     engine().optim.use_fused_proj_bwd_optim = cfg.optim.use_fused_proj_bwd_optim;
     // Block-wise quantized gradient accumulation: only on the non-FPBO path
     // (FPBO already avoids fp32 grad buffers) and only when quantization is on.
@@ -136,7 +144,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     engine().grad.fp32_geometry = cfg.optim.keep_fp32_geometry_grad;
 
     _set_cur_cam_indices(bilagrid_cam_indices);
-    engine_max_weight_begin_step(step, max_steps, cfg.densify);
+    if (!engine().instant) engine_max_weight_begin_step(step, max_steps, cfg.densify);
 
     // A tile the mask excludes entirely is read by no term of the loss, so it
     // is left out of the intersections; alpha supervision is the one term that
@@ -150,7 +158,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     const bool alpha_reads_masked = no_tile_skip ||
         cfg.loss.weights[(int)LossWeightIndex::AlphaSup] != 0.0f ||
         cfg.loss.weights[(int)LossWeightIndex::AlphaSupUnder] != 0.0f;
-    const bool skip_tiles = engine().gt.has_mask && engine().gt.alpha.data_ptr() != nullptr &&
+    const bool skip_tiles = !engine().instant && engine().gt.has_mask && engine().gt.alpha.data_ptr() != nullptr &&
         !alpha_reads_masked;
     if (skip_tiles) {
         const int macro_log2 = engine_bin_macro_log2();
@@ -192,15 +200,49 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     engine().fwd.kernel_cut = cfg.loss.raster_kernel_cut;
     {
         SplatStageTimer stage_timer;
+        auto& e = engine();
+        if (e.instant) {
+            const auto& w = cfg.loss.weights;
+            static const bool reference_geometry = [] {
+                const char* v = spirula::env("INSTANTGS_REFERENCE_GEOMETRY");
+                return v && *v && v[0] != '0';
+            }();
+            const bool alpha = e.background.enabled || w[(int)LossWeightIndex::AlphaReg] != 0.f ||
+                (e.gt.has_mask && alpha_reads_masked);
+            const bool auxiliary = (reference_geometry && (alpha || !e.fwd.skip_depth_pending)) ||
+                dist_any(render.dist_type) || render.normal ||
+                cfg.pca_reg.rendered_means_only || w[(int)LossWeightIndex::MeanMedianDepthSup] ||
+                w[(int)LossWeightIndex::MedianDepthNormalReg] || w[(int)LossWeightIndex::MedianNormalSup] ||
+                w[(int)LossWeightIndex::MedianRenderNormalReg];
+            if (!e.instant_pass_index)
+                e.prepare_instant_pass(auxiliary, sh_degree, e.instant_pass_weight < 1.f);
+            e.fwd.instant_frame = e.instant->forward(step, sh_degree, e.gt.rgb.data, e.gt.rgb.elem_size,
+                !auxiliary && !e.fwd.skip_depth_pending, !auxiliary && alpha,
+                auxiliary ? nullptr : e.instant_world().sh);
+            // A fused batch skips raster backward, so drop any views into a previous geometry pass.
+            if (!auxiliary && !e.optim.skip_grad_zero) e.grad = {};
+            e.optim.use_fused_proj_bwd_optim = !auxiliary;
+            e.grad.quantize_grad = false;
+            if (auxiliary) engine_bin_tile_claim();
+        }
         forward_3dgs(primitive, sh_degree, packed, /*output_median=*/false,
                      (int)render.dist_type, render.normal);
     }
     _engine_step_image_stages(bilagrid_cam_indices);
     _engine_calib_warp_before_loss(step, skip_tiles);
 
-    engine_prepare_projective_depth(cfg.optim);
+    if (!engine().instant) engine_prepare_projective_depth(cfg.optim);
+    int perceptual = cfg.loss.perceptual_loss;
+    if (engine().instant && perceptual == (int)PerceptualLoss::SsimBlurTolerant) {
+        static const bool staged = [] {
+            const auto* v = spirula::env("INSTANTGS_STAGED_SSIM");
+            return !v || v[0] != '0';
+        }();
+        if (staged && spirula::InstantSchedule::use_ssim3(step, max_steps))
+            perceptual = (int)PerceptualLoss::InstantSsim3;
+    }
     auto losses = engine_compute_loss_backward(
-        cfg.loss.weights, cfg.loss.w_ssim, cfg.loss.perceptual_loss,
+        cfg.loss.weights, cfg.loss.w_ssim, perceptual,
         cfg.loss.num_loss_scales, cfg.loss.loss_scale_min_pixels,
         cfg.loss.compute_loss_map,
         cfg.loss.loss_map_mode,
@@ -219,6 +261,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     engine().fwd.kernel_cut = 0.0f;
     // Less the allocator's time: a buffer growing under a finer trial is not
     // what that bin size costs, and counted against it the search flips.
+    if (engine().instant) return losses;
     engine_bin_tile_observe(
         std::chrono::duration<double>(std::chrono::steady_clock::now() - step_t0).count() -
         (DevicePool::global().alloc_seconds() - alloc_t0));
@@ -237,10 +280,36 @@ static void _engine_step_optim_and_densify(
     const EngineStepConfig& cfg,
     std::map<std::string, float>& loss_dict
 ) {
+    const int before = (int)engine().cur_num_splats;
     engine_pca_reg_step(step, cfg.pca_reg, loss_dict);
     {
         SplatStageTimer stage_timer;
-        engine_optim_step(step, cfg.optim);
+        auto& e = engine();
+        if (e.instant) {
+            const auto& aux = e.pca_reg;
+            const auto& o = cfg.optim;
+            auto ptr = [](auto& buf) { return reinterpret_cast<float*>(buf.data_ptr()); };
+            auto& g = e.grad;
+            spirula::InstantWorld gradients{ptr(g.means), ptr(g.quats), ptr(g.scales),
+                ptr(g.opacities), ptr(g.features_dc), ptr(g.features_sh)};
+            if (!gradients.xyz) {
+                gradients.xyz = ptr(e.pca_reg.v_means);
+                gradients.quats = ptr(e.pca_reg.v_quats);
+                gradients.scales = ptr(e.pca_reg.v_scales);
+            }
+            if (step+1 == max_steps) e.allocate_instant_snapshot();
+            e.cur_num_splats = e.instant->update(gradients, aux.v_opacities.data_ptr(),
+                {o.mcmc_opacity_reg_weight, o.mcmc_scale_reg_weight, o.max_gauss_ratio,
+                 o.scale_regularization_weight, o.erank_reg_weight, o.erank_reg_weight_s3,
+                 o.quat_norm_reg_weight, o.dc_reg_weight, o.sh_reg_weight,
+                 o.lr_means, o.use_scale_agnostic_mean,
+                 !e.optim.use_fused_proj_bwd_optim ? e.optim.radii.data_ptr() : nullptr,
+                 o.lr_scales, o.lr_quats, o.lr_opacities}, e.instant_world());
+            DevicePool::global().set_splat_counts(e.cur_num_splats, e.max_num_splats);
+            ++e.stochastic.revision;
+            if (e.instant->topology_changed()) ++e.pca_reg.splat_epoch;
+            loss_dict["instantgs"] = 1;
+        } else engine_optim_step(step, cfg.optim);
     }
     engine().pca_reg.v_means = DeviceVector<float3>();
     engine().pca_reg.v_quats = DeviceVector<float4>();
@@ -255,8 +324,13 @@ static void _engine_step_optim_and_densify(
         engine().bilagrid_normal.enabled) {
         engine_bilagrid_optim_step(step, cfg.bilagrid);
 
-        float* tv_buf = DevicePool::global().acquire<float>(PoolSlot::EngBgTvReadout, 3);
-        _engine_bilagrid_tv_into(tv_buf);
+        // The optimizer applies TV every step. This second all-camera pass only updates the display.
+        const bool refresh_tv = !engine().instant || step % 8 == 0;
+        float* tv_buf = nullptr;
+        if (refresh_tv) {
+            tv_buf = DevicePool::global().acquire<float>(PoolSlot::EngBgTvReadout, 3);
+            _engine_bilagrid_tv_into(tv_buf);
+        }
         static AsyncReadout<float> tv_readout(3);
         const float* h_tv = tv_readout.read_previous();
         if (h_tv) {
@@ -264,7 +338,7 @@ static void _engine_step_optim_and_densify(
             if (engine().bilagrid_depth.enabled)  loss_dict["bilagrid_depth_tv"]  = h_tv[1];
             if (engine().bilagrid_normal.enabled) loss_dict["bilagrid_normal_tv"] = h_tv[2];
         }
-        tv_readout.issue(tv_buf);
+        if (refresh_tv) tv_readout.issue(tv_buf);
     }
 
     if (engine().ppisp.enabled) {
@@ -288,13 +362,13 @@ static void _engine_step_optim_and_densify(
     int num_added = 0;
     {
         SplatStageTimer stage_timer;
-        num_added = engine_densify_step(step, max_steps, cfg.densify);
+        num_added = engine().instant ? (int)engine().cur_num_splats - before : engine_densify_step(step, max_steps, cfg.densify);
     }
     engine().fwd.accum_weight = DeviceVector<float>();
     engine().fwd.accum_mode = DensifyAccumMode::None;
 
     loss_dict["num_added"] = (float)num_added;
-    if (densify_grows_at(cfg.densify, step, max_steps)) {
+    if (!engine().instant && densify_grows_at(cfg.densify, step, max_steps)) {
         loss_dict["num_dead"]      = (float)engine().optim.last_num_dead;
         loss_dict["num_relocated"] = (float)engine().optim.last_num_relocated;
     }
@@ -351,6 +425,126 @@ struct BilagridRowsScope {
     explicit BilagridRowsScope(int64_t total) { _engine_bilagrid_step_rows(total); }
     ~BilagridRowsScope() { _engine_bilagrid_step_rows(0); }
 };
+
+std::map<std::string,float> _engine_instant_batch(
+    int step, int max_steps, const std::string& primitive, int sh_degree, bool packed,
+    const DecodedBatch& b, BufferView<1> indices, const EngineStepConfig& cfg) {
+    auto& e = engine();
+    const int total = int(b.num);
+    const int limit = std::min(e.instant_pass_limit,
+        spirula::InstantSchedule::projection_batch_limit(int(e.cur_num_splats)));
+    const auto model = camera_model_to_string(b.model);
+    const auto distortion = camera_distortion_to_string(b.distortion);
+    const auto prepare = [&](int off, int count) {
+        static_assert(kCameraDistortionParams == 8);
+        float prism[8 * kCameraDistortionParams]{};
+        const float* lens = nullptr;
+        if (b.model == CameraModelType::FISHEYE) {
+            lens = b.dist_coeffs.data() + off * kCameraDistortionParams;
+            if (b.distortion == CameraDistortionType::OpenCV) {
+                for (int j = 0; j < count * kCameraDistortionParams; j += kCameraDistortionParams) {
+                    prism[j] = lens[j];
+                    prism[j+1] = lens[j+1];
+                    prism[j+4] = lens[j+2];
+                    prism[j+5] = lens[j+3];
+                }
+                lens = prism;
+            }
+        }
+        e.instant->cameras(count, int(b.width), int(b.height),
+                           b.viewmats.data() + 16*off, b.intrins.data() + 4*off, lens);
+        e.instant->views(static_cast<const int32_t*>(indices.data) + off,
+                         off < 32 ? b.precompute_maps >> off : 0,
+                         off < 32 ? b.release_maps >> off : 0, off, total);
+    };
+    if (total <= limit) {
+        prepare(0, total);
+        static_assert(kCameraDistortionParams == 8);
+        if (!e.color_space.image_enabled && b.dist_coeffs.size() == size_t(total)*8 && !b.depth_view.data && !b.normal_view.data && !b.mask_view.data &&
+            b.rgb_view.data && b.rgb_view.elem_size == 1 && b.rgb_view.shape[0] == total &&
+            b.rgb_view.shape[1] == b.height && b.rgb_view.shape[2] == b.width && b.rgb_view.shape[3] == 3) {
+            auto* dst = DevicePool::global().acquire<uint8_t>(PoolSlot::GtRgb, b.rgb_view.numel());
+            auto* cam = DevicePool::global().acquire<float>(PoolSlot::CamViewmats, 29*total);
+            if (e.instant->stage_rgb(static_cast<const uint8_t*>(b.rgb_view.data), dst, b.viewmats.data(),
+                                     b.intrins.data(), b.dist_coeffs.data(), cam)) {
+                auto vm = b.viewmats_view;
+                auto intr = b.intrins_view, dist = b.dist_coeffs_view;
+                vm.data = cam;
+                intr.data = cam+16*total;
+                dist.data = cam+20*total;
+                indices.data = cam+28*total;
+                set_camera_params(int(b.width), int(b.height), model, distortion, vm, intr, dist);
+                e.gt = {};
+                e.gt.rgb = b.rgb_view;
+                e.gt.rgb.data = dst;
+                e.gt.has_gt = true;
+                return _engine_train_step_after_setup(step, max_steps, primitive, sh_degree, packed, indices, cfg);
+            }
+        }
+        return engine_train_step(step, max_steps, primitive, sh_degree, packed, int(b.width), int(b.height),
+            model, distortion, b.viewmats_view, b.intrins_view, b.dist_coeffs_view,
+            b.rgb_view, b.depth_view, b.normal_view, b.mask_view, indices, cfg);
+    }
+
+    BilagridRowsScope rows(total);
+    // Stage the camera table once. All passes are ordered on the same stream.
+    const auto views = _on_device(PoolSlot::CamViewmats, b.viewmats_view);
+    const auto intrinsics = _on_device(PoolSlot::CamIntrins, b.intrins_view);
+    const auto coeffs = _on_device(PoolSlot::CamDistCoeffs, b.dist_coeffs_view);
+    const auto ids = _on_device(PoolSlot::EngBgCamIndices, indices);
+    const size_t row_bytes = (b.rgb_view.bytes() + b.mask_view.bytes()) / total;
+    const bool direct = b.rgb_view.data && b.rgb_view.elem_size == 1 && b.rgb_view.shape[0] == total &&
+        (!b.mask_view.data || (b.mask_view.shape[0] == total && b.mask_view.elem_size == 1)) &&
+        !b.depth_view.data && !b.normal_view.data && !e.color_space.image_enabled &&
+        !_is_device_ptr(b.rgb_view.data) && row_bytes;
+    const int group = direct ? std::max(1, int((8u<<20) / (row_bytes*limit))) * limit : 0;
+    BufferView<4> rgb, mask;
+    if (e.background.enabled)
+        engine_set_background_step_params(cfg.background.seed, cfg.background.randomize_weight,
+                                          cfg.loss.num_loss_scales, cfg.loss.loss_scale_min_pixels);
+    e.fwd.accum_weight = DeviceVector<float>();
+    e.fwd.accum_mode = DensifyAccumMode::None;
+    std::map<std::string,float> losses;
+    for (int off = 0; off < total; off += limit) {
+        const int count = std::min(total - off, limit);
+        prepare(off, count);
+        auto slice = [=](auto v) { return _slice_rows(v, off, count); };
+        auto cams = slice(ids);
+        set_camera_params(int(b.width), int(b.height), model, distortion,
+                          slice(views), slice(intrinsics), slice(coeffs));
+        if (direct) {
+            if (off % group == 0) {
+                const int n = std::min(group, total - off);
+                rgb = _on_device(PoolSlot::GtRgb, _slice_rows(b.rgb_view, off, n));
+                mask = _on_device(PoolSlot::GtAlpha, _slice_rows(b.mask_view, off, n));
+            }
+            e.gt = {};
+            e.gt.rgb = _slice_rows(rgb, off % group, count);
+            if (mask.data) e.gt.alpha = DeviceTensor3D<uint8_t>(_slice_rows(mask, off % group, count));
+            e.gt.has_gt = true;
+            e.gt.has_mask = mask.data != nullptr;
+        } else {
+            set_training_data(slice(b.rgb_view), slice(b.depth_view), slice(b.normal_view),
+                              slice(b.mask_view), cfg.loss.input_depth_is_ray_depth);
+        }
+        _set_cur_cam_indices(cams);
+        _engine_bilagrid_pass_rows(off, slice(indices));
+        engine_viewer_capture_thumbnails(slice(indices));
+        e.optim.skip_grad_zero = off != 0;
+        e.instant_pass_index = off / limit;
+        e.instant_pass_weight = float(count) / total;
+        auto part = _engine_step_fwd_bwd_only(step, max_steps, primitive, sh_degree, packed, cams, cfg);
+        for (const auto& [name, value] : part)
+            losses[name] += e.instant_pass_weight * (name == "psnr" ? std::pow(10.f, -.1f*value) : value);
+        if (off + count < total) e.instant->accumulate();
+    }
+    if (losses.count("psnr")) losses["psnr"] = -10.f * std::log10(std::max(losses["psnr"], 1e-12f));
+    e.optim.skip_grad_zero = false;
+    e.instant_pass_index = 0;
+    e.instant_pass_weight = 1.f;
+    _engine_step_optim_and_densify(step, max_steps, cfg, losses);
+    return losses;
+}
 
 // The mode this step's raster backward will use -- None when nothing asked
 // for a loss map, so the accumulator stays one lane wide.

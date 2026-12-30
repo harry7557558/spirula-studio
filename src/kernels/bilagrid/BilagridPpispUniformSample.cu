@@ -178,6 +178,14 @@ void bilagrid_ppisp_uniform_sample_backward_v2(
     const int* grid_indices
 ) {
     int total = N * h * w;
+    if (rgb.f == PixelFormat::F32 && v_rgb && N <= 65535 && L == 8 &&
+        w >= 16 * W && h >= 16 * H) {
+        dim3 grid((w+15)/16, (h+15)/16, N);
+        ppispTileBackward<<<grid, 256, 0, stream>>>(
+            bilagrid, rgb, v_output, v_bilagrid, v_rgb, N, L, H, W, h, w, grid_indices);
+        CHECK_DEVICE_ERROR(cudaGetLastError());
+        return;
+    }
     int threads = kBilagridBwdV1RgbThreads;
     int blocks = (total + threads - 1) / threads;
     if (v_rgb != nullptr) {
