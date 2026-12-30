@@ -41,6 +41,8 @@ struct RelativeViewOptions {
     int threads = 0;
     double min_rotation_only_ratio = 0.9;
     std::function<void(size_t, size_t)> progress;
+    // Per-image flag (parallel to cameras); enables 5-point essential when both views are set.
+    const std::vector<uint8_t>* calibrated_cameras = nullptr;
 };
 
 namespace relative_view_detail {
@@ -126,6 +128,7 @@ inline RelativeViewEdge estimateRelativeView(const TwoViewMatches& pair,
     RelativeViewEdge edge;
     const uint32_t a = pair.image1, b = pair.image2;
     if (!(options.min_rotation_only_ratio > 0 && options.min_rotation_only_ratio <= 1) ||
+        (options.calibrated_cameras && options.calibrated_cameras->size() != cameras.size()) ||
         a >= features.size() || b >= features.size() || a >= cameras.size() ||
         b >= cameras.size() || a == b) return edge;
     if (pair.config == (int)TwoViewConfig::Undefined) {
@@ -174,6 +177,9 @@ inline RelativeViewEdge estimateRelativeView(const TwoViewMatches& pair,
     TwoViewOptions opt = options.geometry;
     opt.estimate_homography = false;
     opt.recover_pose = true;
+    if (options.calibrated_cameras && (*options.calibrated_cameras)[a] &&
+        (*options.calibrated_cameras)[b])
+        opt.calibrated_essential = true;
     const double scale = 0.5 * (features[a].pixelScale() + features[b].pixelScale());
     opt.ransac.max_error *= scale / std::max(1.0, 0.5 * (ca.focal() + cb.focal()));
     if (planar_or_panoramic) {
@@ -219,7 +225,8 @@ inline RelativeViewEdge estimateRelativeView(const TwoViewMatches& pair,
 inline std::vector<RelativeViewEdge> buildRelativeViewGraph(
     const MatchesDatabase& db, const std::vector<FeatureSet>& features,
     const std::vector<Camera>& cameras, const RelativeViewOptions& options = {}) {
-    if (features.size() != db.images.size() || cameras.size() != db.images.size())
+    if (features.size() != db.images.size() || cameras.size() != db.images.size() ||
+        (options.calibrated_cameras && options.calibrated_cameras->size() != db.images.size()))
         throw std::invalid_argument("relative view graph: image, feature and camera counts differ");
     std::vector<RelativeViewEdge> edges(db.pairs.size());
     std::atomic<size_t> next{0};

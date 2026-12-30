@@ -118,6 +118,15 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
     }
     report(0.1);
     auto relative = opt.relative;
+    std::vector<uint8_t> calibrated_images;
+    if (!relative.calibrated_cameras && !relative.geometry.calibrated_essential) {
+        calibrated_images.resize(n, 0);
+        for (size_t i = 0; i < n; i++)
+            calibrated_images[i] = fixed_focals.count(camera_ids[i]) ||
+                                   calibration.calibrated.count(camera_ids[i]) ||
+                                   cameras[i].isSpherical();
+        relative.calibrated_cameras = &calibrated_images;
+    }
     relative.progress = [&](size_t done, size_t total) {
         report(0.1 + 0.15 * (double)done / std::max<size_t>(1, total));
     };

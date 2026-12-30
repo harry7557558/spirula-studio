@@ -240,6 +240,32 @@ static int testRelativeViewGraph(int, char**) {
               no_parallax_edge.inliers == 0 && no_parallax_edge.match_mask.empty(),
           "zero-parallax uncalibrated edge rejected");
 
+    // Calibrated 5-point essential path on per-image calibrated flags and size mismatch guard.
+    std::vector<uint8_t> calib_all(3, 1);
+    RelativeViewOptions calib_opt = opt;
+    calib_opt.calibrated_cameras = &calib_all;
+    const RelativeViewEdge calib_edge = estimateRelativeView(pair, features, cameras, calib_opt);
+    check(calib_edge.status == RelativeViewStatus::Accepted && calib_edge.inliers >= 140 &&
+              calib_edge.inliers == popcountMask(calib_edge) &&
+              rotationToAngleAxis(mul(calib_edge.pose.R, transpose(R))).norm() < 0.01 &&
+              calib_edge.pose.t.normalized().dot(t.normalized()) > 0.99,
+          "calibrated five-point relative view edge");
+    std::vector<uint8_t> calib_mixed{1, 0, 1};
+    calib_opt.calibrated_cameras = &calib_mixed;
+    const RelativeViewEdge mixed_edge = estimateRelativeView(pair, features, cameras, calib_opt);
+    check(mixed_edge.status == edges[0].status && mixed_edge.inliers == edges[0].inliers &&
+              mixed_edge.match_mask == edges[0].match_mask && mixed_edge.pose.R == edges[0].pose.R,
+          "mixed pair falls back to uncalibrated seven-point");
+    std::vector<uint8_t> calib_short(1, 1);
+    calib_opt.calibrated_cameras = &calib_short;
+    check(estimateRelativeView(pair, features, cameras, calib_opt).status ==
+              RelativeViewStatus::InvalidPair,
+          "mismatched calibrated_cameras rejected by estimateRelativeView");
+    bool calib_threw = false;
+    try { buildRelativeViewGraph(db, features, cameras, calib_opt); }
+    catch (const std::invalid_argument&) { calib_threw = true; }
+    check(calib_threw, "mismatched calibrated_cameras rejected by buildRelativeViewGraph");
+
     // Pre-cancelled parallel graph build must unwind worker threads cleanly.
     std::atomic<bool> stop{true};
     struct ResetCancel {

@@ -105,9 +105,13 @@ inline TwoViewGeometry estimateTwoViewBearing(const std::vector<Vec3>& b1,
     };
     auto fRefit = [&](const std::vector<int>& sample, const Mat3& incumbent) {
         if (!opt.calibrated_essential) return estimateEpipolar8Bearing(b1, b2, sample);
+        if ((int)sample.size() < 5) return std::vector<Mat3>{};
+        // Pick the cheirality-consistent branch before LM; .front() is wrong 75% of the time.
+        int cheirality = 0;
+        Pose pose = recoverRelativePoseBearing(b1, b2, sample, incumbent, cheirality);
+        if (cheirality <= 0) return std::vector<Mat3>{};
         std::vector<char> mask(n, 0);
         for (int i : sample) mask[i] = 1;
-        Pose pose = decomposeEssential(incumbent).front();
         known_rotation_detail::refineNearRotation(b1, b2, mask, pose.R, 0,
                                                   opt.ransac.max_error, pose, 8);
         return std::vector<Mat3>{mul(crossMatrix(pose.t), pose.R)};
