@@ -27,8 +27,33 @@ public:
         : nc_((uint32_t)p.cameras.size()), np_((uint32_t)p.points.size()),
           no_((uint32_t)p.observations.size()), nodes_(nc_ + np_),
           npr_((uint32_t)p.position_priors.size()), dim_(3 * nodes_), var_dim_(dim_ + no_),
-          metric_scale_(p.metric_scale), free_camera_gauge_(!p.position_priors.empty()) {
+          metric_scale_(p.metric_scale), free_camera_gauge_(!p.position_priors.empty()),
+          anchor_camera_(p.cameras[0]), anchor_log_scale_(p.log_scales[0]) {
         ctx_.init(deviceOnlyOpt(device, selector));
+        // Center and scale in double before FP32 upload to preserve mantissa precision.
+        Vec3 centroid{};
+        for (const Vec3& c : p.cameras) centroid = centroid + c;
+        centroid = centroid * (1.0 / (double)nc_);
+        double r2_sum = 0.0;
+        for (const Vec3& c : p.cameras) r2_sum += (c - centroid).dot(c - centroid);
+        for (const Vec3& x : p.points) r2_sum += (x - centroid).dot(x - centroid);
+        const double rms = std::sqrt(r2_sum / (double)nodes_);
+        if (rms > 0.0 && std::isfinite(rms) && std::isfinite(centroid.x) &&
+            std::isfinite(centroid.y) && std::isfinite(centroid.z)) {
+            if (centroid.norm() > 0.5 * rms) origin_ = centroid;
+            if (rms < 0.1 || rms > 10.0) {
+                double log_lo = -18.0, log_hi = 18.0;
+                for (double ls : p.log_scales) {
+                    log_lo = std::max(log_lo, -18.0 - ls);
+                    log_hi = std::min(log_hi, 18.0 - ls);
+                }
+                if (log_lo <= log_hi) {
+                    log_scale_shift_ = std::clamp(std::log(rms), log_lo, log_hi);
+                    scale_ = std::exp(log_scale_shift_);
+                }
+            }
+        }
+        const double inv_scale = 1.0 / scale_;
         std::vector<UInt2> obs(no_);
         std::vector<Float4> rays((size_t)no_ * 2);
         std::vector<uint32_t> ranges((size_t)nodes_ + 1, 0);
@@ -36,35 +61,38 @@ public:
         std::vector<Float4> priors((size_t)std::max(npr_, 1u) * 4);
         std::vector<uint32_t> prior_ranges((size_t)nodes_ + 1, 0);
         std::vector<float> vars(var_dim_);
-        for (uint32_t i = 0; i < nc_; i++) put(vars, 3 * i, p.cameras[i]);
-        for (uint32_t i = 0; i < np_; i++) put(vars, 3 * (nc_ + i), p.points[i]);
+        for (uint32_t i = 0; i < nc_; i++) put(vars, 3 * i, (p.cameras[i] - origin_) * inv_scale);
+        for (uint32_t i = 0; i < np_; i++) put(vars, 3 * (nc_ + i), (p.points[i] - origin_) * inv_scale);
         for (uint32_t i = 0; i < no_; i++) {
             const auto& o = p.observations[i];
             obs[i] = {o.camera, o.point};
             rays[2 * (size_t)i] = {(float)o.ray.x, (float)o.ray.y, (float)o.ray.z, (float)o.weight};
-            rays[2 * (size_t)i + 1] = {(float)o.camera_offset.x, (float)o.camera_offset.y,
-                                       (float)o.camera_offset.z, 0};
+            rays[2 * (size_t)i + 1] = {(float)(o.camera_offset.x * inv_scale),
+                                       (float)(o.camera_offset.y * inv_scale),
+                                       (float)(o.camera_offset.z * inv_scale), 0};
             if (!(rays[2 * (size_t)i].w > 0) || !std::isfinite(rays[2 * (size_t)i].w))
                 throw std::invalid_argument("global positioning: observation weight exceeds GPU precision");
             const Float4 offset = rays[2 * (size_t)i + 1];
             if (!std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(offset.z))
                 throw std::invalid_argument("global positioning: rig offset exceeds GPU precision");
-            vars[3 * nodes_ + i] = (float)p.log_scales[i];
+            vars[3 * nodes_ + i] = (float)(p.log_scales[i] + log_scale_shift_);
             ranges[o.camera + 1]++;
             ranges[nc_ + o.point + 1]++;
         }
         for (uint32_t i = 0; i < npr_; i++) {
             const GlobalPositionPrior& q = p.position_priors[i];
             const Mat3 J = globalPositionPriorJacobian(q);
-            const Vec3 offset = mul(J, q.camera_offset);
-            const Vec3 target = {q.sigma.x > 0 ? q.b.x / q.sigma.x - offset.x : 0,
-                                 q.sigma.y > 0 ? q.b.y / q.sigma.y - offset.y : 0,
-                                 q.sigma.z > 0 ? q.b.z / q.sigma.z - offset.z : 0};
+            const Vec3 rel_b = q.b - mul(q.A, origin_ + q.camera_offset);
+            const Vec3 target = {q.sigma.x > 0 ? rel_b.x / q.sigma.x : 0,
+                                 q.sigma.y > 0 ? rel_b.y / q.sigma.y : 0,
+                                 q.sigma.z > 0 ? rel_b.z / q.sigma.z : 0};
             prior_cameras[i] = q.camera;
             for (uint32_t row = 0; row < 3; row++) {
                 const double target_row = row == 0 ? target.x : row == 1 ? target.y : target.z;
-                priors[4 * (size_t)i + row] = {(float)J[3 * row], (float)J[3 * row + 1],
-                                                (float)J[3 * row + 2], (float)target_row};
+                priors[4 * (size_t)i + row] = {(float)(J[3 * row] * scale_),
+                                                (float)(J[3 * row + 1] * scale_),
+                                                (float)(J[3 * row + 2] * scale_),
+                                                (float)target_row};
             }
             priors[4 * (size_t)i + 3] = {(float)q.cauchy, 0, 0, 0};
             for (uint32_t row = 0; row < 4; row++) {
@@ -93,7 +121,7 @@ public:
             (VkDeviceSize)no_ * sizeof(UInt2), (VkDeviceSize)no_ * 2 * sizeof(Float4),
             (VkDeviceSize)var_dim_ * 4, (VkDeviceSize)no_ * sizeof(Float4),
             (VkDeviceSize)no_ * sizeof(Float4), (VkDeviceSize)(nodes_ + 1) * 4,
-            (VkDeviceSize)no_ * 8, (VkDeviceSize)dim_ * 8 * 4,
+            (VkDeviceSize)no_ * 8, (VkDeviceSize)dim_ * 9 * 4,
             (VkDeviceSize)reductions * sizeof(Float4), 2 * sizeof(Float4),
             6 * sizeof(DispatchCommand), (VkDeviceSize)std::max(npr_, 1u) * 4,
             (VkDeviceSize)std::max(npr_, 1u) * 4 * sizeof(Float4),
@@ -139,8 +167,10 @@ public:
             if (reporter.update(iteration, result.accepted > 0)) {
                 preview_nodes.resize(3 * (size_t)nodes_);
                 ctx_.download(buffers_[2], preview_nodes.data(), preview_nodes.size() * sizeof(float));
-                for (uint32_t i = 0; i < nc_; i++) p.cameras[i] = get(preview_nodes, 3 * i);
-                for (uint32_t i = 0; i < np_; i++) p.points[i] = get(preview_nodes, 3 * (nc_ + i));
+                for (uint32_t i = 0; i < nc_; i++)
+                    p.cameras[i] = (!free_camera_gauge_ && i == 0)
+                        ? anchor_camera_ : origin_ + get(preview_nodes, 3 * i) * scale_;
+                for (uint32_t i = 0; i < np_; i++) p.points[i] = origin_ + get(preview_nodes, 3 * (nc_ + i)) * scale_;
                 opt.preview(p);
             }
             cancel::check();
@@ -235,9 +265,13 @@ public:
         }
         std::vector<float> vars(var_dim_);
         ctx_.download(buffers_[2], vars.data(), (VkDeviceSize)var_dim_ * 4);
-        for (uint32_t i = 0; i < nc_; i++) p.cameras[i] = get(vars, 3 * i);
-        for (uint32_t i = 0; i < np_; i++) p.points[i] = get(vars, 3 * (nc_ + i));
-        for (uint32_t i = 0; i < no_; i++) p.log_scales[i] = vars[3 * nodes_ + i];
+        for (uint32_t i = 0; i < nc_; i++)
+            p.cameras[i] = (!free_camera_gauge_ && i == 0)
+                ? anchor_camera_ : origin_ + get(vars, 3 * i) * scale_;
+        for (uint32_t i = 0; i < np_; i++) p.points[i] = origin_ + get(vars, 3 * (nc_ + i)) * scale_;
+        for (uint32_t i = 0; i < no_; i++)
+            p.log_scales[i] = (!metric_scale_ && i == 0)
+                ? anchor_log_scale_ : (double)vars[3 * nodes_ + i] - log_scale_shift_;
         result.final_cost = globalPositionCost(p, opt.huber);
         return result;
     }
@@ -310,6 +344,10 @@ private:
     std::vector<GpuBuffer> buffers_;
     uint32_t nc_, np_, no_, nodes_, npr_, dim_, var_dim_;
     bool metric_scale_, free_camera_gauge_;
+    Vec3 origin_{};
+    Vec3 anchor_camera_{};
+    double anchor_log_scale_ = 0.0;
+    double scale_ = 1.0, log_scale_shift_ = 0.0;
 };
 
 }  // namespace
@@ -326,7 +364,7 @@ GlobalPositionResult solveGlobalPositionGpu(GlobalPositionProblem& p,
     const uint64_t nodes = p.cameras.size() + p.points.size();
     const uint64_t dim = 3 * nodes;
     if (p.observations.size() > UINT32_MAX / 2 || nodes > UINT32_MAX ||
-        dim > UINT32_MAX / 8 || dim + p.observations.size() > UINT32_MAX)
+        dim > UINT32_MAX / 9 || dim + p.observations.size() > UINT32_MAX)
         throw std::length_error("global positioning: GPU problem exceeds indexing limit");
     PositionGpu solver(p, device, selector);
     return solver.solve(p, options);
