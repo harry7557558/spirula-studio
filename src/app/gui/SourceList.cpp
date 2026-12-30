@@ -806,8 +806,12 @@ void apply_capture_defaults(std::vector<PrepInput>& sources, SfmJob& sfm,
 
 void dataset_adapt_preset(const std::string& preset,
                           std::vector<PrepInput>& sources, SfmJob& sfm,
-                          ColmapJob& colmap, const std::string& ffmpeg_exe) {
+                          ColmapJob& colmap, bool& border_enable,
+                          const std::string& ffmpeg_exe) {
     if (preset != "360-camera" || sources.empty()) return;
+    // Lens borders are the mask model's, but a lens switched off blacks out a known half.
+    for (const PrepInput& s : sources)
+        if (input_lens_border(sfm.prep.pano, s)) border_enable = true;
     // A packed dual-lens file (.insv/.360) is already handled: the pano plan
     // warps it into views and decides their lens, which is not this question.
     // An .insp, .lrv, .prx or .lrf measures 2:1 and is two fisheye circles, not a panorama.

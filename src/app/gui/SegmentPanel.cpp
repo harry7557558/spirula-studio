@@ -3,6 +3,7 @@
 #include "app/gui/SegmentPanel.h"
 #include "i18n/catalog/Log.h"
 
+#include "app/FfmpegVideo.h"
 #include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/MaskPrompt.h"
@@ -59,6 +60,33 @@ struct SegmentPanel::Job {
     std::string loaded_signature;   // and with which prompt settings
 #endif
 };
+
+#ifdef SS_BUILD_SAM
+// What the model made of a frame, for the line under the picture.
+struct FrameOutcome {
+    bool target = false;    // something was named or clicked, to remove or to keep
+    bool clicked = false, subject = false, keep = false;
+    bool matched = false;   // ... and found
+    bool removed = false;   // it took pixels off the frame
+    bool hidden = false;    // features-only areas were found
+    bool fixed = false;     // drawn areas or a border cut the frame
+};
+
+// Null when there is nothing to say. A frame without the thing named is common
+// and no error, so each case says what is masked all the same.
+static const spirula::i18n::Msg* outcome_notice(const FrameOutcome& o) {
+    namespace lmsg = spirula::i18n::msg::log;
+    const spirula::i18n::Msg& unmatched =
+        o.clicked ? lmsg::err_clicks_matched_nothing : lmsg::err_prompt_matched_nothing;
+    if (o.matched) return !o.keep && !o.removed ? &mmsg::sam_vetoed_all : nullptr;
+    if (!o.target) return o.hidden ? nullptr : &unmatched;
+    // The whole frame is masked then, which has a warning of its own.
+    if (o.keep) return o.subject ? nullptr : &unmatched;
+    if (o.hidden) return &dmsg::preview_only_features_found;
+    if (o.fixed) return &dmsg::preview_only_fixed_areas;
+    return o.clicked ? &unmatched : &dmsg::preview_nothing_to_remove;
+}
+#endif
 
 SegmentPanel::SegmentPanel() = default;
 
@@ -128,6 +156,7 @@ void SegmentPanel::open(const PreviewSource& src, const MaskModelFiles& model,
         _preview_dirty = false;
         _status = dmsg::preview_working.get();
         _error.clear();
+        _notice.clear();
         _model_missing = false;
         _livewire_pending.reset();
         _livewire_pending_key.clear();
@@ -178,9 +207,29 @@ void SegmentPanel::show_frame(const PreviewFrame& frame) {
         _target_frame = frame;
         return;
     }
+    const auto named = std::find_if(
+        _src.cameras.begin(), _src.cameras.end(),
+        [&](const PreviewCamera& c) { return !frame.camera.empty() && c.folder == frame.camera; });
+    if (named != _src.cameras.end() &&
+        named->reader != _src.cameras[(size_t)_folder_idx].reader)
+        select_folder((int)(named - _src.cameras.begin()));
     const int at = frame_position(frame);
     if (at < 0 || at == _frame_idx) return;
     _frame_idx = at;
+    _frame_dirty = true;
+    _needs_run = true;
+}
+
+void SegmentPanel::select_folder(int k) {
+    if (k < 0 || k >= (int)_folders.size() || k == _folder_idx) return;
+    const bool relist = !_src.cameras.empty() &&
+                        _src.cameras[(size_t)k].reader != _src.cameras[(size_t)_folder_idx].reader;
+    const float at = _frames.empty() ? 0.0f : _frames[(size_t)_frame_idx].position;
+    _folder_idx = k;
+    if (relist) {
+        list_camera_frames(_src, k, 0, _frames);
+        _frame_idx = (int)std::lround(at * (float)std::max(0, (int)_frames.size() - 1));
+    }
     _frame_dirty = true;
     _needs_run = true;
 }
@@ -460,6 +509,7 @@ void SegmentPanel::start_job(const MaskSettings& s,
     {
         std::lock_guard<std::mutex> lk(_mu);
         _error.clear();
+        _notice.clear();
         _status = dmsg::preview_working.get();
     }
 
@@ -575,7 +625,6 @@ void SegmentPanel::start_job(const MaskSettings& s,
             // are the expensive part and only the model path moves them.
             std::string sig = prompt + "|" + negative + "|" + feature + "|" +
                               std::to_string((int)settings.keep_subject) + "|" +
-                              std::to_string(settings.max_image_size) + "|" +
                               std::to_string(settings.threshold) + "|" +
                               std::to_string(settings.nms) + "|" +
                               std::to_string(settings.box_threshold) + "|" +
@@ -596,7 +645,6 @@ void SegmentPanel::start_job(const MaskSettings& s,
                 mo.neg_text = negative;
                 mo.feature_text = feature;
                 mo.keep_prompted = settings.keep_subject;
-                mo.max_size = settings.max_image_size;
                 mo.threshold = settings.threshold;
                 mo.nms = settings.nms;
                 mo.dilate_ratio = settings.boundary_ratio();
@@ -637,14 +685,16 @@ void SegmentPanel::start_job(const MaskSettings& s,
             // Tinted over the photo, which reads as "ignored" far better than a
             // mask beside it: red is dropped, amber hatching features-only.
             std::vector<uint8_t> rgb = j.frame.px;
-            size_t kept = 0, for_features = 0;
+            size_t kept = 0, for_features = 0, removed = 0, hidden = 0;
             const size_t n = (size_t)j.frame.w * j.frame.h;
             const bool features = fmask.data.size() == n;
             const int period = hatch_period(j.frame.w, j.frame.h);
             for (size_t i = 0; i < n && i * 3 + 2 < rgb.size(); i++) {
                 if (i >= mask.data.size() || mask.data[i] <= 127) {
+                    removed++;
                     tint_removed(&rgb[i * 3]);
                 } else if (features && fmask.data[i] <= 127) {
+                    hidden++;
                     tint_features_only(&rgb[i * 3], (int)(i % j.frame.w),
                                        (int)(i / j.frame.w), period);
                     kept += stencil_keeps(i) ? 1 : 0;
@@ -663,13 +713,18 @@ void SegmentPanel::start_job(const MaskSettings& s,
                 _feature_fraction =
                     n && features ? (float)((double)for_features / (double)n) : -1.0f;
                 _status.clear();
-                if (detections.detections.empty() && !prompt.empty() &&
-                    clicks.empty() && !subject)
-                    _error =
-                        spirula::i18n::msg::log::err_prompt_matched_nothing.get();
-                else if (detections.detections.empty() && !clicks.empty())
-                    _error =
-                        spirula::i18n::msg::log::err_clicks_matched_nothing.get();
+                FrameOutcome o;
+                o.target = subject || !prompt.empty() || clicked;
+                o.clicked = clicked;
+                o.subject = subject;
+                o.keep = settings.keep_subject;
+                o.matched = !detections.detections.empty();
+                o.removed = removed > 0;
+                o.hidden = hidden > 0;
+                o.fixed = std::any_of(stencil_px.begin(), stencil_px.end(),
+                                      [](uint8_t v) { return v <= 127; });
+                if (const spirula::i18n::Msg* m = outcome_notice(o))
+                    _notice = m->get();
             }
 #endif
         } catch (const std::exception& e) {
@@ -1078,7 +1133,7 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
         c.object = settings.current_object;
         c.frame = frame.index;
         c.position = frame.position;
-        c.source = _src.input;
+        c.source = _src.clicks_from();
         c.camera = shown_camera();
         change_clicks(stencil, settings, edited);
         settings.clicks.push_back(c);
@@ -1781,7 +1836,7 @@ bool SegmentPanel::show_camera(const std::string& camera) {
     if (_src.is_video) {
         const auto it = std::find(_folders.begin(), _folders.end(), camera);
         if (it == _folders.end()) return false;
-        _folder_idx = (int)(it - _folders.begin());
+        select_folder((int)(it - _folders.begin()));
     } else {
         std::string sub = camera;
         if (_src.look.packed_lenses >= 2) {
@@ -2066,7 +2121,7 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
 void SegmentPanel::draw_objects(MaskSettings& settings, const app::FrameStencil& stencil,
                                 bool& edited) {
     const long long cur = _frames.empty() ? 0 : _frames[(size_t)_frame_idx].index;
-    draw_mask_objects(settings, cur, shown_camera(), _src.input, edited, [&] {
+    draw_mask_objects(settings, cur, shown_camera(), _src.clicks_from(), edited, [&] {
         change_clicks(stencil, settings, edited);
         _click_sel.clear();     // its indices are about to move
     });
@@ -2085,15 +2140,8 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
             _frames_ready = false;
             _listing = false;
             _cameras = camera_names();
-            if (_target_frame) {
-                const int at = frame_position(*_target_frame);
-                _target_frame.reset();
-                if (at >= 0) {
-                    _frame_idx = at;
-                    _frame_dirty = true;
-                    _needs_run = true;
-                }
-            }
+            if (_target_frame && !_frames.empty()) show_frame(*_target_frame);
+            _target_frame.reset();
         }
     }
     if (_camera_request && !_listing.load()) {
@@ -2282,11 +2330,8 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
         if (ui::BeginComboRaw("##camera",
                               _folders[(size_t)_folder_idx].c_str())) {
             for (size_t i = 0; i < _folders.size(); i++)
-                if (ui::SelectableRaw(_folders[i], (int)i == _folder_idx)) {
-                    _folder_idx = (int)i;
-                    _frame_dirty = true;
-                    _needs_run = true;
-                }
+                if (ui::SelectableRaw(_folders[i], (int)i == _folder_idx))
+                    select_folder((int)i);
             ImGui::EndCombo();
         }
         ui::help_on_hover(dmsg::preview_camera_help);
@@ -2351,7 +2396,9 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
         model_missing = _model_missing;
         // Segmentation errors and progress come from the inference layer.
         if (!_error.empty())
-            ui::TextColoredWrappedRaw(kErr, _error);
+            ui::TextColoredWrappedRaw(app::is_ffmpeg_missing_text(_error) ? kWarn : kErr, _error);
+        else if (!_notice.empty())
+            ui::TextColoredWrappedRaw(kWarn, _notice);
         else if (!_status.empty() && !model_missing)
             ui::TextDisabledRaw(_status);
         kept_fraction = _kept_fraction;

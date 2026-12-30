@@ -49,10 +49,14 @@ void GuiApp::poll_toasts() {
             if (runner.state() == State::Done) {
                 const std::string dir = runner.dataset_dir();
                 forget_dataset_folders(dir);
+                const std::string cloud = _dataset_run_builtin ? _sfm.made_cloud() : std::string();
+                const auto [placed, total] = _sfm.cloud_scans();
                 if (!toasts_quiet())
                     _toasts.push(Toasts::Kind::Done,
-                                 i18n::format(dmsg::done_at, {leaf(dir)}), dir,
-                                 [this] { request_screen(Screen::NewDataset); }, dir);
+                                 cloud.empty() ? i18n::format(dmsg::done_at, {leaf(dir)})
+                                 : placed < total ? i18n::format(dmsg::cloud_partial_at, {leaf(cloud), placed, total})
+                                               : i18n::format(dmsg::cloud_done_at, {leaf(cloud)}),
+                                 dir, [this] { request_screen(Screen::NewDataset); }, dir);
             } else if (runner.state() == State::Failed && !toasts_quiet()) {
                 _toasts.push(Toasts::Kind::Error,
                              i18n::format(dmsg::failed, {runner.error()}), {},

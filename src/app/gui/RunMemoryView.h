@@ -1,16 +1,13 @@
 #pragma once
 
-// A job's RAM and VRAM, measured twice a second and forecast to its peak, for
-// the strip above a screen's log. A child reports itself (app/RunReport.h); a
-// job this process runs is measured here. Its peak is the one the job planned
-// when it has one, and otherwise extrapolated over the job's progress.
+// A worker's RAM and VRAM reports (app/RunReport.h), sampled twice a second.
+// Use its planned peak when available, or extrapolate from its progress.
 
 #include "app/ResourceForecast.h"
 #include "app/RunReport.h"
 #include "i18n/Message.h"
 
 #include <cstdint>
-#include <functional>
 #include <string>
 
 namespace gui {
@@ -21,11 +18,6 @@ public:
     void reset();
     // `work` 0..1 is what an unplanned peak is extrapolated over; < 0 uses the report's own.
     void poll_report(const std::string& dir, double work = -1.0);
-    // This process, for a job it runs itself. `device` reports the job's own
-    // device memory; without it, what the device held when the job started
-    // counts as others and the growth since as the job's.
-    void poll_self(double work, const std::function<bool(spirula::RunReporter::Device&)>& device = {});
-
     bool visible() const { return _ram.known; }
     // The last report's own progress, -1 when it gave none.
     double reported_work() const { return _reported_work; }
@@ -52,7 +44,6 @@ private:
     double _polled_at = -1.0, _started_at = -1.0;
     uint64_t _sequence = 0;
     double _reported_work = -1.0;
-    double _device_base = -1.0;
 };
 
 }  // namespace gui

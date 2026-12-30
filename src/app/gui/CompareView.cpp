@@ -98,7 +98,7 @@ void CompareView::take_engine() {
 }
 
 int CompareView::claim_slot() {
-    for (int i = 0; i < kMaxEngineScenes; i++)
+    for (int i = 0; i < kMaxEngineScenes - 5; i++)
         if (!(_slots_used & (1u << i))) {
             _slots_used |= 1u << i;
             return i;
@@ -234,6 +234,7 @@ void CompareView::close() {
 }
 
 void CompareView::destroy_gl() {
+    release_inspection();
     for (auto& m : _models) {
         m->panel.detach();
         m->panel.destroy_gl();
@@ -244,6 +245,8 @@ std::vector<std::string> CompareView::drain_log() {
     std::vector<std::string> out;
     for (auto& m : _models)
         for (auto& s : m->src.drain_log()) out.push_back(std::move(s));
+    if (_inspection)
+        for (auto& s : _inspection->src.drain_log()) out.push_back(std::move(s));
     for (auto& s : _edit.drain_log()) out.push_back(std::move(s));
     for (auto& s : _render.drain_log()) out.push_back(std::move(s));
     for (auto& s : _log) out.push_back(std::move(s));
@@ -305,6 +308,7 @@ void CompareView::attach(Model& m) {
         m.panel.set_viewing_volume({}, spirula::Sim3());
     m.attached = true;
     m.up_known = false;
+    if (&m == _inspection.get()) return;
     // Land on whatever the panes already showing are looking at, so a model
     // added to a view in progress does not arrive facing somewhere else.
     for (auto& o : _models)
@@ -473,6 +477,7 @@ void CompareView::poll() {
     if (_edit.active()) _edit.poll();
     sync_placements();
     if (_render_index >= 0) {
+        if (_inspection && _render.workspace_path().empty()) release_inspection();
         feed_render();
         _render.poll();
         // A project asked for with the model: now the render has its models.
@@ -664,6 +669,7 @@ CompareView::Sidebar CompareView::sidebar() const {
 }
 
 void CompareView::begin_render(int index) {
+    _render.set_render_engine(&_engine_mutex);
     _render.set_switch_to_edit([this] {
         if (_render_index >= 0) begin_edit(_render_index);
     });
@@ -706,6 +712,7 @@ void CompareView::begin_render(int index) {
 void CompareView::end_render(bool switching) {
     if (_render_index < 0) return;
     const int index = _render_index;
+    release_inspection();
     _render.close(switching);
     _render_index = -1;
     if (index < count()) _models[(size_t)index]->panel.set_image_width(0.0f);
@@ -1358,6 +1365,39 @@ ViewportPanel* CompareView::link_master() {
     return nullptr;
 }
 
+void CompareView::release_inspection() {
+    if (!_inspection) return;
+    _inspection->panel.detach();
+    _inspection->panel.destroy_gl();
+    _inspection->src.close();
+    _inspection.reset();
+}
+
+// A library model has its own orbit camera, independent of the project's path.
+void CompareView::draw_inspection(const std::string& path, ImVec2 avail) {
+    if (_inspection && _inspection->path != path) release_inspection();
+    if (!_inspection) {
+        _inspection = std::make_unique<Model>();
+        _inspection->path = path;
+        _inspection->slot = kMaxEngineScenes - 5;
+        _inspection->src.open(path, _inspection->slot, &_engine_mutex);
+    }
+    auto& m = *_inspection;
+    if (!m.attached && m.src.ready()) attach(m);
+    ImGui::BeginChild("##workspace", avail, ImGuiChildFlags_Borders);
+    ui::TextRaw(display_name(path));
+    if (m.attached) {
+        m.panel.draw(false);
+        _render.workspace_view(m.panel, file_to_norm_of(m));
+    } else if (m.src.state() == SplatViewer::State::Failed) {
+        ui::TextColored(kErr, msg::viewer_failed);
+        ui::TextDisabledRaw(m.src.error());
+    } else {
+        ui::TextDisabled(msg::viewer_loading);
+    }
+    ImGui::EndChild();
+}
+
 void CompareView::draw(float height) {
     const int n = count();
     ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1379,6 +1419,12 @@ void CompareView::draw(float height) {
     // Rendering: the primary pane, and the camera's own view where the
     // render panel asks for it. The other models are sources, not panes.
     if (_render_index >= 0 && _render_index < n) {
+        const auto path = _render.workspace_path();
+        if (!path.empty()) {
+            draw_inspection(path, avail);
+            return;
+        }
+        release_inspection();
         using PM = render::RenderSession::PreviewMode;
         const PM mode = _render.preview_mode();
         if (mode == PM::Through) {

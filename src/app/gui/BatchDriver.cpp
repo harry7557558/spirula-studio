@@ -122,8 +122,12 @@ BatchCapabilities GuiApp::batch_capabilities() const {
         const ModelEntry* e = find_model(id);
         return e && e->kind == MaskModelKind::Classes;
     };
+    caps.geometry_model = known_geometry_model;
     caps.geometry_model_ready = [](const std::string& id) {
         return geometry_model_cached(id);
+    };
+    caps.geometry_file_missing = [](const std::string& id) {
+        return !geometry_file_missing(id).empty();
     };
     // A local checkpoint path is the dense step's own to report.
     caps.dense_model_ready = [](const std::string& checkpoint) {
@@ -183,6 +187,7 @@ GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
     for (const BatchRow& row : _batch) {
         BatchModelNeeds n;
         if (!batch_model_needs(row, n)) continue;
+        n.geometry_model = known_geometry_model(n.geometry_model);
         if (n.mask) {
             const ModelEntry* e = find_model(n.mask_model_id);
             const auto pick = std::make_pair(n.mask_model_id, n.mask_detector_id);

@@ -277,6 +277,12 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
             if (!fs::is_regular_file(p, ec) || !is_viewable_file(p)) break;
             models.push_back(p);
         }
+        if (_compare.rendering() >= 0 && !models.empty() && models.size() == paths.size() &&
+            !_compare.render().exporting()) {
+            for (const auto& path : models)
+                _compare.render().drop_model(path);
+            return;
+        }
         if (models.size() == paths.size() && models.size() > 1 &&
             !native_work_busy()) {
             open_splat(models[0]);
@@ -325,6 +331,8 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
             request_open_dataset(paths[0]);
         return;
     }
+    if (paths.size() == 1 && fs::is_directory(paths[0], ec) && reopen_scan_workspace(paths[0]))
+        return;
     if (paths.size() == 1 && fs::is_regular_file(paths[0], ec) &&
         !is_video_path(paths[0])) {
         // A file from inside a dataset (transforms.json, database.db, a
@@ -497,7 +505,7 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             break;
         case PickAction::EditSaveFile:
         case PickAction::EditSaveFolder:
-            _compare.edit().save_to(_edit_save_target, path);
+            _compare.edit().save_copy_to(_edit_save_target, path);
             break;
         case PickAction::ExportOutput:
             _export.picked(path);
@@ -523,7 +531,7 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             _compare.render().picked(gui::render::RenderSession::Pick::Output, path);
             break;
         case PickAction::RenderAddModel:
-            add_splat(path);
+            _compare.render().picked(gui::render::RenderSession::Pick::AddModel, path);
             break;
         case PickAction::RenderBackground:
             _compare.render().picked(gui::render::RenderSession::Pick::Background, path);

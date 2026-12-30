@@ -1257,6 +1257,23 @@ void test_external_handoff() {
     vkDestroySemaphore(device, gate, nullptr);
 }
 
+// Uploads lapping the 32 MiB staging ring with no sync between them: a wrap
+// may reuse only space whose copy has run, including one not yet submitted.
+void test_upload_ring(vk::Arena& arena) {
+    vk::ArenaScope scope(arena);
+    std::vector<Tensor> tensors;
+    std::vector<std::vector<float>> values;
+    for (int64_t mib : {13, 13, 13, 40, 7, 13, 13}) {
+        const int64_t n = (mib << 20) / 4 + 37;
+        values.push_back(randn((size_t)n));
+        tensors.push_back(upload_f32(arena, values.back(), n));
+    }
+    for (size_t i = 0; i < tensors.size(); ++i) {
+        const std::string name = "upload ring " + std::to_string(i);
+        check(name.c_str(), readback(tensors[i]), values[i], 0.0f);
+    }
+}
+
 // How many MPSGraph ops `fn` ran, as (attention, gemm).
 template <class F>
 std::pair<uint64_t, uint64_t> metal_ops(F&& fn) {
@@ -1685,6 +1702,56 @@ void test_conv(vk::Arena& arena) {
                     want[((size_t)y * Wo + xx) * Co + co] = act_ref((float)s, Act::Relu);
                 }
         check("conv2d 3x3 pad1 + relu", readback(to), want, 2e-4f);
+    }
+    {   // ConvOpts::direct: channels off the kernel's 8 and 16, sides off its
+        // 32x16 tile, with every epilogue term on.
+        vk::ArenaScope scope(arena);
+        const int H = 37, W = 45, Ci = 23, Co = 24;
+        auto x = randn((size_t)H * W * Ci);
+        auto w = randn((size_t)Co * Ci * 9, 0.1f);
+        auto b = randn((size_t)Co);
+        auto r = randn((size_t)H * W * Co);
+        Tensor to = arena_tensor(arena, DType::F32, H, W, Co);
+        ConvOpts o;
+        o.pad_y = o.pad_x = 1;
+        o.bias = upload_f32(arena, b, Co);
+        o.residual = upload_f32(arena, r, H, W, Co);
+        o.act = Act::GeluErf;
+        o.direct = true;
+        conv2d(arena, to, upload_f32(arena, x, H, W, Ci), upload_f32(arena, w, Co, Ci * 9), 3,
+               3, o);
+        std::vector<float> want((size_t)H * W * Co);
+        for (int y = 0; y < H; ++y)
+            for (int xx = 0; xx < W; ++xx)
+                for (int co = 0; co < Co; ++co) {
+                    const size_t at = ((size_t)y * W + xx) * Co + co;
+                    double sum = (double)b[co] + r[at];
+                    for (int ci = 0; ci < Ci; ++ci)
+                        for (int ky = 0; ky < 3; ++ky)
+                            for (int kx = 0; kx < 3; ++kx) {
+                                const int sy = y + ky - 1, sx = xx + kx - 1;
+                                if (sy < 0 || sy >= H || sx < 0 || sx >= W) continue;
+                                sum += (double)x[((size_t)sy * W + sx) * Ci + ci] *
+                                       w[((size_t)co * Ci + ci) * 9 + ky * 3 + kx];
+                            }
+                    want[at] = act_ref((float)sum, Act::GeluErf);
+                }
+        check("conv2d 3x3 direct, bias + residual + gelu", readback(to), want, 2e-4f);
+
+        // fp16 weights, as Spirula's packs hold them, against the im2col path.
+        const int H2 = 33, W2 = 70, Ci2 = 48, Co2 = 40;
+        auto x2 = randn((size_t)H2 * W2 * Ci2);
+        auto w2 = randn((size_t)Co2 * Ci2 * 9, 0.05f);
+        const Tensor tx = upload_f32(arena, x2, H2, W2, Ci2);
+        const Tensor tw = upload_f16(arena, w2, Co2, Ci2 * 9);
+        Tensor direct = arena_tensor(arena, DType::F32, H2, W2, Co2);
+        Tensor cols = arena_tensor(arena, DType::F32, H2, W2, Co2);
+        ConvOpts o2;
+        o2.pad_y = o2.pad_x = 1;
+        conv2d(arena, cols, tx, tw, 3, 3, o2);
+        o2.direct = true;
+        conv2d(arena, direct, tx, tw, 3, 3, o2);
+        check("conv2d 3x3 direct, fp16 weights = im2col", readback(direct), readback(cols), 1e-4f);
     }
     {   // padding_mode='replicate'. Every 3x3 in MoGe's head pads this way, and
         // the difference from zero padding is confined to one ring of pixels --
@@ -3328,6 +3395,7 @@ int main(int argc, char** argv) {
 
         std::printf("\nPointer span\n"); test_span(arena);
         test_external_handoff();
+        std::printf("Upload ring\n");   test_upload_ring(arena);
         std::printf("GEMM\n");         test_gemm(arena);
         test_small_m_gemm(arena);
         test_small_m_gemm_epilogue(arena);

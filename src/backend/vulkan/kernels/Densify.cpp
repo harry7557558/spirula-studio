@@ -79,12 +79,13 @@ static_assert(sizeof(EfraimidisParams) == 6 * 8 + 10 * 4,
 // Mirrors RelocMaskParams.
 struct RelocMaskParams {
     uint64_t means, quats, scales, opacs, features_dc, mask, count,
-        dst_indices, visit_counters, max_weight;
+        dst_indices, visit_counters, max_weight, cost;
     float min_opacity, min_weight;
     uint32_t num_splats, wgs_per_row, dead_after_steps, dead_by_opacity,
-        has_max_weight, pad0;
+        has_max_weight;
+    float cost_cut;
 };
-static_assert(sizeof(RelocMaskParams) == 10 * 8 + 8 * 4,
+static_assert(sizeof(RelocMaskParams) == 11 * 8 + 8 * 4,
               "params layout must match the slang struct");
 
 // Mirrors RelocLasParams.
@@ -103,8 +104,9 @@ struct RelocLasParams {
     uint32_t cur_num_splats, num_new_splats, num_sh;
     uint32_t has_dst, has_g1, has_fp32_sh, has_accum, has_bias_steps, non_sh,
         sh_bounds_per_splat, wgs_per_row, has_visit, has_max_weight, has_projective_state, has_export_score;
+    uint32_t reset_parent, _pad0;
 };
-static_assert(sizeof(RelocLasParams) == 39 * 8 + 16 * 4,
+static_assert(sizeof(RelocLasParams) == 39 * 8 + 18 * 4,
               "params layout must match the slang struct");
 
 // Mirror AccumFinalizeParams / ScoreGatherParams / ScoreClipParams.
@@ -547,7 +549,7 @@ void revised_add_noise_tensor(
 // relocate passes compacted dst indices while add appends at cur_num + i.
 static void launch_relocate_las(
     int64_t cur_num_splats, int64_t num_new_splats, float split_opacity_k,
-    const int32_t* src_indices, const int32_t* dst_indices,
+    bool reset_parent, const int32_t* src_indices, const int32_t* dst_indices,
     DeviceVector<float3>& means, DeviceVector<float4>& quats,
     DeviceVector<float3>& scales, DeviceVector<float>& opacs,
     DeviceVector<float3>& features_dc, DeviceVector<float3>& features_sh,
@@ -599,6 +601,7 @@ static void launch_relocate_las(
     p.projective_state = vkk::or_fallback(projective_state.data_ptr());
     p.projective_information = vkk::or_fallback(projective_information.data_ptr());
     p.has_projective_state = projective_state.data_ptr() ? 1u : 0u;
+    p.reset_parent = reset_parent ? 1u : 0u;
     vkk::Fold f = vkk::fold_1d(num_new_splats, 256);
     p.wgs_per_row = f.per_row;
     vkk::dispatch_ring("densify.densify_relocate_las",
@@ -606,11 +609,53 @@ static void launch_relocate_las(
                        sizeof(p));
 }
 
+// The quantile radix-select this shares with the CUDA path (Quantile.cpp).
+// Positive-only: the map's background is tiny NEGATIVE noise, which an |x|
+// population would put the median in.
+template <bool invert_quantile>
+int batch_quantile_positive_radix_select(const float* d_x, int B, int N,
+                                         float q, float* d_out,
+                                         uint32_t* temp,
+                                         backend::Stream stream);
+
+struct RelocationCostParams {
+    uint64_t opacs, g2_opacs, nq_packed, nq_bounds, steps, out;
+    float beta2, min_age, min_opacity;
+    uint32_t quant, has_steps, num_splats, wgs_per_row, _pad0;
+};
+static_assert(sizeof(RelocationCostParams) == 6 * 8 + 8 * 4, "params layout");
+
+static void launch_relocation_cost(int64_t num_splats, const float* opacs,
+                                   const float* g2_opacs, const void* nq_packed,
+                                   const void* nq_bounds, const int32_t* steps,
+                                   float beta2, float min_age, float min_opacity,
+                                   float* out) {
+    RelocationCostParams p{};
+    p.opacs = (uint64_t)opacs;
+    p.g2_opacs = vkk::or_fallback(g2_opacs);
+    p.nq_packed = vkk::or_fallback(nq_packed);
+    p.nq_bounds = vkk::or_fallback(nq_bounds);
+    p.steps = vkk::or_fallback(steps);
+    p.out = (uint64_t)out;
+    p.beta2 = beta2;
+    p.min_age = min_age;
+    p.min_opacity = min_opacity;
+    p.quant = nq_packed ? 1u : 0u;
+    p.has_steps = steps ? 1u : 0u;
+    p.num_splats = (uint32_t)num_splats;
+    vkk::dispatch_flat("densify.densify_relocation_cost", {}, num_splats, 256, &p,
+                       sizeof(p), &p.wgs_per_row);
+}
+
 int64_t relocate_splats_with_long_axis_split_tensor(
     int64_t cur_num_splats,
     float min_opacity,
     float split_opacity_k,
     float min_split_opacity,
+    bool reset_parent,
+    float min_relocate_fraction,
+    float low_cost_min_age,
+    float adam_beta2,
     DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
     DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
     DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
@@ -643,16 +688,28 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     const size_t n4 = 4 * (size_t)cur_num_splats;
     const int64_t draw = max_relocate > 0 ? std::min(max_relocate, cur_num_splats)
                                           : cur_num_splats;
+    const bool use_cost = min_relocate_fraction > 0.0f &&
+        (non_sh.enabled ? non_sh.opacities_packed != nullptr : g2_opacs.data_ptr() != nullptr);
     pool_begin_phase(PoolPhase::Densify,
-                     DevicePool::arena_span({n4, n4, n4, n4, n4, n4, 4 * (size_t)draw}));
+                     DevicePool::arena_span({n4, n4, n4, n4, n4, n4, 4 * (size_t)draw,
+                                             use_cost ? n4 : (size_t)0}));
+
+    float* score = nullptr;
+    float* cutoff = nullptr;
+    float* temp = nullptr;
+    if (use_cost) {
+        score = DevicePool::global().acquire<float>(
+            PoolSlot::DensifyScoreGather, (size_t)cur_num_splats);
+        cutoff = DevicePool::global().acquire<float>(PoolSlot::DensifyScoreClip, 1);
+        temp = DevicePool::global().acquire<float>(PoolSlot::DensifyQuantileTemp, 1024);
+    }
 
     // Relocation mask + atomic compaction of dst indices (Vulkan mask is an
     // int32 array; the CUDA bool layout is a launcher-internal detail).
     DeviceVector<int32_t> mask, count, dst_indices;
     mask.resize(PoolSlot::DensifyRelocMask, cur_num_splats);
-    count.resize(PoolSlot::DensifyRelocCount, 1);
+    count.resize(PoolSlot::DensifyRelocCount, 2);
     dst_indices.resize(PoolSlot::DensifyRelocDstIndices, cur_num_splats);
-    backend::memset_sync(count.data_ptr(), 0, sizeof(int32_t));
 
     RelocMaskParams mp{};
     mp.means = (uint64_t)means.data_ptr();
@@ -671,13 +728,41 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     mp.min_opacity = min_opacity;
     mp.min_weight = min_weight;
     mp.num_splats = (uint32_t)cur_num_splats;
-    vkk::dispatch_flat("densify.densify_reloc_mask", {}, cur_num_splats, 256,
-                       &mp, sizeof(mp), &mp.wgs_per_row);
+    mp.cost = vkk::or_fallback(uint64_t(0));
+    mp.cost_cut = 0.0f;
+    int32_t counts[2] = {0, 0};
+    auto find_relocated = [&]() {
+        backend::memset_sync(count.data_ptr(), 0, 2 * sizeof(int32_t));
+        vkk::dispatch_flat("densify.densify_reloc_mask", {}, cur_num_splats, 256,
+                           &mp, sizeof(mp), &mp.wgs_per_row);
+        backend::memcpy_sync(counts, count.data_ptr(), 2 * sizeof(int32_t),
+                             MemcpyKind::DeviceToHost);
+    };
+    find_relocated();
 
-    int32_t num_relocate = 0;
-    backend::memcpy_sync(&num_relocate, count.data_ptr(), sizeof(int32_t),
-                         MemcpyKind::DeviceToHost);
-    if (num_dead_out) *num_dead_out = num_relocate;
+    // The cheapest live ones only top the dead up to the round's share.
+    const float top_up = min_relocate_fraction - (float)counts[0] / (float)cur_num_splats;
+    if (use_cost && top_up > 0.0f) {
+        launch_relocation_cost(
+            cur_num_splats, opacs.data_ptr(), g2_opacs.data_ptr(),
+            non_sh.enabled ? non_sh.opacities_packed : nullptr,
+            non_sh.enabled ? non_sh.opacities_bounds : nullptr,
+            bias_correction_steps.data_ptr(), adam_beta2, low_cost_min_age,
+            kLowCostMinOpacity, score);
+        batch_quantile_positive_radix_select<false>(
+            score, 1, (int)cur_num_splats, top_up, cutoff, (uint32_t*)temp,
+            backend::kDefaultStream);
+        float cost_cut = 0.0f;
+        backend::memcpy_sync(&cost_cut, cutoff, sizeof(float), MemcpyKind::DeviceToHost);
+        if (cost_cut > 0.0f && std::isfinite(cost_cut)) {
+            mp.cost = (uint64_t)score;
+            mp.cost_cut = cost_cut;
+            find_relocated();
+        }
+    }
+
+    int32_t num_relocate = counts[0];
+    if (num_dead_out) *num_dead_out = num_relocate - counts[1];
     if (max_relocate > 0)
         num_relocate = (int32_t)std::min<int64_t>(num_relocate, max_relocate);
     if (num_relocate == 0) return 0;
@@ -696,7 +781,7 @@ int64_t relocate_splats_with_long_axis_split_tensor(
     num_relocate = std::min<int32_t>(num_relocate, (int32_t)num_eligible);
     if (num_relocate == 0) return 0;
 
-    launch_relocate_las(cur_num_splats, num_relocate, split_opacity_k,
+    launch_relocate_las(cur_num_splats, num_relocate, split_opacity_k, reset_parent,
                         src_indices, dst_indices.data_ptr(), means, quats,
                         scales, opacs, features_dc, features_sh, g1_means,
                         g1_quats, g1_scales, g1_opacs, g1_features_dc,
@@ -718,6 +803,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     int64_t num_new_splats,
     float split_opacity_k,
     float min_split_opacity,
+    bool reset_parent,
     DeviceVector<float3> means, DeviceVector<float4> quats, DeviceVector<float3> scales, DeviceVector<float> opacs, DeviceVector<float3> features_dc, DeviceVector<float3> features_sh,
     DeviceVector<float3> g1_means, DeviceVector<float4> g1_quats, DeviceVector<float3> g1_scales, DeviceVector<float> g1_opacs, DeviceVector<float3> g1_features_dc, DeviceVector<float3> g1_features_sh,
     DeviceVector<float3> g2_means, DeviceVector<float4> g2_quats, DeviceVector<float3> g2_scales, DeviceVector<float> g2_opacs, DeviceVector<float3> g2_features_dc, DeviceVector<float3> g2_features_sh,
@@ -762,7 +848,7 @@ int64_t add_splats_with_long_axis_split_tensor(
     if (floor) num_new_splats = std::min<int64_t>(num_new_splats, num_eligible);
     if (num_new_splats == 0) return 0;
 
-    launch_relocate_las(cur_num_splats, num_new_splats, split_opacity_k,
+    launch_relocate_las(cur_num_splats, num_new_splats, split_opacity_k, reset_parent,
                         split_indices, nullptr, means, quats, scales, opacs,
                         features_dc, features_sh, g1_means, g1_quats,
                         g1_scales, g1_opacs, g1_features_dc, g1_features_sh,
@@ -779,15 +865,6 @@ int64_t add_splats_with_long_axis_split_tensor(
     return num_new_splats;
 }
 
-
-// The quantile radix-select this shares with the CUDA path (Quantile.cpp).
-// Positive-only: the map's background is tiny NEGATIVE noise, which an |x|
-// population would put the median in.
-template <bool invert_quantile>
-int batch_quantile_positive_radix_select(const float* d_x, int B, int N,
-                                         float q, float* d_out,
-                                         uint32_t* temp,
-                                         backend::Stream stream);
 
 void normalize_clip_map_inplace_tensor(
     const DeviceTensor3D<float>& data,

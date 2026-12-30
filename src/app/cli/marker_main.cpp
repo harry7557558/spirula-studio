@@ -1,5 +1,6 @@
 // `spirula marker` -- detect AprilTags, align coordinate frame, scale and crop.
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 
 #include "data/DatasetParser.h"
 #include "data/MarkerAlign.h"
@@ -38,11 +39,11 @@ void help_row(const char* flags, const std::string& desc, int col = 26) {
 
 void usage() {
     const std::string prog = app::program_name();
-    std::fprintf(stderr, "%s marker -- %s\n\n", prog.c_str(), M::tagline.get());
-    std::fprintf(stderr, "    %s marker detect <dataset> [options]\n", prog.c_str());
-    std::fprintf(stderr, "    %s marker align <dataset> --origin <id> --x-axis <id> --xy-plane <id> [options]\n", prog.c_str());
-    std::fprintf(stderr, "    %s marker crop <dataset> [options]\n", prog.c_str());
-    std::fprintf(stderr, "    %s marker auto <dataset> --origin <id> --x-axis <id> --xy-plane <id> [options]\n", prog.c_str());
+    std::fprintf(stderr, "%s -- %s\n\n", prog.c_str(), M::tagline.get());
+    std::fprintf(stderr, "    %s detect <dataset> [options]\n", prog.c_str());
+    std::fprintf(stderr, "    %s align <dataset> --origin <id> --x-axis <id> --xy-plane <id> [options]\n", prog.c_str());
+    std::fprintf(stderr, "    %s crop <dataset> [options]\n", prog.c_str());
+    std::fprintf(stderr, "    %s auto <dataset> --origin <id> --x-axis <id> --xy-plane <id> [options]\n", prog.c_str());
     std::fprintf(stderr, "\n");
     for (const std::string& l : spirula::i18n::wrap(M::usage_about.get(), 80))
         std::fprintf(stderr, "    %s\n", l.c_str());
@@ -66,15 +67,14 @@ void usage() {
 
 int spirula_marker_main(int argc, char** argv) {
     using namespace spirula;
+    app::set_program_name(argc > 0 ? argv[0] : nullptr, "spirula marker");
 
     if (argc < 2) { usage(); return 1; }
     std::string action = argv[1];
     if (action == "--help" || action == "-h") { usage(); return 0; }
 
     if (action != "detect" && action != "align" && action != "crop" && action != "auto") {
-        std::fprintf(stderr, "unknown action '%s'\n\n", action.c_str());
-        usage();
-        return 1;
+        return app::usage_error(i18n::format(i18n::msg::cli::err_unknown_command, {action}));
     }
 
     std::string dataset_dir;
@@ -90,14 +90,12 @@ int spirula_marker_main(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "%s requires a value\n", a.c_str());
-                std::exit(2);
-            }
+            if (i + 1 >= argc) std::exit(app::missing_value(a));
             return argv[++i];
         };
 
-        if (a == "--family") {
+        if (a == "--help" || a == "-h") { usage(); return 0; }
+        else if (a == "--family") {
             const std::string fam = next();
             if (!parse_marker_family(fam, family)) {
                 std::fprintf(stderr, "unknown marker family '%s'\n", fam.c_str());
@@ -116,11 +114,11 @@ int spirula_marker_main(int argc, char** argv) {
         else if (a == "--decimate") { decimate = std::atof(next()); }
         else if (a == "--threads") { nthreads = std::atoi(next()); }
         else if (!a.empty() && a[0] == '-') {
-            std::fprintf(stderr, "unknown option '%s'\n", a.c_str());
-            usage();
-            return 2;
+            return app::unknown_option(a);
         } else if (dataset_dir.empty()) {
             dataset_dir = a;
+        } else {
+            return app::unexpected_argument(a);
         }
     }
 

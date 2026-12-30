@@ -2,10 +2,9 @@
 // subcommands are the tools() table below; `spirula` alone is the window, and
 // `spirula <file-or-folder>` is the window opening what was named.
 //
-// A first argument that is not a subcommand goes to the GUI untouched, so
-// "Open with" from a file manager and a shell alias both land on the right
-// screen. On a build with no GUI it is an error naming the subcommands, which
-// is the only thing such a build can do.
+// A first argument that names no subcommand has to be a file or folder that
+// exists, which "Open with" and a shell alias hand to the window. Anything else
+// is an error: a mistyped command never opens the window.
 
 #include "app/AppPaths.h"
 #include "app/CpuThreads.h"
@@ -13,6 +12,7 @@
 #include "app/OwnWeights.h"
 #include "app/Tools.h"
 #include "app/VulkanLayers.h"
+#include "app/cli/UsageError.h"
 #include "core/LicenseTexts.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Cli.h"
@@ -82,10 +82,82 @@ struct Tool {
     int (*run)(int, char**);
 };
 
+#ifdef SS_TOOL_GUI
+void print_usage();
+
+// One that cannot be looked at counts as there: opening it says why.
+bool path_exists(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::exists(path, ec) || ec;
+}
+
+// Checked before the window starts, which gives up its console on Windows.
+int run_gui(int argc, char** argv) {
+    for (int i = 1; i < argc; i++) {
+        const std::string a = argv[i];
+        if (a.empty() || path_exists(a)) continue;
+        if (a == "--help" || a == "-h") {
+            print_usage();
+            return 0;
+        }
+        if (a[0] == '-') return app::unknown_option(a);
+        return app::usage_error(spirula::i18n::format(cmsg::err_no_such_path, {a}));
+    }
+    return spirula_gui_main(argc, argv);
+}
+#endif
+
+#ifdef SS_TOOL_TRAIN
+int run_export_bg(int argc, char** argv) {
+    namespace bgmsg = spirula::i18n::msg::background_export;
+    using spirula::i18n::format;
+    const std::string usage = format(bgmsg::usage,
+        {"spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp] [--y-up 1|0]"});
+    auto bad = [&](const spirula::i18n::Msg& why, const std::string& what) {
+        std::fprintf(stderr, "%s\n%s\n", format(why, {what}).c_str(), usage.c_str());
+        return 1;
+    };
+    std::vector<std::string> paths;
+    bool y_up = true;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--help" || arg == "-h") {
+            std::printf("%s\n", usage.c_str());
+            return 0;
+        } else if (arg == "--y-up") {
+            if (i + 1 >= argc) return bad(cmsg::sam_flag_needs_value, arg);
+            const std::string v = argv[++i];
+            y_up = v == "1" || v == "true";
+            if (!y_up && v != "0" && v != "false")
+                return bad(cmsg::sam_unexpected_argument, arg + " " + v);
+        } else if (!arg.empty() && arg[0] == '-') {
+            return bad(cmsg::sam_unknown_option, arg);
+        } else if (paths.size() == 2) {
+            return bad(cmsg::sam_unexpected_argument, arg);
+        } else {
+            paths.push_back(arg);
+        }
+    }
+    if (paths.empty()) {
+        std::fprintf(stderr, "%s\n", usage.c_str());
+        return 1;
+    }
+    std::filesystem::path ckpt_dir = paths[0];
+    std::filesystem::path out_path = paths.size() > 1 ? std::filesystem::path(paths[1])
+        : (ckpt_dir.extension() == ".tar" ? ckpt_dir.parent_path() : ckpt_dir) / "background.webp";
+    if (ckpt::export_background_from_checkpoint(ckpt_dir, out_path, 1024, 512, y_up)) {
+        std::printf("%s\n", format(bgmsg::saved, {out_path.string()}).c_str());
+        return 0;
+    }
+    std::fprintf(stderr, "%s\n", format(bgmsg::failed, {ckpt_dir.string(), out_path.string()}).c_str());
+    return 1;
+}
+#endif
+
 const std::vector<Tool>& tools() {
     static const std::vector<Tool> kTools = {
 #ifdef SS_TOOL_GUI
-        {app::kToolGui, &cmsg::tool_gui, spirula_gui_main},
+        {app::kToolGui, &cmsg::tool_gui, run_gui},
         {app::kToolRender, &cmsg::tool_render, spirula_render_main},
 #endif
 #ifdef SS_TOOL_SFM
@@ -131,12 +203,16 @@ const std::vector<Tool>& tools() {
 #ifdef SS_OWN_WEIGHTS
         {app::kToolWeights, &spirula::i18n::msg::weights::tagline, app::weights_main},
 #endif
+#ifdef SS_TOOL_TRAIN
+        {"export-bg", &spirula::i18n::msg::background_export::summary, run_export_bg},
+#endif
     };
     return kTools;
 }
 
 const Tool* find_tool(const char* name) {
     if (!name) return nullptr;
+    if (std::strcmp(name, "export_bg") == 0) name = "export-bg";
     for (const Tool& t : tools())
         if (std::strcmp(t.name, name) == 0) return &t;
     return nullptr;
@@ -173,9 +249,6 @@ void print_usage() {
     std::printf("%s\n", cmsg::usage_commands.get());
     for (const Tool& t : tools())
         std::printf("  %-10s %s\n", t.name, t.summary->get());
-#ifdef SS_TOOL_TRAIN
-    std::printf("  %-10s %s\n", "export-bg", spirula::i18n::msg::background_export::summary.get());
-#endif
     std::printf("\n%s\n", cmsg::usage_per_command_help.get());
     std::printf("\n%s\n", cmsg::usage_cpu_threads.get());
     std::printf("\n%s\n\n%s", cmsg::usage_lang.get(),
@@ -307,7 +380,8 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    if (argc == 2 && std::strcmp(argv[1], "--licenses") == 0) {
+    if (argc > 1 && std::strcmp(argv[1], "--licenses") == 0) {
+        if (argc > 2) return app::unexpected_argument(argv[2]);
         print_licenses();
         return std::fflush(stdout) == 0 ? 0 : 1;
     }
@@ -333,6 +407,14 @@ int main(int argc, char** argv) {
     // and meshing as child processes, and a child that dies of a fault leaves
     // its parent an exit status and nothing else.
     app::install_crash_log(app::config_dir());
+
+    // `help <command>` is `<command> --help`.
+    auto is_help = [](const std::string& a) { return a == "help" || a == "--help" || a == "-h"; };
+    static char help_flag[] = "--help";
+    if (argc == 3 && is_help(argv[1]) && find_tool(argv[2])) {
+        argv[1] = argv[2];
+        argv[2] = help_flag;
+    }
 
     // Explicit subcommands take precedence over the argv[0] alias.
     if (argc > 1) {
@@ -360,61 +442,32 @@ int main(int argc, char** argv) {
 
     if (argc > 1) {
         const std::string a = argv[1];
-#ifdef SS_TOOL_TRAIN
-        if (a == "export-bg" || a == "export_bg") {
-            namespace bgmsg = spirula::i18n::msg::background_export;
-            using spirula::i18n::format;
-            std::vector<std::string> paths;
-            bool y_up = true, help = false, bad = false;
-            for (int i = 2; i < argc; ++i) {
-                const std::string arg = argv[i];
-                if (arg == "--help" || arg == "-h") {
-                    help = true;
-                } else if (arg == "--y-up" && i + 1 < argc) {
-                    const std::string v = argv[++i];
-                    bad |= v != "1" && v != "true" && v != "0" && v != "false";
-                    y_up = v == "1" || v == "true";
-                } else if (arg.rfind("--", 0) == 0) {
-                    bad = true;
-                } else {
-                    paths.push_back(arg);
-                }
-            }
-            if (help || bad || paths.empty() || paths.size() > 2) {
-                std::fprintf(help ? stdout : stderr, "%s\n", format(bgmsg::usage,
-                    {"spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp] [--y-up 1|0]"}).c_str());
-                return help ? 0 : 1;
-            }
-            std::filesystem::path ckpt_dir = paths[0];
-            std::filesystem::path out_path = paths.size() > 1 ? std::filesystem::path(paths[1])
-                : (ckpt_dir.extension() == ".tar" ? ckpt_dir.parent_path() : ckpt_dir) / "background.webp";
-            if (ckpt::export_background_from_checkpoint(ckpt_dir, out_path, 1024, 512, y_up)) {
-                std::printf("%s\n", format(bgmsg::saved, {out_path.string()}).c_str());
-                return 0;
-            }
-            std::fprintf(stderr, "%s\n", format(bgmsg::failed, {ckpt_dir.string(), out_path.string()}).c_str());
-            return 1;
-        }
-#endif
-        if (a == "help" || a == "--help" || a == "-h") {
+        const auto unknown_command = [](const char* name) {
+            return app::usage_error(spirula::i18n::format(cmsg::err_unknown_command, {name}));
+        };
+        if (is_help(a)) {
+            if (argc > 2) return unknown_command(argv[2]);
             print_usage();
             return 0;
         }
         if (a == "--version" || a == "-v") {
+            if (argc > 2) return app::unexpected_argument(argv[2]);
             std::printf("%s\n", SS_VERSION);
             return 0;
         }
+        // What take_lang_arg() leaves behind: the flag with no value after it.
+        if (a == "--lang") return app::missing_value(a);
+#ifdef SS_TOOL_GUI
+        if (!a.empty() && a[0] != '-' && !path_exists(a)) return app::not_command_or_path(a);
+#else
+        return !a.empty() && a[0] == '-' ? app::unknown_option(a) : unknown_command(argv[1]);
+#endif
     }
 
 #ifdef SS_TOOL_GUI
-    return spirula_gui_main(argc, argv);
+    return run_gui(argc, argv);
 #else
-    if (argc > 1)
-        std::fprintf(stderr, "%s\n\n",
-                     spirula::i18n::format(cmsg::err_unknown_command,
-                                           {argv[1]}).c_str());
-    else
-        std::fprintf(stderr, "%s\n\n", cmsg::err_no_gui.get());
+    std::fprintf(stderr, "%s\n\n", cmsg::err_no_gui.get());
     print_usage();
     return 2;
 #endif

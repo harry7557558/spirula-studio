@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -161,6 +162,11 @@ inline void accumulate_components(const uint8_t* m, int w, int h, float ratio,
         if (workers == 1) {
             for (const Component& c : components) process_one(c, queued_runs);
         } else {
+            // Threads the workers leave idle go to their transforms, a column scratch each.
+            const size_t n = std::max<size_t>(workers, 1);
+            const size_t spare = extra_scratch - std::min(extra_scratch, n * worker_scratch);
+            const auto edt_threads = (unsigned)std::max<size_t>(
+                1, std::min<size_t>(threads / n, 1 + spare / (n * largest_columns)));
             std::vector<uint8_t>{}.swap(crop);
             std::atomic<size_t> next{0};
             std::mutex merge_mutex;
@@ -171,7 +177,7 @@ inline void accumulate_components(const uint8_t* m, int w, int h, float ratio,
                     const size_t i = next.fetch_add(1, std::memory_order_relaxed);
                     if (i >= components.size()) break;
                     const Component& c = components[i];
-                    transform(c, queued_runs, worker_crop, 1);
+                    transform(c, queued_runs, worker_crop, edt_threads);
                     std::lock_guard<std::mutex> lock(merge_mutex);
                     merge(c, worker_crop);
                 }
@@ -189,8 +195,19 @@ inline void accumulate_components(const uint8_t* m, int w, int h, float ratio,
         runs.push_back({left, right, y});
         return right;
     };
-    for (int sy = 0; sy < h; ++sy) for (int sx = 0; sx < w; ++sx) {
-        if (pending[(size_t)sy * w + sx] <= 127) continue;
+    // The first pending pixel at or after x, or w: eight bytes a step, as most are not.
+    auto next_pending = [&](int y, int x) {
+        const uint8_t* row = pending.data() + (size_t)y * w;
+        for (; x + 8 <= w; x += 8) {
+            uint64_t v;
+            std::memcpy(&v, row + x, sizeof v);
+            if (v & 0x8080808080808080ull) break;
+        }
+        while (x < w && row[x] <= 127) ++x;
+        return x;
+    };
+    for (int sy = 0; sy < h; ++sy)
+    for (int sx = next_pending(sy, 0); sx < w; sx = next_pending(sy, sx + 1)) {
         runs.clear();
         sx = take_run(sx, sy);
         int x0 = runs.front().x0, x1 = runs.front().x1, y0 = sy, y1 = sy;

@@ -4,6 +4,7 @@
 #include "nn/Ops.h"
 #include "nn/core/Error.h"
 #include "nn/core/Log.h"
+#include "nn/core/Parallel.h"
 #include "nn/io/Safetensors.h"
 #include "nn/io/StageDump.h"
 #include "nn/vk/Stream.h"
@@ -40,12 +41,18 @@ bool f32_weights() {
     return on;
 }
 
-// encode_sinusoidal_position_embedding for one coordinate: `n` features,
-// interleaved sin/cos of coord * 2pi / temperature^(2*floor(i/2)/n).
-void sine(float coord, int n, double temperature, float* out) {
-    for (int i = 0; i < n; ++i) {
-        const double dim_t = std::pow(temperature, 2.0 * (i / 2) / n);
-        const double v = (double)coord * 2.0 * kPi / dim_t;
+// encode_sinusoidal_position_embedding's divisors for `n` features,
+// temperature^(2*floor(i/2)/n), and one coordinate's interleaved sin/cos of
+// coord * 2pi / divisor.
+std::vector<double> sine_divisors(int n, double temperature) {
+    std::vector<double> dim_t((size_t)n);
+    for (int i = 0; i < n; ++i) dim_t[(size_t)i] = std::pow(temperature, 2.0 * (i / 2) / n);
+    return dim_t;
+}
+
+void sine(float coord, const std::vector<double>& dim_t, float* out) {
+    for (size_t i = 0; i < dim_t.size(); ++i) {
+        const double v = (double)coord * 2.0 * kPi / dim_t[i];
         out[i] = (float)((i % 2 == 0) ? std::sin(v) : std::cos(v));
     }
 }
@@ -346,7 +353,8 @@ void Model::encode_text(Text& t) {
         }
     nn::tensor_from_host(t.mask4, mask4.data(), (int64_t)mask4.size());
     std::vector<float> tpos((size_t)T * D);
-    for (int i = 0; i < T; ++i) sine((float)pos_ids[(size_t)i], D, 10000.0, &tpos[(size_t)i * D]);
+    const std::vector<double> dim_t = sine_divisors(D, 10000.0);
+    for (int i = 0; i < T; ++i) sine((float)pos_ids[(size_t)i], dim_t, &tpos[(size_t)i * D]);
     nn::tensor_from_host(t.pos, tpos.data(), (int64_t)tpos.size());
 
     arena_.reserve(planArena(64, 64, T));
@@ -615,17 +623,21 @@ HeadOutput Model::run(const std::vector<float>& image, int H, int W,
             Tensor delta = nn::arena_tensor(arena_, DType::F32, Q, 4);
             std::vector<float> sine_in((size_t)Q * 2 * D), hdelta((size_t)Q * 4);
             const int hd = D / 2;
+            const std::vector<double> dim_t = sine_divisors(hd, 10000.0);
             for (int i = 0; i < hp_.dec_layers; ++i) {
                 const std::string p = fmt("decoder.layers.%d.", i);
-                // The query position is the sine of the current box, [y, x, w, h].
-                for (int k = 0; k < Q; ++k) {
-                    const float* r = &refs[(size_t)k * 4];
-                    float* s = &sine_in[(size_t)k * 2 * D];
-                    sine(r[1], hd, 10000.0, s);
-                    sine(r[0], hd, 10000.0, s + hd);
-                    sine(r[2], hd, 10000.0, s + 2 * hd);
-                    sine(r[3], hd, 10000.0, s + 3 * hd);
-                }
+                // The query position is the sine of the current box, [y, x, w, h]:
+                // millions of sin/cos a frame, which the device waits on.
+                nn::parallel_for(Q, [&](int64_t lo, int64_t hi) {
+                    for (int64_t k = lo; k < hi; ++k) {
+                        const float* r = &refs[(size_t)k * 4];
+                        float* s = &sine_in[(size_t)k * 2 * D];
+                        sine(r[1], dim_t, s);
+                        sine(r[0], dim_t, s + hd);
+                        sine(r[2], dim_t, s + 2 * hd);
+                        sine(r[3], dim_t, s + 3 * hd);
+                    }
+                }, /*min_chunk=*/32);
                 nn::tensor_from_host(qpos_in, sine_in.data(), (int64_t)sine_in.size());
                 nn::tensor_from_host(rt, refs.data(), (int64_t)refs.size());
                 mlp(qpos, qpos_in, "decoder.reference_points_head", 2);

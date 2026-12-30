@@ -4,8 +4,6 @@
 
 #include "app/gui/ProgressClock.h"
 #include "app/gui/ResourceForecastView.h"
-#include "backend/api/BackendRuntime.h"
-#include "core/HostMemory.h"
 
 #include <algorithm>
 #include <cmath>
@@ -41,33 +39,6 @@ void RunMemoryView::poll_report(const std::string& dir, double work) {
     _sequence = r.sequence;
     _reported_work = r.work;
     add(r, work >= 0.0 ? work : r.work);
-}
-
-void RunMemoryView::poll_self(double work,
-                              const std::function<bool(spirula::RunReporter::Device&)>& device) {
-    if (!due()) return;
-    RunReport r;
-    const spirula::HostMemory host = spirula::hostMemory();
-    r.host_process = spirula::processRamBytes();
-    r.host_available = host.available;
-    r.host_total = host.total;
-    r.host_commit_free = host.commit;
-    r.host_swap_free = host.swap;
-    spirula::RunReporter::Device d;
-    const backend::MemoryUsage m = backend::memory_usage();
-    if (device && device(d) && d.capacity > 0) {
-        r.device_known = true;
-        r.device_capacity = d.capacity;
-        r.device_ours = d.ours;
-        r.device_others = d.others;
-    } else if (m.has_total && m.has_used && m.total_bytes > 0) {
-        if (_device_base < 0.0) _device_base = (double)m.used_bytes;
-        r.device_known = true;
-        r.device_capacity = m.total_bytes;
-        r.device_others = (uint64_t)_device_base;
-        r.device_ours = (uint64_t)std::max(0.0, (double)m.used_bytes - _device_base);
-    }
-    add(r, work);
 }
 
 void RunMemoryView::add(const RunReport& r, double work) {

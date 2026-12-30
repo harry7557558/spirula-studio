@@ -7,6 +7,7 @@
 
 #include "core/ColorSpace.h"
 #include "core/ImageFile.h"
+#include "core/PngWrite.h"
 #include "nn/core/Log.h"
 #include "nn/core/Parallel.h"
 #include "nn/io/Image.h"
@@ -112,8 +113,14 @@ bool save_gray_png(const uint8_t* data, int width, int height,
         NN_LOG_ERROR("save_gray_png: empty image\n");
         return false;
     }
+    // Sub at level 2: 6x sooner than stb's deflate and half its size on a
+    // 1920x1920 mask (6 vs 38 ms, 23 vs 47 KB).
     return save_checked(path, [&](CheckedFile* out) {
-        return stbi_write_png_to_func(write_checked, out, width, height, 1, data, width);
+        const std::vector<uint8_t> png =
+            png::encode(data, width, height, 1, 8, 2, png::Filter::Sub);
+        if (png.empty()) return false;
+        write_checked(out, (void*)png.data(), (int)png.size());
+        return true;
     });
 }
 

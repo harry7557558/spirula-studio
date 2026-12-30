@@ -547,15 +547,103 @@ cannot mend. Matching by descriptor wants a thousand or two corners a frame
 to make the same ones turn up twice, and extracting those is the cost the
 tracker exists to avoid. Following the point itself from the remembered
 picture needs no corner to repeat, found thirty a keyframe on the same
-clips, and adds a few per cent to the pass. What descriptors would still
-buy is a place come back to from elsewhere, where no pose says where to
-look; the reconstruction has those, from SIFT, and closes such loops there.
+clips, and adds a few per cent to the pass.
+
+What descriptors do buy is a place come back to from elsewhere, where no pose
+says where to look, and a frame that moved too far for a window to follow.
+Both are now had from the SIFT the reconstruction already runs on the GPU
+(`SiftKeys.h`, `FrameKeys.h`: up to 2000 keypoints of the small grey frame;
+without Vulkan the tracker does without). It is run only where it is wanted:
+
+- **On places**, one every 0.15 scene depths or 15 degrees, for "Loops" below.
+- **On a frame that outran the corners.** Where corner following keeps under
+  half of forty features or more, keypoints of the two frames say how each
+  part of the picture moved, and the lost features are followed again from
+  there (`Tracker.cpp`, `followByKeys`).
+- **On a lost map.** The frame is posed on points made from the keypoints of
+  the last six spaced keyframes (`RecentViews.h`), before the map is given up
+  and at every second frame after.
+
+Against the same binary with `SS_SLAM_NO_SIFT=1`, loops off: one walk through
+a hall 7,698 to 8,631 frames posed and 6 chunks to 2, a second 9,528 to 10,044
+and 4 to 3, a third 14,767 to 14,891 and 6 to 5, a street at night 7,153 to
+8,042 with one chunk more (8 to 9). 0 to 10 s on passes of 32 to 49 s. A clip
+that is never lost is tracked as before. SIFT *instead of* corners was tried
+first, and followed the same clips less accurately than corners do.
 
 So an image-only track is right from frame to frame and looser in scale
 over minutes: a fifth to a half where the camera keeps looking at new
 things, a per cent or two where it looks back. What that means for the
 reconstruction is section 4: its poses are seeded, as a path whose unit
 wanders.
+
+### Loops (`TrackLoops.h`)
+
+At the end of the pass every place is looked for among the earlier ones and
+the path relaxed onto what is found (`map/PoseChain.h`); chunks that saw the
+same place become one. Candidates are the six most alike by words (a two-level
+vocabulary learnt from the clip itself) and three nearest by the track. A
+candidate is posed by PnP on the landmarks its neighbouring places put in space.
+
+What looks the same is mostly *not* the same place, so nothing is closed on
+looks. In order:
+
+1. **A match has to be the best in the whole map.** A keypoint counts only
+   if it is plainly nearer (0.64 of the squared distance) than any landmark
+   standing somewhere else. A door like every other door says nothing,
+   however well it fits. A fixed threshold for "repeated" flagged 79 to 88 %
+   of all landmarks and was dropped.
+2. Twenty-five such points must agree, over half of the view's sectors, and
+   they must be a fair share of what should be seen from there.
+3. Three places running must say the same.
+4. The path must be able to have drifted that far, height apart from level,
+   by the cheapest way through loops already closed; the least demanding
+   are closed first.
+5. A second place that fits about as well (0.6) leaves both unbelieved.
+6. A closing under which fewer than two thirds of a run's ties hold is undone.
+
+Only then are places matched again by everything they show, within a quarter
+of the scene's depth of where the closed track has them, and the path
+relaxed once more. Checked against finished reconstructions, no accepted
+run on four clips was false; the false sightings refused were up to 17 m
+out, or exactly one storey.
+
+| clip | path error before (RMS) | after |
+|---|---|---|
+| phone, several rounds of one block | 0.37 m | 0.075 m |
+| night walk, 4 min | 0.46 m | 0.22 m |
+| storey building, 15 min | 1.33 m | 0.28 m |
+| second building, 15 min | 0.86 m | 0.91 m |
+
+The last gains nothing though its loops are true (they agree with the
+reconstruction to 4 cm at the median); why is not known. The pass takes 0.4
+to 4 s, 7 to 14 s on fifteen minutes of a dual fisheye.
+
+What a chunk may be moved by (`TrackLoopOptions::firm`) is apart from how
+stiff it is while being moved (`give`, `step_rot`): softening the second
+from 0.5 to 2 % of a step took the storey building from 0.41 to 0.28 m, and
+the first guards against look-alikes.
+
+### The IMU across a gap (`ImuBridge.h`)
+
+Where the picture shows nothing for up to 6 s the chunk still ends, but two
+chunks in metres are joined afterwards. Each side's velocity is read from its
+last second of poses with the accelerometer, the biases from twenty; the gap
+is integrated from both ends, and the ends must meet to 0.25 m/s and 0.08 more
+a second, and stand 3 degrees apart in tilt at most. The mean of the two ends
+cancels a constant bias. Eighteen gaps of 1 to 5 s blanked into two clips:
+eleven joined, landing 0.03 to 0.31 m off after 2 to 9 m walked; the seven
+left apart would have landed 0.12 to 0.82 m off.
+
+### The IMU in the window (`MotionPrior.h`)
+
+Off (`SS_SLAM_MOTION=1`). Every three keyframes of the window are also held to
+the accelerometer, velocity-free, in the scale, up and biases read from the
+last 25 s. It about halves how far the unit drifts while tracking (0.13 to
+0.52 over fifteen minutes becomes 0.27 to 0.53), and the finished track is no
+better for it: 1.33 to 1.22 m on one clip, 0.84 to 0.89 on another, and as
+mixed on three-minute ones, at a sixth of the frame rate and through blanked
+seconds. The alignment at the chunk's end already takes that drift out.
 
 ## 3. Which frames (`planByOverlap`)
 
@@ -761,12 +849,11 @@ corrections, then centres -- solved by conjugate gradients preconditioned
 with the chain's own tridiagonal system. Bundle adjustment alone moved a
 2.4 m gap by 0.6 m in four passes; the chain closes it to 2 cm in one.
 
-The tracker itself closes nothing and keeps no vocabulary of places. A
-revisit is found afterwards, among the pairs the track's positions propose
-(drift allowed for) and those the appearance shortlist proposes, by the
-matcher and verifier the reconstruction runs anyway; the tracking pass stays
-at a few times the cost of decoding. What an in-tracker loop closure would
-add is a path already closed before frames are chosen.
+The tracker closes what it can by appearance before frames are chosen
+(section 2, "Loops"), within one video. What it leaves, and every revisit
+across videos, is found among the pairs the track's positions propose (drift
+allowed for) and those the appearance shortlist proposes, by the matcher and
+verifier the reconstruction runs anyway.
 
 **Which ties to believe** is the whole difficulty, because a look-alike
 corridor one floor up produces ties as coherent as a real revisit. Three
@@ -798,6 +885,35 @@ guards:
 On the night walk: the first pass takes 753 ties (37 refused), 2.43 m to
 2 cm; a second finds 11 that pass the first guard, relaxes, and is undone by
 the third (612 ties open afterwards).
+
+### What the pictures say of a seeded image
+
+A seed takes its poses from the track, and where the track is wrong bundle
+adjustment does not mend it. One panorama clip followed without metres began
+with the scene at 37 units and went on at 5; its second image was seeded 9.6 m
+from its place and stayed there, holding 262 points of which all but one were
+seen by only one other image. The audit (`Mapper::audit`) sees that at once --
+0 of 329 matches explained where it stood, 199 elsewhere -- but only ran where
+asked for.
+
+`settleOnPaths` now asks it of every image of a model a track helped to
+place, once, at the end. Two things differ from the audit proper. An image's
+own points count as evidence once two others see them: judged on unused
+matches alone, one to three sound images in 200 were moved in good models.
+And images the track itself has elsewhere (`PriorSource::offPath`: over 0.15
+depths or 5 degrees from where the six either side put it, on a lens the
+file calibrates, scaled or not), with the ones beside them, are moved on 1.5
+times the evidence instead of 3. The track only names them: where it and the
+model disagree, either may be wrong, and the pictures decide.
+
+That clip: 0.71 to 0.09 m RMS from the reference (0.17 with no track). Models
+that were right, up to 1,258 images, come back as they were. Tracks spoilt on
+purpose (24 to 144 frames knocked 0.8 depths and 20 degrees aside) did no harm
+before or after: a seed that does not fit is given up already.
+
+An unscaled track of a calibrated lens needs no ties of its own in bundle
+adjustment: with the accelerometer ignored, two dual-fisheye clips of 242 and
+1,258 images came out 2 and 3 mm from the reconstruction the scaled track gave.
 
 ### Several walks of one place
 
@@ -1574,6 +1690,12 @@ leaves that gap wider than the overlap asked for.
   gives the lens its radial terms and its centre (grey pixels); with
   `SS_SLAM_LENS_HELD=1` it is not corrected either. That is how the lens was
   shown to be what the scale's wander hung on.
+- `SS_SLAM_NO_LOOPS=1`, `SS_SLAM_NO_SIFT=1`, `SS_SLAM_NO_BRIDGE=1`: without
+  loops, without any keypoints, without joining across gaps by the IMU.
+  `SS_SLAM_MOTION=1`: with the accelerometer in the window.
+- `SS_SLAM_NO_ACCEL=1` leaves a track unscaled; `SS_SLAM_STRIDE=N` hands the
+  tracker every Nth frame, a camera so many times as fast; `SS_SLAM_BLIND=a:b,c:d`
+  blanks those source frames.
 - `SS_SLAM_NO_REUSE=1`: older points are not looked for at keyframes
   (`findAgain`), to see what that is worth on a clip.
 - `SS_SLAM_WINDOW`, `SS_SLAM_KF_DEG`, `SS_SLAM_TRI_DEG`, `SS_SLAM_INIT_DEG`,
@@ -1602,7 +1724,7 @@ leaves that gap wider than the overlap asked for.
   recognised; that wants appearance (descriptors on a thousand corners a
   frame, or a remembered picture searched for with no guess), and a
   correction spread along the whole loop rather than taken up by a window.
-  The reconstruction closes such loops. A seeded model of a path with no
+  Such places are now closed at the end ("Loops"). A seeded model of a path with no
   loop keeps the track's proportions along it (the forest ride's lay 2.1 %
   of its extent from the unseeded model's when both were built on the same
   matches), and no solve tells the two apart.
@@ -1669,12 +1791,11 @@ leaves that gap wider than the overlap asked for.
   weight (x0.2 to x50) or the triangulation angle (1 to 4 degrees). The
   accelerometer removes it; without one the track is not firm, and seeds as
   a path whose unit wanders.
-- **Re-localisation.** With an IMU a chunk break is still final; the next
-  chunk starts a new frame and the reconstruction joins them. The gyro spans
-  the break, so two chunks of one video differ by a translation only --
-  unused so far. Without one the map is found again from a remembered
-  picture, which must look much as the frame does: a place come back to
-  from another side is not recognised, and nothing is by appearance.
+- **Re-localisation** while tracking is against the last six keyframes only;
+  an older place is recognised at the end of the pass ("Loops"). Chunks of
+  different videos are not joined by the tracker.
+- **Loops that do not help.** One fifteen-minute building clip closes sixteen
+  true loops and ends no nearer its reconstruction ("Loops").
 - **The two lenses are treated as one centre.** 3 cm apart, that is a pixel
   at 3 m once the camera has turned 30 degrees between sightings; the
   reconstruction refines with the real rig, the tracker does not.

@@ -252,7 +252,11 @@ same way, so the tolerances stay tight rather than being widened to absorb it.
   positions are chunked to keep the column buffer near 32 MiB. Depthwise is
   direct; transposed 2×2/stride-2 is a GEMM plus a scatter (the four kernel taps
   are four output-channel groups). One well-tuned matmul therefore carries ~95%
-  of the model's FLOPs.
+  of the model's FLOPs. The exception is opt-in: `ConvOpts::direct` runs a 3×3,
+  stride-1 conv to fewer than 128 channels as one kernel, since below the
+  tensor-core GEMM's width the column buffer cost more than the matmul (Spirula's
+  1008×1008 heads: 17.5 -> 7 ms a pass). It sums in another order, so a model
+  turns it on after its own parity check.
 
 ## The Metal path (macOS)
 
@@ -363,6 +367,9 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
      neither of which is a full-resolution map.
 
    The wide kernel's own `uint` index is the next wall, at 2^32 elements.
+8. No `%` on an integer that can be negative: it is `OpSRem`, which Vulkan
+   leaves undefined there. NVIDIA divides unsigned, so `(x % w + w) % w` is
+   right only when `w` is a power of two, and the validation layer is silent.
 
 ### Where each model sits
 

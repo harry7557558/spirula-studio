@@ -106,7 +106,6 @@ static void test_dataset_preset() {
     s.mask.keep_subject = true;
     s.mask.dilate_ratio = 0.25f;
     s.mask.shrink_ratio = 0.125f;
-    s.mask.max_image_size = 1024;
     s.mask.threshold = 0.75f;
     s.mask.nms = 0.4f;
     s.mask.box_threshold = 0.45f;
@@ -173,7 +172,6 @@ static void test_dataset_preset() {
     s.sfm.exif_attitude = 1;
     s.sfm.keep_intermediate = false;
     s.sfm.ba_cpu = true;
-    s.sfm.subprocess = true;
     s.sfm.extra_args = "--some-flag 3";
 
     s.colmap.camera_model = "FULL_OPENCV";
@@ -255,7 +253,6 @@ static void test_dataset_preset() {
     CHECK_EQ(b.mask.keep_subject, s.mask.keep_subject);
     CHECK_EQ(b.mask.dilate_ratio, s.mask.dilate_ratio);
     CHECK_EQ(b.mask.shrink_ratio, s.mask.shrink_ratio);
-    CHECK_EQ(b.mask.max_image_size, s.mask.max_image_size);
     CHECK_EQ(b.mask.threshold, s.mask.threshold);
     CHECK_EQ(b.mask.nms, s.mask.nms);
     CHECK_EQ(b.mask.box_threshold, s.mask.box_threshold);
@@ -302,7 +299,6 @@ static void test_dataset_preset() {
     CHECK_EQ(b.sfm.exif_attitude, s.sfm.exif_attitude);
     CHECK_EQ(b.sfm.keep_intermediate, s.sfm.keep_intermediate);
     CHECK_EQ(b.sfm.ba_cpu, s.sfm.ba_cpu);
-    CHECK_EQ(b.sfm.subprocess, s.sfm.subprocess);
     CHECK_EQ(b.sfm.extra_args, s.sfm.extra_args);
 
     CHECK_EQ(b.colmap.camera_model, s.colmap.camera_model);
@@ -477,7 +473,7 @@ static void test_unknown_key_ignored() {
     CHECK(f != nullptr);
     if (!f) return;
     std::fputs("{\"spirula_preset\": 1, \"kind\": \"dataset\", \"name\": \"old\", "
-               "\"settings\": {\"mask_enable\": true, "
+               "\"settings\": {\"mask_enable\": true, \"sfm_subprocess\": false, "
                "\"force_external_masking\": true}}", f);
     std::fclose(f);
     try {

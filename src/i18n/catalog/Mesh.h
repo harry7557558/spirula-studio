@@ -423,6 +423,33 @@ SS_MSG(gaussians_loaded,
     RU("гауссианы: {0}"),
     TR("gaussian: {0}"));
 
+// {0} is the preset: its CLI name in a terminal, its label in the GUI.
+SS_MSG(tip_meshing_preset,
+    EN("Tip: training with the “{0}” preset and normal maps gives meshes with "
+       "smoother surfaces and fewer holes."),
+    JA("ヒント: 「{0}」プリセットと法線マップで学習すると、面がなめらかで穴の"
+       "少ないメッシュになります。"),
+    ZH_HANS("提示：用“{0}”预设并配合法线图训练，生成的网格表面更平滑、孔洞更少。"),
+    ZH_HANT("提示：用「{0}」預設並搭配法線圖訓練，產生的網格表面更平滑、孔洞更少。"),
+    KO("팁: '{0}' 프리셋과 노멀 맵으로 학습하면 표면이 더 매끄럽고 구멍이 적은 "
+       "메시가 나옵니다."),
+    DE("Tipp: Training mit der Voreinstellung „{0}“ und Normalenkarten ergibt "
+       "Netze mit glatteren Oberflächen und weniger Löchern."),
+    FR("Astuce : entraîner avec le préréglage « {0} » et des cartes de normales "
+       "donne des maillages aux surfaces plus lisses, avec moins de trous."),
+    ES("Consejo: entrenar con el ajuste «{0}» y mapas de normales da mallas con "
+       "superficies más lisas y menos agujeros."),
+    PT("Dica: treinar com a predefinição “{0}” e mapas de normais gera malhas com "
+       "superfícies mais lisas e menos buracos."),
+    IT("Suggerimento: addestrare con la preimpostazione «{0}» e le mappe di "
+       "normali dà mesh con superfici più lisce e meno buchi."),
+    NL("Tip: trainen met de voorinstelling „{0}” en normal maps geeft meshes met "
+       "gladdere oppervlakken en minder gaten."),
+    RU("Подсказка: обучение с пресетом «{0}» и картами нормалей даёт меши с более "
+       "гладкой поверхностью и меньшим числом дыр."),
+    TR("İpucu: “{0}” hazır ayarı ve normal haritalarıyla eğitmek, daha pürüzsüz "
+       "yüzeyli ve daha az delikli ağlar verir."));
+
 SS_MSG(reading_cameras,
     EN("reading the cameras from {0}"),
     JA("{0} からカメラを読み込みます"),
@@ -522,8 +549,6 @@ SS_MSG(intrinsics_varied,
     TR("kamera iç parametreleri: her kamerada ayrı çözünürlük, model {0} -- "
        "işleme yolu hazır"));
 
-// Read back by the GUI to move the bar WITHIN a stage, so the two numbers must
-// stay separated by something -- see the note at the top of this file.
 SS_MSG(cameras_rendered,
     EN("cameras rendered: {0}/{1}"),
     JA("描画したカメラ: {0}/{1}"),
@@ -538,6 +563,21 @@ SS_MSG(cameras_rendered,
     NL("gerenderde camera's: {0}/{1}"),
     RU("отрисовано камер: {0}/{1}"),
     TR("işlenen kamera: {0}/{1}"));
+// The same where one stage renders the cameras several times.
+SS_MSG(cameras_rendered_pass,
+    EN("pass {0}/{1}, cameras rendered: {2}/{3}"),
+    JA("パス {0}/{1}、描画したカメラ: {2}/{3}"),
+    ZH_HANS("第 {0}/{1} 遍，已渲染相机：{2}/{3}"),
+    ZH_HANT("第 {0}/{1} 遍，已算繪相機：{2}/{3}"),
+    KO("패스 {0}/{1}, 렌더링한 카메라: {2}/{3}"),
+    DE("Durchgang {0}/{1}, gerenderte Kameras: {2}/{3}"),
+    FR("passe {0}/{1}, caméras rendues : {2}/{3}"),
+    ES("pasada {0}/{1}, cámaras renderizadas: {2}/{3}"),
+    PT("passagem {0}/{1}, câmeras renderizadas: {2}/{3}"),
+    IT("passaggio {0}/{1}, camere renderizzate: {2}/{3}"),
+    NL("ronde {0}/{1}, gerenderde camera's: {2}/{3}"),
+    RU("проход {0}/{1}, отрисовано камер: {2}/{3}"),
+    TR("geçiş {0}/{1}, işlenen kamera: {2}/{3}"));
 
 // ===========================================================================
 // The pipeline

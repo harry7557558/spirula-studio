@@ -16,8 +16,10 @@
 #include "app/gui/render/FlightFit.h"
 #include "app/gui/render/FrameRenderer.h"
 #include "app/gui/render/FrameSink.h"
+#include "app/gui/render/KeyClipboard.h"
 #include "app/gui/render/LensPresets.h"
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/ModelSource.h"
 #include "app/gui/render/ThinLens.h"
 #include "app/gui/render/Trajectory.h"
 #include "data/FrustumTemplate.h"
@@ -63,6 +65,7 @@ struct SourceInfo {
 class RenderSession : public ViewportInteractor {
 public:
     RenderSession();
+    void set_render_engine(std::mutex* engine) { _pool.engine = engine; }
     ~RenderSession() override;
 
     // Take over `panel`, the primary model's pane. With no project yet, one
@@ -87,6 +90,7 @@ public:
         _pick = std::move(f);
     }
     void picked(Pick kind, const std::string& path);
+    void drop_model(const std::string& path);
     // Asked of the owner: go to the editor with this pane.
     void set_switch_to_edit(std::function<void()> f) { _to_edit = std::move(f); }
     void set_leave(std::function<void()> f) { _on_leave = std::move(f); }
@@ -113,6 +117,11 @@ public:
     // The camera's own view, in the pane's space or on its own.
     enum class PreviewMode { Corner = 0, Beside, Through };
     PreviewMode preview_mode() const { return _preview_mode; }
+    void workspace_view(ViewportPanel& panel, const spirula::Sim3& file_to_view);
+    std::string workspace_path() const {
+        if (_solo_edit || _solo < 0 || _solo >= (int)_project.sources.size()) return {};
+        return _project.sources[(size_t)_solo].path;
+    }
     // Side by side: the camera's share of the width, which a splitter drags.
     float& beside_share() { return _beside_share; }
     void draw_preview_pane();
@@ -167,7 +176,7 @@ private:
                                            const std::string& after) const;
     void project_changed();
     const Trajectory& trajectory();
-    void save_to(const std::string& path);
+    void save_to(const std::string& path, ProjectSave mode = ProjectSave::InPlace);
     std::string base_name() const;
     spirula::Sim3 primary_placement() const;
     // Up in the keys' frame; false when no dataset or editor turn says, and
@@ -208,7 +217,7 @@ private:
     void aim_ahead(Keyframe& k);
     void look_through(double time);
     // `fit`: the keys left move to keep the path as it was.
-    void delete_selected(bool fit = false);
+    void delete_selected(bool fit = false, bool cut = false);
     void select_only(int index);
     bool selected(int index) const;
     int single_selected() const;
@@ -310,7 +319,7 @@ private:
     void draw_motion_section(float full);
     void draw_effects_section(float full);
     void draw_transition_settings(Transition kind, float param[2], float colour[3],
-                                  bool& camera, float full);
+                                  bool& camera, float full, bool exiting);
     void draw_project_section(float full);
     // `done`: a job finished, which the status line shows in green.
     void note(const std::string& s, bool done = false);
@@ -361,10 +370,11 @@ private:
 
     std::vector<uint8_t> _sel;           // one flag per key
     int _sel_anchor = -1;                // where a Shift-click range starts
+    int _last_clicked = -1;             // the other end of a Shift-click range
     float _smooth_strength = 0.5f;
     int _smooth_what = 0;
     // What several keys turn and scale about: 0 the origin, 1 their median,
-    // 2 their mean.
+    // 2 their mean, 3 the last camera's target (mean if unavailable).
     int _pivot = 1;
     float _cam_size = 1.0f;
     double _time = 0.0;                  // the playhead, seconds
@@ -373,6 +383,8 @@ private:
     bool _loop = true;
 
     // Preview.
+    ModelPool _pool;
+    bool uses_model_pool() const { return _project.library || _project.sources.size() > 4; }
     FrameRenderer _frames;
     PreviewMode _preview_mode = PreviewMode::Corner;
     float _preview_scale = 0.5f;         // of the output size, capped
@@ -385,6 +397,15 @@ private:
     float _pip_pane_w = 0.0f;
     bool over_pip() const;
     std::string _preview_key;
+    int _relink = -1;
+    std::string _library_filter;
+    spirula::Sim3 _workspace_placement;
+    bool _workspace_ready = false;
+    bool _use_workspace = true;
+    int _solo = -1;
+    bool _solo_edit = false;
+    double _solo_time = 0.0;
+    void solo_model(int index, bool edit = false);
     bool _preview_wanted = true;
     int _preview_w = 0, _preview_h = 0;
     // An autofocus's track, planned for revision `_track_rev`; and whether the
@@ -435,10 +456,29 @@ private:
     int _lens_key = 0;
 
     // Timeline.
+    double _key_drag_span = 0;
+    int _click_key = -1;
+    void copy_keys(bool cut);
+    KeyClipboard _clipboard, _duplicate;
+    double _paste_at = 0;
+    bool _paste_conflict = false, _duplicating = false, _box_keys = false;
+    void paste_keys(KeyClipboard::Action mode);
+
     int _drag_key = -1;
     double _drag_key_from = 0.0;
-    // A shot's start, its arrival's end, or its own way out's start or end
-    // (0..3), in hand.
+    double _requested_end = 0, _edge_from = 0, _drag_span = 0;
+    bool _resize_warning = false;
+    std::string _duration_text;
+    unsigned _precision_id = 0;
+    std::string _precision_text;
+    bool _precision_focus = false;
+    int _precision_shot = -1;
+    bool _precision_exit = false;
+    void begin_precision(unsigned id, double value);
+    bool precision_field(double& value, double fps, double low, double high);
+    bool transition_slider(const char* id, double& value, double lo, double hi, const char* format,
+                           double reset, double low, double high, double fps, bool logarithmic = false);
+    // A shot's start, its arrival's end, or its own way out's start or end (0..3).
     int _drag_shot = -1;
     int _drag_shot_part = 0;
     double _drag_shot_from = 0.0;

@@ -249,9 +249,10 @@ Libraries: `csrc` (engine; SHARED with Torch, STATIC without), `csrc_portable`
 per file in `backend/tests/`, `backend/tests/engine/`, `backend/vulkan/tests/`,
 `sfm/tests/`, `nn/tests/` and `sam/tests/`.
 
-The GUI runs reconstruction by re-running **itself** (`spirula sfm auto ...`) as
-a child process -- see `src/app/gui/SfmRunner.h` for why that stage and only
-that stage is out of process. Masking, decoding and training are in-process.
+The GUI runs decoding, training and single-GPU masking in its own process.
+Built-in reconstruction, depth and normals, dense points and meshing launch
+the same executable as a child (`spirula sfm auto`, `spirula geometry`,
+`spirula dense`, `spirula mesh`).
 
 ### Known: `SS_SFM_REALS=df` does not compile on Windows
 

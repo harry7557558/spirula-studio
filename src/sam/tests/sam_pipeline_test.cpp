@@ -76,6 +76,7 @@ struct Config {
     int maskmem = 3;
     int max_ptrs = 4;
     bool occluded = false;
+    bool whole_frame = false;      // every detection's box is the whole frame
 
     // ---- SAM 2 (Hiera) variant ----
     // `patch` doubles as the stride of the backbone's primary feature level, so
@@ -342,8 +343,17 @@ void emit_sam3_tensors(ModelWriter& w, const Config& c) {
     w.tensor("ddec.norm.bias", {D});
     for (int j = 0; j < 3; ++j) {
         const int o = (j == 2) ? 4 : D;
-        w.tensor("ddec.bbox_embed.layers." + std::to_string(j) + ".weight", {o, D});
-        w.tensor("ddec.bbox_embed.layers." + std::to_string(j) + ".bias", {o});
+        const std::string head = "ddec.bbox_embed.layers." + std::to_string(j);
+        if (c.whole_frame && j == 2) {
+            const std::vector<float> weights((size_t)o * D, 0.0f);
+            const float bias[4] = {0.0f, 0.0f, 20.0f, 20.0f};   // cx cy w h, as logits
+            w.tensor(head + ".weight", {o, D}, sam::FileDType::F32,
+                     weights.data(), weights.size() * sizeof(float));
+            w.tensor(head + ".bias", {o}, sam::FileDType::F32, bias, sizeof(bias));
+        } else {
+            w.tensor(head + ".weight", {o, D});
+            w.tensor(head + ".bias", {o});
+        }
     }
     w.tensor("ddec.ref_point_head.layers.0.weight", {D, 512});
     w.tensor("ddec.ref_point_head.layers.0.bias", {D});
@@ -1380,7 +1390,6 @@ int main(int argc, char** argv) {
         sam::MaskOptions mo;
         mo.model = path;
         mo.video = false;
-        mo.max_size = 93;
         mo.threshold = 0.0f;
         mo.keep_prompted = true;   // with nothing named, must still keep all
         mo.feature_text = "sky; cloud";
@@ -1403,6 +1412,43 @@ int main(int argc, char** argv) {
             check(masker.run(make_image(160, 120), m, nullptr, -1, nullptr),
                   "and without one asked for");
         }
+    }
+    {
+        Config whole = cfg;
+        whole.whole_frame = true;
+        sam::MaskOptions mo;
+        mo.model = "synthetic_sam3_whole_frame.ggml";
+        mo.threshold = 0.0f;
+        mo.feature_text = "sky";
+        sam::Masker masker;
+        std::string err;
+        sam::Mask m, f;
+        if (write_model(mo.model, whole) && masker.init(mo, err) &&
+            masker.run(img, m, nullptr, -1, &f)) {
+            sam::ConceptPrompt cp;
+            cp.text = mo.feature_text;
+            cp.score_threshold = mo.threshold;
+            cp.nms_threshold = mo.nms;
+            const sam::Result r = masker.session().segmentConcept(cp);
+            bool spans = !r.detections.empty();
+            for (const auto& d : r.detections)
+                spans &= d.box.x1 - d.box.x0 >= 0.95f * img.width &&
+                         d.box.y1 - d.box.y0 >= 0.95f * img.height;
+            check(spans, "the synthetic detections span the frame");
+            std::vector<uint8_t> hit((size_t)img.width * img.height, 0);
+            sam::compose_hit(r, sam::Result{}, 0.0f, hit);
+            size_t matched = 0;
+            bool same = f.data.size() == hit.size();
+            for (size_t i = 0; same && i < hit.size(); ++i) {
+                matched += hit[i] != 0;
+                same = f.data[i] == (hit[i] ? 0 : 255);
+            }
+            check(same && matched > 0, "SAM 3 keeps a feature match as wide as the frame");
+        } else {
+            check(false, ("mask with the whole-frame model: " + err + masker.lastError()).c_str());
+        }
+        masker.unload();
+        std::remove(mo.model.c_str());
     }
 
     // ---- the same drill against a SAM 2 checkpoint --------------------------
@@ -1462,7 +1508,6 @@ int main(int argc, char** argv) {
             sam::MaskOptions mo;
             mo.model = p2;
             mo.video = true;
-            mo.max_size = 93;
             sam::SeedPrompt a;                      // object 0, frame 0
             a.prompt.pos_points.push_back({80.0f, 60.0f});
             sam::SeedPrompt b;                      // object 1, frame 2

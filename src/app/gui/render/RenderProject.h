@@ -6,8 +6,8 @@
 //
 // Poses are in the PRIMARY model's saved coordinates with OpenGL camera axes
 // (x right, y up, looking down -z), so a project re-renders against a model
-// retrained from the same dataset. Unknown JSON keys are ignored and absent
-// ones keep their defaults, which is what lets the format grow.
+// retrained from the same dataset. Missing fields take their defaults.
+// Unrecognized fields require a copy when saving edits.
 
 #include "core/Similarity.h"
 
@@ -64,7 +64,11 @@ constexpr int kNumPointStyles = 4;
 // How one model is drawn. Each field means something for one kind only.
 struct SourceStyle {
     PointStyle point_style = PointStyle::Circle;
+    float camera_scale = 1.0f;         // dataset camera markers, relative to the automatic size
     float point_px = 3.0f;              // screen styles, pixels at 1080 lines
+    bool subpixel = false;            // legacy projects keep the one-pixel floor
+    float splat_scale = 1.0f;
+    float splat_opacity = 1.0f;
     float sphere_radius = 0.004f;       // Sphere, fraction of the scene's size
     bool cameras = false;               // a reconstruction's own cameras
     bool shade = true, flat = false, colour = true;   // meshes
@@ -111,6 +115,9 @@ enum class Transition {
     Sweep, Grow, Dust, Spiral, Scatter, Rain, Dissolve, Ripple
 };
 constexpr int kNumTransitions = 14;
+constexpr double kMinTransitionZoom = 0.05;
+constexpr double kMaxTransitionZoom = 2.0;
+constexpr double kMinTransitionSoftness = 0.002;
 inline bool transition_in_3d(Transition t) { return t >= Transition::Sweep; }
 // The 3D ones with a way to go, which can take it from the camera: down the
 // screen, round its middle, rather than along the world's up.
@@ -148,6 +155,9 @@ struct Shot {
 // `t`'s settings as they look best untouched, and the same for a shot's
 // way in and its way out.
 void transition_defaults(Transition t, float param[2], float colour[3], bool& camera);
+bool parse_transition_value(std::string text, double fps, double low, double high, double& value);
+// A float as its shortest decimal: 0.35 rather than 0.3499999940395355.
+double shortest_decimal(float value);
 void shot_defaults(Shot& s);
 void exit_defaults(ShotExit& e);
 
@@ -161,9 +171,16 @@ struct ShotMix {
 };
 ShotMix shot_mix(const std::vector<Shot>& shots, double t, double end);
 
+// Whether shot `i`'s way in, or its own way out, plays whole: NoTime when the
+// video is too short for it, CutOff when another shot or transition is on.
+enum class TransitionFit { Whole, NoTime, CutOff };
+TransitionFit transition_fit(const std::vector<Shot>& shots, int i, bool out, double end);
+
 struct Source {
     std::string path;                   // what was opened, as the viewer took it
     SourceStyle style;
+    int id = 0;
+    spirula::Sim3 placement{};          // file into project, from the workspace view
 };
 
 enum class OutputKind { Photo = 0, Video, Frames };
@@ -247,6 +264,12 @@ struct RenderProject {
     // Which way is up, for an aimed key: +Z of the frame the model was
     // opened in, as the viewport shows it.
     double up[3] = {0, 0, 1};
+    bool library = false;
+    // With no shot track the first source is implicit. A blank shot uses none.
+    std::vector<bool> used_sources() const;
+    bool enhanced() const;
+    bool requires_copy(const RenderProject& previous) const;
+    void assign_source_ids();
     std::vector<Source> sources;        // [0] is the primary model
     std::vector<Shot> shots;            // empty: the primary model throughout
     // A loop's end, back at the first key; 0 = one average key spacing on.
@@ -256,7 +279,19 @@ struct RenderProject {
     // carried across the difference.
     spirula::Sim3 placement;
 
+    struct Timeline {
+        double length = 0, fps = 0;
+        double review[2]{}, output[2]{};
+        bool enabled() const { return length || fps || review[1] || output[1]; }
+    } timeline;
+    double motion_end() const;
     double duration() const;
+    double edit_fps() const { return timeline.fps > 0 ? timeline.fps : output.fps; }
+    double range_start(bool review) const;
+    double range_end(bool review) const;
+    double sample_time(int frame) const;
+    enum class Resize { Extend, Trim, Retime, Follow };
+    bool resize_timeline(double seconds, Resize mode);
     bool looped() const { return motion.loop && keys.size() >= 2; }
     // The lens at key `i`: its own, or glided in time between the keys
     // around it that have one (held past the last, and across a change of
@@ -298,8 +333,9 @@ void fit_output_path(Output& o);
 std::string project_to_json(const RenderProject& p);
 // Throws std::runtime_error on a file that is not a project.
 RenderProject project_from_json(const std::string& text);
-RenderProject load_project(const std::string& path);
-void save_project(const RenderProject& p, const std::string& path);
+RenderProject load_project(const std::string& path, bool* needs_copy = nullptr);
+enum class ProjectSave { InPlace, Autosave, Replace };
+void save_project(const RenderProject& p, const std::string& path, ProjectSave mode = ProjectSave::InPlace);
 
 // The folder a project for a model is suggested into: `renders/` beside the
 // model when there is one, else in the dataset it was trained from, else a new

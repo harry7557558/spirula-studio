@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   viewer:
@@ -254,9 +254,9 @@ jobs:
           archive: false
           retention-days: 14
 
-  # Runs after a partial failure too, so "Re-run failed jobs" finishes the set.
+  # Runs after a failed or cancelled build too, so a rerun finishes the set.
   release:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
     needs: [linux, macos, windows]
     runs-on: ubuntu-24.04
     permissions:

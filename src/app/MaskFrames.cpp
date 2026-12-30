@@ -71,6 +71,10 @@ struct MaskPipelineSize {
     int writers;
 };
 
+// Frames finishing at once: one frame's margins can take longer than the
+// device takes over the next.
+constexpr uint64_t finishing_at_once = 3;
+
 MaskPipelineSize mask_pipeline_size(const MaskFramesJob& job) {
     int width = 0, height = 0;
     const uint64_t pixels = probe_size(job.frames.front().source, width, height)
@@ -82,19 +86,21 @@ MaskPipelineSize mask_pipeline_size(const MaskFramesJob& job) {
     // Per writer: three queued masks, one active mask and PNG scratch.
     const uint64_t writer = pixels * 8 + (8ull << 20);
     const int thread_limit = (int)std::clamp(spirula::hardware_threads() / 2, 1u, 4u);
-    // Reserve one frame each for inference and finishing, plus one reader.
-    const uint64_t writer_budget = budget > 3 * frame ? budget - 3 * frame : 0;
+    // Reserve a frame for inference, each one finishing, and one reader.
+    const uint64_t held = (2 + finishing_at_once) * frame;
+    const uint64_t writer_budget = budget > held ? budget - held : 0;
     const int writers = (int)std::clamp<uint64_t>(writer_budget / writer, 1, thread_limit);
     const uint64_t writer_bytes = writers * writer;
     const uint64_t frames = budget > writer_bytes ? (budget - writer_bytes) / frame : 0;
-    const size_t readers = (size_t)std::clamp<uint64_t>(frames > 2 ? frames - 2 : 1,
+    const uint64_t busy = 1 + finishing_at_once;
+    const size_t readers = (size_t)std::clamp<uint64_t>(frames > busy ? frames - busy : 1,
                                                        1, thread_limit);
     return {readers, writers};
 }
 
 // Three stages, so the device never waits on the host: decoding and the
-// model's input on reader threads, the model on this one, and the mask's
-// finish on another while the next frame runs.
+// model's input on reader threads, the model on this one, and the masks'
+// finish on others while the next frame runs.
 bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
                     const std::atomic<bool>& cancel, std::string& error,
                     MaskFramesStats& stats) {
@@ -123,7 +129,8 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         return spirula::i18n::format(lmsg::err_masking_failed_on,
                                      {job.frames[k].source.filename().string(), why});
     };
-    auto finish = [&](size_t k, Read& r) {
+    // Own the frame and predecessor in the call, so the future can't retain them.
+    auto finish = [&](size_t k, Read r, std::shared_future<void> before) {
         const MaskFrame& f = job.frames[k];
         nn::Image& img = r.img;
         sam::Mask mask, sky;
@@ -131,6 +138,8 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         if (!masker.finish(r.stage, mask, sinks.overlay ? &overlay : nullptr,
                            job.features ? &sky : nullptr))
             throw std::runtime_error(failed_on(k, r.stage.error()));
+        // And an earlier frame's failure is this one's.
+        if (before.valid()) before.get();
         if (sinks.overlay) sinks.overlay(k, img, overlay);
         if (!job.train) mask = sam::Mask{};
         // Still the way up the model saw it, which is the frame the stencil's
@@ -169,12 +178,12 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         while (next < job.frames.size() && reading.size() < sizing.readers)
             reading.push_back(std::async(std::launch::async, read, next++));
     };
-    // One frame finishing at a time, in order, so `done` and the writes keep it.
-    std::future<void> finishing;
+    std::deque<std::shared_future<void>> finishing;
     auto settle = [&] {
-        if (!finishing.valid()) return;
         const double t0 = nn::now_ms();
-        finishing.get();
+        const std::shared_future<void> first = std::move(finishing.front());
+        finishing.pop_front();
+        first.get();
         stats.write_ms += nn::now_ms() - t0;
     };
     for (size_t k = 0; k < job.frames.size(); ++k) {
@@ -199,11 +208,13 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
             return false;
         }
         stats.model_ms += nn::now_ms() - t0;
-        settle();
-        finishing = std::async(std::launch::async,
-                               [&finish, k, r = std::move(r)]() mutable { finish(k, r); });
+        if (finishing.size() == finishing_at_once) settle();
+        std::shared_future<void> before;
+        if (!finishing.empty()) before = finishing.back();
+        finishing.push_back(std::async(std::launch::async, finish, k, std::move(r),
+                                       std::move(before)).share());
     }
-    settle();
+    while (!finishing.empty()) settle();
     // The last few masks are still in the queue, and whoever called this goes
     // straight on to read them.
     writers.finish();
@@ -287,8 +298,7 @@ bool run_workers(const MaskFramesJob& job, const MaskFramesSinks& sinks,
                     if (!probe_size(source, width, height))
                         throw std::runtime_error("Cannot size required mask input");
                     // Two frames cover decode/inference overlap and pending mask writes.
-                    const uint64_t side = (uint64_t)std::max(1024, mo.max_size);
-                    const uint64_t pixels = std::max(uint64_t(width) * height, side * side);
+                    const uint64_t pixels = std::max(uint64_t(width) * height, uint64_t(1024) * 1024);
                     if (pixels > budget / 256)
                         throw std::runtime_error("Mask image exceeds shared host-memory budget");
                     bytes = std::max(bytes, pixels * 256);

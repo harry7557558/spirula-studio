@@ -5,10 +5,10 @@
  * shared code is the vendored stb_image_write PNG encoder.
  */
 
-#include "core/BufferedFile.h"
 #include "data/JsonWrite.h"
 #include "mesh/MeshExport.h"
 #include "mesh/MeshLog.h"
+#include "mesh/MeshOutputFiles.h"
 
 #include <filesystem>
 
@@ -18,7 +18,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
+#include <iterator>
+#include <mutex>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -33,6 +34,68 @@
 namespace meshing {
 
 namespace mmsg = spirula::i18n::msg::mesh;
+namespace fs = std::filesystem;
+
+MeshOutputFiles::Output::Output(const fs::path& path)
+    : destination(fs::absolute(spirula::resolve_output_symlink(path))), staged(destination) {}
+
+MeshOutputFiles::Output::~Output() {
+    std::error_code ec;
+    if (!backup_dir.empty() && !keep_backup) fs::remove_all(backup_dir, ec);
+}
+
+void MeshOutputFiles::Output::back_up() {
+    if (!fs::exists(destination)) return;
+    if (!fs::is_regular_file(destination))
+        throw std::runtime_error("mesh sidecar is not a regular file: " + destination.u8string());
+    backup_dir = spirula::reserve_file_directory(destination);
+    const fs::path backup = backup_dir / destination.filename();
+    std::error_code ec;
+    fs::create_hard_link(destination, backup, ec);
+    if (ec) fs::copy_file(destination, backup);
+}
+
+void MeshOutputFiles::Output::restore() {
+    if (backup_dir.empty()) fs::remove(destination);
+    else spirula::replace_file(backup_dir / destination.filename(), destination);
+}
+
+std::ostream& MeshOutputFiles::add(const fs::path& path) {
+    return files_.emplace_back(path).staged.stream();
+}
+
+void MeshOutputFiles::publish() {
+    for (auto& file : files_) file.staged.close_checked();
+    if (files_.empty()) return;
+
+    static std::mutex publish_mutex;
+    const std::lock_guard<std::mutex> lock(publish_mutex);
+    for (auto file = std::next(files_.begin()); file != files_.end(); ++file)
+        file->back_up();
+
+    // Keep the old sidecars available until the main file points to the new ones.
+    auto file = files_.rbegin();
+    try {
+        for (; file != files_.rend(); ++file) file->staged.commit();
+    } catch (const std::exception& error) {
+        std::string recovery_errors;
+        for (auto published = file.base(); published != files_.end(); ++published) {
+            published->keep_backup = true;
+            try {
+                published->restore();
+                published->keep_backup = false;
+            } catch (const std::exception& restore_error) {
+                recovery_errors += "\nCannot restore " + published->destination.u8string() +
+                                   ": " + restore_error.what();
+                if (!published->backup_dir.empty())
+                    recovery_errors += "\nPrevious file: " +
+                                       (published->backup_dir / published->destination.filename()).u8string();
+            }
+        }
+        if (recovery_errors.empty()) throw;
+        throw std::runtime_error(error.what() + recovery_errors);
+    }
+}
 
 namespace {
 
@@ -65,26 +128,10 @@ void ensure_parent_dirs(const std::string& path) {
     }
 }
 
-spirula::BufferedOutputFile open_binary(const std::string& path) {
-    spirula::BufferedOutputFile f(path, std::ios::binary);
-    if (!f) fail("cannot open " + path + " for writing");
-    return f;
-}
-
 // sRGB (display, [0,1]) -> linear. glTF COLOR_0 is a linear multiplier, so
 // the baked display-referred colors are linearized on export.
 inline float srgb_to_linear(float c) {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
-
-void write_tex_file(const MeshData& mesh, const MeshFormatSpec& spec,
-                    const std::string& path) {
-    int ok = spec.jpeg
-        ? stbi_write_jpg(path.c_str(), mesh.tex_width, mesh.tex_height, 3,
-                         mesh.texture.data(), spec.quality)
-        : stbi_write_png(path.c_str(), mesh.tex_width, mesh.tex_height, 3,
-                         mesh.texture.data(), mesh.tex_width * 3);
-    if (!ok) fail("failed to write " + path);
 }
 
 std::vector<unsigned char> encode_tex_mem(const MeshData& mesh,
@@ -104,6 +151,12 @@ std::vector<unsigned char> encode_tex_mem(const MeshData& mesh,
     return out;
 }
 
+void write_tex_file(const MeshData& mesh, const MeshFormatSpec& spec,
+                    MeshOutputFiles& files, const std::string& path) {
+    const std::vector<unsigned char> img = encode_tex_mem(mesh, spec);
+    files.add(path).write((const char*)img.data(), img.size());
+}
+
 void check_mesh(const MeshData& mesh, MeshColorMode mode) {
     if (mode == MeshColorMode::Vertex && mesh.C.size() != mesh.V.size())
         fail("vertex-color mode but mesh has no per-vertex colors");
@@ -121,10 +174,10 @@ void check_mesh(const MeshData& mesh, MeshColorMode mode) {
 // ---------------------------------------------------------------------------
 
 void write_ply_file(const MeshData& mesh, MeshColorMode mode,
-                    const std::string& base) {
+                    MeshOutputFiles& files, const std::string& base) {
     const bool has_n = mesh.N.size() == mesh.V.size();
     const bool has_c = mode == MeshColorMode::Vertex;
-    auto f = open_binary(base + ".ply");
+    std::ostream& f = files.add(base + ".ply");
     f << "ply\nformat binary_little_endian 1.0\n";
     f << "comment generated by Spirula Studio meshing\n";
     f << "element vertex " << mesh.V.size() << "\n";
@@ -157,8 +210,6 @@ void write_ply_file(const MeshData& mesh, MeshColorMode mode,
         put(idx, sizeof idx);
     }
     f.write(buf.data(), buf.size());
-    f.flush();
-    if (!f) fail("write failed for " + base + ".ply");
 }
 
 // ---------------------------------------------------------------------------
@@ -168,8 +219,9 @@ void write_ply_file(const MeshData& mesh, MeshColorMode mode,
 // the whole format. The facet normal is the one the file stores.
 // ---------------------------------------------------------------------------
 
-void write_stl_file(const MeshData& mesh, const std::string& base) {
-    auto f = open_binary(base + ".stl");
+void write_stl_file(const MeshData& mesh, MeshOutputFiles& files,
+                    const std::string& base) {
+    std::ostream& f = files.add(base + ".stl");
     char header[80] = {};
     std::snprintf(header, sizeof header, "Spirula Studio meshing");
     f.write(header, 80);
@@ -200,8 +252,6 @@ void write_stl_file(const MeshData& mesh, const std::string& base) {
         put(&attr, 2);
     }
     f.write(buf.data(), buf.size());
-    f.flush();
-    if (!f) fail("write failed for " + base + ".stl");
 }
 
 // ---------------------------------------------------------------------------
@@ -209,51 +259,47 @@ void write_stl_file(const MeshData& mesh, const std::string& base) {
 // ---------------------------------------------------------------------------
 
 void write_obj_file(const MeshData& mesh, MeshColorMode mode,
-                    const MeshFormatSpec& spec, const std::string& base) {
+                    const MeshFormatSpec& spec, MeshOutputFiles& files,
+                    const std::string& base) {
     const bool has_uv = mode == MeshColorMode::Texture;
     const bool has_n = mesh.N.size() == mesh.V.size();
     const std::string name = basename_of(base);
 
-    FILE* f = std::fopen((base + ".obj").c_str(), "w");
-    if (!f) fail("cannot open " + base + ".obj for writing");
-    std::unique_ptr<char[]> iobuf(new char[spirula::kFileBufferBytes]);
-    setvbuf(f, iobuf.get(), _IOFBF, spirula::kFileBufferBytes);
+    std::ostream& f = files.add(base + ".obj");
+    char line[256];
+    auto put = [&](const char* fmt, auto... v) {
+        f.write(line, std::snprintf(line, sizeof line, fmt, v...));
+    };
 
-    std::fprintf(f, "# generated by Spirula Studio meshing\n");
-    if (has_uv) std::fprintf(f, "mtllib %s.mtl\n", name.c_str());
-    std::fprintf(f, "o %s\n", name.c_str());
+    f << "# generated by Spirula Studio meshing\n";
+    if (has_uv) f << "mtllib " << name << ".mtl\n";
+    f << "o " << name << "\n";
     for (const auto& v : mesh.V)
-        std::fprintf(f, "v %.7g %.7g %.7g\n", v[0], v[1], v[2]);
+        put("v %.7g %.7g %.7g\n", v[0], v[1], v[2]);
     if (has_uv)
         for (const auto& uv : mesh.UV)     // OBJ v runs bottom-up
-            std::fprintf(f, "vt %.7g %.7g\n", uv[0], 1.0f - uv[1]);
+            put("vt %.7g %.7g\n", uv[0], 1.0f - uv[1]);
     if (has_n)
         for (const auto& n : mesh.N)
-            std::fprintf(f, "vn %.5g %.5g %.5g\n", n[0], n[1], n[2]);
-    if (has_uv) std::fprintf(f, "usemtl %s\n", name.c_str());
+            put("vn %.5g %.5g %.5g\n", n[0], n[1], n[2]);
+    if (has_uv) f << "usemtl " << name << "\n";
     for (const auto& t : mesh.F) {
         int a = t[0] + 1, b = t[1] + 1, c = t[2] + 1;
         if (has_uv && has_n)
-            std::fprintf(f, "f %d/%d/%d %d/%d/%d %d/%d/%d\n", a,a,a, b,b,b, c,c,c);
+            put("f %d/%d/%d %d/%d/%d %d/%d/%d\n", a,a,a, b,b,b, c,c,c);
         else if (has_uv)
-            std::fprintf(f, "f %d/%d %d/%d %d/%d\n", a,a, b,b, c,c);
+            put("f %d/%d %d/%d %d/%d\n", a,a, b,b, c,c);
         else if (has_n)
-            std::fprintf(f, "f %d//%d %d//%d %d//%d\n", a,a, b,b, c,c);
+            put("f %d//%d %d//%d %d//%d\n", a,a, b,b, c,c);
         else
-            std::fprintf(f, "f %d %d %d\n", a, b, c);
+            put("f %d %d %d\n", a, b, c);
     }
-    bool ok = !std::ferror(f);
-    ok = std::fclose(f) == 0 && ok;
-    if (!ok) fail("write failed for " + base + ".obj");
 
     if (has_uv) {
-        FILE* m = std::fopen((base + ".mtl").c_str(), "w");
-        if (!m) fail("cannot open " + base + ".mtl for writing");
-        std::fprintf(m,
-            "newmtl %s\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nd 1\nillum 1\nmap_Kd %s.%s\n",
-            name.c_str(), name.c_str(), spec.tex_ext());
-        std::fclose(m);
-        write_tex_file(mesh, spec, base + "." + spec.tex_ext());
+        files.add(base + ".mtl")
+            << "newmtl " << name << "\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nd 1\nillum 1\nmap_Kd "
+            << name << "." << spec.tex_ext() << "\n";
+        write_tex_file(mesh, spec, files, base + "." + spec.tex_ext());
     }
 }
 
@@ -288,8 +334,8 @@ std::string gltf_uri_name(const std::string& name) {
 }
 
 void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
-                     const MeshFormatSpec& spec, const std::string& base,
-                     bool glb) {
+                     const MeshFormatSpec& spec, MeshOutputFiles& files,
+                     const std::string& base, bool glb) {
     const std::string name = std::filesystem::path(base).filename().u8string();
     const std::string uri_name = glb ? std::string() : gltf_uri_name(name);
     const bool has_uv = mode == MeshColorMode::Texture;
@@ -456,7 +502,7 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
     if (glb) {
         while (j.size() % 4) j += ' ';
         uint32_t total = 12 + 8 + (uint32_t)j.size() + 8 + (uint32_t)bin.size();
-        auto f = open_binary(base + ".glb");
+        std::ostream& f = files.add(base + ".glb");
         uint32_t hdr[3] = {0x46546C67u, 2u, total};
         f.write((const char*)hdr, 12);
         uint32_t jc[2] = {(uint32_t)j.size(), 0x4E4F534Au};
@@ -465,21 +511,10 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
         uint32_t bc[2] = {(uint32_t)bin.size(), 0x004E4942u};
         f.write((const char*)bc, 8);
         f.write((const char*)bin.data(), bin.size());
-        f.flush();
-        if (!f) fail("write failed for " + base + ".glb");
     } else {
-        {
-            std::ofstream f(base + ".gltf");
-            if (!f) fail("cannot open " + base + ".gltf for writing");
-            f << j;
-            f.flush();
-            if (!f) fail("write failed for " + base + ".gltf");
-        }
-        auto f = open_binary(base + ".bin");
-        f.write((const char*)bin.data(), bin.size());
-        f.flush();
-        if (!f) fail("write failed for " + base + ".bin");
-        if (has_uv) write_tex_file(mesh, spec, base + "." + spec.tex_ext());
+        files.add(base + ".gltf") << j;
+        files.add(base + ".bin").write((const char*)bin.data(), bin.size());
+        if (has_uv) write_tex_file(mesh, spec, files, base + "." + spec.tex_ext());
     }
 }
 
@@ -713,10 +748,12 @@ void write_mesh(const MeshData& mesh, MeshColorMode mode,
     ensure_parent_dirs(base_path);
 
     const std::string& fmt = spec.fmt;
-    if (fmt == "ply")       write_ply_file(mesh, mode, base_path);
-    else if (fmt == "obj")  write_obj_file(mesh, mode, spec, base_path);
-    else if (fmt == "stl")  write_stl_file(mesh, base_path);
-    else                    write_gltf_file(mesh, mode, spec, base_path, fmt != "gltf");
+    MeshOutputFiles files;
+    if (fmt == "ply")       write_ply_file(mesh, mode, files, base_path);
+    else if (fmt == "obj")  write_obj_file(mesh, mode, spec, files, base_path);
+    else if (fmt == "stl")  write_stl_file(mesh, files, base_path);
+    else                    write_gltf_file(mesh, mode, spec, files, base_path, fmt != "gltf");
+    files.publish();
 
     if (verbose) {
         std::string extra;

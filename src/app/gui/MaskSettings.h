@@ -27,7 +27,6 @@ struct MaskSettings {
     // directions and opposite defaults -- see boundary_ratio().
     float dilate_ratio = 0.05f;      // removing: outward, over the object's rim
     float shrink_ratio = 0.0f;       // keeping: inward, off unless asked for
-    int  max_image_size = 1600;
     float threshold = 0.5f;
     float nms = 0.1f;
     float box_threshold = 0.3f;      // Grounding DINO's, for a Grounded model

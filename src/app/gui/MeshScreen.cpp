@@ -5,6 +5,7 @@
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
+#include "checkpoint/Resume.h"
 #include "checkpoint/SplatPly.h"
 #include "data/Json.h"
 #include "i18n/catalog/Dataset.h"
@@ -63,6 +64,23 @@ bool GuiApp::mesh_dataset_found() {
         }
     }
     return _mesh_data_probe_found;
+}
+
+bool GuiApp::mesh_preset_tip_due() {
+    if (_mesh_job.checkpoint == _mesh_tip_probe_key) return _mesh_tip_due;
+    _mesh_tip_probe_key = _mesh_job.checkpoint;
+    _mesh_tip_due = false;
+    if (_mesh_job.checkpoint.empty()) return false;
+    try {
+        auto [ply, run_dir] = spirula::find_splat_ply(_mesh_job.checkpoint);
+        (void)ply;
+        std::error_code ec;
+        const fs::path cfg = fs::path(run_dir) / "config.json";
+        _mesh_tip_due = !fs::is_regular_file(cfg, ec) ||
+                        !ckpt::trained_for_meshing(json_parse_file(cfg.string()));
+    } catch (const std::exception&) {
+    }
+    return _mesh_tip_due;
 }
 
 void GuiApp::start_meshing() {

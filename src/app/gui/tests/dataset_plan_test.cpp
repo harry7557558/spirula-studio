@@ -138,6 +138,18 @@ int main() {
     const SfmJob made = video_job(ws);
 
     {
+        const fs::path dir = ws.string() + "_tmp_neighbour";
+        fs::create_directories(dir);
+        const fs::path mine = dir / (std::string(kDatasetRecordFile) + ".tmp");
+        std::ofstream(mine) << "mine";
+        const bool all[kNumSteps] = {true, true, true, true};
+        write_record_settings(dir.string(), "{}", "{}", all);
+        expect(fs::exists(mine) && fs::file_size(mine) == 4 && fs::exists(dir / kDatasetRecordFile),
+               "writing the record leaves a .tmp of the same name alone");
+        fs::remove_all(dir);
+    }
+
+    {
         SfmJob workers = made;
         expect(workers.prep.inference_devices.empty() &&
                    workers.geometry.worker_devices.empty(),
@@ -254,6 +266,36 @@ int main() {
         expect(p[Step::Masks].act == Act::Reuse && p[Step::Model].act == Act::Reuse,
                "masks that wrote nothing are kept, and the model on them");
         fs::remove_all(none_ws);
+    }
+
+    {
+        // A record from before the mask size cap was retired still names it.
+        const fs::path cap_ws = fs::temp_directory_path() / "spirula_dataset_plan_cap";
+        SfmJob j = made;
+        j.prep.workspace = cap_ws.string();
+        build(cap_ws, j);
+        const fs::path file = cap_ws / kDatasetRecordFile;
+        JsonValue root = json_parse_file(file.string());
+        JsonValue cap;
+        cap.type = JsonValue::Type::Array;
+        for (const char* v : {"mask_max_size", "", "1600"}) {
+            JsonValue e;
+            e.type = JsonValue::Type::String;
+            e.str = v;
+            cap.arr.push_back(e);
+        }
+        for (auto& [k, steps] : root.obj)
+            for (auto& [name, step] : steps.obj)
+                for (auto& [key, fields] : step.obj)
+                    if (k == "steps" && name == "masks" && key == "fields") fields.arr.push_back(cap);
+        JsonWriter w;
+        json_write(w, root);
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << w.str();
+        expect(read_dataset_record(cap_ws.string()).step(Step::Masks).fields.size() ==
+                   masks_fields(j.prep).size() + 1,
+               "the old record names the size cap");
+        expect(plan(j)[Step::Masks].act == Act::Reuse, "masks made under the size cap are kept");
+        fs::remove_all(cap_ws);
     }
 
     // ---- the fields --------------------------------------------------------
@@ -1789,7 +1831,20 @@ int main() {
         clk.x = 12.0f;
         clk.y = 34.0f;
         clk.source = old_video.string();
-        const std::string encoded = encode_record_inputs({{row}, {clk}}, old_ws.string());
+        const fs::path old_bag = old_parent / "scan.bag";
+        touch(old_bag);
+        RecordedScans scans;
+        scans.in_frame = true;
+        RecordedScan scan;
+        scan.path = old_bag.string();
+        scan.bag = true;
+        scan.select.lidar = "/points";
+        scan.select.lidar_imu = "none";
+        scan.clip_start = 4.5123456789;
+        scan.clip_end = 9.2;
+        scan.stencil_follow["front"] = {2, true};
+        scans.rows.push_back(scan);
+        const std::string encoded = encode_record_inputs({{row}, {clk}, &scans}, old_ws.string());
         const JsonValue parsed = json_parse(encoded);
         expect(parsed.find("rows")->arr[0].find("path")->as_string() == "../clip.OSV" &&
                    parsed.find("clicks")->arr[0].find("source")->as_string() == "../clip.OSV",
@@ -1807,6 +1862,13 @@ int main() {
                    dec.clicks.size() == 1 &&
                    fs::equivalent(fs::u8path(dec.clicks[0].source), moved_video),
                "moved record inputs resolve relative path to moved video");
+        expect(dec.scans && dec.scans->rows.size() == 1 && dec.scans->in_frame &&
+                   fs::equivalent(fs::u8path(dec.scans->rows[0].path), new_parent / "scan.bag") &&
+                   dec.scans->rows[0].bag && dec.scans->rows[0].select.lidar == "/points" &&
+                   dec.scans->rows[0].select.lidar_imu == "none" &&
+                   dec.scans->rows[0].clip_start == scan.clip_start && dec.scans->rows[0].clip_end == 9.2 &&
+                   dec.scans->rows[0].stencil_follow.at("front").share == 2,
+               "moved scan records keep the topic, clip and scan settings");
 
         // Legacy absolute path missing after move falls back to sibling filename.
         PrepInput legacy_row = row;
@@ -2109,6 +2171,15 @@ int main() {
         back.prep.inputs[0].bag.models.clear();
         restore_record_inputs(rec, back.prep, back.camera_model);
         expect(back.prep.inputs[0].bag.models == in.bag.models, "a bag camera's chosen model is kept in the record");
+
+        PrepJob nested = j.prep;
+        nested.inputs[0].subdir = "capture";
+        nested.inputs[0].bag.lidar = "/points";
+        const StepFields current = frames_fields(nested);
+        StepFields previous = current;
+        for (StepField& f : previous)
+            if (f.key == "bag_lidar") f.value = "/points auto v2";
+        expect(!(current == previous), "a nested bag with old LiDAR anchor paths needs new extraction");
 
         // "Same as above" within the bag, and for the row below it.
         in.bag.models["front_camera"] = "";

@@ -121,9 +121,10 @@ user sees in the preview is what gets written.
 - the output says what to **keep**, so by default the prompted objects come out
   black and everything else white. `keep_prompted` flips it, for a capture
   where the prompt names the subject rather than a distractor;
-- a longest-side cap on the working mask and prompt grid, with masks returned
-  at the source resolution. SAM samples source RGB directly for its backbone.
-  BiRefNet and the Grounding DINO path also resize RGB to fit the cap;
+- masks at the frame's own size. Every model resizes the source frame once to
+  its own input (SAM 1024 or 1008, BiRefNet 1024, Grounding DINO 800 on the
+  short side, a Spirula pack 1008 on the long one), and its masks or logits
+  are resized back on the device, so there is no intermediate grid;
 - **clicked objects** (`MaskOptions::seeds`), described below;
 - **a second mask, for feature extraction only** (`MaskOptions::feature_text`,
   "sky; cloud"): matched from the same backbone pass -- the same Grounding

@@ -91,9 +91,10 @@ when training ends.
   headers with `src/shaders/build.bash`. See [code generation](docs/codegen.md)
   for commands and the required Slang version.
 - Keep SfM and inference on their own runtimes. They are enabled by default in
-  Vulkan builds and opt-in for CUDA builds. Native GUI SfM runs in process by
-  default and has a subprocess option. Keep model formats and policy in their
-  model or app layers and keep `nn/` reusable. See the [SfM guide](src/sfm/README.md)
+  Vulkan builds and opt-in for CUDA builds. Native GUI SfM runs in an owned
+  child process to isolate faults and let Stop terminate the worker.
+  Keep model formats and policy in their model or app layers and keep `nn/`
+  reusable. See the [SfM guide](src/sfm/README.md)
   and [inference guide](src/nn/README.md), including its macOS Metal path.
 - Add training options through `SS_CONFIG_FIELDS` in `src/config/TrainConfig.h`
   and `src/i18n/catalog/TrainFields.h`. Check the Dataset and Mesh preset

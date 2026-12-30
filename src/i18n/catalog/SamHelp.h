@@ -649,21 +649,6 @@ SS_MSG(common_image_exposure,
     RU("осветлить в линейном свете то, что видит модель: auto или ступени"),
     TR("modelin gördüğünü doğrusal ışıkta aydınlat: auto ya da durak sayısı"));
 
-SS_MSG(mask_max_size,
-    EN("longest side of the working mask (default 1600, 0 = off)"),
-    JA("処理用マスクの長辺の上限（既定 1600、0 で無効）"),
-    ZH_HANS("处理时蒙版的最长边上限（默认 1600，0 表示不限）"),
-    ZH_HANT("處理時遮罩的最長邊上限（預設 1600，0 表示不限）"),
-    KO("처리용 마스크의 긴 변 제한(기본 1600, 0이면 제한 없음)"),
-    DE("Längste Seite der Arbeitsmaske (Vorgabe 1600, 0 = aus)"),
-    FR("côté long maximal du masque de travail (défaut 1600, 0 = désactivé)"),
-    ES("límite del lado largo de la máscara de trabajo (por defecto 1600, 0 = sin límite)"),
-    PT("limite do lado maior da máscara de trabalho (padrão 1600, 0 = sem limite)"),
-    IT("lato lungo massimo della maschera di lavoro (predefinito 1600, 0 = nessun limite)"),
-    NL("maximale lange zijde van het werkmasker (standaard 1600, 0 = uit)"),
-    RU("предел длинной стороны рабочей маски (по умолчанию 1600, 0 — без предела)"),
-    TR("işleme maskesinin uzun kenar sınırı (varsayılan 1600, 0 = sınırsız)"));
-
 // ===========================================================================
 // `spirula sam extract --help`
 // ===========================================================================
@@ -727,6 +712,36 @@ SS_MSG(xh_bag_imu,
     NL("de IMU-topic waarop de beelden worden getimed: een topic (odometrie of een pose geeft haar oriëntatie), auto (de snelste IMU, anders odometrie) of none"),
     RU("топик IMU, по которому синхронизируются кадры: топик (одометрия или поза дают свою ориентацию), auto (самый быстрый IMU, иначе одометрия) или none"),
     TR("karelerin zamanlandığı IMU konusu: bir konu (odometri ya da poz yönelimini verir), auto (en hızlı IMU, yoksa odometri) ya da none"));
+
+SS_MSG(xh_bag_lidar,
+    EN("the LiDAR topic followed into a cloud and a track: a topic, auto (the raw sweeps with the most points) or none"),
+    JA("追跡して点群と軌跡にする LiDAR トピック: トピック名、auto（点数が最も多い生のスイープ）、none"),
+    ZH_HANS("要跟踪并生成点云与轨迹的 LiDAR 话题：话题名、auto（点数最多的原始扫描帧）或 none"),
+    ZH_HANT("要追蹤並產生點雲與軌跡的 LiDAR 話題：話題名、auto（點數最多的原始掃描幀）或 none"),
+    KO("추적해 점군과 궤적으로 만드는 LiDAR 토픽: 토픽 이름, auto(점이 가장 많은 원시 스윕) 또는 none"),
+    DE("das LiDAR-Topic, das zu Wolke und Spur verfolgt wird: ein Topic, auto (die rohen Sweeps mit den meisten Punkten) oder none"),
+    FR("le topic LiDAR suivi pour donner un nuage et une trajectoire : un topic, auto (les balayages bruts ayant le plus de points) ou none"),
+    ES("el tópico LiDAR que se sigue para dar una nube y una trayectoria: un tópico, auto (los barridos en bruto con más puntos) o none"),
+    PT("o tópico LiDAR seguido para dar uma nuvem e uma trajetória: um tópico, auto (as passadas brutas com mais pontos) ou none"),
+    IT("il topic LiDAR seguito per ottenere nuvola e traiettoria: un topic, auto (le spazzate grezze con più punti) o none"),
+    NL("de LiDAR-topic die tot een wolk en een spoor wordt gevolgd: een topic, auto (de ruwe sweeps met de meeste punten) of none"),
+    RU("топик LiDAR, по которому строятся облако и трек: топик, auto (сырые развёртки с наибольшим числом точек) или none"),
+    TR("izlenip buluta ve ize dönüştürülen LiDAR konusu: bir konu, auto (en çok nokta içeren ham süpürmeler) ya da none"));
+
+SS_MSG(xh_bag_lidar_imu,
+    EN("the IMU that moved with the LiDAR: a topic, auto (the LiDAR's own, else the fastest) or none (follow it without one)"),
+    JA("LiDAR と一緒に動いた IMU: トピック名、auto（LiDAR 内蔵の IMU、なければ最速の IMU）、none（IMU なしで追跡）"),
+    ZH_HANS("随 LiDAR 一起运动的 IMU：话题名、auto（LiDAR 自带的 IMU，否则最快的）或 none（不用 IMU 跟踪）"),
+    ZH_HANT("隨 LiDAR 一起移動的 IMU：話題名、auto（LiDAR 內建的 IMU，否則最快的）或 none（不用 IMU 追蹤）"),
+    KO("LiDAR와 함께 움직인 IMU: 토픽 이름, auto(LiDAR 자체 IMU, 없으면 가장 빠른 IMU) 또는 none(IMU 없이 추적)"),
+    DE("die IMU, die sich mit dem LiDAR bewegte: ein Topic, auto (die des LiDAR, sonst die schnellste) oder none (ohne IMU verfolgen)"),
+    FR("l'IMU qui a bougé avec le LiDAR : un topic, auto (celle du LiDAR, sinon la plus rapide) ou none (suivre sans IMU)"),
+    ES("la IMU que se movió con el LiDAR: un tópico, auto (la del propio LiDAR, si no la más rápida) o none (seguir sin IMU)"),
+    PT("a IMU que se moveu com o LiDAR: um tópico, auto (a do próprio LiDAR, senão a mais rápida) ou none (seguir sem IMU)"),
+    IT("l'IMU che si è mossa con il LiDAR: un topic, auto (quella del LiDAR, altrimenti la più veloce) o none (seguire senza IMU)"),
+    NL("de IMU die met de LiDAR meebewoog: een topic, auto (die van de LiDAR, anders de snelste) of none (volgen zonder IMU)"),
+    RU("IMU, двигавшийся вместе с LiDAR: топик, auto (встроенный в LiDAR, иначе самый быстрый) или none (отслеживать без IMU)"),
+    TR("LiDAR ile birlikte hareket eden IMU: bir konu, auto (LiDAR'ın kendi IMU'su, yoksa en hızlısı) ya da none (IMU olmadan izle)"));
 
 SS_MSG(xh_bag_gps,
     EN("the GNSS (NavSatFix) topic: a topic, auto or none"),
@@ -1440,47 +1455,47 @@ SS_MSG(xh_threads,
 
 SS_MSG(xh_decoder,
     EN("`auto` (default) decodes in-process where the build and the device can, else "
-       "with ffmpeg; `builtin` or `ffmpeg` insists on one"),
+       "with FFmpeg; `builtin` or `ffmpeg` insists on one"),
     JA("`auto`（既定）はビルドとデバイスが対応していればプロセス内で、そうでなければ "
-       "ffmpeg でデコードします。`builtin` か `ffmpeg` でどちらかに固定します"),
-    ZH_HANS("`auto`（默认）在构建和设备支持时于进程内解码，否则用 ffmpeg；`builtin` 或 "
+       "FFmpeg でデコードします。`builtin` か `ffmpeg` でどちらかに固定します"),
+    ZH_HANS("`auto`（默认）在构建和设备支持时于进程内解码，否则用 FFmpeg；`builtin` 或 "
             "`ffmpeg` 固定使用其一"),
-    ZH_HANT("`auto`（預設）在建置與裝置支援時於行程內解碼，否則用 ffmpeg；`builtin` 或 "
+    ZH_HANT("`auto`（預設）在建置與裝置支援時於行程內解碼，否則用 FFmpeg；`builtin` 或 "
             "`ffmpeg` 固定使用其一"),
-    KO("`auto`(기본값)는 빌드와 장치가 지원하면 프로세스 안에서, 아니면 ffmpeg 으로 "
+    KO("`auto`(기본값)는 빌드와 장치가 지원하면 프로세스 안에서, 아니면 FFmpeg 으로 "
        "디코딩합니다. `builtin` 이나 `ffmpeg` 은 한쪽으로 고정합니다"),
     DE("`auto` (Vorgabe) dekodiert im Prozess, wo Build und Gerät es können, sonst mit "
-       "ffmpeg; `builtin` oder `ffmpeg` besteht auf einem"),
+       "FFmpeg; `builtin` oder `ffmpeg` besteht auf einem"),
     FR("`auto` (défaut) décode dans le processus quand la compilation et le "
-       "périphérique le permettent, sinon avec ffmpeg ; `builtin` ou `ffmpeg` impose "
+       "périphérique le permettent, sinon avec FFmpeg ; `builtin` ou `ffmpeg` impose "
        "l'un des deux"),
     ES("`auto` (por defecto) decodifica dentro del proceso cuando la compilación y el "
-       "dispositivo lo permiten, si no con ffmpeg; `builtin` o `ffmpeg` obliga a uno"),
+       "dispositivo lo permiten, si no con FFmpeg; `builtin` o `ffmpeg` obliga a uno"),
     PT("`auto` (padrão) decodifica no processo quando a compilação e o dispositivo "
-       "permitem, senão com ffmpeg; `builtin` ou `ffmpeg` obriga a um deles"),
+       "permitem, senão com FFmpeg; `builtin` ou `ffmpeg` obriga a um deles"),
     IT("`auto` (predefinito) decodifica nel processo dove build e dispositivo lo "
-       "consentono, altrimenti con ffmpeg; `builtin` o `ffmpeg` ne impone uno"),
+       "consentono, altrimenti con FFmpeg; `builtin` o `ffmpeg` ne impone uno"),
     NL("`auto` (standaard) decodeert in het proces waar build en apparaat dat kunnen, "
-       "anders met ffmpeg; `builtin` of `ffmpeg` dwingt er één af"),
+       "anders met FFmpeg; `builtin` of `ffmpeg` dwingt er één af"),
     RU("`auto` (по умолчанию) декодирует внутри процесса, где это позволяют сборка и "
-       "устройство, иначе через ffmpeg; `builtin` или `ffmpeg` требует одного из них"),
+       "устройство, иначе через FFmpeg; `builtin` или `ffmpeg` требует одного из них"),
     TR("`auto` (varsayılan) derleme ve aygıt destekliyorsa süreç içinde, değilse "
-       "ffmpeg ile çözer; `builtin` ya da `ffmpeg` birini zorunlu kılar"));
+       "FFmpeg ile çözer; `builtin` ya da `ffmpeg` birini zorunlu kılar"));
 
 SS_MSG(xh_ffmpeg,
-    EN("the ffmpeg executable (default: `ffmpeg` on PATH)"),
-    JA("ffmpeg の実行ファイル（既定: PATH 上の `ffmpeg`）"),
-    ZH_HANS("ffmpeg 可执行文件（默认：PATH 中的 `ffmpeg`）"),
-    ZH_HANT("ffmpeg 執行檔（預設：PATH 中的 `ffmpeg`）"),
-    KO("ffmpeg 실행 파일(기본값: PATH 의 `ffmpeg`)"),
-    DE("die ffmpeg-Programmdatei (Vorgabe: `ffmpeg` im PATH)"),
-    FR("l'exécutable ffmpeg (défaut : `ffmpeg` dans le PATH)"),
-    ES("el ejecutable de ffmpeg (por defecto: `ffmpeg` en el PATH)"),
-    PT("o executável do ffmpeg (padrão: `ffmpeg` no PATH)"),
-    IT("l'eseguibile di ffmpeg (predefinito: `ffmpeg` nel PATH)"),
-    NL("het ffmpeg-programma (standaard: `ffmpeg` in PATH)"),
-    RU("исполняемый файл ffmpeg (по умолчанию: `ffmpeg` из PATH)"),
-    TR("ffmpeg yürütülebilir dosyası (varsayılan: PATH'teki `ffmpeg`)"));
+    EN("the FFmpeg executable (default: `ffmpeg` on PATH)"),
+    JA("FFmpeg の実行ファイル（既定: PATH 上の `ffmpeg`）"),
+    ZH_HANS("FFmpeg 可执行文件（默认：PATH 中的 `ffmpeg`）"),
+    ZH_HANT("FFmpeg 執行檔（預設：PATH 中的 `ffmpeg`）"),
+    KO("FFmpeg 실행 파일(기본값: PATH 의 `ffmpeg`)"),
+    DE("die FFmpeg-Programmdatei (Vorgabe: `ffmpeg` im PATH)"),
+    FR("l'exécutable FFmpeg (défaut : `ffmpeg` dans le PATH)"),
+    ES("el ejecutable de FFmpeg (por defecto: `ffmpeg` en el PATH)"),
+    PT("o executável do FFmpeg (padrão: `ffmpeg` no PATH)"),
+    IT("l'eseguibile di FFmpeg (predefinito: `ffmpeg` nel PATH)"),
+    NL("het FFmpeg-programma (standaard: `ffmpeg` in PATH)"),
+    RU("исполняемый файл FFmpeg (по умолчанию: `ffmpeg` из PATH)"),
+    TR("FFmpeg yürütülebilir dosyası (varsayılan: PATH'teki `ffmpeg`)"));
 
 SS_MSG(xh_model,
     EN("SAM 3 checkpoint"),
@@ -1910,19 +1925,19 @@ SS_MSG(model_kinds,
     TR("--model birefnet, birefnet-lite veya BiRefNet .safetensors da kabul eder. İstem olmadan her görüntünün ana konusunu korur."));
 
 SS_MSG(model_classes,
-    EN("Or spirula-masks-small or its .sswp: --text then names classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); clicks are ignored."),
-    JA("spirula-masks-small かその .sswp も可。--text はクラス名（person, vehicle, animal, sky, water, glass, mirror, screen, border）で、クリックは無視。"),
-    ZH_HANS("也可用 spirula-masks-small 或其 .sswp：--text 填类别名（person、vehicle、animal、sky、water、glass、mirror、screen、border），点击会被忽略。"),
-    ZH_HANT("也可用 spirula-masks-small 或其 .sswp：--text 填類別名（person、vehicle、animal、sky、water、glass、mirror、screen、border），點擊會被忽略。"),
-    KO("spirula-masks-small 또는 그 .sswp 도 됩니다. --text 는 클래스 이름(person, vehicle, animal, sky, water, glass, mirror, screen, border)이고 클릭은 무시됩니다."),
-    DE("Oder spirula-masks-small bzw. dessen .sswp: --text nennt dann Klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); Klicks zählen nicht."),
-    FR("Ou spirula-masks-small ou son .sswp : --text nomme alors des classes (person, vehicle, animal, sky, water, glass, mirror, screen, border) ; les clics sont ignorés."),
-    ES("O spirula-masks-small o su .sswp: --text nombra entonces clases (person, vehicle, animal, sky, water, glass, mirror, screen, border); los clics se ignoran."),
-    PT("Ou spirula-masks-small ou o seu .sswp: --text nomeia então classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); cliques são ignorados."),
-    IT("O spirula-masks-small o il suo .sswp: --text nomina allora classi (person, vehicle, animal, sky, water, glass, mirror, screen, border); i clic sono ignorati."),
-    NL("Of spirula-masks-small of zijn .sswp: --text noemt dan klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); klikken tellen niet."),
-    RU("Или spirula-masks-small либо его .sswp: тогда --text называет классы (person, vehicle, animal, sky, water, glass, mirror, screen, border); клики игнорируются."),
-    TR("Ya da spirula-masks-small veya .sswp dosyası: --text sınıf adlarını verir (person, vehicle, animal, sky, water, glass, mirror, screen, border); tıklamalar yok sayılır."));
+    EN("Or a spirula-masks-* id or its .sswp: --text then names classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); clicks are ignored."),
+    JA("spirula-masks-* の ID かその .sswp も可。--text はクラス名（person, vehicle, animal, sky, water, glass, mirror, screen, border）で、クリックは無視。"),
+    ZH_HANS("也可用 spirula-masks-* 的 id 或其 .sswp：--text 填类别名（person、vehicle、animal、sky、water、glass、mirror、screen、border），点击会被忽略。"),
+    ZH_HANT("也可用 spirula-masks-* 的 id 或其 .sswp：--text 填類別名（person、vehicle、animal、sky、water、glass、mirror、screen、border），點擊會被忽略。"),
+    KO("spirula-masks-* id 또는 그 .sswp 도 됩니다. --text 는 클래스 이름(person, vehicle, animal, sky, water, glass, mirror, screen, border)이고 클릭은 무시됩니다."),
+    DE("Oder eine spirula-masks-*-Kennung bzw. deren .sswp: --text nennt dann Klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); Klicks zählen nicht."),
+    FR("Ou un id spirula-masks-* ou son .sswp : --text nomme alors des classes (person, vehicle, animal, sky, water, glass, mirror, screen, border) ; les clics sont ignorés."),
+    ES("O un id spirula-masks-* o su .sswp: --text nombra entonces clases (person, vehicle, animal, sky, water, glass, mirror, screen, border); los clics se ignoran."),
+    PT("Ou um id spirula-masks-* ou o seu .sswp: --text nomeia então classes (person, vehicle, animal, sky, water, glass, mirror, screen, border); cliques são ignorados."),
+    IT("O un id spirula-masks-* o il suo .sswp: --text nomina allora classi (person, vehicle, animal, sky, water, glass, mirror, screen, border); i clic sono ignorati."),
+    NL("Of een spirula-masks-*-id of zijn .sswp: --text noemt dan klassen (person, vehicle, animal, sky, water, glass, mirror, screen, border); klikken tellen niet."),
+    RU("Или id spirula-masks-* либо его .sswp: тогда --text называет классы (person, vehicle, animal, sky, water, glass, mirror, screen, border); клики игнорируются."),
+    TR("Ya da bir spirula-masks-* kimliği veya .sswp dosyası: --text sınıf adlarını verir (person, vehicle, animal, sky, water, glass, mirror, screen, border); tıklamalar yok sayılır."));
 
 SS_MSG(opt_detector,
     EN("Grounding DINO for the text prompts: gdino-tiny, gdino-base or a .safetensors file.\nIt finds the boxes and the SAM model segments them, which lets a SAM 2 checkpoint take words"),

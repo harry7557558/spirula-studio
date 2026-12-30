@@ -411,9 +411,10 @@ void GuiApp::draw_train_settings() {
     ui::BeginCard("##basic");
     ui::CardTitle(msg::section_basic_options);
     draw_basic_options();
-    // Without a dense cloud the only choice is the dataset's own points,
-    // so the section stays out of the way; Advanced still has the flag.
-    if (dense_cloud_present() ||
+    // Without a dense cloud or a laser scan's points the only choice is the
+    // dataset's own, so the section stays out of the way; Advanced still has the flag.
+    dataset_seed_files();
+    if (dense_cloud_present() || _seed_scan_points ||
         (!_cfg.seed_pointcloud.empty() && _cfg.seed_pointcloud != spirula::dense::kSparseSeed))
         draw_seed_cloud();
     draw_roi_row(px(170.0f));
@@ -483,10 +484,27 @@ void GuiApp::draw_train_mask_mode(float width) {
     ui::help_on_hover_disabled(msg::opt_mask_mode_help);
 }
 
+ResolvedMaskMode GuiApp::dataset_mask_mode() {
+    const ResolvedMaskMode m = resolve_train_mask_mode(_cfg);
+    if (_cfg.mask_mode != "auto" || !_cfg.load_masks || _cfg.apply_loss_for_mask.has_value())
+        return m;
+    const TrainRunner::Phase ph = _runner.phase();
+    auto* s = _runner.session();
+    if (!s || ph == TrainRunner::Phase::Loading || ph == TrainRunner::Phase::LoadError ||
+        s->cfg.data != _cfg.data)
+        return m;
+    // As TrainerCore resolves auto: cut out when the only masks are alpha.
+    return s->ds.mask_filenames.empty() &&
+                   std::count(s->alpha_images.begin(), s->alpha_images.end(), 1) > 0
+               ? ResolvedMaskMode::Segment : ResolvedMaskMode::Ignore;
+}
+
 // Under a transparency draw, background_mode shows on segments only: say so
-// when the dataset and the mask mode leave none. Decodes at most three masks.
+// when the dataset has none, or when what shows there trains nothing.
 void GuiApp::draw_background_warning() {
-    if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none")
+    const ResolvedMaskMode m = dataset_mask_mode();
+    if (_cfg.background_mode == "black" || _cfg.background_transparency_suppression == "none" ||
+        !train_suppression_applies(_cfg, m))
         return;
     const TrainRunner::Phase ph = _runner.phase();
     auto* s = _runner.session();
@@ -500,16 +518,6 @@ void GuiApp::draw_background_warning() {
     const std::string& bg = _cfg.background_mode;
     if (files.empty() && !alpha) {
         ui::TextColoredWrapped(kWarn, msg::bg_unused_no_masks, {bg});
-        return;
-    }
-    // As TrainerCore resolves auto: cut out when the only masks are alpha.
-    ResolvedMaskMode m = resolve_train_mask_mode(_cfg);
-    if (_cfg.mask_mode == "auto" && _cfg.load_masks && !_cfg.apply_loss_for_mask.has_value())
-        m = alpha && files.empty() ? ResolvedMaskMode::Segment : ResolvedMaskMode::Ignore;
-    if (m == ResolvedMaskMode::Off || m == ResolvedMaskMode::Ignore) {
-        const Msg& mode = m == ResolvedMaskMode::Off ? msg::opt_mask_mode_off
-                                                     : msg::opt_mask_mode_exclude;
-        ui::TextColoredWrapped(kWarn, msg::bg_unused_mask_mode, {mode.get(), bg});
         return;
     }
     const bool seg_ign = m == ResolvedMaskMode::SegmentAndIgnore;
@@ -543,6 +551,9 @@ void GuiApp::draw_background_warning() {
     // As train_mask_preserves_background: unset is on for a skybox here.
     if (bg == "skybox" && !_cfg.preserve_background.value_or(true))
         ui::TextColoredWrapped(kWarn, msg::bg_skybox_untrained, {fld::preserve_background.get()});
+    // Alpha images are composited onto the color, so there it does train.
+    if (bg == "color" && !alpha && !_cfg.preserve_background.value_or(false))
+        ui::TextColoredWrapped(kWarn, msg::bg_color_untrained);
 }
 
 // Masks, depths and normals, each offered only once the parse has found it.
@@ -651,6 +662,17 @@ void GuiApp::draw_basic_options() {
     macro_option("quality", _cfg.quality, fld::quality, fld::quality_help,
                  {"low", "medium", "high", "ultra"});
 #endif
+
+    // Ahead of the step count it sets, so that number is what the choice came to.
+    const std::string speed_was = _cfg.speed;
+    macro_option("speed", _cfg.speed, fld::speed, fld::speed_help,
+                //  {"quality", "balanced", "fast", "ultrafast"});
+                 {"quality", "balanced", "fast"});
+    // A level just picked takes back what it sets, however those were set before.
+    if (_cfg.speed != speed_was) {
+        _cfg_ui.touched.erase("num_iterations");
+        for (const char* owned : kTrainSpeedFields) _cfg_ui.touched.erase(owned);
+    }
 
     ImGui::SetNextItemWidth(w);
     if (ui::InputInt(msg::opt_steps, &_cfg.num_iterations))
@@ -797,11 +819,12 @@ void GuiApp::draw_basic_options() {
         ui::help_on_hover_disabled(fld::background_color_help);
         ImGui::Unindent();
     }
-    macro_option("background_transparency_suppression",
-                 _cfg.background_transparency_suppression,
-                 fld::background_transparency_suppression,
-                 fld::background_transparency_suppression_help,
-                 {"none", "noise", "pseudorandom", "random"});
+    if (train_suppression_applies(_cfg, dataset_mask_mode()))
+        macro_option("background_transparency_suppression",
+                     _cfg.background_transparency_suppression,
+                     fld::background_transparency_suppression,
+                     fld::background_transparency_suppression_help,
+                     {"none", "noise", "pseudorandom", "random"});
     draw_background_warning();
 
     draw_dataset_aux(w);
@@ -931,7 +954,7 @@ void GuiApp::draw_train_controls() {
 }
 
 // The run's numbers over the bottom-left of the image as it trains: each the
-// latest value and, under it, its course so far.
+// latest value and, under it, its course so far, read by hovering.
 void GuiApp::draw_train_hud() {
     const TrainRunner::Phase ph = _runner.phase();
     if (ph != TrainRunner::Phase::Training && ph != TrainRunner::Phase::Done) return;
@@ -966,6 +989,9 @@ void GuiApp::draw_train_hud() {
     float x = ix + margin;
     const float y = iy + ih - margin - th;
     const int n = std::min<int>(fits, (int)std::size(tiles));
+    // Not under the viewport's own overlays, nor while a drag crosses the tiles.
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool readable = ImGui::IsWindowHovered() && !ImGui::IsAnyMouseDown();
     for (int t = 0; t < n; t++) {
         const Tile& tile = tiles[t];
         const ImVec2 p(x, y), q(x + tw, y + th);
@@ -976,13 +1002,15 @@ void GuiApp::draw_train_hud() {
         const float label_fs = std::round(ImGui::GetFontSize() * 0.82f);
         dl->AddText(ImGui::GetFont(), label_fs, ImVec2(x + px(10.0f), y + px(7.0f)),
                     ImGui::GetColorU32(kTextHint), label);
+        auto text = [&](float v) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.*f", tile.digits, v);
+            return tile.digits < 0 ? format_count((double)v) : std::string(buf);
+        };
         const float last = tile.get(pts.back());
-        char v[32];
-        if (tile.digits < 0) std::snprintf(v, sizeof v, "%s", format_count((double)last).c_str());
-        else std::snprintf(v, sizeof v, "%.*f", tile.digits, last);
         const float big = std::round(ImGui::GetFontSize() * 1.2f);
         dl->AddText(ui::BoldFont(), big, ImVec2(x + px(10.0f), y + px(7.0f) + label_fs + px(1.0f)),
-                    ImGui::GetColorU32(kText), v);
+                    ImGui::GetColorU32(kText), text(last).c_str());
 
         // The course: scaled to its own range, newest at the right.
         float lo = FLT_MAX, hi = -FLT_MAX;
@@ -1000,27 +1028,56 @@ void GuiApp::draw_train_hud() {
                 }
         const float sx0 = x + px(10.0f), sx1 = q.x - px(10.0f);
         const float sy0 = q.y - px(20.0f), sy1 = q.y - px(7.0f);
-        std::vector<ImVec2> line;
-        const size_t count = (pts.size() + stride - 1) / stride;
-        for (size_t i = 0, k = 0; i < pts.size(); i += stride, k++) {
-            const float u = count > 1 ? (float)k / (float)(count - 1) : 1.0f;
-            const float val = hi > lo ? (tile.get(pts[i]) - lo) / (hi - lo) : 0.5f;
-            line.push_back(ImVec2(sx0 + u * (sx1 - sx0), sy1 - val * (sy1 - sy0)));
-        }
-        ui::StrokeCurve(dl, line.data(), (int)line.size(), ImGui::GetColorU32(kAccentText), px(1.4f));
-        // Validation as draw_metrics shows it, placed by step.
         const float s0 = (float)pts.front().step, s1 = (float)pts.back().step;
-        if (tile.val && s1 > s0)
-            for (const auto& vp : val_pts) {
-                const float u = std::clamp(((float)vp.step - s0) / (s1 - s0), 0.0f, 1.0f);
-                const float v = hi > lo ? (tile.val(vp) - lo) / (hi - lo) : 0.5f;
-                if (!std::isfinite(v)) continue;
-                const ImVec2 c(sx0 + u * (sx1 - sx0), sy1 - v * (sy1 - sy0));
+        auto place = [&](int step, float value) {
+            const float u = s1 > s0 ? std::clamp(((float)step - s0) / (s1 - s0), 0.0f, 1.0f) : 1.0f;
+            const float v = !std::isfinite(value) ? 0.0f : hi > lo ? (value - lo) / (hi - lo) : 0.5f;
+            return ImVec2(sx0 + u * (sx1 - sx0), sy1 - v * (sy1 - sy0));
+        };
+        static std::vector<ImVec2> line, dots;
+        static std::vector<size_t> line_src, dot_src;   // which sample each point is
+        line.clear();
+        dots.clear();
+        line_src.clear();
+        dot_src.clear();
+        auto take = [&](size_t i) {
+            line.push_back(place(pts[i].step, tile.get(pts[i])));
+            line_src.push_back(i);
+        };
+        for (size_t i = 0; i < pts.size(); i += stride) take(i);
+        // The stride can stop short of the newest sample.
+        if (line_src.back() != pts.size() - 1) take(pts.size() - 1);
+        ui::StrokeCurve(dl, line.data(), (int)line.size(), ImGui::GetColorU32(kAccentText), px(1.4f));
+        // Held-out checks; the cross is the best one, the model a restore would keep.
+        if (tile.val)
+            for (size_t i = 0; i < val_pts.size(); i++) {
+                const auto& vp = val_pts[i];
+                if (!std::isfinite(tile.val(vp))) continue;
+                const ImVec2 c = place(vp.step, tile.val(vp));
+                dots.push_back(c);
+                dot_src.push_back(i);
                 if (val.has_best && vp.step + 1 == val.best_step)
                     ui::DrawCross(dl, c, px(3.0f), ImGui::GetColorU32(kWarn), px(1.4f));
                 else
                     dl->AddCircleFilled(c, px(1.5f), ImGui::GetColorU32(kWarn));
             }
+        if (readable && mouse.x >= p.x && mouse.x < q.x && mouse.y >= p.y && mouse.y < q.y) {
+            const int c = ui::NearestAcross(line, mouse.x);
+            const int d = ui::NearestAcross(dots, mouse.x, px(4.0f));
+            const auto& mp = pts[line_src[(size_t)c]];
+            dl->AddCircleFilled(line[(size_t)c], px(2.5f),
+                                ImGui::GetColorU32(ImGuiCol_PlotLinesHovered));
+            if (ImGui::BeginTooltip()) {
+                ui::TextRaw(std::to_string(mp.step) + ": " + text(tile.get(mp)));
+                // Beside the curve's value: checks this dense would hide the curve.
+                if (d >= 0) {
+                    const auto& vp = val_pts[dot_src[(size_t)d]];
+                    dl->AddCircleFilled(dots[(size_t)d], px(3.3f), ImGui::GetColorU32(kWarn));
+                    ui::TextColoredRaw(kWarn, std::to_string(vp.step) + ": " + text(tile.val(vp)));
+                }
+                ImGui::EndTooltip();
+            }
+        }
         x += tw + gap;
     }
 }
@@ -1031,75 +1088,8 @@ void GuiApp::draw_metrics() {
     if (pts.empty()) return;
 
     ImGui::Spacing();
-    int stride = std::max<size_t>(1, pts.size() / 240);
-    static std::vector<float> steps, values;
-    steps.clear();
-    values.clear();
-    auto value = [&](const TrainRunner::MetricPoint& p) {
-        switch (_plot_metric) {
-            case PlotMetric::Ssim: return p.ssim;
-            case PlotMetric::Loss: return p.rgb_loss;
-            case PlotMetric::LogLoss: return p.rgb_loss;
-            default: return p.psnr;
-        }
-    };
-    auto take = [&](size_t i) {
-        steps.push_back((float)pts[i].step);
-        values.push_back(value(pts[i]));
-    };
-    size_t last_i = 0;
-    for (size_t i = 0; i < pts.size(); i += stride) { take(i); last_i = i; }
-    // The stride can stop short of the newest point, which on a step axis
-    // leaves the curve ending before the score printed beside it.
-    if (last_i != pts.size() - 1) take(pts.size() - 1);
     const auto& last = pts.back();
-    // Validation scores the same PSNR and SSIM on held-out views; the cross is
-    // the best check under early_stop_metric, the model a restore would keep.
     const TrainRunner::ValStatus val = _runner.latest_validation();
-    static std::vector<TrainRunner::ValPoint> val_pts;
-    static std::vector<float> val_steps, val_values;
-    _runner.get_validation(val_pts);
-    val_steps.clear();
-    val_values.clear();
-    int marked = -1;
-    if (_plot_metric == PlotMetric::Psnr || _plot_metric == PlotMetric::Ssim)
-        for (const auto& v : val_pts) {
-            if (val.has_best && v.step + 1 == val.best_step) marked = (int)val_steps.size();
-            val_steps.push_back((float)v.step);
-            val_values.push_back(_plot_metric == PlotMetric::Psnr ? v.psnr : v.ssim);
-        }
-    ui::PlotOverlay overlay{val_steps.data(), val_values.data(), (int)val_values.size(),
-                            ImGui::GetColorU32(kWarn), marked};
-    ui::PlotLinesRaw(steps.data(), values.data(), (int)values.size(),
-                     ImVec2(-8, px(64.0f)), _plot_metric == PlotMetric::LogLoss, overlay);
-    {
-        char v[128];
-        const char* label = _plot_metric == PlotMetric::Psnr ? "PSNR"
-                          : _plot_metric == PlotMetric::Ssim ? "SSIM"
-                          : msg::metric_loss.get();
-        std::snprintf(v, sizeof v, "%s %.*f", label,
-                      _plot_metric == PlotMetric::Psnr ? 2 : 4, value(last));
-        const ImVec2 lo = ImGui::GetItemRectMin();
-        const ImVec2 hi = ImGui::GetItemRectMax();
-        const ImVec2 sz = ImGui::CalcTextSize(v);
-        const float pad = ImGui::GetStyle().FramePadding.y;
-        const ImVec2 at(std::max(lo.x, (lo.x + hi.x - sz.x) * 0.5f),
-            _plot_metric == PlotMetric::Loss || _plot_metric == PlotMetric::LogLoss ?
-                lo.y : std::max(lo.y, hi.y - sz.y - pad));
-        ImGui::GetWindowDrawList()->AddText(
-            at, ImGui::GetColorU32(ImGuiCol_Text), v);
-    }
-    if (ImGui::BeginPopupContextItem("##training_metric")) {
-        if (ui::MenuItemRaw("PSNR", _plot_metric == PlotMetric::Psnr))
-            _plot_metric = PlotMetric::Psnr;
-        if (ui::MenuItemRaw("SSIM", _plot_metric == PlotMetric::Ssim))
-            _plot_metric = PlotMetric::Ssim;
-        if (ui::MenuItem(msg::metric_loss, nullptr, _plot_metric == PlotMetric::Loss))
-            _plot_metric = PlotMetric::Loss;
-        if (ui::MenuItem(msg::metric_loss_log, nullptr, _plot_metric == PlotMetric::LogLoss))
-            _plot_metric = PlotMetric::LogLoss;
-        ImGui::EndPopup();
-    }
     char psnr[96];
     std::snprintf(psnr, sizeof psnr, "%.2f", last.psnr);
     char ssim[96];

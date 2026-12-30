@@ -15,6 +15,7 @@
 #include "app/DepthPng.h"
 #include "app/GeometryOutput.h"
 #include "core/HardwareThreads.h"
+#include "core/PngWrite.h"
 #include "external/stb_image_write.h"
 #include "nn/core/Log.h"
 #include "nn/io/Image.h"
@@ -146,12 +147,20 @@ private:
                         std::fwrite(data, 1, (size_t)size, static_cast<std::FILE*>(context));
                     };
                     const auto& image = job.image;
-                    const int encoded = job.quality >= 0 && job.quality <= 100
-                        ? stbi_write_jpg_to_func(write, file, image.width, image.height,
-                                                 image.channels, image.data.data(), job.quality)
-                        : stbi_write_png_to_func(write, file, image.width, image.height,
-                                                 image.channels, image.data.data(),
-                                                 image.width * image.channels);
+                    bool encoded = false;
+                    if (job.quality >= 0 && job.quality <= 100) {
+                        encoded = stbi_write_jpg_to_func(write, file, image.width, image.height,
+                                                         image.channels, image.data.data(),
+                                                         job.quality) != 0;
+                    } else {
+                        // A normal map: Paeth at level 1 is 3.3x sooner than stb's
+                        // deflate and 22% smaller (30 vs 99 ms, 911 vs 1169 KB at 1008x1008).
+                        const std::vector<uint8_t> png =
+                            png::encode(image.data.data(), image.width, image.height,
+                                        image.channels, 8, 1, png::Filter::Paeth);
+                        encoded = !png.empty() &&
+                                  std::fwrite(png.data(), 1, png.size(), file) == png.size();
+                    }
                     const bool good = encoded && !std::ferror(file);
                     const bool closed = std::fclose(file) == 0;
                     return good && closed;

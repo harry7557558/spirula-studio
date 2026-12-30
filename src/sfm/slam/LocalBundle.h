@@ -36,6 +36,15 @@ struct BundleRotationPrior {
     double sigma = 0.002;   // radians
 };
 
+// How far three frames' centres are from an even pace, by the accelerometer:
+// (c_k - c_j) d1 - (c_j - c_i) d2 ~ want, `d1` and `d2` the seconds between.
+struct BundleMotionPrior {
+    int i = 0, j = 0, k = 0;
+    double d1 = 0, d2 = 0;
+    Vec3 want{0, 0, 0};     // map units times seconds, as is sigma
+    double sigma = 1;
+};
+
 struct LocalBundleOptions {
     int max_iterations = 6;
     double huber = 2.0;          // in sigmas
@@ -47,6 +56,7 @@ struct LocalBundleOptions {
     // Per point, non-zero where it stays where it is: a point of an older
     // part of the map, found again, that the window is to agree with.
     const std::vector<uint8_t>* held = nullptr;
+    const std::vector<BundleMotionPrior>* motion = nullptr;
     int threads = 0;   // at most this many; 0 is all the pool has
 };
 

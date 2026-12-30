@@ -296,6 +296,11 @@ struct DensifyConfig {
     // A splat under this opacity is not drawn as a split source, so no split
     // makes halves fainter than k times it. 0 = off.
     float min_split_opacity             = 0.0f;
+    // A split parent restarts its optimizer state, as its new half does.
+    bool  reset_split_parent            = false;
+    // The least share a refine round relocates: the dead, then the live ones
+    // cheapest to remove. Fades to none as refinement ends. 0 = off.
+    float min_relocate_fraction         = 0.0f;
     // Draw weight for splits scales with renders since the last split.
     bool  split_weight_by_renders       = false;
     // A splat unrendered for this many steps is relocated as dead; 0 = off.
@@ -323,6 +328,15 @@ inline bool densify_scoring_active(const DensifyConfig& c, int step,
     return densify_scoring_active(c.refine_every, c.refine_stop_iter,
                                   c.refine_stop_num_iter, step, max_steps);
 }
+
+// Adam's second-moment decay, as the splat optimizer kernels have it.
+inline constexpr float kAdamBeta2 = 0.999f;
+// Optimizer steps a splat needs before its removal cost means anything.
+inline constexpr int kLowCostMinAge = 100;
+// Refine rounds min_relocate_fraction is stated for, the `balanced` level's
+// count. A run of more rounds spreads the same total over them.
+inline constexpr float kMinRelocateRounds = 750.0f;
+
 inline bool densify_grows_at(const DensifyConfig& c, int step, int max_steps) {
     return c.refine_every > 0 && step > c.refine_start_iter &&
            step % c.refine_every == 0 &&

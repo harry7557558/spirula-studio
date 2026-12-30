@@ -73,6 +73,7 @@
   X("densify.densify_learned_score",                 Densify,     Splats) \
   X("densify.densify_max_weight_init",               Densify,     Splats) \
   X("densify.densify_max_weight_scale",              Densify,     Splats) \
+  X("densify.densify_relocation_cost",               Densify,     Splats) \
   X("densify.densify_relocate_las",                  Densify,     Splats) \
   X("densify.densify_reloc_mask",                    Densify,     Splats) \
   X("densify.densify_revised_add_noise",             Densify,     Splats) \

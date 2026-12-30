@@ -58,6 +58,7 @@ public:
     // is left. answer() is for the last one handed out, 0 when it hit nothing.
     bool next(FocusRay& r);
     void answer(double depth);
+    double asked_time() const { return _t0 + _asked * _step; }
     bool done() const { return _left == 0; }
     // The focus at `t`: blips shorter than half of `smooth` seconds dropped,
     // the rest eased over it. 0 while nothing is known.

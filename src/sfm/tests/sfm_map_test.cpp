@@ -484,6 +484,18 @@ int cmdMapSelftest(int argc, char** argv) {
             fails++;
         }
 
+        // Asked of a model a camera track placed (settleOnPaths), nothing wrong
+        // means nothing solved again either.
+        const std::vector<uint32_t> none, named{victim};
+        const Reconstruction same = Mapper(db, feats, opt).audit(rec, &clean, 0, &named);
+        bool untouched = clean.unsupported == 0 && same.points3D.size() == rec.points3D.size();
+        for (const auto& kv : rec.images)
+            untouched = untouched && (cameraCenter(same.images.at(kv.first).pose) - cameraCenter(kv.second.pose)).norm() == 0;
+        if (!untouched) {
+            printf("  FAIL: settling a sound model changed it\n");
+            fails++;
+        }
+
         // Now the failure it exists for: an image sitting somewhere the rest of
         // the model does not support, with its own observations gone (what a
         // merge produces when its similarity does not fit both halves).
@@ -493,6 +505,13 @@ int cmdMapSelftest(int argc, char** argv) {
         moved.point3D_ids.assign(moved.points2D.size(), kInvalidPoint3D);
         bad.images[victim] = moved;
         Mapper::AuditStats as;
+        Mapper::AuditStats settled;
+        const Reconstruction put_back = Mapper(db, feats, opt).audit(bad, &settled, 0, &none);
+        if (settled.unsupported != 1 || !put_back.images.count(victim) ||
+            rotDiffDeg(relRot(put_back, 0, victim), truth) > 1.0) {
+            printf("  FAIL: settling did not put the misplaced image back\n");
+            fails++;
+        }
         Reconstruction fixed = Mapper(db, feats, opt).audit(bad, &as);
         const bool kept = fixed.images.count(victim) && fixed.images.at(victim).registered;
         double ferr = kept ? rotDiffDeg(relRot(fixed, 0, victim), truth) : 1e9;

@@ -11,6 +11,7 @@
 #include "sfm/core/Pose.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -60,6 +61,12 @@ struct Anchor {
     sfm::Vec3 centre;                 // in `scan`'s own frame
     std::string scan;                 // the file it came from; "" = not recorded
     bool rendered = false;            // a view of the scan, not a photograph: never trained on
+    // A camera that rode with the scanner (a bag's): the pose is the scanner's
+    // at `time`, seconds into its poses file, until a reconstruction places
+    // the camera on it. `posed`: an earlier fit already made it the camera's.
+    std::string rig;                  // which camera; "" = none of this
+    double time = 0;
+    bool posed = false;
     // Its COLMAP camera, when known: what places it where the reconstruction
     // could not. -1 = none.
     int camera_model = -1;
@@ -97,13 +104,22 @@ double scale_from_depth(const ModelGeometry& m, const std::vector<Anchor>& ancho
                         const AnchorFit& fit, const app::ScanCloud& scan,
                         int64_t* points = nullptr);
 
+// Told the placement after each step taken, from 1.
+using IcpWatch = std::function<void(int step, const sfm::Sim3& T)>;
+
 sfm::Sim3 refine_icp(const ModelGeometry& m, const AlignCloud& cloud,
-                     const sfm::Sim3& init, IcpStats* stats = nullptr);
+                     const sfm::Sim3& init, IcpStats* stats = nullptr,
+                     const IcpWatch& watch = nullptr);
 
 // Distance from each model point, through `T`, to the nearest scan point; NaN
 // past `cap` metres.
 std::vector<float> scan_distances(const ModelGeometry& m, const AlignCloud& cloud,
                                   const sfm::Sim3& T, double cap);
+
+// Distance from each of `points` (x y z, offsets from `origin`), through `T`,
+// to the scan's surface: along the normal beside a scan point, else to it.
+std::vector<double> surface_gaps(const std::vector<float>& points, const double origin[3],
+                                 const AlignCloud& cloud, const sfm::Sim3& T);
 
 std::string describe(const sfm::Sim3& T);
 

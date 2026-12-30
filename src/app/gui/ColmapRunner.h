@@ -161,7 +161,6 @@ struct ColmapJob {
     std::string mask_model_path;
     std::string mask_detector_path;      // Grounding DINO, when one is paired
     float mask_detector_threshold = 0.3f;
-    int mask_max_image_size = 1600;
     float mask_dilate_ratio = 0.05f;
     float mask_threshold = 0.5f;         // all five: see PrepJob in DatasetPrep.h
     float mask_nms = 0.1f;

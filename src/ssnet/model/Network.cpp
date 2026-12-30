@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <regex>
 #include <sstream>
 
 namespace ssnet {
@@ -106,7 +107,11 @@ void Network::load(const std::string& path) {
     NN_CHECK(pack.meta("format") == "3",
              "'%s' is a version-%s Spirula model; this build reads version 3", path.c_str(),
              pack.meta("format").c_str());
+    NN_CHECK(pack.meta("refiner").empty(),
+             "'%s' is a fast-mode refiner pack; load it as the model, not as its base",
+             path.c_str());
     task = t == "geometry" ? Task::Geometry : Task::Masks;
+    size = pack.meta("size");
 
     auto shape = [&](const std::string& n) -> const std::vector<int64_t>& {
         NN_CHECK(pack.has(n), "'%s' has no tensor %s", path.c_str(), n.c_str());
@@ -207,8 +212,89 @@ void Network::load(const std::string& path) {
                 path.c_str(), t.c_str(), dim, depth, channels, (double)w.deviceBytes() / 1e6);
 }
 
+void Network::loadRefiner(const std::string& path) {
+    NN_CHECK(loaded, "ssnet: load the model before its refiner");
+    refiner.w.release();
+    refiner.loaded = false;
+    const nn::WeightPack pack(path);
+    const std::string variant = pack.meta("refiner"), t = pack.meta("task");
+    NN_CHECK(!variant.empty(), "'%s' is not a Spirula refiner pack", path.c_str());
+    const char* own = task == Task::Geometry ? "geometry" : "masks";
+    NN_CHECK(t == own && pack.meta("size") == size && pack.meta("format") == "3",
+             "'%s' refines a %s %s model, not this %s %s one", path.c_str(), t.c_str(),
+             pack.meta("size").c_str(), own, size.c_str());
+    // Other heads read probabilities, unit normals or rays: same shapes, other inputs.
+    NN_CHECK(std::regex_match(variant, std::regex("half_[0-9]+x[0-9]+(_dpt[0-9]+)?")),
+             "'%s' is a '%s' refiner; this build runs half_<width>x<depth>[_dpt<n>] ones",
+             path.c_str(), variant.c_str());
+
+    Refiner& r = refiner;
+    r.widths.clear();
+    // Geometry corrects normals, log distance and its masks, never the rays.
+    r.guide_first = 0;
+    if (task == Task::Geometry) {
+        NN_CHECK(outputs.size() >= 3 && outputs[0].name == "rays" && outputs[1].name == "normal" &&
+                     outputs[2].name == "logd",
+                 "ssnet: a geometry pack without rays, normal and logd first cannot be refined");
+        r.guide_first = 3;
+    }
+    r.guide = channels - r.guide_first;
+    r.projected = pack.has("project.weight") ? (int)pack.entry("project.weight").shape[0] : 0;
+    r.inputs = 12 + r.guide + r.projected;
+    int i = 0, cin = r.inputs;
+    for (;; i += 2) {
+        const std::string n = std::to_string(i) + ".weight";
+        NN_CHECK(pack.has(n), "'%s' has no tensor %s", path.c_str(), n.c_str());
+        const std::vector<int64_t>& s = pack.entry(n).shape;
+        NN_CHECK(s.size() == 4 && s[1] == cin && s[2] == s[3] && (s[2] == 3 || s[2] == 1),
+                 "'%s': %s is not a conv over %d channels", path.c_str(), n.c_str(), cin);
+        if (s[2] == 1) break;
+        r.widths.push_back((int)s[0]);
+        cin = (int)s[0];
+    }
+    const std::string last = std::to_string(i);
+    NN_CHECK(!r.widths.empty() && pack.entry(last + ".weight").shape[0] == 4 * r.guide &&
+                 (!r.projected || pack.entry("project.weight").shape[1] == 2 * fine),
+             "'%s' is not laid out as a refiner of this %d-channel model", path.c_str(),
+             channels);
+
+    auto f32 = [&](const std::string& n) { return pack.read(n).data; };
+    for (size_t k = 0; k < r.widths.size(); ++k) {
+        const std::string n = std::to_string(2 * k);
+        r.w.stage(n + ".weight", pack.entry(n + ".weight").shape, f32(n + ".weight"), false);
+        r.w.stage(n + ".bias", {r.widths[k]}, f32(n + ".bias"), false);
+    }
+    if (r.projected) {
+        r.w.stage("project.weight", {r.projected, 2 * fine}, f32("project.weight"), false);
+        r.w.stage("project.bias", {r.projected}, f32("project.bias"), false);
+    }
+    // PixelShuffle's rows are channel * 4 + tap; zero rows leave the rays alone.
+    const int64_t width = r.widths.back(), first = (int64_t)r.guide_first * 4;
+    const std::vector<float> ow = f32(last + ".weight"), ob = f32(last + ".bias");
+    std::vector<float> wfull((size_t)channels * 4 * width, 0.0f), bfull((size_t)channels * 4, 0.0f);
+    std::copy(ow.begin(), ow.end(), wfull.begin() + first * width);
+    std::copy(ob.begin(), ob.end(), bfull.begin() + first);
+    r.w.stage("out.weight", {(int64_t)channels * 4, width}, std::move(wfull), false);
+    r.w.stage("out.bias", {(int64_t)channels * 4}, std::move(bfull), false);
+    r.w.stage("out.zero", {channels}, std::vector<float>((size_t)channels, 0.0f), false);
+    // Normals less the forward axis, and logits scaled by 0.1 to RGB's range.
+    std::vector<float> scale((size_t)channels, 0.1f), shift((size_t)channels, 0.0f);
+    if (task == Task::Geometry) {
+        std::fill(scale.begin(), scale.begin() + 7, 1.0f);
+        shift[5] = -1.0f;
+    }
+    r.w.stage("guide.scale", {channels}, std::move(scale), false);
+    r.w.stage("guide.shift", {channels}, std::move(shift), false);
+    r.w.upload("ssnet-refiner");
+    r.loaded = true;
+    NN_LOG_INFO("[ssnet] %s: %s refiner, %zu convs of %d, %d projected\n", path.c_str(),
+                variant.c_str(), r.widths.size(), r.widths[0], r.projected);
+}
+
 void Network::release() {
     w.release();
+    refiner.w.release();
+    refiner.loaded = false;
     arena.release();
     loaded = false;
 }
@@ -221,6 +307,7 @@ void Network::conv(const Tensor& out, const Tensor& in, const std::string& name,
     if (bias) o.bias = get(name + ".bias");
     o.residual = residual;
     o.act = relu ? nn::Act::Relu : nn::Act::None;
+    o.direct = true;
     nn::conv2d(arena, out, in, get(name + ".weight"), k, k, o);
 }
 
@@ -387,7 +474,7 @@ void Network::dpt(const Tensor& vit, const Tensor& y64, const Tensor& scale) {
 }
 
 void Network::forward(const Tensor& vit, const Tensor& detail, const Tensor& raw,
-                      const Tensor& scale) {
+                      const Tensor& scale, const Tensor& features) {
     NN_CHECK(loaded, "ssnet: no model loaded");
     vk::ArenaScope scope(arena);
     const int64_t h = detail.shape[0], wd = detail.shape[1];
@@ -424,8 +511,65 @@ void Network::forward(const Tensor& vit, const Tensor& detail, const Tensor& raw
     conv(g, f1, "fine.0.f", 3, 1, g, false);
     nn::group_norm(arena, g, g, get("fine.0.norm.weight"), get("fine.0.norm.bias"), kGroups,
                    kEps, nn::Act::GeluErf);
-    conv_gn(up, g, "fine.2");   // `up` is spent; its buffer takes the result
-    conv(raw, up, "head", 1);
+    const Tensor& f = features.valid() ? features : up;   // `up` is spent by now
+    conv_gn(f, g, "fine.2");
+    conv(raw, f, "head", 1);
+}
+
+void Network::forwardHalf(const Tensor& vit, const Tensor& detail, const Tensor& pixels,
+                          const Tensor& raw, const Tensor& scale) {
+    NN_CHECK(loaded && refiner.loaded, "ssnet: no refiner loaded");
+    const Refiner& r = refiner;
+    const int64_t h2 = detail.shape[0], w2 = detail.shape[1], n2 = h2 * w2, C = channels;
+    const int64_t h = raw.shape[0], wd = raw.shape[1], hp = 2 * h2, wp = 2 * w2;
+    NN_CHECK(h <= hp && wd <= wp && h + 1 >= hp && wd + 1 >= wp && pixels.numel() == n2 * 12,
+             "ssnet: a %lldx%lld head from a %lldx%lld half-size pass", (long long)wd,
+             (long long)h, (long long)w2, (long long)h2);
+    vk::ArenaScope scope(arena);
+    Tensor coarse = map(arena, h2, w2, C);
+    Tensor x = map(arena, h2, w2, r.inputs);
+    {
+        vk::ArenaScope s(arena);
+        Tensor feat = map(arena, h2, w2, 2 * fine);
+        forward(vit, detail, coarse, scale, feat);
+        Tensor g = take(arena, n2, C);
+        nn::mul(g, coarse.view(n2, C), r.w.get("guide.scale"));
+        nn::add(g, g, r.w.get("guide.shift"));
+        nn::strided_copy(x, pixels, n2, 12, 12, r.inputs);
+        nn::strided_copy(x.offsetElems(12), g.offsetElems(r.guide_first), n2, r.guide, C,
+                         r.inputs);
+        if (r.projected) {
+            Tensor p = take(arena, n2, r.projected);
+            nn::LinearOpts lo;
+            lo.bias = r.w.get("project.bias");
+            nn::linear(p, feat.view(n2, 2 * fine), r.w.get("project.weight"), lo);
+            nn::strided_copy(x.offsetElems(12 + r.guide), p, n2, r.projected, r.projected,
+                             r.inputs);
+        }
+    }
+    const int widest = *std::max_element(r.widths.begin(), r.widths.end());
+    Tensor ping = map(arena, h2, w2, widest), pong = map(arena, h2, w2, widest);
+    Tensor in = x;
+    for (size_t k = 0; k < r.widths.size(); ++k) {
+        const std::string n = std::to_string(2 * k);
+        const Tensor out = (k % 2 ? pong : ping).view(h2, w2, r.widths[k]);
+        nn::ConvOpts o;
+        o.pad_y = o.pad_x = 1;
+        o.bias = r.w.get(n + ".bias");
+        o.act = nn::Act::GeluErf;
+        o.direct = true;
+        nn::conv2d(arena, out, in, r.w.get(n + ".weight"), 3, 3, o);
+        in = out;
+    }
+    // Odd sides: the far edge was replicated, and its row or column is cut here.
+    const bool crop = h != hp || wd != wp;
+    Tensor full = crop ? map(arena, hp, wp, C) : raw;
+    Tensor delta = map(arena, hp, wp, C);
+    nn::conv_transpose_patch(arena, delta, in, r.w.get("out.weight"), r.w.get("out.zero"), 2,
+                             nn::Act::None, r.w.get("out.bias"));
+    nn::resize_bilinear(full, coarse);
+    nn::add(full, full, delta);
+    if (crop) nn::strided_copy(raw, full, h, wd * C, wp * C, wd * C);
 }
 
 uint64_t Network::planArena(int he, int we, int h, int wd) const {
@@ -516,6 +660,41 @@ uint64_t Network::planArena(int he, int we, int h, int wd) const {
     t.conv(HW, fine, 3);
     t.gn(HW, f2c);
     return t.peak;
+}
+
+uint64_t Network::planRefine(int h2, int w2, int h, int wd) const {
+    const Refiner& r = refiner;
+    const int64_t n2 = (int64_t)h2 * w2, hpwp = 4 * n2, C = channels;
+    Tally t;
+    t.floats(n2 * C);                                        // coarse
+    t.floats(n2 * r.inputs);                                 // x
+    const uint64_t after_x = t.head;
+    t.floats(n2 * 2 * fine);                                 // feat
+    t.floats(n2 * C);                                        // g
+    t.floats(n2 * r.projected);
+    t.head = after_x;
+    const int widest = *std::max_element(r.widths.begin(), r.widths.end());
+    t.floats(n2 * widest);                                   // ping, pong
+    t.floats(n2 * widest);
+    int cin = r.inputs;
+    for (int c : r.widths) {
+        t.conv(n2, cin, 3);
+        cin = c;
+    }
+    if (h != 2 * h2 || wd != 2 * w2) t.floats(hpwp * C);     // full
+    t.floats(hpwp * C);                                      // delta
+    t.scratch((uint64_t)hpwp * C * 4);                       // conv_transpose_patch's
+    return t.peak;
+}
+
+uint64_t Network::planHalfArena(int he, int we, int h2, int w2, int h, int wd) const {
+    // forward() runs on top of coarse, x and feat.
+    const int64_t n2 = (int64_t)h2 * w2;
+    Tally t;
+    t.floats(n2 * channels);
+    t.floats(n2 * refiner.inputs);
+    t.floats(n2 * 2 * fine);
+    return std::max(t.head + planArena(he, we, h2, w2), planRefine(h2, w2, h, wd));
 }
 
 }  // namespace ssnet

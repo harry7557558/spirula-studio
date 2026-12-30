@@ -3,6 +3,7 @@
 
 #include "app/ModelExport.h"
 #include "app/Tools.h"
+#include "app/cli/UsageError.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/ModelExport.h"
 
@@ -45,10 +46,11 @@ void usage(FILE* out) {
     help_row(out, "--disc-thickness <f>", M::disc_thickness_help.get());
 }
 
-int bad_usage(const std::string& why) {
-    std::fprintf(stderr, "%s\n\n", format(C::error_line, {why}).c_str());
-    usage(stderr);
-    return 2;
+bool known_option(const std::string& arg) {
+    for (const char* o : {"--y-up", "--sh-degree", "--spz-version", "--sog-version", "--sh-palette",
+                          "--disc-thickness"})
+        if (arg == o) return true;
+    return false;
 }
 
 }  // namespace
@@ -63,12 +65,13 @@ int spirula_export_main(int argc, char** argv) {
             usage(stdout);
             return 0;
         }
-        if (arg.rfind("--", 0) != 0) {
-            if (paths.size() == 2) return bad_usage(format(C::sam_unexpected_argument, {arg}));
+        if (arg.empty() || arg[0] != '-') {
+            if (paths.size() == 2) return app::unexpected_argument(arg);
             paths.push_back(arg);
             continue;
         }
-        if (i + 1 >= argc) return bad_usage(format(C::sam_flag_needs_value, {arg}));
+        if (!known_option(arg)) return app::unknown_option(arg);
+        if (i + 1 >= argc) return app::missing_value(arg);
         const std::string v = argv[++i];
         char* end = nullptr;
         const long n = std::strtol(v.c_str(), &end, 10);
@@ -81,7 +84,7 @@ int spirula_export_main(int argc, char** argv) {
         else if (arg == "--sog-version" && number && (n == 2 || n == 3)) o.sog_version = int(n);
         else if (arg == "--sh-palette" && number && n >= 1 && n <= 64 * 4096) o.sh_palette = int(n);
         else if (arg == "--disc-thickness" && is_real && real > 0 && real <= 1) o.disc_thickness = float(real);
-        else return bad_usage(format(C::sam_unknown_option, {arg + " " + v}));
+        else return app::unexpected_argument(arg + " " + v);
     }
     if (paths.size() != 2) {
         usage(stderr);

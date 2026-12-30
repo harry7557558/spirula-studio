@@ -111,13 +111,13 @@ trainer's Basic Options shows **Use dataset depth maps** (off by default; on
 sets `depth_supervision_weight` to the preset's value, or 0.05) and **Use
 dataset normal maps** (on by default); unticking zeroes the weight.
 
-Which network makes them is `--model`: Spirula geometry (the default, ~0.2 s
-an image, a 156 MB download; it reads fisheye and distorted frames as they are,
-where the others see undistorted or split faces), MoGe-2 (~0.4 s), Metric3D v2,
-or Marigold v2, whose detail is the finest by a margin and which takes seconds an
-image and an 11 GB install built from 45 GB streamed once (`spirula geometry
---install marigold-v2`, or the GUI's download button). `src/marigold/README.md`
-and `src/ssnet/README.md` have their numbers.
+Which network makes them is `--model`: Spirula geometry (the default, base,
+~0.2 s an image and a 156 MB download, or small, 46 MB; it reads fisheye and
+distorted frames as they are, where the others see undistorted or split faces),
+MoGe-2 (~0.4 s), Metric3D v2, or Marigold v2, whose detail is the finest by a
+margin and which takes seconds an image and an 11 GB install built from 45 GB
+streamed once (`spirula geometry --install marigold-v2`, or the GUI's download
+button). `src/marigold/README.md` and `src/ssnet/README.md` have their numbers.
 
 ### Primary GPU and Additional GPUs
 
@@ -264,8 +264,9 @@ for its alpha.
 
 A dataset the GUI built writes `masks/` in the `segment_and_ignore`
 convention: 0 for what the mask prompt matched, 128 for what its "Hide from
-the reconstruction only" prompt matched (the 360-camera preset's `sky;
-cloud`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
+the reconstruction only" prompt matched (the sky, in the 360-camera preset,
+whose Spirula mask base model also removes what lies outside the lens), 255
+elsewhere. SfM, COLMAP (through a binary copy) and dense
 matching drop the 128 band whatever else they keep; `spirula sfm
 --mask-segment-only` drops nothing else. Training reads 128 as keep, and so
 still learns the sky, unless `--mask-mode segment_and_ignore` trains it as
@@ -278,18 +279,23 @@ datasets may carry a `feature_masks/` that nothing reads.
 A segment is trained as empty space, and what shows through it is the
 background (`background_mode`: `black`, `color` or `skybox`).
 `preserve_background` decides whether its colour is supervised too, which is
-what trains a skybox on the sky. Left unset it is on only with a skybox, and
-for `segment` only under a transparency draw too (where the skybox shows
-nowhere else). `black` and `color` cannot learn, so forcing it on there only
-pulls splats into the segment against its empty target; with it off, masked
-eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
+what trains a skybox on the sky. Left unset it is on only with a skybox, in
+`segment` and `segment_and_ignore` alike. `black` and `color` cannot learn, so
+forcing it on there only pulls splats into the segment against its empty
+target; with it off, masked eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
 and normals are never read on a segment.
 `background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
 a background that changes every step behind everything else -- kept and
 ignored pixels -- so half-transparent splats cost more; a segment keeps
 `background_mode`. `pseudorandom` suppresses harder than `noise`, `random`
-more gently. The viewer has no mask: `rgb` shows the draw as flat grey, or
-`background_mode` when the run trains segments, and `rgb_raw` the step's draw.
+more gently. In `ignore` mode or with masks off nothing is a segment, so the
+draw would hide a `color` or `skybox` everywhere: there the draw is ignored,
+with a warning in the log, and the GUI hides the option. With `black` it always
+applies. Under a draw with segments, `color` and `black` train alike unless
+`preserve_background` is on or images carry alpha, which is composited onto the
+color; a `skybox` still trains on the segments. The viewer has no mask: `rgb`
+shows the draw as flat grey, or `background_mode` when the run trains segments,
+and `rgb_raw` the step's draw.
 
 The decoded mask is a byte of flags per pixel: bit 0 says the colour is
 supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a
@@ -308,8 +314,11 @@ The CLI flag is `--seed-pointcloud lidar.ply`. Left empty, it picks the
 dataset's newest dense cloud (any point-cloud PLY under `dense/`, [dense.md](dense.md)) when
 there is one; `sparse` always keeps the format's own cloud. In the GUI, Basic
 Options shows a **Starting points** choice only when the dataset has a dense
-cloud or a seed is already set: **Dense cloud**, **Sparse points** or **Other
-PLY file** with a file picker. Otherwise the flag is under All Options. Switching built-in training presets preserves
+cloud, was aligned to a laser scan, or a seed is already set: **Dense cloud**,
+**Sparse points** or **Other PLY file** with a file picker. A dataset aligned
+to a scan shows **LiDAR points** (the scan's, which its model holds) and
+**SfM points** (the reconstruction's own, kept as `lidar/sfm_points.ply`)
+instead of Sparse points. Otherwise the flag is under All Options. Switching built-in training presets preserves
 this selection, and the GUI warns when resume, a Gaussian PLY or random
 initialization bypasses it.
 
@@ -1570,7 +1579,12 @@ does.
 | `--sensor-dir D` | where the sensor logs and manifest go |
 | `--topic-model T=M,...` | a camera's lens model by topic or folder (`pano=equirectangular`), for its track and the manifest |
 
-LiDAR topics are listed and not used yet. Masking during extraction is not
+A bag's raw LiDAR is followed into `lidar/<bag>.ply` and its track
+(`--lidar-topic`, `--lidar-imu-topic`; `none` leaves it out), and with `--slam`
+the camera is posed by it; a bag with a LiDAR and no camera is a scan of its
+own, and several such bags with no pictures are merged into one cloud,
+`lidar/merged.ply` ([notes/lidar-slam.md](notes/lidar-slam.md)). `--start` and
+`--end` keep the same part of the LiDAR as of the cameras. Masking during extraction is not
 offered for a bag; mask the extracted frames. The timing rules, the rig test
 and the calibration conversion are in docs/notes/rosbag.md.
 
@@ -1676,6 +1690,17 @@ filled from four or more neighbours on one surface (a straight edge has three,
 so a silhouette does not creep into the sky). Normals are taken from that depth
 with the engine's own stencil (`points_to_normal`), in the camera's OpenCV
 frame, facing it.
+
+`MapRenderer` draws them on the inference layer's device
+(`scandepth/ScanDepthGpu.h`, Vulkan) when the build has that layer
+(`SS_BUILD_SAM`) and 12 bytes a drawn point, 24 a map pixel and 512 MB to spare
+fit its free memory: under 600 MB for the points and maps of a full 40M-point
+draw. Otherwise, or once the device fails, they are drawn on the CPU; the log
+says which, and `SS_SCAN_CPU=1` forces the latter. The two agree but for points
+that single precision puts in the pixel beside: on four real scans at most
+0.04% of pixels are drawn by one alone and 0.09% are over 1 mm apart.
+`scan_depth_gpu_test` holds them together for every lens model. Timings are in
+[the alignment notes](notes/lidar-alignment.md#speed-of-the-maps).
 
 The maps are 1600 px on the long side, so every face of one camera shares a
 size and batches without the trainer resampling across the holes. Depth is

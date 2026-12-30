@@ -140,9 +140,12 @@ inline void apply_mask_boundary_offset_in_place(uint8_t* mask, int h, int w,
     const bool grow = offset_px > 0.0f;
     squared_distance_to(mask, h, w, grow ? 1 : 0, d2.get(), threads);
 
-    for (size_t i = 0; i < (size_t)h * w; ++i)
-        mask[i] = grow ? (mask[i] || std::sqrt(d2[i]) <= offset_px)
-                       : (mask[i] && std::sqrt(d2[i]) >= -offset_px);
+    const float* d = d2.get();
+    spirula::parallel_for((int64_t)h * w, [&](int64_t lo, int64_t hi) {
+        for (int64_t i = lo; i < hi; ++i)
+            mask[i] = grow ? (mask[i] || std::sqrt(d[i]) <= offset_px)
+                           : (mask[i] && std::sqrt(d[i]) >= -offset_px);
+    }, threads, 128 * 1024);
 }
 
 }  // namespace edt

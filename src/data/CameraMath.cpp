@@ -77,6 +77,7 @@ bool undistort_lens(double u, double v, int tier, const float* d, double out[2])
         double rx = f[0] - u, ry = f[1] - v, inv = 1/det;
         qx -= ( J[3]*rx - J[2]*ry)*inv;
         qy -= (-J[1]*rx + J[0]*ry)*inv;
+        if (rx*rx + ry*ry < 1e-24) break;   // the step just taken was the last that counts
     }
     if (!std::isfinite(qx) || !std::isfinite(qy)) return false;
     double J[4], f[2];

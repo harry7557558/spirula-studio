@@ -62,8 +62,8 @@ image pair: the inliers, how many pairs were candidates and how many have been
 verified, so a front end can tell "not reached yet" from "found nothing"),
 rewritten at most every 1.5 s and renamed into place so a reader never sees
 half of one. It is off unless asked for, and it exists so a
-front end can show a run rather than tail it — the GUI passes it to its own
-child and polls the two files (`src/sfm/core/Progress.h`,
+front end can show a run rather than tail it — the GUI gives its worker one
+and polls its snapshots (`src/sfm/core/Progress.h`,
 `src/app/gui/SfmProgress.h`). Nothing in the pipeline reads them back.
 
 The `map` box is one incremental reconstruction of the whole capture by default.
@@ -252,6 +252,11 @@ slam/        the camera tracker extraction runs before choosing frames:
                one chunk), Slips (where a map's unit changed under it),
                InertialAlign, LensSearch, Trajectory (its output, and the
                file) -- docs/notes/slam-pass.md
+lidar/       a bag's raw LiDAR followed into a track and a cloud: Odometry
+               (the filter), Thin and KdForest (thinning and neighbours by
+               range), ImuMount, Loops, DenseCloud, LidarSlam (the pass),
+               RigFit (a camera on the LiDAR), ShapeFit (a model or a scan
+               placed by shape) -- docs/notes/lidar-slam.md
 shaders/     common/ (Real, df, dmath, linalg, camera, loss), ba/, sift/, match/
 tests/       one executable per file
 ```

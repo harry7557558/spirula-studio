@@ -1,6 +1,9 @@
 #include "sam/pipeline/PostProcess.h"
 
+#include "nn/core/Parallel.h"
+
 #include <algorithm>
+#include <cstdint>
 #include <vector>
 
 namespace sam {
@@ -135,17 +138,32 @@ void resolve_overlaps(std::vector<Detection>& dets) {
 }
 
 void mask_bounding_box(const Mask& mask, Box& box) {
-    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
-    for (size_t i = 0; i < mask.data.size(); ++i) {
-        if (mask.data[i] <= 127) continue;
-        const float x = (float)(int)(i % (size_t)mask.width);
-        const float y = (float)(int)(i / (size_t)mask.width);
-        x0 = std::min(x0, x);
-        y0 = std::min(y0, y);
-        x1 = std::max(x1, x);
-        y1 = std::max(y1, y);
+    const int w = mask.width;
+    const int h = w > 0 ? (int)(mask.data.size() / (size_t)w) : 0;
+    if (h <= 0) return;
+    // Each row's first and last set pixel, then the extremes: a frame-sized mask
+    // per detection, so rows run in parallel.
+    std::vector<int> first((size_t)h, -1), last((size_t)h, -1);
+    nn::parallel_for(h, [&](int64_t lo, int64_t hi) {
+        for (int64_t y = lo; y < hi; ++y) {
+            const uint8_t* row = mask.data.data() + (size_t)y * w;
+            int a = 0, b = w - 1;
+            while (a < w && row[a] <= 127) ++a;
+            if (a == w) continue;
+            while (row[b] <= 127) --b;
+            first[(size_t)y] = a;
+            last[(size_t)y] = b;
+        }
+    }, /*min_chunk=*/64);
+    int x0 = w, y0 = -1, x1 = -1, y1 = -1;
+    for (int y = 0; y < h; ++y) {
+        if (first[(size_t)y] < 0) continue;
+        if (y0 < 0) y0 = y;
+        y1 = y;
+        x0 = std::min(x0, first[(size_t)y]);
+        x1 = std::max(x1, last[(size_t)y]);
     }
-    if (x0 <= x1) box = Box{x0, y0, x1, y1};
+    if (y0 >= 0) box = Box{(float)x0, (float)y0, (float)x1, (float)y1};
 }
 
 Box cxcywh_to_xyxy(float cx, float cy, float w, float h, int img_w, int img_h) {

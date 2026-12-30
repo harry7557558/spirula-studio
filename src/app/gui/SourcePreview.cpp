@@ -298,9 +298,9 @@ void SourcePreview::destroy_gl() {
     _cloud_attached = false;
 }
 
-void SourcePreview::set_gpu(bool allowed, bool have_ffmpeg) {
+void SourcePreview::set_gpu(bool allowed, bool have_ffmpeg, const std::string& ffmpeg_exe) {
     _gate->allowed = allowed;
-    _video.set_fallback(have_ffmpeg);
+    _video.set_fallback(have_ffmpeg, ffmpeg_exe);
 }
 
 void SourcePreview::yield_gpu() {
@@ -318,6 +318,18 @@ std::optional<PreviewFrame> SourcePreview::selected_frame() const {
     PreviewFrame f;
     if (_in.kind == PreviewInput::Kind::Video) {
         f.index = _video.current_frame();
+        return f;
+    }
+    if (_in.kind == PreviewInput::Kind::Bag) {
+        // Only a camera the bag writes has a clock Try the mask knows.
+        const bool sweeps = _in.bag_scan && _bag_camera >= 0 &&
+                            _in.bag_scan->topics[(size_t)_bag_camera].role == spirula::rosbag::Role::Lidar;
+        const int camera = !sweeps ? _bag_camera
+                           : _bag_on_sensor_clock && !_bag_chosen.empty() ? _bag_chosen[0] : -1;
+        if (std::find(_bag_chosen.begin(), _bag_chosen.end(), camera) == _bag_chosen.end())
+            return std::nullopt;
+        f.index = _video.current_frame();
+        f.camera = bag_folder_of(camera);
         return f;
     }
     const int i = _photos.selected();
@@ -517,7 +529,9 @@ SourcePreview::Result SourcePreview::draw(float height, double* clip_start, doub
         const std::shared_ptr<const SensorData> sd = _sensors.data();
         // What it shows first, then its sensors, then what to take from it.
         std::vector<std::pair<Tab, const spirula::i18n::Msg*>> tabs;
-        if (_in.bag_scan && !_in.bag_scan->cameras().empty()) tabs.push_back({Tab::Frames, &pmsg::tab_frames});
+        if (_in.bag_scan && !_in.scan_bag && !_in.bag_scan->cameras().empty())
+            tabs.push_back({Tab::Frames, &pmsg::tab_frames});
+        else if (_in.bag_scan && !_in.bag_scan->lidars().empty()) tabs.push_back({Tab::Frames, &pmsg::tab_sweeps});
         if (sd && sd->error.empty() && SensorView::reads_video() && (sd->has_gps || sd->has_imu))
             tabs.push_back({Tab::Sensors, &pmsg::tab_sensors});
         tabs.push_back({Tab::Details, &pmsg::tab_details});

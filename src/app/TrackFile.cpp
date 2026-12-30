@@ -144,6 +144,8 @@ bool read_track_live(const std::string& track_file, std::vector<TrackLivePicture
     status.fps = tr.fps;
     status.lenses = (int)tr.lenses.size();
     status.calibrated = tr.lens_from_file;
+    // A LiDAR's own sweeps have no lens; cameras posed by one do.
+    status.lidar = !tr.ranged ? 0 : tr.lenses.empty() ? 1 : 2;
     status.done = true;
     read_map(track_map_file(track_file), chunks, status);
 

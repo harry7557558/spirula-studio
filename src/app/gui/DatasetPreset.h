@@ -58,9 +58,11 @@ inline constexpr int kNumDatasetPresets =
 
 bool is_dataset_preset_name(const std::string& name);
 
-// Apply one over whatever `s` already holds. False for an unknown name, which
-// leaves `s` alone.
-bool dataset_apply_preset(DatasetSettings& s, const std::string& name);
+enum class DatasetPresetApply { Full, RefreshCapture };
+
+// Apply a built-in preset. A 360 capture refresh preserves the masking settings.
+bool dataset_apply_preset(DatasetSettings& s, const std::string& name,
+                          DatasetPresetApply mode = DatasetPresetApply::Full);
 
 // The settings alone, as the JSON object a preset file nests them in -- what a
 // dataset's own record keeps (DatasetRecord.h). Reading sanitizes.

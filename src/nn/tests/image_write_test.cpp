@@ -1,12 +1,15 @@
 // nn::save_image / save_gray_png and sam::save_mask_png must fail when the
-// file write fails, and must write the same bytes stb encodes when it does not.
+// file write fails, and must write the bytes their encoder makes when it does not.
 // Writes fail through a named pipe whose server closes unread on Windows, and
 // RLIMIT_FSIZE on POSIX; both let fopen succeed, as a full disk or dropped share does.
 
+#include "core/PngWrite.h"
+#include "external/stb_image.h"
 #include "external/stb_image_write.h"
 #include "nn/io/Image.h"
 #include "sam/Sam.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -122,7 +125,7 @@ int main() {
             for (size_t i = 0; i < rgb.data.size(); ++i) rgb.data[i] = mask.data[i / 3] ^ (uint8_t)i;
 
             std::vector<uint8_t> want_gray, want_png, want_jpg;
-            stbi_write_png_to_func(append, &want_gray, side, side, 1, mask.data.data(), side);
+            want_gray = png::encode(mask.data.data(), side, side, 1, 8, 2, png::Filter::Sub);
             stbi_write_png_to_func(append, &want_png, side, side, 3, rgb.data.data(), side * 3);
             stbi_write_jpg_to_func(append, &want_jpg, side, side, 3, rgb.data.data(), 90);
 
@@ -130,6 +133,12 @@ int main() {
             const std::string at = " at " + std::to_string(side) + " px";
             require(sam::save_mask_png(mask, gray.string()) && read_all(gray) == want_gray,
                     "mask PNG bytes" + at);
+            int gw = 0, gh = 0, gc = 0;
+            uint8_t* back = stbi_load(gray.string().c_str(), &gw, &gh, &gc, 1);
+            const bool same = back && gw == side && gh == side &&
+                              std::equal(mask.data.begin(), mask.data.end(), back);
+            stbi_image_free(back);
+            require(same, "mask PNG decodes to the mask" + at);
             require(nn::save_image(rgb, png.string(), -1) && read_all(png) == want_png,
                     "RGB PNG bytes" + at);
             require(nn::save_image(rgb, jpg.string(), 90) && read_all(jpg) == want_jpg,
