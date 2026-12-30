@@ -2400,12 +2400,6 @@ SS_MSG(metric_loss,
     KO("손실"), DE("Verlust"), FR("Perte"), ES("Pérdida"),
     PT("Perda"), IT("Perdita"), NL("Verlies"), RU("Потери"), TR("Kayıp"));
 
-SS_MSG(metric_loss_log,
-    EN("Loss (log)"), JA("損失 (対数)"), ZH_HANS("损失 (对数)"), ZH_HANT("損失 (對數)"),
-    KO("손실 (로그)"), DE("Verlust (log)"), FR("Perte (log)"), ES("Pérdida (log)"),
-    PT("Perda (log)"), IT("Perdita (log)"), NL("Verlies (log)"), RU("Потери (лог)"),
-    TR("Kayıp (log)"));
-
 SS_MSG(status_metrics,
     EN("splats: {0}   psnr: {1}   ssim: {2}   loss: {3}"),
     JA("スプラット: {0}   psnr: {1}   ssim: {2}   損失: {3}"),
