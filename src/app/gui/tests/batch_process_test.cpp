@@ -663,10 +663,19 @@ static void fixed_rig_sampling() {
     gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
     SS_CHECK(prep.video_fps == 2.0f && prep.sharp_window == 1);
     SS_CHECK(!prep.track_camera && !prep.adaptive_fps);
+    SS_CHECK(gui::video_sampling(prep, prep.inputs[1]).track && gui::video_sampling(prep, prep.inputs[3]).track);
     SS_CHECK(gui::input_fps(prep, prep.inputs[0]) == 2.0f);
     SS_CHECK(gui::input_fps(prep, prep.inputs[2]) == 2.0f);
+    SS_CHECK(!gui::shared_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared).any());
+
+    prep.inputs[1].track = prep.inputs[3].track = -1;
+    prep.inputs[1].motion = gui::kMotionFirstShared;
+    prep.inputs[2].track = 1;
+    gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
     SS_CHECK(gui::input_fps(prep, prep.inputs[1]) == 4.0f);
     SS_CHECK(gui::input_fps(prep, prep.inputs[3]) == 4.0f);
+    SS_CHECK(gui::video_sampling(prep, prep.inputs[3]).motion == gui::kMotionFirstShared);
+    SS_CHECK(!gui::video_sampling(prep, prep.inputs[2]).adaptive());
 
     prep.video_fps = 0.0f;
     gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);

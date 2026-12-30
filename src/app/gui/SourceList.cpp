@@ -649,43 +649,21 @@ void normalize_source_lenses(std::vector<PrepInput>& sources,
 }
 
 
-void normalize_source_fps(std::vector<PrepInput>& sources, float& video_fps) {
-    for (PrepInput& s : sources) {
-        if (!s.is_video) continue;
-        if (s.fps != 0.0f) video_fps = std::max(s.fps, 0.0f);
-        if (!(video_fps >= 0.0f)) video_fps = 2.0f;
-        s.fps = 0.0f;
-        break;
-    }
-}
-
 void fix_rig_video_sync(std::vector<PrepInput>& sources, PrepJob& prep, int rig_id) {
     const auto videos = shared_rig_videos(sources, prep, rig_id);
     if (videos.empty()) return;
     prep.sharp_window = 1;
-    prep.track_camera = false;
-    prep.adaptive_fps = false;
-    if (!shared_rig_video_sync(sources, prep, rig_id).mismatched_fps) return;
-
-    std::vector<float> rates;
-    rates.reserve(sources.size());
-    for (size_t i = 0; i < sources.size(); ++i)
-        rates.push_back(input_fps(sources, prep.video_fps, i));
+    std::vector<VideoSampling> want;
+    for (size_t i = 0; i < sources.size(); ++i) want.push_back(video_sampling(sources, prep, i));
+    float fps = 0.0f;
+    for (size_t i : videos)
+        if (!(fps > 0.0f)) fps = want[i].fps;
     for (size_t i : videos) {
-        if (rates[i] <= 0.0f) continue;
-        const float target = rates[i];
-        for (size_t row : videos) rates[row] = target;
-        break;
+        want[i].track = false;
+        want[i].motion = kMotionOff;
+        want[i].fps = fps;
     }
-    float above = std::max(prep.video_fps, 0.0f);
-    for (size_t i = 0; i < sources.size(); ++i) {
-        PrepInput& in = sources[i];
-        if (std::binary_search(videos.begin(), videos.end(), i) ||
-            (in.is_video && in.fps == 0.0f && rates[i] != above))
-            in.fps = rates[i] == above ? 0.0f : rates[i] > 0.0f ? rates[i] : kFpsEveryFrame;
-        if (in.fps != 0.0f) above = std::max(in.fps, 0.0f);
-    }
-    normalize_source_fps(sources, prep.video_fps);
+    set_video_samplings(sources, prep, want);
 }
 
 
@@ -777,7 +755,7 @@ void apply_capture_order(const std::vector<PrepInput>& sources, ColmapJob& colma
 
 void apply_capture_defaults(std::vector<PrepInput>& sources, SfmJob& sfm,
                             ColmapJob& colmap) {
-    normalize_source_fps(sources, sfm.prep.video_fps);
+    normalize_video_sampling(sources, sfm.prep);
     if (sources.empty()) return;
     apply_pano_read(sources, sfm.prep.pano);
     const bool dual = is_dual_lens(sources[0]) ||

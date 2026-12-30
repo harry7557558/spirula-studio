@@ -149,7 +149,7 @@ void usage() {
     para(H::cmd_video);
     std::fprintf(stderr, "\n");
 
-    line("extract <video> [options]");
+    line("extract <video...> [options]");
     para(H::cmd_extract);
     for (const std::string& l : spirula::i18n::wrap(
              spirula::i18n::format(H::cmd_extract_more, {prog}), 76))

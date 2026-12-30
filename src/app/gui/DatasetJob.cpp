@@ -222,6 +222,7 @@ void GuiApp::sync_dataset_jobs() {
     prep.resume = _resume;
     prep.video_fps = _sfm_job.prep.video_fps;
     prep.adaptive_fps = _sfm_job.prep.adaptive_fps;
+    prep.adaptive_group = _sfm_job.prep.adaptive_group;
     prep.adaptive_range = _sfm_job.prep.adaptive_range;
     prep.track_camera = _sfm_job.prep.track_camera;
     prep.track_overlap = _sfm_job.prep.track_overlap;
@@ -273,7 +274,10 @@ void GuiApp::sync_dataset_jobs() {
     _colmap_job.inference_devices = prep.inference_devices;
     _colmap_job.video_fps = prep.video_fps;
     _colmap_job.adaptive_fps = prep.adaptive_fps;
+    _colmap_job.adaptive_group = prep.adaptive_group;
     _colmap_job.adaptive_range = prep.adaptive_range;
+    _colmap_job.track_camera = prep.track_camera;
+    _colmap_job.track_overlap = prep.track_overlap;
     _colmap_job.sharp_window = prep.sharp_window;
     _colmap_job.skip_blurry = prep.skip_blurry;
     _colmap_job.blur_px = prep.blur_px;

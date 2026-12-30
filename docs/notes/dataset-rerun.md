@@ -50,9 +50,11 @@ runs.
 The fields are a step's *inputs*, normalized so that the same output gives the
 same fields however the panel was arranged:
 
-- Frames: per input that writes images, its path, rate and source identity
-  (and, with the adaptive rate on, a row that states the rate above it as its
-  own: it is measured alone rather than sharing that row's budget);
+- Frames: per input that writes images, its path, source identity and, unless
+  it is on SLAM, rate. How a video is chosen otherwise is listed where it
+  departs from the first: off SLAM (`track_camera`), another overlap, a
+  steady rate, a motion budget of its own (`own_motion_budget`) or the row
+  whose group it joins (`motion_group`);
   the decoder, selection and unwrap settings only when a video is there to
   use them. Source identity covers the photo inventory or video and any
   file-backed video LUT (details below). Photos already gathered are kept

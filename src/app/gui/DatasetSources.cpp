@@ -91,7 +91,7 @@ void GuiApp::refresh_sources() {
         guess_source_rigs(_sources, /*force=*/false);
     }
     normalize_source_lenses(_sources, _sfm_job.camera_model);
-    normalize_source_fps(_sources, _sfm_job.prep.video_fps);
+    normalize_video_sampling(_sources, _sfm_job.prep);
     normalize_source_luts(_sources);
 
     // The output folder follows the input until the user takes it over --
@@ -514,35 +514,6 @@ std::string clip_clock(double s) {
     return b;
 }
 
-// The rate box's text, with the unit; "0 fps" is every frame. A row following
-// the one above shows the caret the lens column uses for the same idea.
-// The rate column beside each video, wide enough for "12.5 fps" and "N/A fps".
-constexpr float kFpsFieldW = 84.0f;
-
-std::string fps_label(float fps) {
-    char b[32];
-    std::snprintf(b, sizeof b, "%g fps", (double)std::max(fps, 0.0f));
-    return b;
-}
-
-// And back: a number is a rate, with or without the unit typed back, and 0 is
-// every frame. Nothing readable is nullopt.
-std::optional<float> parse_fps(const std::string& text) {
-    const char* first = text.c_str();
-    char* end = nullptr;
-    const double v = std::strtod(first, &end);
-    if (end == first || !(v >= 0.0)) return std::nullopt;
-    return (float)v;
-}
-
-// The row whose box holds the dataset's own rate: it has nothing above it to
-// follow, so it is never a caret.
-size_t first_video_row(const std::vector<PrepInput>& sources) {
-    for (size_t i = 0; i < sources.size(); i++)
-        if (sources[i].is_video) return i;
-    return sources.size();
-}
-
 }  // namespace
 
 void GuiApp::draw_dataset_source() {
@@ -598,56 +569,7 @@ void GuiApp::draw_dataset_source() {
         ImGui::SameLine();
         if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         {
-            // The rate lives beside the video it describes rather than in the
-            // settings below, so a list of clips reads as the one decision it
-            // usually is.
             ImGui::SameLine();
-            if (s.is_video && _sfm_job.prep.track_camera) {
-                // Tracked, no rate is read. The one typed stays, for when it is off.
-                std::string na = dmsg::fps_na.get();
-                ImGui::BeginDisabled(true);
-                ImGui::SetNextItemWidth(px(kFpsFieldW));
-                ui::InputTextRaw("##fps", &na);
-                ImGui::EndDisabled();
-                ui::help_on_hover_disabled(dmsg::fps_na_help);
-                ImGui::SameLine();
-            } else if (s.is_video) {
-                ImGui::BeginDisabled(dataset_locked(Stage::Frames));
-                ImGui::SetNextItemWidth(px(kFpsFieldW));
-                // The first video's box IS the dataset's rate -- that is what a
-                // preset carries and what every item of a batch starts from --
-                // so its own `fps` stays 0 and the rest follow it.
-                const bool head = i == first_video_row(_sources);
-                if (_fps_text.size() != _sources.size()) {
-                    _fps_text.assign(_sources.size(), std::string());
-                    _fps_editing = -1;
-                }
-                std::string& text = _fps_text[i];
-                if (_fps_editing != (int)i)
-                    text = head ? fps_label(_sfm_job.prep.video_fps)
-                                : s.fps == 0.0f ? std::string("^") : fps_label(s.fps);
-                ui::InputTextRaw("##fps", &text);
-                if (ImGui::IsItemActive()) _fps_editing = (int)i;
-                else if (_fps_editing == (int)i) _fps_editing = -1;
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    const std::optional<float> v = parse_fps(text);
-                    // An unreadable answer leaves a head row's rate alone and
-                    // is the caret below it. A number, even the rate above,
-                    // is the row's own rate and its own adaptive group.
-                    if (head) {
-                        if (v) _sfm_job.prep.video_fps = *v;
-                    } else {
-                        s.fps = !v ? 0.0f : *v > 0.0f ? *v : kFpsEveryFrame;
-                    }
-                    edited = true;
-                }
-                ui::help_on_hover(head ? (_sfm_job.prep.adaptive_fps
-                                              ? dmsg::frames_per_second_help_adaptive
-                                              : dmsg::frames_per_second_help)
-                                       : dmsg::video_fps_this_one_help);
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-            }
             ImGui::BeginDisabled(dataset_locked(Stage::Features));
             if (ui::ToggleButton(dmsg::source_sequential, &s.sequential))
                 apply_capture_order(_sources, _colmap_job);

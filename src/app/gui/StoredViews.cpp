@@ -266,18 +266,20 @@ void StoredViews::list_tracks(const StoredViewsJob& job) {
         pass->order = (int)job.captures.size();
         std::vector<fs::path> others;
         fs::path mine;
-        bool numbered = false;
+        bool numbered = false, stale = false;
         for (size_t i = 0; i < job.captures.size(); i++) {
             const PrepCapture& c = job.captures[i];
             if (!fs::equivalent(track_file(job.workspace, c.subdir), f, ec)) {
                 if (!c.subdir.empty()) others.push_back(images / c.subdir);
                 continue;
             }
+            stale = std::find(job.untracked.begin(), job.untracked.end(), c.subdir) != job.untracked.end();
             pass->order = (int)i;
             if (const fs::path name = fs::path(c.path).filename(); !name.empty()) pass->name = name.string();
             mine = images / c.subdir;
             numbered = c.source_indices();
         }
+        if (stale) continue;
         std::string error;
         if (app::read_track_live(pass->file, numbered ? kept_pictures(mine, others, _stop)
                                                       : std::vector<app::TrackLivePicture>{},

@@ -557,6 +557,7 @@ private:
     void draw_source_lut(size_t input);
     void draw_sensor_toggles(PrepInput& s);
     void draw_dataset_basics();       // the four or five knobs a beginner needs
+    void draw_frame_table();          // how each video's frames are chosen
     void draw_source_cameras();       // one lens per input, when there are several
     void draw_rig_kinds(const std::vector<CameraGroup>& groups,
                         const std::vector<std::string>& names);
@@ -1215,11 +1216,6 @@ private:
     SourceProbe _source_probe;
     mutable BagProbe _bag_probe;   // a ROS bag's scan, kept for the session; asking queues it
     bool _source_probes_ready = true;
-    // The rate box's text per row, kept while it is being typed into: what is
-    // in the model is a number or nothing, and the box shows a caret for the
-    // nothing (draw_dataset_source).
-    std::vector<std::string> _fps_text;
-    int _fps_editing = -1;
     // The screen's "Advanced" header as last drawn. What a beginner should not
     // have to read -- an input's LUT, starting focal, rig -- shows in place only
     // while it is open, so the input list is never drawn twice.

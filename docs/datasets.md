@@ -1199,21 +1199,51 @@ The CLI waits for the command and returns the reconstruction's exit status.
 One frame every `skip` source frames, the sharpest of a window of `keep`
 around each (`app/FrameExtract.h`). Both decoders use the same selection
 windows and source-frame naming; CPU and GPU sharpness scores can choose
-different near ties. The GUI's rate is **per input**: `PrepInput::fps`
-overrides the job's rate for that video.
+different near ties.
 
-The rate is a column of the input list rather than a field in the settings, so
-it sits beside the video it describes. The first video's box holds the
-dataset-wide rate -- that is what a preset carries and what every item of a
-batch starts from, and it is why the box is there even for a lone video; every
-row below it shows `^`, the convention the lens column already uses, so a dozen
-clips off one camera stay one decision. Typing the rate above back into a `^`
-row returns it to following (`normalize_source_fps`).
-The rows on one rate are also one **budget** when the rate is adaptive: they
-are measured together and spaced against one view-change-per-frame, so of two
-clips at "2 fps" the one that walks briskly gets the denser frames and the one
-shot from a bench gets fewer. Each still keeps its own rate bounds. Rows
-measured by different models are NOT one budget -- see below.
+**Each video says how its own frames are chosen**, by a rate (optionally adapted
+to its motion) or by SLAM. In the GUI that is the **Frames to keep** table under
+Settings, a row per video:
+
+| column | |
+|---|---|
+| Choose by | Frame rate, or SLAM ("Tracking the camera" below) |
+| FPS | frames per second of video; 0 keeps every frame |
+| Adapt to motion | Off, On its own, or a group: the videos of one group share their frames ("Adaptive spacing" below) |
+| SLAM overlap | the view each kept frame shares with the next, as 0.8 or 80 |
+
+A row below the first may follow the one above, shown as `^`, so the first row is
+the dataset-wide setting and a dozen clips off one camera stay one decision. It
+is also what a preset carries and what every item of a batch starts from. Each
+column follows the last row above that *uses* it: a rate typed into a row that
+is on SLAM now reaches nobody. "Same for all videos" clears every row back to
+`^`. The videos of a synchronized rig have to agree on all of it, which the
+rig's own warning offers to do.
+
+`video_sampling()` (`app/gui/DatasetPrep.h`) is the one answer to what a row
+comes to; the first video's values are `PrepJob`'s, the others' are on
+`PrepInput`.
+
+On the command line, options before the first `--for` are for every video and
+those after a `--for` for the videos it names:
+
+```sh
+spirula sam extract walk.mp4 pan.mp4 drone.mp4 -o data/images \
+    --fps 2 --adaptive --for drone.mp4 --slam --for pan.mp4 --fps 1
+spirula sfm auto --manifest data/manifest.yaml -o data
+```
+
+`walk` and `pan` share one adaptive budget at 2 and 1 fps and `drone` is followed
+by SLAM. Each video's frames go to `data/images/<video>/`, its track to
+`data/tracks/<video>.track`, and `data/manifest.yaml` states the tracks, the
+files that carry sensors and the rigs of `--sync` videos for the reconstruction;
+a manifest already there keeps everything else it says. `--for`
+takes several names, and `*` and `?`. In one, `--fps`, `--skip` or `--adaptive`
+takes its videos off a `--slam` given for all. A ROS bag is extracted in a run
+of its own.
+
+On a multi-video rerun, successful extraction replaces the numbered frame
+images for each video in its output folder and any `camN` subfolders.
 
 A workspace records what its frames were extracted with
 (`.spirula-dataset.json`, docs/notes/dataset-rerun.md). A re-run whose answer
@@ -1331,7 +1361,7 @@ than inferred from BT.709/BT.2020 tags. See docs/notes/log-luts.md.
 
 ### Tracking the camera
 
-`--slam` (the GUI: "Track the camera (SLAM)") goes further than spacing by
+`--slam` (the GUI: "SLAM" in the Frames to keep table) goes further than spacing by
 motion: it follows the camera through the whole video first and keeps frames
 by **overlap**, one number between 0 and 1 (`--slam-overlap`, 0.8): the share
 of its view each kept frame has in common with the next. A frame is kept once
@@ -1379,10 +1409,11 @@ the "Camera track" view, under either decoder.
 
 ### Adaptive spacing
 
-`--adaptive` (the GUI: "Adapt the rate to the motion") spaces the kept frames
+`--adaptive` (the GUI: "Adapt to motion") spaces the kept frames
 by how much the **view** changed instead of by how much time passed. The rate
 asked for becomes the average; the realized rate stays within `--adaptive-range`
-either side of it, and the frame count comes out the same.
+(the GUI: "Motion spread") either side of it, and the frame count comes out the
+same.
 
 `app/FrameMotion.h` measures it. A grid of about 500 points is tracked between
 small grey frames by pyramidal Lucas-Kanade, one global model is fitted to the
@@ -1443,6 +1474,16 @@ The price is that a flat clip shot from a bench can no longer hand its frames
 to a 360 that is walking. Nothing makes those two numbers comparable: turning
 is free on a sphere and is most of the cost on a flat frame, so there is no
 scale factor between them to find.
+
+Within one scale, the videos of a **group** are measured together and spaced
+against one view-change-per-frame, so of two clips at 2 fps the one that walks
+briskly gets the denser frames and the one shot from a bench fewer. Their rates
+need not agree. The budget is the frames all of them asked for, and a rate is a
+video's weight in it: for the same motion, 4 fps keeps twice the frames of 2 fps
+(`MotionPlanInput::rate`). Each still keeps its own bounds. A group is a letter
+in the GUI, like a rig's, and `--adaptive-group` on the command line; a dataset
+from when typing a rate made the group reads as those groups
+(`group_motion_by_rate`).
 
 What does NOT change the cost is the source resolution. Every source is reduced
 to the same grey frame before anything is tracked (`motion_frame_size`), which
@@ -1539,8 +1580,8 @@ EXIF.
 `--skipped-dir <dir>` writes the frames left out there instead of dropping them,
 and `--report <csv>` lists every chosen frame with its width, blur and verdict.
 
-In the GUI, "Skip blurry frames" sits under "Adapt the rate to the motion" and,
-while it is on, shows its settings whatever Advanced says: the threshold in
+In the GUI, "Skip blurry frames" sits under the Frames to keep table and, while
+it is on, shows its settings whatever Advanced says: the threshold in
 pixels, the neighbour rule, the similarity threshold (part of the same switch),
 whether to keep the skipped frames, and "Set by hand", which pauses the run
 once the frames are out so the threshold is set in the **Sharpness** view while

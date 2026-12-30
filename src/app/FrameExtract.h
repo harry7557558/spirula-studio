@@ -57,6 +57,7 @@ struct FrameExtractJob : FrameLook {
 
     // Selection
     int   skip = 1;                // write one frame every n source frames
+    float fps = 0.0f;              // ... or at this rate, of the file's own; 0 = by `skip`
     int   keep = -1;               // sharpest of the last n; -1 = round(skip/2)
     int   max_frames = 0;          // 0 = no cap
     int   quality = 95;            // JPEG quality; outside 0..100 writes PNG
@@ -106,7 +107,6 @@ struct FrameExtractJob : FrameLook {
     std::vector<int64_t> plan;
 
     BagSelect bag;
-    float bag_fps = 0.0f;          // target rate per group; 0 uses skip
     std::string image_subdir;     // image_dir relative to the dataset image root, for anchors
 
     // Masking. Empty model = no masks.
@@ -130,6 +130,7 @@ struct FrameExtractStats {
     int64_t decoded = 0, measured = 0, written = 0, analyzed = 0;
     int64_t blurry = 0, similar = 0; // chosen frames PickRule left out
     int    tracks = 1;
+    bool   square = false;           // ... each as tall as wide, as a dual fisheye's two are
     int    encoder_threads = 0;
     int    write_failures = 0;
     std::string manifest;            // a bag's manifest.yaml (app/BagDecode.h); "" otherwise

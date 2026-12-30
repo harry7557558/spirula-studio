@@ -41,6 +41,7 @@ struct StageProgress {
 struct ScanRow {
     std::string name;
     bool video = false;
+    bool shown = true;          // false for a video spaced without measuring it
     int64_t frames = 0;         // source frames, or photographs
     bool started = false;       // false for a row this run will not measure
     float done = 0.0f;          // 0..1 through the measuring pass

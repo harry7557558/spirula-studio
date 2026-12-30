@@ -35,6 +35,9 @@ struct StoredViewsJob {
     bool matrix = false, model = false;
     // The videos the frames were cut from, which name the tracks.
     std::vector<PrepCapture> captures;
+    // Of those, the folders whose frames went by a rate: a track there is an
+    // earlier run's.
+    std::vector<std::string> untracked;
 };
 
 class StoredViews {

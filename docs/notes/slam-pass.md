@@ -1,8 +1,8 @@
 # The SLAM pass: following the camera before reconstructing
 
-Written 2026-11-27, revised 2026-12-03. Status: **implemented, off by default** ("Track the
-camera (SLAM)" on the dataset screen, `spirula sam extract --slam`). This note
-is the design, what each part measured, and what is still open.
+Written 2026-11-27, revised 2026-12-03. Status: **implemented, off by default**, set per
+video ("SLAM" under "Frames to keep" on the dataset screen, `spirula sam extract
+--slam`). This note is the design, what each part measured, and what is still open.
 
 ## 1. What it is for
 
@@ -12,7 +12,7 @@ somewhere else. Reconstruction from extracted frames alone has two problems
 with it:
 
 - **Which frames.** A fixed rate keeps too many where the camera stood and
-  too few where it rushed. "Adapt the rate to the motion" redistributes a
+  too few where it rushed. "Adapt to motion" redistributes a
   budget, but the budget is still a rate somebody has to choose.
 - **Which place.** Two frames of look-alike corridors match as well as two
   frames of one corridor, and an incremental mapper that believes the match
@@ -1277,8 +1277,8 @@ the matches bear out. So:
   solve a loop pass -- nineteen solves for a stretch of 715 images -- it
   cost as much an image as registering them one by one (30 a second).
 
-**Which chunks are gone by at all** is a setting (`--track-use`, "Use in
-mapping" beside Overlap): `all`, the default; `none`, the run as if nothing
+**Which chunks are gone by at all** is a setting (`--track-use`, "Use SLAM
+tracks" under Advanced > Mapping): `all`, the default; `none`, the run as if nothing
 had been tracked, the lens the track found apart; `firm`; and `auto` --
 firm chunks, and any other in which no slip of scale was found (section 2:
 speed and depth stepping together fourfold). A slip is drift detected, not

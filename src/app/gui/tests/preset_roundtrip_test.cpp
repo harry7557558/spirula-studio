@@ -74,6 +74,7 @@ static void test_dataset_preset() {
     s.sfm.prep.flip_found_masks = true;
     s.sfm.prep.video_fps = 5.5f;
     s.sfm.prep.adaptive_fps = true;
+    s.sfm.prep.adaptive_group = gui::kMotionOwn;
     s.sfm.prep.adaptive_range = 2.5f;
     s.sfm.prep.sharp_window = 7;
     s.sfm.prep.skip_blurry = true;
@@ -220,6 +221,7 @@ static void test_dataset_preset() {
     CHECK_EQ(b.sfm.prep.flip_found_masks, s.sfm.prep.flip_found_masks);
     CHECK_EQ(b.sfm.prep.video_fps, s.sfm.prep.video_fps);
     CHECK_EQ(b.sfm.prep.adaptive_fps, s.sfm.prep.adaptive_fps);
+    CHECK_EQ(b.sfm.prep.adaptive_group, s.sfm.prep.adaptive_group);
     CHECK_EQ(b.sfm.prep.adaptive_range, s.sfm.prep.adaptive_range);
     CHECK_EQ(b.sfm.prep.sharp_window, s.sfm.prep.sharp_window);
     CHECK_EQ(b.sfm.prep.skip_blurry, s.sfm.prep.skip_blurry);
@@ -426,6 +428,7 @@ static void test_sanitize() {
     s.sfm.matcher = 1;          // LightGlue without a learned frontend
     s.sfm.prep.sharp_window = -3;
     s.sfm.prep.adaptive_range = 0.1f;
+    s.sfm.prep.adaptive_group = 0;
     s.mask.threshold = 4.0f;
     s.mask.box_threshold = -2.0f;
     s.colmap.matcher = 0;
@@ -436,6 +439,7 @@ static void test_sanitize() {
     CHECK_EQ(s.sfm.matcher, 0);
     CHECK(s.sfm.prep.sharp_window >= 1);
     CHECK(s.sfm.prep.adaptive_range >= 1.0f);
+    CHECK_EQ(s.sfm.prep.adaptive_group, gui::kMotionOwn);
     CHECK(s.mask.threshold <= 1.0f);
     CHECK(s.mask.box_threshold >= 0.0f);
     CHECK(s.colmap.matcher >= 1);

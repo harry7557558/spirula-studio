@@ -488,6 +488,9 @@ std::string encode_record_inputs(RecordInputView in, const std::string& workspac
         }
         w.field("subdir", s.subdir);
         w.field("fps", s.fps);
+        if (s.is_video) w.field("motion", s.motion);
+        if (s.track != 0) w.field("track", s.track);
+        if (s.track_overlap > 0.0f) w.field("track_overlap", s.track_overlap);
         if (s.clipped()) {
             w.field("clip_start", s.clip_start);
             w.field("clip_end", s.clip_end);
@@ -641,6 +644,12 @@ RecordInputs decode_record_inputs(const JsonValue& v,
             }
             s.subdir = text(r, "subdir");
             s.fps = (float)r.get_double("fps", 0.0);
+            out.has_motion = out.has_motion || r.find("motion");
+            s.motion = std::clamp((int)r.get_double("motion", 0.0), kMotionOff,
+                                  kMotionFirstShared + kRigShared - 1);
+            s.track = std::clamp((int)r.get_double("track", 0.0), -1, 1);
+            if (const float share = (float)r.get_double("track_overlap", 0.0); share > 0.0f)
+                s.track_overlap = std::clamp(share, kTrackOverlapLow, kTrackOverlapHigh);
             s.clip_start = r.get_double("clip_start", 0.0);
             s.clip_end = r.get_double("clip_end", 0.0);
             s.active_lens = (int)r.get_double("active_lens", -1.0);

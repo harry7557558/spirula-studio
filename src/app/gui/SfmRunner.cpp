@@ -555,14 +555,13 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
         c.telemetry = spirula::relative_to_dir(pc.path, ws);
         c.fps = pc.fps;
         c.time_offset = pc.time_offset;
-        // The track tracked extraction left; only frames named by source index fit it.
-        if (job.prep.track_camera && pc.source_indices()) {
-            const std::string track = track_file(ws, pc.subdir);
-            std::error_code ec;
-            if (fs::exists(track, ec)) c.track = spirula::relative_to_dir(track, ws);
-        }
         for (const PrepInput& in : job.prep.inputs)
             if (in.is_video && in.path == pc.path && in.subdir == pc.subdir) {
+                // The track extraction left; only frames named by source index fit it.
+                const std::string track = track_file(ws, pc.subdir);
+                std::error_code ec;
+                if (pc.source_indices() && video_sampling(job.prep, in).track && fs::exists(track, ec))
+                    c.track = spirula::relative_to_dir(track, ws);
                 c.imu = in.use_imu;
                 c.gps = in.use_gps;
                 c.lens = !in.pano360.is_fisheye();
@@ -637,7 +636,7 @@ void SfmRunner::append_bag_captures(const SfmJob& job, const PrepInput& in, sfm:
         c.imu = c.imu && in.use_imu;
         c.gps = c.gps && in.use_gps;
         c.lens = c.lens && in.bag.calibration;
-        if (!job.prep.track_camera) c.track.clear();
+        if (!video_sampling(job.prep, in).track) c.track.clear();
         man.captures.push_back(std::move(c));
     }
 }
@@ -982,7 +981,7 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
         argv.push_back("--sensor-gauge");
         argv.push_back(sfm_pick(kSfmSensorGauge, job.sensor_gauge, 2));
     }
-    if (job.prep.track_camera && job.track_use != 3) {
+    if (tracks_any(job.prep.inputs, job.prep) && job.track_use != 3) {
         argv.push_back("--track-use");
         argv.push_back(sfm_pick(kSfmTrackUse, job.track_use, 3));
     }

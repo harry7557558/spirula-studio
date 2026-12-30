@@ -108,6 +108,7 @@ struct RecordInputs {
     std::vector<PrepInput> rows;
     std::vector<MaskClick> clicks;
     std::vector<bool> has_stencil;
+    bool has_motion = false;   // false for a record from before PrepInput::motion
     std::optional<RecordedScans> scans;
 };
 struct RecordInputView {

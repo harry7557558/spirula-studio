@@ -368,7 +368,8 @@ std::string plan_key_label(const std::string& key) {
         {"exif_attitude", &dmsg::sfm_exif_attitude},
         {"masks_for_features", &dmsg::mask_for_features},
         {"decoder", &dmsg::use_ffmpeg}, {"adaptive_fps", &dmsg::adaptive_fps},
-        {"own_motion_budget", &dmsg::adaptive_fps},
+        {"own_motion_budget", &dmsg::adaptive_fps}, {"motion_group", &dmsg::adaptive_fps},
+        {"fps", &dmsg::frames_col_fps},
         {"adaptive_range", &dmsg::adaptive_range},
         {"track_camera", &dmsg::track_camera}, {"track_overlap", &dmsg::track_overlap},
         {"track_use", &dmsg::track_use},
@@ -673,7 +674,7 @@ void GuiApp::restore_record_rows(const DatasetRecord& rec) {
         _mask.current_object = 0;
     }
     normalize_source_lenses(_sources, _sfm_job.camera_model);
-    normalize_source_fps(_sources, _sfm_job.prep.video_fps);
+    normalize_video_sampling(_sources, _sfm_job.prep);
 }
 
 }  // namespace gui

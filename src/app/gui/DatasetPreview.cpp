@@ -237,8 +237,9 @@ PreviewInput GuiApp::source_preview_input() {
         in.bag_error = b.error;
         in.bag_progress = b.progress;
         in.bag_select = s.bag;
-        in.kept_fps = _sfm_job.prep.track_camera ? -1.0f : input_fps(_sources, _sfm_job.prep.video_fps, (size_t)i);
-        in.tracking = _sfm_job.prep.track_camera;
+        const VideoSampling sampling = video_sampling(_sources, _sfm_job.prep, (size_t)i);
+        in.kept_fps = sampling.track ? -1.0f : sampling.fps;
+        in.tracking = sampling.track;
         in.clip_locked = dataset_busy();
         return in;
     }
@@ -253,10 +254,10 @@ PreviewInput GuiApp::source_preview_input() {
     in.pano_orient = input_pano(_sfm_job.prep.pano, s);
     in.mask_dir = s.mask_dir;
     in.mask_flipped = _use_found_masks && _flip_found_masks;
-    in.kept_fps = input_fps(_sources, _sfm_job.prep.video_fps, (size_t)i);
+    const VideoSampling sampling = video_sampling(_sources, _sfm_job.prep, (size_t)i);
     // Tracked, the frames are chosen by overlap: no rate predicts their number.
-    if (_sfm_job.prep.track_camera) in.kept_fps = -1.0f;
-    in.tracking = _sfm_job.prep.track_camera;
+    in.kept_fps = sampling.track ? -1.0f : sampling.fps;
+    in.tracking = s.is_video && sampling.track;
     if (s.is_video) {
         const TelemetryInfo t = _telemetry.get(s.path, true);
         if (t.done) in.file_lenses = t.lenses;
@@ -490,6 +491,7 @@ void GuiApp::draw_scan_view(float h) {
     const ImU32 keep = ImGui::GetColorU32(kOk);
     const ImU32 veil = ImGui::GetColorU32(ImGuiCol_WindowBg, 0.55f);
     for (const ScanRow& r : rows) {
+        if (!r.shown) continue;
         ui::TextRaw(r.name);
         ImGui::SameLine();
         if (!r.video)
@@ -897,6 +899,9 @@ void GuiApp::load_stored_views() {
                          std::any_of(frames.fields.begin(), frames.fields.end(),
                                      [](const StepField& f) { return f.key == "track_camera"; });
     if (tracked) job.tracks = &_track_views.set();
+    for (const StepField& f : frames.fields)
+        if (f.key == "track_camera" && f.value == "off")
+            job.untracked.push_back(f.scope == "." ? std::string() : f.scope);
     job.scans = &_track_views.set();
     job.captures = frames.captures;
     // An interrupted step has its inputs and no captures yet; the form's may be another dataset's.

@@ -574,6 +574,14 @@ void GuiApp::draw_sfm_advanced(bool locked) {
          {dmsg::mapper_global, smsg::mapper_global_help}});
     sfm_options_fold(_sfm_job, dmsg::sfm_mapper_options, sfm_mapper_options(_sfm_job.mapper),
                      _mapper_filter);
+    if (tracks_any(_sources, _sfm_job.prep)) {
+        ImGui::SetNextItemWidth(px(kFieldW));
+        ui::ComboWithHelp(dmsg::track_use, &_sfm_job.track_use, dmsg::track_use_help,
+                          {{dmsg::track_use_none, dmsg::track_use_none_help},
+                           {dmsg::track_use_firm, dmsg::track_use_firm_help},
+                           {dmsg::track_use_auto, dmsg::track_use_auto_help},
+                           {dmsg::track_use_all, dmsg::track_use_all_help}});
+    }
 
     draw_lens_table();
 

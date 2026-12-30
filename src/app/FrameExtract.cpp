@@ -31,6 +31,9 @@
 #include "sam/Sam.h"
 #include "sfm/core/Exif.h"
 #include "sfm/core/Telemetry.h"
+#ifdef SS_HAVE_VIDEO
+#include "video/Video.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -185,6 +188,22 @@ bool pick_decoder(const FrameExtractJob& job, const FrameExtractSinks& sinks,
         }
     }
     return use_ffmpeg(job, sinks, d, why, error);
+}
+
+// A rate asked for, as this file's spacing.
+bool apply_rate(FrameExtractJob& job, const Decoder& d, bool keep_given, std::string& error) {
+    if (!(job.fps > 0)) return true;
+    double source = d.facts.fps;
+#ifdef SS_HAVE_VIDEO
+    if (d.builtin) {
+        video::VideoProbe probe;
+        if (!video::probe_video(job.input, probe, error)) return false;
+        source = probe.fps;
+    }
+#endif
+    job.skip = frame_skip(job.fps, source > 1.0 ? source : 30.0);
+    if (!keep_given) job.keep = (int)(0.5 * job.skip + 0.5);
+    return true;
 }
 
 // A grey scan through whichever decoder `d` is; a built-in one that cannot
@@ -342,14 +361,16 @@ private:
 
 }  // namespace
 
-bool scan_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
+bool scan_motion(const FrameExtractJob& job_in, const FrameExtractSinks& sinks,
                  MotionPlanInput& out, FrameExtractStats& stats,
                  std::string& error) {
     error.clear();
     if (cancelled(sinks, error)) return false;
+    FrameExtractJob job = job_in;
     if (!sam::freeze_device(job.device, error)) return false;
     Decoder d;
     if (!pick_decoder(job, sinks, d, error)) return false;
+    if (!apply_rate(job, d, job.keep >= 0, error)) return false;
     const int n = (int)d.sizes.size();
     stats.tracks = n;
     return measure_motion(job, sinks, d, job.track >= 0 ? job.track : 0, n, out,
@@ -714,8 +735,8 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
     // The job as one group's frames are spaced: by the bag's rate where one was asked for.
     auto group_job = [&](const BagTracks& g) {
         FrameExtractJob gj = job;
-        if (gj.bag_fps > 0) {
-            gj.skip = frame_skip(gj.bag_fps, g.fps);
+        if (gj.fps > 0) {
+            gj.skip = frame_skip(gj.fps, g.fps);
             gj.slam_fallback = gj.skip;
             if (!keep_given) gj.keep = (int)(0.5 * gj.skip + 0.5);
             if (!gj.slam) gj.keep = std::min(gj.keep, gj.skip);
@@ -1223,7 +1244,7 @@ bool extract_frames(const FrameExtractJob& job_in, const FrameExtractSinks& sink
         return extract_bag(job, keep_given, sinks, stats, error);
 
     Decoder dec;
-    if (!pick_decoder(job, sinks, dec, error)) return false;
+    if (!pick_decoder(job, sinks, dec, error) || !apply_rate(job, dec, keep_given, error)) return false;
     std::shared_ptr<const CubeLut> lut;
     if (!job.lut.empty()) {
         lut = cube_lut_cached(job.lut, error);
@@ -1266,6 +1287,9 @@ bool extract_frames(const FrameExtractJob& job_in, const FrameExtractSinks& sink
         for (int i = 0; i < (int)dec.sizes.size(); ++i) tracks.push_back(i);
     }
     stats.tracks = (int)tracks.size();
+    stats.square = std::all_of(tracks.begin(), tracks.end(), [&](int t) {
+        return dec.sizes[(size_t)t].first == dec.sizes[(size_t)t].second;
+    });
 
     const int ffmpeg_rotate = job.rotate;
 #ifdef SS_HAVE_VIDEO

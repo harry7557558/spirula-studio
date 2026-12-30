@@ -129,16 +129,21 @@ void GuiApp::write_run_settings(std::ofstream& f) {
     line("keep_intermediate", cfg_str(j.keep_intermediate));
     line("ba_cpu", cfg_str(j.ba_cpu));
     line("force_external_decode", cfg_str(j.prep.force_external_decode));
-    line("video_fps", cfg_str(j.prep.video_fps));
-    line("adaptive_fps", cfg_str(j.prep.adaptive_fps));
-    if (j.prep.adaptive_fps) line("adaptive_range", cfg_str(j.prep.adaptive_range));
-    line("track_camera", cfg_str(j.prep.track_camera));
-    if (j.prep.track_camera) line("track_overlap", cfg_str(j.prep.track_overlap));
-    if (j.prep.track_camera) line("track_use", std::to_string(j.track_use));
-    for (const PrepInput& s : _sources)
-        if (s.is_video && s.fps != 0.0f)
-            line("video_fps:" + (s.subdir.empty() ? s.path : s.subdir),
-                 cfg_str(std::max(s.fps, 0.0f)));
+    bool adapts = false;
+    for (size_t i = 0; i < _sources.size(); i++) {
+        const PrepInput& s = _sources[i];
+        if (!s.is_video) continue;
+        const VideoSampling v = video_sampling(_sources, j.prep, i);
+        adapts = adapts || v.adaptive();
+        std::string text = v.track ? "slam, overlap " + cfg_str(v.overlap)
+                           : v.every_frame() ? "every frame" : cfg_str(v.fps) + " fps";
+        if (v.adaptive())
+            text += v.motion < kMotionFirstShared ? ", adaptive"
+                                                  : ", adaptive " + rig_letter(v.motion - kMotionFirstShared);
+        line("video_frames:" + (s.subdir.empty() ? s.path : s.subdir), text);
+    }
+    if (adapts) line("adaptive_range", cfg_str(j.prep.adaptive_range));
+    if (tracks_any(_sources, j.prep)) line("track_use", std::to_string(j.track_use));
     for (size_t i = 0; i < _sources.size(); i++)
         if (const std::string lut = input_lut(_sources, i); _sources[i].is_video && !lut.empty())
             line("video_lut:" + (_sources[i].subdir.empty() ? _sources[i].path : _sources[i].subdir),

@@ -332,8 +332,8 @@ levelled and closed.
 
 ## 8. With a camera
 
-When the camera is tracked too (`--slam`, "Track the camera" on the dataset
-screen) the bag is taken as one rigid, synchronized rig, with each camera's
+When the camera is tracked too (`--slam`, "SLAM" in the dataset screen's Frames
+to keep table) the bag is taken as one rigid, synchronized rig, with each camera's
 place and clock offset to find. Nothing is assumed of how a camera is
 mounted except that it is near the LiDAR.
 

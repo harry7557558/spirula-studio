@@ -104,7 +104,10 @@ struct ColmapJob {
     // Video extraction
     float video_fps = 2.0f;              // kept frames per second
     bool adaptive_fps = false;           // see PrepJob
+    int adaptive_group = kMotionFirstShared;
     float adaptive_range = 4.0f;
+    bool track_camera = false;
+    float track_overlap = 0.8f;
     int sharp_window = 3;                // pick sharpest of N candidates (1 = off)
     bool skip_blurry = false;
     float blur_px = 8.0f;

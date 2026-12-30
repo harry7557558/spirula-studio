@@ -93,10 +93,8 @@ bool sources_look_equirect(const std::vector<PrepInput>& sources,
 void normalize_source_lenses(std::vector<PrepInput>& sources,
                              std::string& camera_model);
 
-// The same for the kept frame rate: "^" is a per-input 0, and the first VIDEO
-// row's rate lives in `video_fps` (0 = every frame), which is what a preset
-// saves. A row stating the rate above it stays: it is its own adaptive group.
-void normalize_source_fps(std::vector<PrepInput>& sources, float& video_fps);
+// Gives the separate videos of a rig one fixed rate and no selection of their
+// own, so their frames pair up. The other videos keep how theirs are chosen.
 void fix_rig_video_sync(std::vector<PrepInput>& sources, PrepJob& prep, int rig_id);
 
 // And the LUT: a row choosing what automatic would give it anyway goes back to

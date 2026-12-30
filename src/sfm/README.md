@@ -1205,7 +1205,7 @@ the rival's) to read such a spot from the log.
 ## Camera tracks
 
 A track is what following the camera through a video left behind
-(`spirula sam extract --slam`, "Track the camera (SLAM)" in Spirula Studio;
+(`spirula sam extract --slam`, "SLAM" under "Frames to keep" in Spirula Studio;
 `docs/notes/slam-pass.md`): a pose for every frame it could follow, in
 **chunks**, each a stretch tracked without a break in a frame of its own --
 metres with +Z up where the video carries an accelerometer. It reaches a run

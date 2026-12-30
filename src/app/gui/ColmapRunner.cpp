@@ -250,8 +250,9 @@ void ColmapRunner::take_reconstruction(ColmapJob& job) {
     const std::string workspace = job.workspace;
     const bool resume = job.resume;
     const float fps = job.video_fps;
-    const bool adaptive = job.adaptive_fps;
-    const float range = job.adaptive_range;
+    const bool adaptive = job.adaptive_fps, tracked = job.track_camera;
+    const int group = job.adaptive_group;
+    const float range = job.adaptive_range, overlap = job.track_overlap;
     const int sharp = job.sharp_window, maxf = job.max_frames;
     const bool skip_blurry = job.skip_blurry;
     const float blur_px = job.blur_px;
@@ -264,7 +265,10 @@ void ColmapRunner::take_reconstruction(ColmapJob& job) {
     job.resume = resume;
     job.video_fps = fps;
     job.adaptive_fps = adaptive;
+    job.adaptive_group = group;
     job.adaptive_range = range;
+    job.track_camera = tracked;
+    job.track_overlap = overlap;
     job.sharp_window = sharp;
     job.skip_blurry = skip_blurry;
     job.blur_px = blur_px;
@@ -454,7 +458,10 @@ PrepJob ColmapRunner::prep_job(const ColmapJob& job) {
     pj.inference_devices = job.inference_devices;
     pj.video_fps = job.video_fps;
     pj.adaptive_fps = job.adaptive_fps;
+    pj.adaptive_group = job.adaptive_group;
     pj.adaptive_range = job.adaptive_range;
+    pj.track_camera = job.track_camera;
+    pj.track_overlap = job.track_overlap;
     pj.sharp_window = job.sharp_window;
     pj.skip_blurry = job.skip_blurry;
     pj.blur_px = job.blur_px;
