@@ -62,6 +62,11 @@ struct Constraint {
     Coefficients d01{}, d12{};
 };
 
+inline bool usablePinhole(const Camera& c) {
+    return !c.isFisheye() && !c.isSpherical() && c.focal() > 0 &&
+           std::isfinite(c.focal()) && std::isfinite(c.cx) && std::isfinite(c.cy);
+}
+
 inline bool decompose(const Mat3& F, const Camera& a, const Camera& b, Constraint& c) {
     const Mat3 K0{a.focal() / focal_scale, 0, a.cx, 0, a.focal() / focal_scale, a.cy, 0, 0, 1};
     const Mat3 K1{b.focal() / focal_scale, 0, b.cx, 0, b.focal() / focal_scale, b.cy, 0, 0, 1};
@@ -134,9 +139,7 @@ inline FocalGraphResult calibrateFocalGraph(const std::map<uint32_t, Camera>& ca
     std::vector<uint32_t> ids;
     std::map<uint32_t, size_t> index;
     for (const auto& item : cameras) {
-        if (item.second.isFisheye() || item.second.isSpherical() ||
-            !(item.second.focal() > 0) || !std::isfinite(item.second.focal()) ||
-            !std::isfinite(item.second.cx) || !std::isfinite(item.second.cy)) continue;
+        if (!usablePinhole(item.second)) continue;
         index[item.first] = ids.size();
         ids.push_back(item.first);
     }
@@ -240,6 +243,7 @@ inline FocalGraphResult calibrateFocalGraph(const std::map<uint32_t, Camera>& ca
             damping = std::max(1e-12, damping * 0.5);
             if (change < opt.tolerance) break;
         } else {
+            if (damping >= 1e12) break;
             damping = std::min(1e12, damping * 4);
         }
     }
@@ -285,8 +289,8 @@ inline FocalGraphResult calibrateViewGraph(
         throw std::invalid_argument("view graph calibration: input counts differ");
     bool has_unknown = false;
     for (const auto& item : cameras)
-        has_unknown = has_unknown || (!fixed.count(item.first) && !item.second.isFisheye() &&
-                                     !item.second.isSpherical());
+        has_unknown = has_unknown || (!fixed.count(item.first) &&
+                                      focal_graph_detail::usablePinhole(item.second));
     if (!has_unknown) return calibrateFocalGraph(cameras, fixed, {}, options);
     std::vector<FocalGraphEdge> estimated(db.pairs.size());
     std::vector<uint8_t> valid(db.pairs.size(), 0);
@@ -297,6 +301,7 @@ inline FocalGraphResult calibrateViewGraph(
     std::mutex progress_mutex;
     size_t done = 0;
     auto worker = [&] {
+        std::vector<Vec2> p1, p2;
         for (size_t i = next.fetch_add(1); i < db.pairs.size() && !cancel::requested();
              i = next.fetch_add(1)) {
             auto estimate = [&] {
@@ -308,9 +313,10 @@ inline FocalGraphResult calibrateViewGraph(
                 const uint32_t ca = camera_ids[pair.image1], cb = camera_ids[pair.image2];
                 const auto a = cameras.find(ca), b = cameras.find(cb);
                 if (a == cameras.end() || b == cameras.end() ||
-                    (fixed.count(ca) && fixed.count(cb)) || a->second.isFisheye() ||
-                    b->second.isFisheye() || a->second.isSpherical() || b->second.isSpherical()) return;
-                std::vector<Vec2> p1, p2;
+                    (fixed.count(ca) && fixed.count(cb)) ||
+                    !focal_graph_detail::usablePinhole(a->second) ||
+                    !focal_graph_detail::usablePinhole(b->second)) return;
+                p1.clear(); p2.clear();
                 p1.reserve(pair.matches.size()); p2.reserve(pair.matches.size());
                 for (const FeatureMatch& match : pair.matches) {
                     if (match.idx1 >= features[pair.image1].keypoints.size() ||
@@ -323,6 +329,7 @@ inline FocalGraphResult calibrateViewGraph(
                 TwoViewOptions opt = geometry;
                 opt.estimate_homography = false;
                 opt.recover_pose = false;
+                if (!opt.ransac.check_interrupt) opt.ransac.check_interrupt = cancel::check;
                 opt.ransac.max_error *= 0.5 * (features[pair.image1].pixelScale() +
                                                features[pair.image2].pixelScale());
                 const TwoViewGeometry g = estimateTwoView(p1, p2, opt);
@@ -331,7 +338,12 @@ inline FocalGraphResult calibrateViewGraph(
                 estimated[i] = {ca, cb, g.F};
                 valid[i] = 1;
             };
-            estimate();
+            // Worker threads must unwind locally so cancel::check() rethrows after join.
+            try {
+                estimate();
+            } catch (const Cancelled&) {
+                break;
+            }
             if (progress) {
                 std::lock_guard<std::mutex> lock(progress_mutex);
                 progress(++done, db.pairs.size());
