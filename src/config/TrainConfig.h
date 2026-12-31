@@ -221,6 +221,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, random_init_center, "camera-median", "splats", "expert", "camera-median|camera-focus|camera-mean|origin") \
     X(std::string, random_init_spread, "median", "splats", "expert", "median|mean") \
     X(float, random_init_std, 1.0f, "splats", "expert", "")                  \
+    X(bool, stereo_init, false, "splats", "advanced", "")                   \
+    X(int, stereo_init_max_points, 256000, "splats", "advanced", "")        \
+    X(int, stereo_init_anchors, 28, "splats", "expert", "")                 \
                                                                              \
     /* ==== detail -- how many splats there are and where they go ==== */    \
     X(std::string, quality, "medium", "detail", "basic", "low|medium|high|ultra") \
@@ -483,6 +486,7 @@ struct TrainConfig {
     X(load_depths) X(load_normals) X(relative_scale) \
     X(cap_max) X(random_init) X(random_init_fraction) X(random_init_distribution) \
     X(random_init_center) X(random_init_spread) X(random_init_std) \
+    X(stereo_init) X(stereo_init_max_points) X(stereo_init_anchors) \
     X(roi_region) \
     /* end */
 

@@ -2045,6 +2045,34 @@ SS_MSG(random_init_drawn,
     TR("Rastgele çekilen başlangıç noktaları: {0} -- {2} çevresinde {1}, "
        "standart sapmalar {3} (--random-init {4})"));
 
+SS_MSG(stereo_init_added,
+    EN("Stereo seed points added: {0} from {1} anchor(s) across {2} pinhole "
+       "training view(s) ({3} s)"),
+    JA("ステレオ初期点を追加: {0} 個（{2} 枚のピンホール学習画像中 {1} 基準、"
+       "{3} 秒）"),
+    ZH_HANS("已追加立体匹配初始点：{0} 个（{2} 张针孔训练视图中的 {1} 个基准，"
+            "{3} 秒）"),
+    ZH_HANT("已追加立體匹配初始點：{0} 個（{2} 張針孔訓練視圖中的 {1} 個基準，"
+            "{3} 秒）"),
+    KO("스테레오 초기 점 추가: {0}개 (핀홀 학습 뷰 {2}장 중 기준 {1}개, "
+       "{3}초)"),
+    DE("Stereo-Startpunkte hinzugefügt: {0} aus {1} Anker(n) über {2} "
+       "Pinhole-Trainingsansicht(en) ({3} s)"),
+    FR("Points stéréo ajoutés : {0} depuis {1} ancre(s) sur {2} vue(s) "
+       "pinhole d'entraînement ({3} s)"),
+    ES("Puntos estéreo añadidos: {0} de {1} ancla(s) en {2} vista(s) "
+       "pinhole de entrenamiento ({3} s)"),
+    PT("Pontos estéreo adicionados: {0} de {1} âncora(s) em {2} vista(s) "
+       "pinhole de treino ({3} s)"),
+    IT("Punti stereo aggiunti: {0} da {1} ancora/e su {2} vista/e pinhole "
+       "di training ({3} s)"),
+    NL("Stereobeginpunten toegevoegd: {0} uit {1} anker(s) over {2} "
+       "pinhole-trainingsbeeld(en) ({3} s)"),
+    RU("Добавлено стерео-точек: {0} из {1} опорных видов среди {2} "
+       "pinhole-кадров обучения ({3} с)"),
+    TR("Stereo başlangıç noktası eklendi: {2} pinhole eğitim görünümünden "
+       "{1} çapa ile {0} nokta ({3} sn)"));
+
 SS_MSG(ppisp_exif_exposure,
     EN("PPISP exposure initialized from EXIF ({0} of {1} photos)"),
     JA("PPISP の露出を EXIF から初期化しました（{1} 枚中 {0} 枚）"),
