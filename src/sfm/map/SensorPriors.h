@@ -452,6 +452,25 @@ public:
         return out;
     }
 
+    // Uses st.X as settled by handedness so rolled or upside-down lenses agree with true up.
+    bool gravityUp(uint32_t img, Vec3& u) const override {
+        if (!opt_.up || level_off_ || !has(img)) return false;
+        std::lock_guard<std::mutex> lk(mu_);
+        const SensorGroupState& st = groups_[(size_t)grp_[img]];
+        if (!st.ok || st.fit.degenerate) return false;
+        const SensorTimeline& tl = *caps_[(size_t)st.capture].timeline;
+        if (!tl.hasUp()) return false;
+        const UpVote v = tl.upAt(time(img), 0.25, st.sign);
+        if (!v.ok) return false;
+        const Vec3 up = mul(st.X, v.up);
+        const double n = up.norm();
+        if (!(n > 1e-12) || !std::isfinite(up.x) || !std::isfinite(up.y) || !std::isfinite(up.z))
+            return false;
+        u = up * (1.0 / n);
+        return true;
+    }
+    void disableLevel() override { level_off_ = true; }
+
     bool position(uint32_t img, Vec3& p) const override {
         if (!opt_.gps || !has(img)) return false;
         std::lock_guard<std::mutex> lk(mu_);
@@ -638,7 +657,9 @@ private:
             SensorGroupState& st = groups_[g];
             if (!st.ok || st.gravity) continue;
             std::vector<UpVote> up;
-            for (size_t k : by_group[g]) up.push_back(frames[k].up);
+            for (size_t k : by_group[g])
+                if (frames[k].up.ok) up.push_back(frames[k].up);
+            if (up.empty()) continue;
             st.X = settleExtrinsicSign(st.X, up, *caps_[(size_t)st.capture].timeline, st.sign);
         }
         UpConsensus up;
@@ -794,6 +815,7 @@ private:
     SensorFactorStats stats_;
     mutable GeoOrigin enu_origin_;
     mutable bool enu_origin_ok_ = false;
+    std::atomic<bool> level_off_{false};
     mutable std::mutex mu_;
 };
 

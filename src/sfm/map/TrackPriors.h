@@ -760,6 +760,9 @@ public:
         u = mul(placed_[img].pose.R, Vec3{0, 0, 1});
         return true;
     }
+    bool gravityUp(uint32_t img, Vec3& u) const override {
+        return base_ && base_->gravityUp(img, u);
+    }
     void disableLevel() override {
         if (base_) base_->disableLevel();
     }
