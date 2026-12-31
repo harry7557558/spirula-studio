@@ -11,7 +11,13 @@ the incremental seed search and trial reconstruction, except for a fisheye
 without a supplied focal, which view-graph calibration cannot refine. The incremental
 correspondence graph and per-feature mapping state are allocated at refinement,
 after global initialization has released its temporary buffers.
-Relative poses are re-estimated using those intrinsics. Rotation averaging
+Relative poses are re-estimated using those intrinsics: pairs use the calibrated
+five-point essential solver when both cameras are calibrated and seven-point
+otherwise. Here, "calibrated" includes supplied or EXIF focal priors, spherical
+cameras, and focals estimated from the matches by view-graph calibration, not
+only exact intrinsics. (`sfm-quality-experiments.md` advised against EXIF-based
+five-point activation for verification and seeding; global relative-pose
+estimation uses it after view-graph calibration.) Rotation averaging
 initializes from a spanning forest ranked by triangle consistency and inlier
 count, then solves L1 regression through ADMM followed by Geman--McClure IRLS over coupled
 geodesic updates and rejects inconsistent edges. Components are solved
@@ -50,6 +56,10 @@ of GLOMAP. Its current limits matter when choosing a test capture:
 - Large-scene validation is limited to the capture comparison below and synthetic
   tests. The reduced system still includes points, and fp32 arithmetic may limit
   precision.
+- Calibrated five-point relative-pose estimation is slower than seven-point: on
+  four timed captures (before restoring the original refit, which cuts 20--31%
+  off the stage), the stage took 8--25x longer and whole mapping runs 14--44%
+  longer. Very large captures have not been timed yet.
 - View-graph calibration only adjusts focal length for pinhole-family cameras;
   it has not been validated on real captures or against GLOMAP. Planar and
   panoramic pairs use rotation-only RANSAC first, then calibrated homography
