@@ -162,7 +162,7 @@ trade-off that sources without shared tracks do not take.
 ## Image-feature reuse
 
 The [Lichtfeld densification plugin](https://github.com/shadygm/Lichtfeld-Densification-Plugin)'s
-[matcher](https://github.com/shadygm/Lichtfeld-Densification-Plugin/blob/main/core/matcher.py)
+[matcher](https://github.com/shadygm/Lichtfeld-Densification-Plugin/blob/d5869f6d50ada9b9b3ba243667b7f848c461ab1c/core/matching/roma.py)
 computes reference DINO features once and reuses them for each neighbor.
 Spirula's session has an equivalent optional cached entry into the same native
 FP32 pipeline: immutable working-view IDs reuse resized RGB and DINO
