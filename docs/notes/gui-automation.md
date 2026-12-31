@@ -132,6 +132,14 @@ sharing an id.
 Display coordinates are not framebuffer pixels on a HiDPI screen; `/ui/state`
 reports both and the scale between them.
 
+## Render library drops
+
+With a camera move open in Render, drop another reconstruction's
+`points3D.bin` or `points3D.txt` onto the window. Check that `viewer_mode`
+stays `render` and the new model has no shots. Drop a point file and a PLY
+together. Undo once to remove both, redo, save and reopen. The Library
+should have both models back, with the same shots and key times as before.
+
 ## Sparse editor to trainer regression
 
 Open a COLMAP dataset in the trainer, then open its `images.bin` through
