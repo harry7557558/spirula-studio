@@ -563,6 +563,11 @@ a new name when upgrading a v1 project. Confirming replacement in Save As
 can overwrite an existing file. Autosave can upgrade its own v1 recovery
 file. Make a copy before using combined projects with an older build.
 
+To check the upgrade on exit, open a v1 camera project, add a model to the
+Library and go Home. Choose Save, then cancel the suggested v2 copy. The
+editor should keep both models. Repeat and save the copy. Home should open
+and the original v1 file should be unchanged.
+
 ### Key by key
 
 `project_to_json` / `project_from_json` (`RenderProject.cpp`) are the

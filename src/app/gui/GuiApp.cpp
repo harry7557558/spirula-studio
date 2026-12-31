@@ -917,7 +917,8 @@ void GuiApp::draw_render_exit_modal() {
     ImGui::BeginDisabled(file.empty());
     if (ui::Button(rmsg::project_save)) {
         ImGui::CloseCurrentPopup();
-        if (r.save_in_place()) go_on();
+        // Upgrading a project opens Save As. Wait for the picker and the clean project.
+        if (r.save_in_place()) _quit_after_render_save = true;
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
