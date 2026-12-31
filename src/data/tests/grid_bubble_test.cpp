@@ -110,15 +110,26 @@ int build_dataset(const char* dir, const char* out, char** up_arg) {
     DatasetParserConfig cfg;
     const auto t0 = std::chrono::steady_clock::now();
     const ParsedDataset ds = parse_colmap_dataset(dir, cfg);
-    double up[3] = {ds.normalized_rotation[6], ds.normalized_rotation[7], ds.normalized_rotation[8]};
+    auto up = dsparse::bubble_up(ds);
     if (up_arg)
-        for (int a = 0; a < 3; a++) up[a] = std::atof(up_arg[a]);
+        for (size_t a = 0; a < 3; a++) up[a] = std::atof(up_arg[a]);
     std::vector<std::string> log;
-    const auto g = dsparse::build_grid_bubble(dsparse::bubble_cameras(ds), dsparse::bubble_points(ds), up, {}, &log);
+    const auto g = dsparse::build_grid_bubble(dsparse::bubble_cameras(ds), dsparse::bubble_points(ds), up.data(), {}, &log);
     for (const auto& l : log) std::printf("%s\n", l.c_str());
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("%.1f s\n", s);
     return dsparse::write_grid_bubble(out, g) ? 0 : 1;
+}
+
+// A transforms.json may name its axes in another order than its cameras use.
+void raw_up() {
+    ParsedDataset ds;
+    const double swap[12] = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0};   // file = (x, z, -y)
+    std::copy(swap, swap + 12, std::begin(ds.raw_to_file));
+    const float level[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::copy(level, level + 9, std::begin(ds.normalized_rotation));
+    const auto up = dsparse::bubble_up(ds);
+    check(up[0] == 0 && up[1] == -1 && up[2] == 0, "up follows the file's axis change into the cameras' frame");
 }
 
 }  // namespace
@@ -251,6 +262,7 @@ int main(int argc, char** argv) {
         check(dsparse::build_grid_bubble({}, pts, up).empty(), "no cameras builds nothing");
         thin_wall();
         two_levels();
+        raw_up();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL %s\n", e.what());
         return 1;

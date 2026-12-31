@@ -122,15 +122,28 @@ opacity, and to where 85% of the light has stopped. It stops at:
   it is well behind the first. Cells whose light is stopped by faint splats, with
   under 12% of it in splats over half opaque, stay open: a fountain's jets train to
   those, solid things to opaque ones;
+- walls, indoors. A wall with windows, glass or poorly trained parts is mostly holes, so
+  flat panels, upright or level, are found by RANSAC where sightlines end
+  (`data/BubblePanels.h`) and closed over their holes. A panel most sightlines pass
+  through to something beyond stays open: a doorway, or the mouth of a corridor. The
+  first Bubble is cut where only a wall's far side is left, then joined to any photo
+  outside it. The search is random, so it is run seven times and the middle distance kept;
+- tree crowns, outdoors: gaps under 6 cells between dense parts, where 40% of the
+  sightlines have ended;
+- poles up to 3 cells thick, gaps of 10 cells in them joined. Each gets a round tube
+  about its centre line, 2 cells or more in radius, so the clearance is even however it
+  leans and wherever its cells fall;
 - the ground, whether or not it is dense, as paving seen from above often is not.
   Its heights are now those of the splats about the points' layer, and it lies over
-  90% of them;
+  90% of them. Smoothed over 4 cells except at steps of 0.7 or more, they go into the
+  distances as they are, not rounded to cells, so an eye held at the floor glides;
 - elsewhere the first one's edge, smoothed, where most of the open space is seen. As
   that curves up away from its middle, it is first carried down to the ground, measured
   or not, in every column where it starts no higher over it than the photos are.
 
-Of that it keeps the spaces a ball of 1.5 cells fits in, and of those the ones
-holding 2% of the photos or more. A run stopped before half its steps saves none.
+It is indoors when walls hide half the horizon or more, seen from the photos' middle
+heights. Of all that it keeps the spaces a ball of 1.5 cells fits in, and of those the
+ones holding 2% of the photos or more. A run stopped before half its steps saves none.
 
 A model cut after training, in this app or another, gets a new fit from
 `spirula fit-volume <model> [--run <folder>]` or the viewer's File > **Refit

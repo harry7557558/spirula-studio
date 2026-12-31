@@ -4,6 +4,9 @@
 // if the space were empty, down to the ground; refine_grid_bubble then fits it to
 // the trained model. docs/notes/viewer-navigation.md.
 
+#include "data/BubbleFit.h"
+
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -47,6 +50,8 @@ struct GridBubble {
 // centre), and its points there, x, y, z flat.
 std::vector<BubbleCamera> bubble_cameras(const ::ParsedDataset& ds);
 std::vector<double> bubble_points(const ::ParsedDataset& ds);
+// Its up there: the levelling is in the file's axes, the photos in the raw ones.
+std::array<double, 3> bubble_up(const ::ParsedDataset& ds);
 
 // Points are x, y, z flat, in the cameras' frame, for the ground only; `up` need not
 // be unit. Empty without two cameras. `log` gets a line per stage.
@@ -55,15 +60,15 @@ GridBubble build_grid_bubble(const std::vector<BubbleCamera>& cams,
                              const GridBubbleParams& p = {},
                              std::vector<std::string>* log = nullptr);
 
-// After training the Bubble stops at dense surfaces, on the ground, or in empty space
-// where the start does.
+// After training the Bubble stops at dense surfaces, walls, poles and the ground, or in
+// empty space where the start does (data/BubbleFit.h).
 struct GridRefineParams {
     double seen = 2, solid = 0.5;  // sightlines a cell needs, and the share ending in a dense one
     double close = 8.0;        // sightlines this short, camera spacings, ...
     double close_count = 8;    // ... decide a cell alone when this many cross it
     double spray = 0.12;       // dense, but with less of it than this in splats over half opaque
-    double room = 1.5;         // cells kept clear around the eye
     bool ground = true;
+    SceneKind kind = SceneKind::Auto;
 };
 
 // A trained splat: its place, the area that stops light, its longest radius and opacity.
@@ -89,11 +94,12 @@ BubbleDepth points_depth(const BubbleCamera& c, const std::vector<double>& pts, 
 double depth_agreement(const std::vector<BubbleDepth>& a, const std::vector<BubbleDepth>& b);
 
 // `pre` fitted to the sightlines (`depths`, one a camera), the dataset's points and the
-// model's splats, all in the cameras' frame. `pre` itself without depths.
+// model's splats, all in the cameras' frame. `pre` itself without depths. `start` gets
+// what it was fitted from: `pre` cut at the walls, about every photo.
 GridBubble refine_grid_bubble(const GridBubble& pre, const std::vector<BubbleCamera>& cams,
                               const std::vector<BubbleDepth>& depths, const std::vector<double>& points,
                               const std::vector<BubbleSplat>& splats, const GridRefineParams& p = {},
-                              std::vector<std::string>* log = nullptr);
+                              std::vector<std::string>* log = nullptr, GridBubble* start = nullptr);
 
 // Beside the dataset, as built before training, and in a run's folder, fitted to
 // its model.

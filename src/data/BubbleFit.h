@@ -1,0 +1,41 @@
+#pragma once
+// Fitting the grid Bubble to a trained model, from what its photos' sightlines do in
+// each cell: walls full of holes are closed, tree crowns and poles kept out, and the
+// floor lies at its measured height. docs/notes/viewer-navigation.md.
+
+#include "data/GridCells.h"
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace dsparse {
+
+// Per cell, the sightlines that pass it, end in it, or would cross it past their end;
+// `shut` are those passing that end on a surface at all. z is up, lengths in cells.
+struct SightCounts {
+    cells::Grid g{{0, 0, 0}};
+    std::vector<uint32_t> passes, ends, behind, shut;
+    cells::Mask dense;                 // stops the Bubble
+    cells::Mask start;                 // the first Bubble
+    std::vector<double> top;           // the ground in each column, -INFINITY for none
+    std::vector<cells::V3> photos;
+};
+
+enum class SceneKind { Auto, Indoor, Outdoor };
+
+struct CellFit {
+    std::vector<float> sdf;            // cells, negative inside
+    cells::Mask start;                 // cut at the walls, around every photo
+    bool indoor = false;
+    double walled = 0;                 // share of the horizon about the photos behind walls
+    int panels = 0, walls = 0, poles = 0;
+};
+
+CellFit fit_cells(const SightCounts& s, SceneKind kind = SceneKind::Auto);
+
+// The ground evened out over 4 cells but not across steps, so it can be walked on;
+// gaps up to 8 cells wide take the nearest height.
+std::vector<double> walking_level(const std::vector<double>& top, int nx, int ny);
+
+}  // namespace dsparse
