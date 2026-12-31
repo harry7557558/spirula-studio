@@ -204,6 +204,7 @@ void refinement_score_chunks(const fs::path& dir) {
         require(row[0] == float(i) && row.back() == scores[i].x, "score mismatch across chunks");
     }
     require(in.peek() == std::char_traits<char>::eof(), "extra score rows");
+    in.close();
     fs::remove_all(dir);
 }
 
