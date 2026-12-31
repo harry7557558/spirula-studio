@@ -1,8 +1,8 @@
 #pragma once
 // The grid Bubble: a view volume as a signed-distance grid, from any calibrated
-// cameras. The start is where enough photos look, near level and from all round, as
-// if the space were empty, down to the ground; refine_grid_bubble then fits it to
-// the trained model. docs/notes/viewer-navigation.md.
+// cameras. The start is the valid volume: where enough photos look, near level and
+// from all round, as if the space were empty, by their poses alone;
+// refine_grid_bubble then fits it to the trained model. docs/notes/viewer-navigation.md.
 
 #include "data/BubbleFit.h"
 
@@ -31,7 +31,6 @@ struct GridBubbleParams {
     double level = 20.0;      // degrees off level at which a sightline stops counting
     double saturate = 0.1;    // of the photos' median view density: a direction half counts
     double photos = 0.05;     // share of the photos rated under the cutoff
-    bool ground = true;       // floored at the ground found under the photos
 };
 
 struct GridBubble {
@@ -41,7 +40,7 @@ struct GridBubble {
     double cell = 0.0;
     double step = 0.0;       // of the stored distances; 0 before writing
     double up[3] = {0, 0, 1};
-    std::optional<bool> ground;  // whether one was looked for; not in older or hand-made files
+    std::optional<bool> ground;  // whether it was cut at one; not in older or hand-made files
     std::vector<float> sdf;  // negative inside, C order
     bool empty() const { return sdf.empty(); }
 };
@@ -53,11 +52,10 @@ std::vector<double> bubble_points(const ::ParsedDataset& ds);
 // Its up there: the levelling is in the file's axes, the photos in the raw ones.
 std::array<double, 3> bubble_up(const ::ParsedDataset& ds);
 
-// Points are x, y, z flat, in the cameras' frame, for the ground only; `up` need not
-// be unit. Empty without two cameras. `log` gets a line per stage.
+// The valid volume. `up` need not be unit. Empty without two cameras. `log` gets a
+// line per stage.
 GridBubble build_grid_bubble(const std::vector<BubbleCamera>& cams,
-                             const std::vector<double>& points, const double up[3],
-                             const GridBubbleParams& p = {},
+                             const double up[3], const GridBubbleParams& p = {},
                              std::vector<std::string>* log = nullptr);
 
 // After training the Bubble stops at dense surfaces, walls, poles and the ground, or in
@@ -95,7 +93,7 @@ double depth_agreement(const std::vector<BubbleDepth>& a, const std::vector<Bubb
 
 // `pre` fitted to the sightlines (`depths`, one a camera), the dataset's points and the
 // model's splats, all in the cameras' frame. `pre` itself without depths. `start` gets
-// what it was fitted from: `pre` cut at the walls, about every photo.
+// what it was fitted from: `pre` cut at the ground and walls, about every photo.
 GridBubble refine_grid_bubble(const GridBubble& pre, const std::vector<BubbleCamera>& cams,
                               const std::vector<BubbleDepth>& depths, const std::vector<double>& points,
                               const std::vector<BubbleSplat>& splats, const GridRefineParams& p = {},

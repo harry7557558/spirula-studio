@@ -1456,13 +1456,10 @@ void TrainerSession::build_bubble_grid() {
     if (!fs::is_directory(dir, ec)) dir = dir.parent_path();
     const fs::path path = dir / dsparse::kInitGridFile;
     auto g = std::make_shared<dsparse::GridBubble>(dsparse::read_grid_bubble(path));
-    const bool other = g->ground && *g->ground == cfg.no_ground_plane;
-    if (other || (!fs::is_regular_file(path, ec) && ds.points.num() > 0)) {
+    const bool old = g->ground && *g->ground;   // cut at the ground, as the fit does now
+    if (old || (!fs::is_regular_file(path, ec) && ds.points.num() > 0)) {
         const double up[3] = {scene_up[0], scene_up[1], scene_up[2]};
-        dsparse::GridBubbleParams p;
-        p.ground = !cfg.no_ground_plane;
-        dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds),
-                                                                    dsparse::bubble_points(ds), up, p));
+        dsparse::write_grid_bubble(path, dsparse::build_grid_bubble(dsparse::bubble_cameras(ds), up));
         *g = dsparse::read_grid_bubble(path);
     }
     if (!g->empty()) view_grid = std::move(g);

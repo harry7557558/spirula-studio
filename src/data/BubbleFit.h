@@ -20,6 +20,7 @@ struct SightCounts {
     cells::Mask start;                 // the first Bubble
     std::vector<double> top;           // the ground in each column, -INFINITY for none
     std::vector<cells::V3> photos;
+    std::vector<uint32_t> points;      // the dataset's points in each cell, or empty
 };
 
 enum class SceneKind { Auto, Indoor, Outdoor };
@@ -31,6 +32,11 @@ struct CellFit {
     double walled = 0;                 // share of the horizon about the photos behind walls
     int panels = 0, walls = 0, poles = 0;
 };
+
+// Every photo inside: a ball of 4 cells about each, joined to the start, and the
+// bays between them closed; past a wall, which cut `was` there, 2 cells of it.
+cells::Mask enclose(const cells::Grid& g, const cells::Mask& start, const cells::Mask& was,
+                    const std::vector<cells::V3>& photos);
 
 CellFit fit_cells(const SightCounts& s, SceneKind kind = SceneKind::Auto);
 

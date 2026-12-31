@@ -188,13 +188,30 @@ std::vector<V3> end_cells(const SightCounts& s) {
     return out;
 }
 
+// The narrower side of the photos' box, 0.6 of their median distance from the middle
+// wider all round, in cells.
+double scene_width(const SightCounts& s) {
+    if (s.photos.empty()) return 0;
+    double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+    V3 mean{0, 0, 0};
+    for (const V3& p : s.photos) {
+        mean = along(mean, p, 1.0 / (double)s.photos.size());
+        for (int a = 0; a < 2; a++) lo[a] = std::min(lo[a], p[a]), hi[a] = std::max(hi[a], p[a]);
+    }
+    std::vector<double> d;
+    for (const V3& p : s.photos) d.push_back(norm(sub(p, mean)));
+    std::nth_element(d.begin(), d.begin() + (std::ptrdiff_t)(d.size() / 2), d.end());
+    const double box = std::min(hi[0] - lo[0], hi[1] - lo[1]) + 1.2 * d[d.size() / 2];
+    return std::min<double>(box, std::min(s.g.n[0], s.g.n[1]));
+}
+
 }  // namespace
 
 std::vector<BubblePanel> find_panels(const SightCounts& s, unsigned seed) {
     const Grid& g = s.g;
     std::vector<BubblePanel> out;
     std::vector<V3> hits = end_cells(s);
-    const double least = std::max(12.0, 0.1 * std::min(g.n[0], g.n[1]) * 20 / 9);
+    const double least = std::max(12.0, 0.1 * scene_width(s) * 20 / 9);
     std::mt19937 rng(seed);
     auto pick = [&](size_t n) { return (size_t)(rng() % (uint32_t)n); };
     std::vector<std::array<int, 3>> ball;
@@ -348,6 +365,12 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
     std::sort(heights.begin(), heights.end());
     const double eye = heights[heights.size() / 2], high = heights[(size_t)(0.95 * (double)(heights.size() - 1))];
     const std::vector<V3> hits = end_cells(s);
+    std::vector<V3> mapped;
+    for (size_t c = 0; c < s.points.size(); c++) {
+        int i, j, k;
+        g.ijk((int64_t)c, i, j, k);
+        if (s.points[c]) mapped.push_back({i + 0.5, j + 0.5, k + 0.5});
+    }
     auto beyond_share = [&](size_t c) {
         const double all = (double)s.passes[c] + s.ends[c] + s.behind[c];
         return all > 0 ? s.shut[c] / all : 0.0;
@@ -394,6 +417,15 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
             const int64_t c = image_cell(fg, flo, dot(d, q.u), dot(d, q.v), 1);
             if (c >= 0) fine[(size_t)c] = 1;
         }
+        // Signs of a surface: those hits or the dataset's points, within 3 cells.
+        Mask signs = fine;
+        for (const V3& x : mapped) {
+            const V3 d = sub(x, q.p);
+            if (!q.wall() || std::fabs(dot(d, q.n)) >= 1.6) continue;
+            const int64_t c = image_cell(fg, flo, dot(d, q.u), dot(d, q.v), 1);
+            if (c >= 0) signs[(size_t)c] = 1;
+        }
+        signs = spread(fg, signs, 3);
         close_gaps(fg, fine, 4);
         for (int i = 0; i < fg.n[0]; i++)
             for (int j = 0; j < fg.n[1]; j++) {
@@ -405,7 +437,8 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
         const Mask whole = fine;
         auto shut_at = [&](size_t c) { return fsum[c] <= kOpen * std::max(fnum[c], 1e-6); };
         for (size_t c = 0; c < fine.size(); c++) fine[c] = fine[c] && shut_at(c);
-        // A wall standing at eye height goes on to the floor and the ceiling.
+        // A wall standing at eye height goes on to the floor and the ceiling, where there are
+        // signs of it.
         Mask ext(fine.size(), 0);
         if (q.wall()) {
             auto height = [&](int j) { return q.p[2] + (j + flo[1] + 0.5) * q.v[2]; };
@@ -419,7 +452,7 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
                     if (std::fabs(height(j) - eye) <= 6) at_eye++, set += fine[(size_t)fg.at(i, j, 0)];
                 for (int j = 0; j < fg.n[1] && 2 * set >= at_eye; j++) {
                     const size_t c = (size_t)fg.at(i, j, 0);
-                    ext[c] = !fine[c] && shut_at(c);
+                    ext[c] = !fine[c] && shut_at(c) && signs[c];
                 }
             }
         }

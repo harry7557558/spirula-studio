@@ -182,7 +182,9 @@ VolumeFitResult fit_view_volume(const VolumeFitOptions& o, const std::function<v
 
     VolumeFitResult r;
     r.output = o.output.empty() ? fitted_volume_path(file, home) : o.output;
-    r.size = (double)cells_inside(fitted) / (double)std::max<int64_t>(1, cells_inside(*session.view_grid));
+    const double finer = fitted.cell / session.view_grid->cell;
+    r.size = finer * finer * finer * (double)cells_inside(fitted) /
+             (double)std::max<int64_t>(1, cells_inside(*session.view_grid));
     // Viewers read a file with no run about it in the model's own frame.
     if (!is_run_folder(home)) to_training_frame(fitted, session.ds.center, s);
     if (!dsparse::write_grid_bubble(r.output, fitted))

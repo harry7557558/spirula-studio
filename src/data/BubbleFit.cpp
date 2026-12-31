@@ -24,8 +24,8 @@ Mask inverse(const Mask& m) {
     return out;
 }
 
-// Every photo inside: a ball of 4 cells about each, joined to the start, and the
-// bays between them closed; past a wall, which cut `was` there, 2 cells of it.
+}  // namespace
+
 Mask enclose(const Grid& g, const Mask& start, const Mask& was, const std::vector<V3>& photos) {
     constexpr int kPad = 8;
     Mask line((size_t)g.size(), 0);
@@ -70,6 +70,8 @@ Mask enclose(const Grid& g, const Mask& start, const Mask& was, const std::vecto
     clear_border(g, out);
     return out;
 }
+
+namespace {
 
 // A pole thinner than a cell lets sightlines by: between solid parts up to 10 cells
 // apart, its strongest cell in each slice counts as solid.

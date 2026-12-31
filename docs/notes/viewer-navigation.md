@@ -92,28 +92,28 @@ scores using the real parser without loading images.
 
 ## Staying in the view volume
 
-The view volume is the grid Bubble (`data/GridBubble.h`). With `view_volume` on
-(the default), a training run builds a first one from the parsed cameras and saves
-it once beside the dataset as `init_bubble_grid.bin`, reusing one already there;
-`run.json` names it under `init_bubble_grid`.
+The view volume is the grid Bubble (`data/GridBubble.h`). It is made for any model that
+has a dataset, whenever wanted, by `spirula fit-volume` (below): a first one from the
+parsed cameras, saved once beside the dataset as `init_bubble_grid.bin`, then one fitted
+to the model. `view_volume`, off by default, has a training run do both; `run.json`
+then names the first under `init_bubble_grid`.
 
-The first one treats the space as empty: what stands in it is cut out only at the
-fit. A cell is rated by the photos whose frames hold it on a sightline within 20
+The first one is the *valid volume*: the most the photos could show well if the space
+were empty. It comes from the camera poses alone, never from points or a model, and has
+no settings; everything that trims it, with assumptions that may depend on the scene,
+belongs to the fit. A cell is rated by the photos whose frames hold it on a sightline within 20
 degrees of level, faded with distance, in 24 azimuth sectors that each saturate:
 the mean over the sectors, times how evenly they close around the cell. The cutoff
 is the rating the lowest 5% of the photos have. In any column, what lies between
 two parts belongs too, as photos taken at two heights leave a gap.
 
-It stops at the ground (`data/GroundLevels.h`), found from the photos and the
-dataset's points by tiles: the height below the photos most tiles have points at,
-each tile's lowest clear layer near it, then by RANSAC one tilt shared by up to five
-level surfaces, as walks and a basin's floor are. A tile with no ground of its own
-carries on the nearest one, or its own points' level where that is lower.
-`no_ground_plane` turns this off, for the rare scene with none, such as a steep
-slope. The file's `ground` says which it was built with, and one built the other way
-is built again; a file without it is kept.
+The box it is worked out in grows until no side cuts it, so it ends round, not flat, and
+any photo left outside is wrapped in. It stays unclipped as other uses need it too, such
+as anchoring sightlines to look at the backs of surfaces. A file whose `ground` is true
+was cut at the ground, as they once were, and is built again; one without the field is
+kept.
 
-When training ends, it is fitted to the model (`refine_grid_bubble`) and saved in
+It is fitted to the trained model (`refine_grid_bubble`) and saved in
 the run folder as `bubble_grid.bin`; the dataset's stays as built. Each photo's depth
 is rendered twice, 128 pixels across: to the front of the first steep rise in
 opacity, and to where 85% of the light has stopped. It stops at:
@@ -125,7 +125,9 @@ opacity, and to where 85% of the light has stopped. It stops at:
 - walls, indoors. A wall with windows, glass or poorly trained parts is mostly holes, so
   flat panels, upright or level, are found by RANSAC where sightlines end
   (`data/BubblePanels.h`) and closed over their holes. A panel most sightlines pass
-  through to something beyond stays open: a doorway, or the mouth of a corridor. The
+  through to something beyond stays open: a doorway, or the mouth of a corridor. A wall is
+  carried on to the floor and ceiling only where sightlines end or the dataset's points
+  lie in it. The
   first Bubble is cut where only a wall's far side is left, then joined to any photo
   outside it. The search is random, so it is run seven times and the middle distance kept;
 - tree crowns, outdoors: gaps under 6 cells between dense parts, where 40% of the
@@ -133,13 +135,17 @@ opacity, and to where 85% of the light has stopped. It stops at:
 - poles up to 3 cells thick, gaps of 10 cells in them joined. Each gets a round tube
   about its centre line, 2 cells or more in radius, so the clearance is even however it
   leans and wherever its cells fall;
-- the ground, whether or not it is dense, as paving seen from above often is not.
-  Its heights are now those of the splats about the points' layer, and it lies over
-  90% of them. Smoothed over 4 cells except at steps of 0.7 or more, they go into the
+- the ground (`data/GroundLevels.h`), whether or not it is dense, as paving seen from
+  above often is not. It is found from the photos and the dataset's points by tiles: the
+  height below the photos most tiles have points at, each tile's lowest clear layer near
+  it, then by RANSAC one tilt shared by up to five level surfaces, as walks and a basin's
+  floor are. A tile with no ground of its own carries on the nearest one, or its own
+  points' level where that is lower. `no_ground_plane` turns this off, for the rare
+  scene with none, such as a steep slope. Its heights are those of the splats about the
+  points' layer, and it lies over 90% of them. Smoothed over 4 cells except at steps of 0.7 or more, they go into the
   distances as they are, not rounded to cells, so an eye held at the floor glides;
-- elsewhere the first one's edge, smoothed, where most of the open space is seen. As
-  that curves up away from its middle, it is first carried down to the ground, measured
-  or not, in every column where it starts no higher over it than the photos are.
+- elsewhere the first one's edge, smoothed, where most of the open space is seen. It is
+  first cut at the ground, or where it curves up carried down to it, measured or not, in every column where it starts no higher over it than the photos are.
 
 It is indoors when walls hide half the horizon or more, seen from the photos' middle
 heights. Of all that it keeps the spaces a ball of 1.5 cells fits in, and of those the

@@ -6,6 +6,7 @@
 #include "data/GridBubble.h"
 #include "data/GroundLevels.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -114,7 +115,7 @@ int build_dataset(const char* dir, const char* out, char** up_arg) {
     if (up_arg)
         for (size_t a = 0; a < 3; a++) up[a] = std::atof(up_arg[a]);
     std::vector<std::string> log;
-    const auto g = dsparse::build_grid_bubble(dsparse::bubble_cameras(ds), dsparse::bubble_points(ds), up.data(), {}, &log);
+    const auto g = dsparse::build_grid_bubble(dsparse::bubble_cameras(ds), up.data(), {}, &log);
     for (const auto& l : log) std::printf("%s\n", l.c_str());
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("%.1f s\n", s);
@@ -176,18 +177,37 @@ int main(int argc, char** argv) {
         p.cells = 64;
         const double up[3] = {0, 0, 2};
         std::vector<std::string> log;
-        const auto g = dsparse::build_grid_bubble(cams, pts, up, p, &log);
+        const auto g = dsparse::build_grid_bubble(cams, up, p, &log);
         for (const auto& l : log) std::printf("  %s\n", l.c_str());
         check(!g.empty(), "builds a grid");
         check(sdf_at(g, 3, 2, 1.5) < 0, "the room's middle is inside");
         bool all_in = true;
         for (const auto& c : cams) all_in &= sdf_at(g, c.c[0], c.c[1], c.c[2]) < 0;
         check(all_in, "every camera is inside");
-        check(!(sdf_at(g, 3, 2, -0.15) < 0), "nothing under the floor is inside");
-        dsparse::GridBubbleParams free = p;
-        free.ground = false;
-        const auto whole = dsparse::build_grid_bubble(cams, pts, up, free);
-        check(*whole.ground == false && *g.ground == true, "a grid says whether a ground was looked for");
+        check(*g.ground == false, "and it is not cut at a ground");
+        // Photos in a long row, all looking across it: far wider than the row is.
+        std::vector<dsparse::BubbleCamera> row;
+        for (const auto& c : cams) {
+            row.push_back(c);
+            row.back().c[0] = (c.c[0] - 3) * 4, row.back().c[1] = (c.c[1] - 2) * 0.1;
+        }
+        for (const auto* set : {&cams, &row}) {
+            const auto v = dsparse::build_grid_bubble(*set, up, p);
+            size_t widest = 0, face = 0;
+            for (int a = 0; a < 3; a++) {
+                std::vector<size_t> held((size_t)v.n[a], 0);
+                for (size_t c = 0; c < v.sdf.size(); c++) {
+                    const size_t at[3] = {c / v.n[2] / v.n[1], c / v.n[2] % v.n[1], c % v.n[2]};
+                    held[at[a]] += v.sdf[c] < 0;
+                }
+                size_t i = 0, j = held.size() - 1;
+                while (!held[i]) i++;
+                while (!held[j]) j--;
+                for (size_t h : held) widest = std::max(widest, h);
+                if (std::max(held[i], held[j]) * 4 > *std::max_element(held.begin(), held.end())) face++;
+            }
+            check(widest > 0 && face == 0, "the valid volume is round, with no side cut flat");
+        }
         const std::string bin = dsparse::grid_bubble_bin(g);
         check(bin.rfind("{\"format\": \"spirula-bubble-grid\"", 0) == 0 &&
               bin.size() == bin.find('\n') + 1 + g.sdf.size(), "writes bubble_grid.bin");
@@ -225,7 +245,7 @@ int main(int argc, char** argv) {
             check(in && sdf_at(r, 3, 2, 1.5) < 0, "refining keeps the cameras and the middle");
             check(!(sdf_at(r, 6.0, 2, 1.2) < 0) && !(sdf_at(r, 0.7, 0.7, 0.4) < 0), "and stays off the walls and box");
             check(!(sdf_at(r, 3, 2, 0.0) < 0) && sdf_at(r, 3, 2, 0.4) < 0, "it comes down to the floor and stops");
-            check(!(sdf_at(g, 4.2, 2.9, 0.2) < 0) && sdf_at(r, 4.2, 2.9, 0.2) < 0, "at its edges too, where the first one curves up");
+            check(sdf_at(r, 4.2, 2.9, 0.2) < 0 && *r.ground, "at its edges too");
             check(dsparse::refine_grid_bubble(g, cams, {}, pts, splats).sdf == g.sdf, "no depths keep the Bubble");
             // A post in the middle, then the same in faint splats, as a jet of water trains.
             auto posted = [&](double opacity) {
@@ -259,7 +279,7 @@ int main(int argc, char** argv) {
             check(same == 1.0 && other < 0.5, "a turned model's depths disagree");
             check(dsparse::depth_agreement(depths, {}) < 0, "nothing to compare says so");
         }
-        check(dsparse::build_grid_bubble({}, pts, up).empty(), "no cameras builds nothing");
+        check(dsparse::build_grid_bubble({}, up).empty(), "no cameras builds nothing");
         thin_wall();
         two_levels();
         raw_up();
