@@ -427,7 +427,12 @@ void RenderSession::draw_timeline() {
         const ImU32 col = ImGui::GetColorU32(selected(i) ? kAccentText : i == hot ? kText : kTextSecondary);
         const ImVec2 pts[4] = {ImVec2(x, key_y - r), ImVec2(x + r, key_y),
                                ImVec2(x, key_y + r), ImVec2(x - r, key_y)};
-        dl->AddConvexPolyFilled(pts, 4, col);
+        if (selected(i)) {
+            dl->AddConvexPolyFilled(pts, 4, ImGui::GetColorU32(kAccent));
+            dl->AddPolyline(pts, 4, ImGui::GetColorU32(kText), px(1.5f), ImDrawFlags_Closed);
+        } else {
+            dl->AddConvexPolyFilled(pts, 4, col);
+        }
         if (k.hold) dl->AddRect(ImVec2(x - r, key_y - r), ImVec2(x + r, key_y + r), col, 0, 0, px(1.0f));
         if (k.own_lens && i > 0) dl->AddCircle(ImVec2(x, key_y), r + px(3.0f), col, 12, px(1.0f));
     }
