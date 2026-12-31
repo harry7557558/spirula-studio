@@ -485,6 +485,7 @@ private:
     bool _scrubbing = false;
     bool _timeline_hovered = false;
     float _timeline_zoom = 1.0f;
+    double _timeline_left = 0, _timeline_last = 0;
 
     // The flight: recording since `_fly_t0`, what it recorded, the lens it
     // started with, how it is fitted, and the keys the last fit made -- its
