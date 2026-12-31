@@ -123,9 +123,9 @@ void RenderSession::draw_timeline() {
     ui::help_on_hover(msg::tl_end);
     ImGui::SameLine();
     const double fps = std::max(_project.edit_fps(), 1.0);
+    auto frame_number = [&](double t) { return std::max(1, (int)std::lround((t - first) * fps) + 1); };
     char now[64];
-    std::snprintf(now, sizeof now, "%6.2f / %.2f s   #%d", _time, _project.duration(),
-                  std::max(1, (int)std::lround((_time - first) * fps) + 1));
+    std::snprintf(now, sizeof now, "%6.2f / %.2f s   #%d", _time, _project.duration(), frame_number(_time));
     auto resize = [&](RenderProject::Resize mode) {
         if (!_project.resize_timeline(_requested_end, mode)) return false;
         if (mode == RenderProject::Resize::Retime) _time *= _requested_end / T;
@@ -609,7 +609,8 @@ void RenderSession::draw_timeline() {
         _click_key = -1;
         _box_keys = false;
     }
-    if (_scrubbing && active) _time = std::round(t_of(mouse.x) / frame) * frame;
+    const double seek = std::round(t_of(mouse.x) / frame) * frame;
+    if (_scrubbing && active) _time = seek;
     if (_edge_from > 0 && active && ImGui::IsMouseDragging(0)) {
         const double delta = ImGui::GetMouseDragDelta(0).x * _edge_from * 1.04 / std::max(1.0f, w - 2 * pad);
         _requested_end = std::round((_edge_from + delta) * fps) / fps;
@@ -670,6 +671,13 @@ void RenderSession::draw_timeline() {
         ImGui::PopID();
         ImGui::SetCursorScreenPos(cursor);
         ImGui::Dummy(ImVec2(0, 0));
+    } else if ((_scrubbing && active) || (hovered && !active && mouse.y <= ruler_y && !edge)) {
+        char label[64];
+        std::snprintf(label, sizeof label, "%.3f s   #%d", seek, frame_number(seek));
+        const float half = ImGui::CalcTextSize(label).x * 0.5f + st.WindowPadding.x;
+        const float x = std::clamp(mouse.x, a.x + half, std::max(a.x + half, b.x - half));
+        ImGui::SetNextWindowPos(ImVec2(x, a.y - ImGui::GetFrameHeightWithSpacing() - px(4)), ImGuiCond_Always, ImVec2(0.5f, 1));
+        ui::SetTooltipRaw(label);
     }
 }
 
