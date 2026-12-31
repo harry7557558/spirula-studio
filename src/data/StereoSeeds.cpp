@@ -9,15 +9,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <list>
 #include <mutex>
 #include <numeric>
 #include <random>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -70,11 +73,13 @@ inline Mat3d mul_mat_transpose(const Mat3d& a, const Mat3d& b) {
 struct RgbImage {
     int w = 0, h = 0;
     std::vector<uint8_t> rgb;
+    std::vector<uint8_t> keep;
 };
 
 struct ViewInfo {
     int64_t ds_index = -1;
     std::string path;
+    std::string mask_path;
     int turns_cw = 0;
     int orig_w = 0, orig_h = 0;
     int w = 0, h = 0;
@@ -87,19 +92,20 @@ struct ViewInfo {
     Vec3d forward{};
 };
 
-void turn_rgb8(std::vector<uint8_t>& px, int& w, int& h, int turns_cw) {
+void turn_bytes(std::vector<uint8_t>& px, int& w, int& h, int ch, int turns_cw) {
     const int t = ((turns_cw % 4) + 4) % 4;
     if (t == 0 || w <= 0 || h <= 0) return;
     const int ow = (t & 1) ? h : w;
     const int oh = (t & 1) ? w : h;
-    std::vector<uint8_t> out((size_t)ow * (size_t)oh * 3);
+    std::vector<uint8_t> out((size_t)ow * (size_t)oh * (size_t)ch);
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             int dx = x, dy = y;
             if (t == 1) { dx = h - 1 - y; dy = x; }
             else if (t == 2) { dx = w - 1 - x; dy = h - 1 - y; }
             else if (t == 3) { dx = y; dy = w - 1 - x; }
-            std::memcpy(&out[((size_t)dy * ow + dx) * 3], &px[((size_t)y * w + x) * 3], 3);
+            std::memcpy(&out[((size_t)dy * ow + dx) * (size_t)ch],
+                        &px[((size_t)y * w + x) * (size_t)ch], (size_t)ch);
         }
     }
     px.swap(out);
@@ -168,36 +174,124 @@ void resize_rgb_box_bilinear(const uint8_t* src, int sw, int sh, uint8_t* dst, i
     }
 }
 
-bool decode_view_rgb(const ViewInfo& v, RgbImage& out) {
-    int w = 0, h = 0;
-    std::vector<uint8_t> raw;
-    if (imagefile::handles(v.path)) {
+bool decode_mask_u8(const std::string& path, int& w, int& h, std::vector<uint8_t>& out) {
+    if (imagefile::handles(path)) {
         imagefile::Options opt;
-        opt.channels = 3;
+        opt.channels = 1;
         opt.threads = 1;
         imagefile::Info info;
-        if (!imagefile::decode_srgb8(v.path, opt, info, raw).empty()) return false;
+        if (!imagefile::decode_srgb8(path, opt, info, out, "", false).empty()) return false;
         w = info.width;
         h = info.height;
+        return w > 0 && h > 0 && out.size() == (size_t)w * (size_t)h;
+    }
+    int ch = 0;
+    stbi_uc* px = stbi_load(path.c_str(), &w, &h, &ch, 1);
+    if (!px) return false;
+    out.assign(px, px + (size_t)w * (size_t)h);
+    stbi_image_free(px);
+    return w > 0 && h > 0;
+}
+
+bool decode_view_rgb(const ViewInfo& v, bool use_masks, bool flip_mask, RgbImage& out) {
+    int w = 0, h = 0;
+    std::vector<uint8_t> raw;
+    std::vector<uint8_t> raw_alpha;
+    if (imagefile::handles(v.path)) {
+        imagefile::Options opt;
+        opt.channels = use_masks ? 4 : 3;
+        opt.threads = 1;
+        imagefile::Info info;
+        std::vector<uint8_t> buf;
+        if (!imagefile::decode_srgb8(v.path, opt, info, buf).empty()) return false;
+        w = info.width;
+        h = info.height;
+        if (w <= 0 || h <= 0) return false;
+        if (use_masks) {
+            const size_t px_count = (size_t)w * (size_t)h;
+            raw.resize(px_count * 3);
+            const bool has_alpha = info.channels == 2 || info.channels == 4;
+            if (has_alpha) raw_alpha.resize(px_count);
+            for (size_t i = 0; i < px_count; i++) {
+                raw[i * 3 + 0] = buf[i * 4 + 0];
+                raw[i * 3 + 1] = buf[i * 4 + 1];
+                raw[i * 3 + 2] = buf[i * 4 + 2];
+                if (has_alpha) raw_alpha[i] = buf[i * 4 + 3];
+            }
+        } else {
+            raw.swap(buf);
+        }
     } else {
+        int iw = 0, ih = 0, ich = 0;
+        const bool probe_alpha =
+            use_masks && stbi_info(v.path.c_str(), &iw, &ih, &ich) && (ich == 2 || ich == 4);
         int ch = 0;
-        stbi_uc* px = stbi_load(v.path.c_str(), &w, &h, &ch, 3);
+        stbi_uc* px = stbi_load(v.path.c_str(), &w, &h, &ch, probe_alpha ? 4 : 3);
         if (!px) return false;
-        raw.assign(px, px + (size_t)w * (size_t)h * 3);
+        if (probe_alpha && (ch == 2 || ch == 4)) {
+            const size_t px_count = (size_t)w * (size_t)h;
+            raw.resize(px_count * 3);
+            raw_alpha.resize(px_count);
+            for (size_t i = 0; i < px_count; i++) {
+                raw[i * 3 + 0] = px[i * 4 + 0];
+                raw[i * 3 + 1] = px[i * 4 + 1];
+                raw[i * 3 + 2] = px[i * 4 + 2];
+                raw_alpha[i] = px[i * 4 + 3];
+            }
+        } else if (probe_alpha) {
+            const size_t px_count = (size_t)w * (size_t)h;
+            raw.resize(px_count * 3);
+            for (size_t i = 0; i < px_count; i++) {
+                raw[i * 3 + 0] = px[i * 4 + 0];
+                raw[i * 3 + 1] = px[i * 4 + 1];
+                raw[i * 3 + 2] = px[i * 4 + 2];
+            }
+        } else {
+            raw.assign(px, px + (size_t)w * (size_t)h * 3);
+        }
         stbi_image_free(px);
     }
     if (w <= 0 || h <= 0) return false;
-    turn_rgb8(raw, w, h, v.turns_cw);
+    const int alpha_w = w, alpha_h = h;
+    turn_bytes(raw, w, h, 3, v.turns_cw);
     out.w = v.w;
     out.h = v.h;
     out.rgb.resize((size_t)v.w * (size_t)v.h * 3);
     resize_rgb_box_bilinear(raw.data(), w, h, out.rgb.data(), v.w, v.h);
+    out.keep.assign((size_t)v.w * (size_t)v.h, 1);
+    auto intersect = [&](std::vector<uint8_t> vals, int mw, int mh, bool invert, bool band) {
+        if (mw <= 0 || mh <= 0 || vals.size() != (size_t)mw * (size_t)mh) return false;
+        turn_bytes(vals, mw, mh, 1, v.turns_cw);
+        // Match DataManager.h / DenseProcessing.cpp: 0-127 ignore, 128-250 segment, 251-255 keep.
+        uint8_t pass[256];
+        for (int val = 0; val < 256; val++)
+            pass[val] = (uint8_t)(((val >= 128) != invert) && !(band && val >= 128 && val <= 250));
+        std::vector<int> cols((size_t)v.w);
+        for (int x = 0; x < v.w; x++)
+            cols[(size_t)x] = std::min(mw - 1, (int)((x + 0.5) * mw / v.w));
+        for (int y = 0; y < v.h; y++) {
+            const uint8_t* row = &vals[(size_t)std::min(mh - 1, (int)((y + 0.5) * mh / v.h)) * mw];
+            uint8_t* dst = &out.keep[(size_t)y * v.w];
+            for (int x = 0; x < v.w; x++) dst[x] &= pass[row[cols[(size_t)x]]];
+        }
+        return true;
+    };
+    if (use_masks && !raw_alpha.empty())
+        intersect(std::move(raw_alpha), alpha_w, alpha_h, false, false);
+    if (use_masks && !v.mask_path.empty()) {
+        int mw = 0, mh = 0;
+        std::vector<uint8_t> mask;
+        if (!decode_mask_u8(v.mask_path, mw, mh, mask) ||
+            !intersect(std::move(mask), mw, mh, flip_mask, true))
+            return false;
+    }
     return true;
 }
 
 class ImageCache {
 public:
-    explicit ImageCache(size_t capacity) : cap_(std::max<size_t>(3, capacity)) {}
+    ImageCache(size_t capacity, bool use_masks, bool flip_mask)
+        : cap_(std::max<size_t>(3, capacity)), use_masks_(use_masks), flip_mask_(flip_mask) {}
 
     bool get(size_t id, const ViewInfo& view, RgbImage& copy) {
         {
@@ -210,7 +304,7 @@ public:
             }
         }
         RgbImage decoded;
-        if (!decode_view_rgb(view, decoded)) return false;
+        if (!decode_view_rgb(view, use_masks_, flip_mask_, decoded)) return false;
         std::lock_guard<std::mutex> lk(mu_);
         auto it = map_.find(id);
         if (it != map_.end()) {
@@ -234,6 +328,8 @@ private:
         RgbImage img;
     };
     size_t cap_;
+    bool use_masks_;
+    bool flip_mask_;
     std::mutex mu_;
     std::list<Entry> lru_;
     std::unordered_map<size_t, std::list<Entry>::iterator> map_;
@@ -274,6 +370,9 @@ void rectify_view(const ViewInfo& v, const RgbImage& src, const Mat3d& R_rect_fr
             if (sx < 0.0 || sy < 0.0 || sx > (double)(src.w - 1) || sy > (double)(src.h - 1)) continue;
             const int x0 = (int)sx, y0 = (int)sy;
             const int x1 = std::min(x0 + 1, src.w - 1), y1 = std::min(y0 + 1, src.h - 1);
+            if (!src.keep[(size_t)y0 * src.w + x0] || !src.keep[(size_t)y0 * src.w + x1] ||
+                !src.keep[(size_t)y1 * src.w + x0] || !src.keep[(size_t)y1 * src.w + x1])
+                continue;
             const float wx = (float)(sx - x0), wy = (float)(sy - y0);
             const size_t idx = (size_t)y * rw + x;
             uint8_t* dst = &out_rgb[idx * 3];
@@ -486,6 +585,8 @@ int64_t append_stereo_seeds(const ParsedDataset& ds,
         ViewInfo v;
         v.ds_index = idx;
         v.path = ds.image_filenames[i];
+        if (cfg.use_masks && i < ds.mask_filenames.size() && !ds.mask_filenames[i].empty())
+            v.mask_path = ds.mask_filenames[i];
         v.turns_cw = (!ds.exif_quarter_turns.empty() && i < ds.exif_quarter_turns.size())
                          ? (int)ds.exif_quarter_turns[i] : 0;
         v.orig_w = ow;
@@ -553,6 +654,7 @@ int64_t append_stereo_seeds(const ParsedDataset& ds,
         bool valid = false;
     };
     std::vector<AnchorPlan> plans(anchors.size());
+    std::set<std::pair<size_t, size_t>> seen_pairs;
     for (size_t k = 0; k < anchors.size(); k++) {
         const size_t anc = anchors[k];
         const ViewInfo& va = views[anc];
@@ -573,6 +675,7 @@ int64_t append_stereo_seeds(const ParsedDataset& ds,
         const int axis = std::abs(off_b.x) >= std::abs(off_b.y) ? 0 : 1;
         const double signed_off = axis == 0 ? off_b.x : off_b.y;
         if (signed_off < 0.0) std::swap(a, b);
+        if (!seen_pairs.emplace(std::min(a, b), std::max(a, b)).second) continue;
         plans[k] = {a, b, check, true};
         st.anchors_used++;
     }
@@ -581,164 +684,190 @@ int64_t append_stereo_seeds(const ParsedDataset& ds,
         return 0;
     }
 
-    // Cap worker count to stay comfortably within available host RAM (~128 MiB per worker).
+    // Reserve ~384 MiB per worker (portrait cost volumes alone reach 190-230 MB).
     const size_t avail = spirula::availableRamBytes();
     const int ram_cap = avail > 0
-        ? std::max(1, (int)(avail / (size_t)(256ull * 1024ull * 1024ull)))
+        ? std::max(1, (int)(avail / (size_t)(384ull * 1024ull * 1024ull)))
         : 4;
     const int workers = std::max(1, std::min({spirula::omp_threads(), ram_cap, 8, st.anchors_used}));
-    ImageCache cache(std::min<size_t>(views.size(), 96));
+    ImageCache cache(std::min<size_t>(views.size(), 96), cfg.use_masks, cfg.flip_mask);
     std::vector<std::vector<CandidateSeed>> per_anchor(plans.size());
     const int stride = std::max(1, cfg.sample_stride);
+    std::mutex err_mu;
+    std::exception_ptr failure;
+    std::atomic<bool> failed{false};
 
     #pragma omp parallel num_threads(workers)
     {
         WorkerScratch scratch;
         #pragma omp for schedule(dynamic)
         for (int k = 0; k < (int)plans.size(); k++) {
-            const AnchorPlan& pl = plans[k];
-            if (!pl.valid) continue;
-            const ViewInfo& va = views[pl.a];
-            const ViewInfo& vb = views[pl.b];
-            const ViewInfo& vc = views[pl.check];
-            RgbImage img_a, img_b, img_c;
-            if (!cache.get(pl.a, va, img_a) || !cache.get(pl.b, vb, img_b) ||
-                !cache.get(pl.check, vc, img_c))
-                continue;
+            if (failed.load(std::memory_order_relaxed)) continue;
+            try {
+                const AnchorPlan& pl = plans[k];
+                if (!pl.valid) continue;
+                const ViewInfo& va = views[pl.a];
+                const ViewInfo& vb = views[pl.b];
+                const ViewInfo& vc = views[pl.check];
+                RgbImage img_a, img_b, img_c;
+                if (!cache.get(pl.a, va, img_a) || !cache.get(pl.b, vb, img_b) ||
+                    !cache.get(pl.check, vc, img_c))
+                    continue;
 
-            const Vec3d baseline_vec = vb.center - va.center;
-            const double baseline = norm3(baseline_vec);
-            if (!(baseline > 1e-9)) continue;
-            const Vec3d e1 = baseline_vec * (1.0 / baseline);
-            const Vec3d fwd_mean = normalize3(va.forward + vb.forward);
-            Vec3d e2 = cross3(fwd_mean, e1);
-            if (norm3(e2) < 1e-6) continue;
-            e2 = normalize3(e2);
-            Vec3d e3 = cross3(e1, e2);
-            if (dot3(e3, fwd_mean) < 0.0) {
-                e2 = e2 * -1.0;
-                e3 = cross3(e1, e2);
-            }
-            const Mat3d R_rect = {e1.x, e1.y, e1.z, e2.x, e2.y, e2.z, e3.x, e3.y, e3.z};
-            const Vec3d off_a = mul_mat_vec(va.R_w2c, baseline_vec);
-            const bool vertical = std::abs(off_a.y) > std::abs(off_a.x);
-            const int rw = vertical ? va.h : va.w;
-            const int rh = vertical ? va.w : va.h;
-            const int num_disp = std::min(cfg.max_disparity, ((rw - 5) / 16) * 16);
-            if (num_disp < 16 || rh < 16) continue;
+                const Vec3d baseline_vec = vb.center - va.center;
+                const double baseline = norm3(baseline_vec);
+                if (!(baseline > 1e-9)) continue;
+                const Vec3d e1 = baseline_vec * (1.0 / baseline);
+                const Vec3d fwd_mean = normalize3(va.forward + vb.forward);
+                Vec3d e2 = cross3(fwd_mean, e1);
+                if (norm3(e2) < 1e-6) continue;
+                e2 = normalize3(e2);
+                Vec3d e3 = cross3(e1, e2);
+                if (dot3(e3, fwd_mean) < 0.0) {
+                    e2 = e2 * -1.0;
+                    e3 = cross3(e1, e2);
+                }
+                const Mat3d R_rect = {e1.x, e1.y, e1.z, e2.x, e2.y, e2.z, e3.x, e3.y, e3.z};
+                const Vec3d off_a = mul_mat_vec(va.R_w2c, baseline_vec);
+                const bool vertical = std::abs(off_a.y) > std::abs(off_a.x);
+                const int rw = vertical ? va.h : va.w;
+                const int rh = vertical ? va.w : va.h;
+                const int num_disp = std::min(cfg.max_disparity, ((rw - 5) / 16) * 16);
+                if (num_disp < 16 || rh < 16) continue;
 
-            const double f_rect = 0.25 * (va.fx + va.fy + vb.fx + vb.fy);
-            const double cx_r = 0.5 * (double)(rw - 1);
-            const double cy_r = 0.5 * (double)(rh - 1);
-            const Mat3d R_ra = mul_mat_transpose(R_rect, va.R_w2c);
-            const Mat3d R_rb = mul_mat_transpose(R_rect, vb.R_w2c);
-            rectify_view(va, img_a, R_ra, rw, rh, f_rect, cx_r, cy_r,
-                         scratch.left_rgb, scratch.left_gray, scratch.left_valid);
-            rectify_view(vb, img_b, R_rb, rw, rh, f_rect, cx_r, cy_r,
-                         scratch.right_rgb, scratch.right_gray, scratch.right_valid);
-            compute_census5x5(scratch.left_gray, rw, rh, scratch.census_l);
-            compute_census5x5(scratch.right_gray, rw, rh, scratch.census_r);
-            run_sgm_4path(scratch, rw, rh, num_disp);
+                const double f_rect = 0.25 * (va.fx + va.fy + vb.fx + vb.fy);
+                const double cx_r = 0.5 * (double)(rw - 1);
+                const double cy_r = 0.5 * (double)(rh - 1);
+                const Mat3d R_ra = mul_mat_transpose(R_rect, va.R_w2c);
+                const Mat3d R_rb = mul_mat_transpose(R_rect, vb.R_w2c);
+                rectify_view(va, img_a, R_ra, rw, rh, f_rect, cx_r, cy_r,
+                             scratch.left_rgb, scratch.left_gray, scratch.left_valid);
+                rectify_view(vb, img_b, R_rb, rw, rh, f_rect, cx_r, cy_r,
+                             scratch.right_rgb, scratch.right_gray, scratch.right_valid);
+                compute_census5x5(scratch.left_gray, rw, rh, scratch.census_l);
+                compute_census5x5(scratch.right_gray, rw, rh, scratch.census_r);
+                run_sgm_4path(scratch, rw, rh, num_disp);
 
-            // R_rect transpose maps rectified camera coordinates back to world.
-            const Mat3d R_rect_T = {R_rect[0], R_rect[3], R_rect[6],
-                                    R_rect[1], R_rect[4], R_rect[7],
-                                    R_rect[2], R_rect[5], R_rect[8]};
-            scratch.best_r_d.assign(rw, -1);
-            scratch.best_r_cost.assign(rw, std::numeric_limits<uint32_t>::max());
-            auto& out = per_anchor[k];
-            const double z_max = 20.0 * extent;
-            for (int y = 3; y < rh - 3; y++) {
-                if ((y - 3) % stride != 0) continue;
-                const size_t row_px = (size_t)y * rw;
-                const size_t row_agg = row_px * num_disp;
-                std::fill(scratch.best_r_d.begin(), scratch.best_r_d.end(), -1);
-                std::fill(scratch.best_r_cost.begin(), scratch.best_r_cost.end(),
-                          std::numeric_limits<uint32_t>::max());
-                // Build right-to-left winner-takes-all map directly from the same cost volume.
-                for (int x = 3; x < rw - 3; x++) {
-                    if (!scratch.left_valid[row_px + x]) continue;
-                    const uint16_t* arow = &scratch.agg[row_agg + (size_t)x * num_disp];
-                    const int dmax = std::min(num_disp, x - 2);
-                    for (int d = 1; d < dmax; d++) {
-                        const int xr = x - d;
-                        if (!scratch.right_valid[row_px + xr]) continue;
-                        const uint32_t c = arow[d];
-                        if (c < scratch.best_r_cost[xr]) {
-                            scratch.best_r_cost[xr] = c;
-                            scratch.best_r_d[xr] = d;
+                // R_rect transpose maps rectified camera coordinates back to world.
+                const Mat3d R_rect_T = {R_rect[0], R_rect[3], R_rect[6],
+                                        R_rect[1], R_rect[4], R_rect[7],
+                                        R_rect[2], R_rect[5], R_rect[8]};
+                scratch.best_r_d.assign(rw, -1);
+                scratch.best_r_cost.assign(rw, std::numeric_limits<uint32_t>::max());
+                auto& out = per_anchor[k];
+                const double z_max = 20.0 * extent;
+                for (int y = 3; y < rh - 3; y++) {
+                    if ((y - 3) % stride != 0) continue;
+                    const size_t row_px = (size_t)y * rw;
+                    const size_t row_agg = row_px * num_disp;
+                    std::fill(scratch.best_r_d.begin(), scratch.best_r_d.end(), -1);
+                    std::fill(scratch.best_r_cost.begin(), scratch.best_r_cost.end(),
+                              std::numeric_limits<uint32_t>::max());
+                    // Build right-to-left winner-takes-all map directly from the same cost volume.
+                    for (int x = 3; x < rw - 3; x++) {
+                        if (!scratch.left_valid[row_px + x]) continue;
+                        const uint16_t* arow = &scratch.agg[row_agg + (size_t)x * num_disp];
+                        const int dmax = std::min(num_disp, x - 2);
+                        for (int d = 1; d < dmax; d++) {
+                            const int xr = x - d;
+                            if (!scratch.right_valid[row_px + xr]) continue;
+                            const uint32_t c = arow[d];
+                            if (c < scratch.best_r_cost[xr]) {
+                                scratch.best_r_cost[xr] = c;
+                                scratch.best_r_d[xr] = d;
+                            }
                         }
                     }
-                }
-                for (int x = 3; x < rw - 3; x += stride) {
-                    const size_t idx_l = row_px + x;
-                    if (!scratch.left_valid[idx_l] || scratch.left_gray[idx_l] <= 3) continue;
-                    const uint16_t* arow = &scratch.agg[row_agg + (size_t)x * num_disp];
-                    const int dmax = std::min(num_disp - 1, x - 2);
-                    int best_d = -1;
-                    uint32_t best_c = std::numeric_limits<uint32_t>::max();
-                    for (int d = 3; d < dmax; d++) {
-                        if (!scratch.right_valid[row_px + (x - d)]) continue;
-                        const uint32_t c = arow[d];
-                        if (c < best_c) { best_c = c; best_d = d; }
-                    }
-                    if (best_d <= 3 || best_d + 1 >= num_disp) continue;
-                    uint32_t second_c = std::numeric_limits<uint32_t>::max();
-                    for (int d = 3; d < dmax; d++) {
-                        if (std::abs(d - best_d) <= 1) continue;
-                        if (!scratch.right_valid[row_px + (x - d)]) continue;
-                        if (arow[d] < second_c) second_c = arow[d];
-                    }
-                    if (second_c < std::numeric_limits<uint32_t>::max() &&
-                        second_c * 100u < best_c * 110u)
-                        continue;
-                    const float c_prev = (float)arow[best_d - 1];
-                    const float c_cur = (float)arow[best_d];
-                    const float c_next = (float)arow[best_d + 1];
-                    const float denom = c_prev - 2.0f * c_cur + c_next;
-                    float disp = (float)best_d;
-                    if (denom > 1e-4f)
-                        disp += std::clamp(0.5f * (c_prev - c_next) / denom, -0.5f, 0.5f);
-                    if (disp <= 3.0f) continue;
-                    const int xr = std::clamp((int)std::lround((float)x - disp), 0, rw - 1);
-                    if (scratch.best_r_d[xr] < 0 ||
-                        std::abs(disp - (float)scratch.best_r_d[xr]) >= 1.2f)
-                        continue;
-                    const uint8_t* rgb_l = &scratch.left_rgb[idx_l * 3];
-                    const uint8_t* rgb_r = &scratch.right_rgb[(row_px + xr) * 3];
-                    const int lr_max = std::max({std::abs((int)rgb_l[0] - (int)rgb_r[0]),
-                                                 std::abs((int)rgb_l[1] - (int)rgb_r[1]),
-                                                 std::abs((int)rgb_l[2] - (int)rgb_r[2])});
-                    if (lr_max >= 32) continue;
+                    for (int x = 3; x < rw - 3; x += stride) {
+                        const size_t idx_l = row_px + x;
+                        if (!scratch.left_valid[idx_l] || scratch.left_gray[idx_l] <= 3) continue;
+                        // Require valid, textured 5x5 patch so flat regions and mask borders are skipped.
+                        uint8_t gmin = 255, gmax = 0;
+                        bool patch_ok = true;
+                        for (int dy = -2; dy <= 2 && patch_ok; dy++) {
+                            const size_t prow = (size_t)(y + dy) * rw;
+                            for (int dx = -2; dx <= 2; dx++) {
+                                const size_t pidx = prow + (x + dx);
+                                if (!scratch.left_valid[pidx]) { patch_ok = false; break; }
+                                const uint8_t gv = scratch.left_gray[pidx];
+                                if (gv < gmin) gmin = gv;
+                                if (gv > gmax) gmax = gv;
+                            }
+                        }
+                        if (!patch_ok || (int)gmax - (int)gmin < 8) continue;
+                        const uint16_t* arow = &scratch.agg[row_agg + (size_t)x * num_disp];
+                        const int dmax = std::min(num_disp - 1, x - 2);
+                        int best_d = -1;
+                        uint32_t best_c = std::numeric_limits<uint32_t>::max();
+                        for (int d = 3; d < dmax; d++) {
+                            if (!scratch.right_valid[row_px + (x - d)]) continue;
+                            const uint32_t c = arow[d];
+                            if (c < best_c) { best_c = c; best_d = d; }
+                        }
+                        if (best_d <= 3 || best_d + 1 >= num_disp) continue;
+                        uint32_t second_c = std::numeric_limits<uint32_t>::max();
+                        for (int d = 3; d < dmax; d++) {
+                            if (std::abs(d - best_d) <= 1) continue;
+                            if (!scratch.right_valid[row_px + (x - d)]) continue;
+                            if (arow[d] < second_c) second_c = arow[d];
+                        }
+                        if (second_c < std::numeric_limits<uint32_t>::max() &&
+                            (second_c <= best_c || second_c * 100u < best_c * 110u))
+                            continue;
+                        const float c_prev = (float)arow[best_d - 1];
+                        const float c_cur = (float)arow[best_d];
+                        const float c_next = (float)arow[best_d + 1];
+                        const float denom = c_prev - 2.0f * c_cur + c_next;
+                        float disp = (float)best_d;
+                        if (denom > 1e-4f)
+                            disp += std::clamp(0.5f * (c_prev - c_next) / denom, -0.5f, 0.5f);
+                        if (disp <= 3.0f) continue;
+                        const int xr = std::clamp((int)std::lround((float)x - disp), 0, rw - 1);
+                        if (scratch.best_r_d[xr] < 0 ||
+                            std::abs(disp - (float)scratch.best_r_d[xr]) >= 1.2f)
+                            continue;
+                        const uint8_t* rgb_l = &scratch.left_rgb[idx_l * 3];
+                        const uint8_t* rgb_r = &scratch.right_rgb[(row_px + xr) * 3];
+                        const int lr_max = std::max({std::abs((int)rgb_l[0] - (int)rgb_r[0]),
+                                                     std::abs((int)rgb_l[1] - (int)rgb_r[1]),
+                                                     std::abs((int)rgb_l[2] - (int)rgb_r[2])});
+                        if (lr_max >= 32) continue;
 
-                    const double z_val = f_rect * baseline / (double)disp;
-                    if (!(z_val > 0.0) || !(z_val < z_max)) continue;
-                    const Vec3d p_rect = {((double)x - cx_r) * z_val / f_rect,
-                                          ((double)y - cy_r) * z_val / f_rect, z_val};
-                    const Vec3d p_world = va.center + mul_mat_vec(R_rect_T, p_rect);
-                    const Vec3d p_chk = mul_mat_vec(vc.R_w2c, p_world - vc.center);
-                    if (p_chk.z <= 1e-6) continue;
-                    double nx = p_chk.x / p_chk.z, ny = p_chk.y / p_chk.z;
-                    if (vc.has_dist) {
-                        double dxy[2];
-                        camhost::distort_point(nx, ny, (int)CameraModelType::PINHOLE,
-                                               vc.dist_tier, vc.dist, dxy);
-                        nx = dxy[0];
-                        ny = dxy[1];
+                        const double z_val = f_rect * baseline / (double)disp;
+                        if (!(z_val > 0.0) || !(z_val < z_max)) continue;
+                        const Vec3d p_rect = {((double)x - cx_r) * z_val / f_rect,
+                                              ((double)y - cy_r) * z_val / f_rect, z_val};
+                        const Vec3d p_world = va.center + mul_mat_vec(R_rect_T, p_rect);
+                        const Vec3d p_chk = mul_mat_vec(vc.R_w2c, p_world - vc.center);
+                        if (p_chk.z <= 1e-6) continue;
+                        double nx = p_chk.x / p_chk.z, ny = p_chk.y / p_chk.z;
+                        if (vc.has_dist) {
+                            double dxy[2];
+                            camhost::distort_point(nx, ny, (int)CameraModelType::PINHOLE,
+                                                   vc.dist_tier, vc.dist, dxy);
+                            nx = dxy[0];
+                            ny = dxy[1];
+                        }
+                        const int ux = (int)std::lround(vc.fx * nx + vc.cx);
+                        const int vy = (int)std::lround(vc.fy * ny + vc.cy);
+                        if (ux <= 0 || vy <= 0 || ux >= img_c.w - 1 || vy >= img_c.h - 1) continue;
+                        if (!img_c.keep[(size_t)vy * img_c.w + ux]) continue;
+                        const uint8_t* rgb_c = &img_c.rgb[((size_t)vy * img_c.w + ux) * 3];
+                        const int diff_sum = std::abs((int)rgb_l[0] - (int)rgb_c[0]) +
+                                             std::abs((int)rgb_l[1] - (int)rgb_c[1]) +
+                                             std::abs((int)rgb_l[2] - (int)rgb_c[2]);
+                        if (diff_sum >= 54) continue;  // mean abs diff < 18
+                        out.push_back({{p_world.x, p_world.y, p_world.z}, {rgb_l[0], rgb_l[1], rgb_l[2]}});
                     }
-                    const int ux = (int)std::lround(vc.fx * nx + vc.cx);
-                    const int vy = (int)std::lround(vc.fy * ny + vc.cy);
-                    if (ux <= 0 || vy <= 0 || ux >= img_c.w - 1 || vy >= img_c.h - 1) continue;
-                    const uint8_t* rgb_c = &img_c.rgb[((size_t)vy * img_c.w + ux) * 3];
-                    const int diff_sum = std::abs((int)rgb_l[0] - (int)rgb_c[0]) +
-                                         std::abs((int)rgb_l[1] - (int)rgb_c[1]) +
-                                         std::abs((int)rgb_l[2] - (int)rgb_c[2]);
-                    if (diff_sum >= 54) continue;  // mean abs diff < 18
-                    out.push_back({{p_world.x, p_world.y, p_world.z}, {rgb_l[0], rgb_l[1], rgb_l[2]}});
                 }
+            } catch (...) {
+                std::lock_guard<std::mutex> lk(err_mu);
+                if (!failure) failure = std::current_exception();
+                failed.store(true, std::memory_order_relaxed);
             }
         }
     }
+    if (failure) std::rethrow_exception(failure);
 
     std::vector<CandidateSeed> all;
     size_t total = 0;

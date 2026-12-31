@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,8 +40,9 @@ std::array<uint8_t, 3> wall_color(double u, double v) {
 
 void write_plane_view(const std::string& path, int w, int h, double fx, double fy,
                       double cx, double cy, double cam_x, double plane_z,
-                      bool add_occluder) {
-    std::vector<uint8_t> rgb((size_t)w * (size_t)h * 3);
+                      bool add_occluder, bool flat_right = false, bool alpha_top = false) {
+    const int ch = alpha_top ? 4 : 3;
+    std::vector<uint8_t> px((size_t)w * (size_t)h * (size_t)ch);
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             const double nx = ((double)x + 0.5 - cx) / fx;
@@ -51,13 +53,39 @@ void write_plane_view(const std::string& path, int w, int h, double fx, double f
             // Dark patch seen only by the 3rd camera rejects points behind it.
             if (add_occluder && wx > -0.45 && wx < 0.45 && wy > -0.45 && wy < 0.45)
                 col = {10, 240, 10};
-            uint8_t* p = &rgb[((size_t)y * w + x) * 3];
+            if (flat_right && wx > 0.25)
+                col = {250, 250, 250};
+            uint8_t* p = &px[((size_t)y * w + x) * (size_t)ch];
             p[0] = col[0];
             p[1] = col[1];
             p[2] = col[2];
+            if (alpha_top) p[3] = wy > 0.15 ? 0 : 255;
         }
     }
-    stbi_write_png(path.c_str(), w, h, 3, rgb.data(), w * 3);
+    stbi_write_png(path.c_str(), w, h, ch, px.data(), w * ch);
+}
+
+void write_world_mask(const std::string& path, int w, int h, double fx,
+                      double cx, double cam_x, double plane_z, bool flip_case) {
+    std::vector<uint8_t> mask((size_t)w * (size_t)h, 255);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            const double nx = ((double)x + 0.5 - cx) / fx;
+            const double wx = cam_x + nx * plane_z;
+            uint8_t v = 255;
+            if (flip_case) {
+                if (wx < -0.15) v = 0;         // kept when flip_mask = true
+                else if (wx < 0.15) v = 180;   // segment band: always excluded
+                else v = 255;                  // ignored when flip_mask = true
+            } else {
+                if (wx < -0.15) v = 0;         // ignore
+                else if (wx < 0.15) v = 180;   // segment band
+                else v = 255;                  // keep
+            }
+            mask[(size_t)y * w + x] = v;
+        }
+    }
+    stbi_write_png(path.c_str(), w, h, 1, mask.data(), w);
 }
 
 double median(std::vector<double>& v) {
@@ -118,6 +146,18 @@ int main() {
     append_stereo_seeds(ds, cfg, pts_b, &st_b);
     check(st_a.added > 500, "stereo seeds triangulated on textured plane (" + std::to_string(st_a.added) + ")");
     check(pts_a.xyz == pts_b.xyz && pts_a.rgb == pts_b.rgb, "deterministic output across runs");
+    {
+        // Four evenly spaced cameras yield at most 3 unique adjacent pairs (never 4).
+        check(st_a.anchors_used <= 3,
+              "anchor deduplication caps unique pairs (" + std::to_string(st_a.anchors_used) + ")");
+        std::set<std::array<double, 3>> uniq;
+        int64_t dups = 0;
+        for (int64_t i = 0; i < pts_a.num(); i++)
+            if (!uniq.insert({pts_a.xyz[i * 3 + 0], pts_a.xyz[i * 3 + 1], pts_a.xyz[i * 3 + 2]}).second)
+                dups++;
+        std::printf("     (unique_pairs=%d, exact_xyz_collisions_across_pairs=%lld)\n",
+                    st_a.anchors_used, (long long)dups);
+    }
 
     std::vector<double> z_err;
     double mean_rgb_err = 0.0;
@@ -166,6 +206,117 @@ int main() {
     check(center_clean > 20 && center_occ * 3 < center_clean,
           "3rd-view color verification rejects occluded patch (" +
           std::to_string(center_occ) + " vs " + std::to_string(center_clean) + ")");
+
+    // Flat/textureless region produces no false seeds.
+    {
+        ParsedDataset flat = ds;
+        for (size_t i = 0; i < 4; i++) {
+            const std::string p = (tmp / ("flat_" + std::to_string(i) + ".png")).string();
+            write_plane_view(p, w, h, fx, fy, cx, cy, xs[i], plane_z, false, true, false);
+            flat.image_filenames[i] = p;
+        }
+        ColmapPoints3D flat_pts;
+        append_stereo_seeds(flat, cfg, flat_pts);
+        int64_t in_flat = 0, in_tex = 0;
+        double max_flat_x = -1e9;
+        for (int64_t i = 0; i < flat_pts.num(); i++) {
+            const double px = flat_pts.xyz[i * 3];
+            if (px > 0.25) max_flat_x = std::max(max_flat_x, px);
+            if (px > 0.35) in_flat++;
+            else if (px < 0.20) in_tex++;
+        }
+        check(in_tex > 200 && in_flat == 0,
+              "flat textureless region rejected (" + std::to_string(in_flat) +
+              " flat interior, max x=" + std::to_string(max_flat_x) + ", " +
+              std::to_string(in_tex) + " textured)");
+    }
+
+    // External training masks (0-127 ignore, 128-250 segment, 251-255 keep) and flip_mask.
+    {
+        ParsedDataset masked = ds;
+        masked.mask_filenames.assign(xs.size(), "");
+        for (size_t i = 0; i < 4; i++) {
+            const std::string mp = (tmp / ("mask_" + std::to_string(i) + ".png")).string();
+            write_world_mask(mp, w, h, fx, cx, xs[i], plane_z, false);
+            masked.mask_filenames[i] = mp;
+        }
+        ColmapPoints3D mpts;
+        append_stereo_seeds(masked, cfg, mpts);
+        int64_t bad = 0, kept = 0;
+        for (int64_t i = 0; i < mpts.num(); i++) {
+            if (mpts.xyz[i * 3] < 0.15) bad++;
+            else kept++;
+        }
+        check(kept > 100 && bad == 0,
+              "training mask excludes ignore and segment bands (" +
+              std::to_string(bad) + " bad, " + std::to_string(kept) + " kept)");
+
+        StereoSeedConfig flip_cfg = cfg;
+        flip_cfg.flip_mask = true;
+        ColmapPoints3D fpts;
+        append_stereo_seeds(masked, flip_cfg, fpts);
+        int64_t fbad = 0, fkept = 0;
+        for (int64_t i = 0; i < fpts.num(); i++) {
+            if (fpts.xyz[i * 3] > -0.15) fbad++;
+            else fkept++;
+        }
+        check(fkept > 100 && fbad == 0,
+              "flip_mask keeps 0-127 and still excludes segment band (" +
+              std::to_string(fbad) + " bad, " + std::to_string(fkept) + " kept)");
+    }
+
+    // Image alpha masks exclude transparent pixels and are never inverted by flip_mask.
+    {
+        ParsedDataset alpha = ds;
+        for (size_t i = 0; i < 4; i++) {
+            const std::string ap = (tmp / ("alpha_" + std::to_string(i) + ".png")).string();
+            write_plane_view(ap, w, h, fx, fy, cx, cy, xs[i], plane_z, false, false, true);
+            alpha.image_filenames[i] = ap;
+        }
+        StereoSeedConfig acfg = cfg;
+        acfg.flip_mask = true;
+        ColmapPoints3D apts;
+        append_stereo_seeds(alpha, acfg, apts);
+        int64_t bad = 0, kept = 0;
+        for (int64_t i = 0; i < apts.num(); i++) {
+            if (apts.xyz[i * 3 + 1] > 0.15) bad++;
+            else kept++;
+        }
+        check(kept > 100 && bad == 0,
+              "image alpha mask excludes transparent pixels (" +
+              std::to_string(bad) + " bad, " + std::to_string(kept) + " kept)");
+    }
+
+    // Reciprocal anchors choosing each other collapse to unique pairs.
+    {
+        ParsedDataset rec = ds;
+        rec.num_cameras = 4;
+        rec.camera_models.resize(4);
+        rec.camera_distortions.resize(4);
+        rec.widths.resize(4);
+        rec.heights.resize(4);
+        rec.c2w.resize(4 * 12);
+        rec.intrins.resize(4 * 4);
+        rec.dist_coeffs.resize(4 * kCameraDistortionParams);
+        rec.image_filenames.resize(4);
+        rec.train_indices = {0, 1, 2, 3};
+        rec.val_indices.clear();
+        const double rxs[4] = {-0.24, -0.10, 0.10, 0.24};
+        for (size_t i = 0; i < 4; i++) {
+            const std::string p = (tmp / ("rec_" + std::to_string(i) + ".png")).string();
+            write_plane_view(p, w, h, fx, fy, cx, cy, rxs[i], plane_z, false);
+            rec.image_filenames[i] = p;
+            rec.c2w[i * 12 + 3] = (float)rxs[i];
+        }
+        StereoSeedConfig rcfg = cfg;
+        rcfg.max_anchors = 4;
+        ColmapPoints3D rpts;
+        StereoSeedStats rst;
+        append_stereo_seeds(rec, rcfg, rpts, &rst);
+        check(rst.anchors_used == 2 && rpts.num() > 500,
+              "reciprocal anchors collapse from 4 to 2 unique pairs (pairs=" +
+              std::to_string(rst.anchors_used) + ", pts=" + std::to_string(rpts.num()) + ")");
+    }
 
     fs::remove_all(tmp, ec);
     return g_failures ? 1 : 0;

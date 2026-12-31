@@ -1545,6 +1545,8 @@ void TrainerSession::load_dataset() {
         StereoSeedConfig sc;
         sc.max_points = (int)std::min<int64_t>(cfg.stereo_init_max_points, room);
         sc.max_anchors = cfg.stereo_init_anchors;
+        sc.use_masks = train_mask_enabled(cfg);
+        sc.flip_mask = cfg.flip_mask;
         StereoSeedStats ss;
         append_stereo_seeds(ds, sc, ds.points, &ss);
         char secs[32];

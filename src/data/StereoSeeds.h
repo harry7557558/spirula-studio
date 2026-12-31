@@ -17,6 +17,8 @@ struct StereoSeedConfig {
     int max_disparity = 96;
     int sample_stride = 3;
     uint32_t seed = 0;
+    bool use_masks = true;
+    bool flip_mask = false;
 };
 
 struct StereoSeedStats {
