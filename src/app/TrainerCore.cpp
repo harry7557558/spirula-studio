@@ -1667,7 +1667,12 @@ void TrainerSession::load_dataset() {
     }
 
     // Taken before a fixed scale resets the levelling below.
-    for (int k = 0; k < 3; k++) scene_up[k] = ds.normalized_rotation[6 + k];
+    // The levelling is in the file's axes, the cameras in the raw ones.
+    for (int k = 0; k < 3; k++) {
+        scene_up[k] = 0;
+        for (int r = 0; r < 3; r++)
+            scene_up[k] += (float)ds.raw_to_file[r * 4 + k] * ds.normalized_rotation[6 + r];
+    }
     build_bubble_grid();
 
     // Scale both cloud and cameras before baking view matrices.
