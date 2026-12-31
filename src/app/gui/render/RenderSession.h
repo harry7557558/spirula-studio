@@ -454,6 +454,8 @@ private:
     float _panel_rect[4] = {0, 0, 0, 0};
     // The key the lens section shows, held while playing.
     int _lens_key = 0;
+    double _spacing_span = -1;
+    float _spacing_seconds = 0;
 
     // Timeline.
     double _key_drag_span = 0;

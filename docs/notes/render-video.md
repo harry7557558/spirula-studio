@@ -815,3 +815,8 @@ lens-aware gizmos, the three preview layouts, keys following a turned model,
 3DGS against 3DGUT, shots and model removal, and H.264 at 4946x3286 through
 ffmpeg, SVT-AV1, GIF and RGBA frames checked with ffprobe. `spirula encode`
 was checked against the source by PSNR: H.264 40, H.265 39, AV1 39 dB.
+
+To check *Space evenly*, open a two-second project, then a second project
+with keys at 0, 6 and 12 seconds in the same session. The field should now
+read 12 seconds. Enter 8 and apply. Check for keys at 0, 4 and 8 seconds,
+then undo and redo. The field should follow the restored span each time.

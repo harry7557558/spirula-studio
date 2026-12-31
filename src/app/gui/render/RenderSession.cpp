@@ -337,6 +337,7 @@ const Trajectory& RenderSession::trajectory() {
 }
 
 void RenderSession::reset_history() {
+    _spacing_span = -1;
     _relink = -1;
     _precision_id = 0;
     _click_key = -1;
