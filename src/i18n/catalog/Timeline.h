@@ -7,6 +7,21 @@ namespace i18n {
 namespace msg {
 namespace render {
 
+SS_MSG(tl_navigate,
+    EN("Scroll to zoom. Drag with the middle button to pan."),
+    JA("ホイールでズーム、中ボタンドラッグで移動。"),
+    ZH_HANS("滚轮缩放，中键拖动平移。"),
+    ZH_HANT("滾輪縮放，中鍵拖曳平移。"),
+    KO("스크롤로 확대 또는 축소하고 가운데 버튼으로 드래그해 이동합니다."),
+    DE("Mausrad zum Zoomen, mittlere Taste zum Verschieben."),
+    FR("Molette pour zoomer. Glissez avec le bouton central pour déplacer la vue."),
+    ES("Usa la rueda para el zoom y arrastra con el botón central para desplazarte."),
+    PT("Use a roda para ampliar e arraste com o botão do meio para mover a vista."),
+    IT("Usa la rotella per lo zoom e trascina con il tasto centrale per spostarti."),
+    NL("Scroll om te zoomen. Sleep met de middelste knop om te verschuiven."),
+    RU("Колесо меняет масштаб. Перетаскивайте средней кнопкой для прокрутки."),
+    TR("Tekerlekle yakınlaştırın. Orta tuşla sürükleyerek kaydırın."));
+
 SS_MSG(tl_length,
     EN("Project duration"),
     JA("プロジェクトの長さ"),

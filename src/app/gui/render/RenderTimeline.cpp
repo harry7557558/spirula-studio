@@ -259,26 +259,48 @@ void RenderSession::draw_timeline() {
     const unsigned editor = ImGui::GetID("##transitionTime");
     if (_precision_id == editor) ImGui::SetNextItemAllowOverlap();
     ui::InvisibleButtonRaw("##track", ImVec2(w, h),
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+                           ImGuiButtonFlags_MouseButtonMiddle);
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     _timeline_hovered = hovered;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float pad = px(10.0f);
-    const double span = _drag_key >= 0 && _key_drag_span > 0 ? _key_drag_span : T * 1.04 + 1e-6;
-    auto x_of = [&](double t) { return a.x + pad + (float)(t / span) * (w - 2.0f * pad); };
+    const auto& input = ImGui::GetIO();
+    const float width_px = std::max(w - 2 * pad, 1.0f);
+    const double full = T * 1.04 + 1e-6;
+    if (hovered && !active && _precision_id != editor && input.MouseWheel != 0) {
+        const double pivot = std::clamp((input.MousePos.x - a.x - pad) / width_px, 0.f, 1.f) * full;
+        const float old = _timeline_zoom;
+        _timeline_zoom = std::clamp(old * std::pow(1.25f, input.MouseWheel), 1.f, 64.f);
+        _timeline_left += pivot / old - pivot / _timeline_zoom;
+    }
+    const double span = _drag_key >= 0 && _key_drag_span > 0 ? _key_drag_span : full / _timeline_zoom;
+    if (active && !input.MouseDown[0] && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
+        _timeline_left -= input.MouseDelta.x * span / width_px;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+    // Follow playback and jumps, but leave a paused user free to inspect another time.
+    if (!active && _time != _timeline_last && (_time < _timeline_left || _time > _timeline_left + span))
+        _timeline_left = _time - span * 0.1;
+    _timeline_last = _time;
+    _timeline_left = std::clamp(_timeline_left, 0.0, T - T / _timeline_zoom);
+    const double from = _timeline_left;
+    auto x_of = [&](double t) { return a.x + pad + (float)((t - from) / span) * width_px; };
     auto t_of = [&](float x) {
-        const double t = (double)(x - a.x - pad) / std::max(w - 2.0f * pad, 1.0f) * span;
+        const double t = from + (double)(x - a.x - pad) / width_px * span;
         // A key drag can extend the path beyond its old end.
         return _drag_key >= 0 ? t : std::clamp(t, 0.0, T);
     };
     dl->AddRectFilled(a, b, ImGui::GetColorU32(kFrameBg), px(8.0f));
     dl->AddRect(a, b, ImGui::GetColorU32(kLine), px(8.0f));
 
+    dl->PushClipRect(a, b, true);
     // Ruler.
     const float ruler_y = a.y + px(14.0f);
     const double step = nice_step(span / std::max(w, 1.0f), 70.0);
-    for (double t = 0.0; t <= span; t += step) {
+    for (double t = std::ceil(from / step) * step; t <= from + span; t += step) {
         const float x = x_of(t);
         dl->AddLine(ImVec2(x, a.y + px(4.0f)), ImVec2(x, ruler_y), ImGui::GetColorU32(kLineStrong));
         char b2[16];
@@ -314,8 +336,9 @@ void RenderSession::draw_timeline() {
                           px(3.0f));
         const float step_px = std::max(1.0f, px(2.0f));
         const float lh = lane1 - lane0;
-        for (float x = x_of(0.0); x < x_of(T); x += step_px) {
-            const float x1 = std::min(x + step_px, x_of(T));
+        const float right = std::min(b.x, x_of(T));
+        for (float x = std::max(a.x, x_of(0.0)); x < right; x += step_px) {
+            const float x1 = std::min(x + step_px, right);
             const double at = t_of((x + x1) * 0.5f);
             const ShotMix m = shot_mix(shots, at, T);
             auto shown = [&](int i, double u, bool arriving) {
@@ -394,9 +417,14 @@ void RenderSession::draw_timeline() {
         if (shots[i].exit.own && exit_fits(i))
             handle((int)i, 2, exit_start((int)i), IM_COL32(230, 230, 230, 110));
     for (size_t i = 0; i < shots.size(); i++) {
+        if (i + 1 < shots.size() && shots[i + 1].start <= from) continue;
+        if (shots[i].start > from + span) break;
         const std::string name = source_name(shots[i].source);
-        const float x0 = x_of(std::min(shots[i].start, T));
-        if (!name.empty() && x0 < x_of(T) - px(8.0f))
+        // Pin a scrolled-off name only if the visible tail can still hold it.
+        if (shots[i].start < from && i + 1 < shots.size() &&
+            x_of(shots[i + 1].start) < a.x + px(8) + ImGui::CalcTextSize(name.c_str()).x) continue;
+        const float x0 = std::max(a.x, x_of(std::min(shots[i].start, T)));
+        if (!name.empty() && x0 < std::min(b.x, x_of(T)) - px(8.0f))
             dl->AddText(ImVec2(x0 + px(4.0f), lane0 + px(1.0f)), IM_COL32(235, 235, 235, 230),
                         name.c_str());
     }
@@ -444,10 +472,10 @@ void RenderSession::draw_timeline() {
     const ImU32 head = ImGui::GetColorU32(kAccentHovered);
     dl->AddLine(ImVec2(xh, a.y + px(4.0f)), ImVec2(xh, b.y - px(2.0f)), head, px(2.0f));
     dl->AddCircleFilled(ImVec2(xh, a.y + px(5.0f)), px(4.5f), head);
+    dl->PopClipRect();
 
     if (_duplicating && !_paste_conflict) {
-        const double target = std::clamp((double)(mouse.x - a.x - pad) /
-                                         std::max(w - 2.0f * pad, 1.0f) * span, 0.0, span);
+        const double target = from + std::clamp((double)(mouse.x - a.x - pad) / width_px, 0.0, 1.0) * span;
         _paste_at = std::round(target * fps) / fps;
         for (const auto& key : _duplicate.keys)
             dl->AddCircle(ImVec2(x_of(_paste_at + key.time), key_y), px(6), head, 12, px(2));
@@ -611,7 +639,7 @@ void RenderSession::draw_timeline() {
     }
     if (_scrubbing && active) _time = std::round(t_of(mouse.x) / frame) * frame;
     if (_edge_from > 0 && active && ImGui::IsMouseDragging(0)) {
-        const double delta = ImGui::GetMouseDragDelta(0).x * _edge_from * 1.04 / std::max(1.0f, w - 2 * pad);
+        const double delta = ImGui::GetMouseDragDelta(0).x * _edge_from * 1.04 / (width_px * _timeline_zoom);
         _requested_end = std::round((_edge_from + delta) * fps) / fps;
         if (_requested_end > 0 && _requested_end != T) resize(RenderProject::Resize::Extend);
     }
@@ -654,7 +682,8 @@ void RenderSession::draw_timeline() {
         if (ui::MenuItem(msg::key_delete, "X")) delete_selected();
         ImGui::EndPopup();
     }
-    ui::help_on_hover(msg::tl_track_help, {ctrl_key_label()});
+    if (hovered && mouse.y <= ruler_y) ui::help_on_hover(msg::tl_navigate);
+    else ui::help_on_hover(msg::tl_track_help, {ctrl_key_label()});
     if (_precision_id == editor && _precision_shot >= 0 && _precision_shot < (int)shots.size()) {
         const size_t i = (size_t)_precision_shot;
         Shot& sh = _project.shots[i];

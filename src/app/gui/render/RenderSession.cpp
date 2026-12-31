@@ -337,6 +337,8 @@ const Trajectory& RenderSession::trajectory() {
 }
 
 void RenderSession::reset_history() {
+    _timeline_zoom = 1;
+    _timeline_left = _timeline_last = 0;
     _relink = -1;
     _precision_id = 0;
     _click_key = -1;
