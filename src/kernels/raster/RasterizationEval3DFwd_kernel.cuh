@@ -20,6 +20,12 @@ namespace SlangProjectionUtils {
 #include "generated/set_namespace.cuh"
 #include "generated/projection_utils.cuh"
 }
+#if !defined(IS_EVAL3D) || IS_EVAL3D
+namespace SlangPlanar {
+#include "generated/set_namespace.cuh"
+#include "generated/planar.cuh"
+}
+#endif
 #endif
 
 #include "core/CameraDistortion.cuh"
@@ -83,7 +89,9 @@ __global__ void rasterize_to_pixels_fwd_kernel(
     float * render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
     const float kernel_cut  // Primitive3DGS::kernel_vis; the 2D path only
-#if !IS_EVAL3D
+#if IS_EVAL3D
+    , float4* plane
+#else
     , const float wrap_x    // > 0: x repeats every wrap_x pixels (an equirect panorama)
 #endif
 ) {
@@ -157,6 +165,9 @@ __global__ void rasterize_to_pixels_fwd_kernel(
 
     RenderOutput pix_out = RenderOutput::zero();   // C = sum_j w_j c_j (raw)
     RenderOutput pix2_out = RenderOutput::zero();  // S = sum_j w_j c_j^2
+#if IS_EVAL3D
+    float4 pix_plane = make_float4(0.f);
+#endif
     [[maybe_unused]] float pix_score = 0.0f;
 
     // gaussians overlapping this micro-tile's macro tile
@@ -295,6 +306,11 @@ __global__ void rasterize_to_pixels_fwd_kernel(
                 if constexpr (dist_any(dist_type))
                     pix2_out += acc * acc * vis;
                 pix_out += acc * vis;
+            #if IS_EVAL3D
+                if (plane)
+                    pix_plane += SlangPlanar::planar_fragment(
+                        splat.mean, splat.iscl_rot, ray_o, SplatPrimitive::is_surfel) * vis;
+            #endif
                 if constexpr (output_score)
                     pix_score += vis * splat_score[t];
                 cur_idx = batch_start + t;
@@ -306,6 +322,9 @@ __global__ void rasterize_to_pixels_fwd_kernel(
 
     if (i < image_height && j < image_width) {
         render_Ts[pix_id] = T;
+    #if IS_EVAL3D
+        if (plane) plane[pix_id_global] = pix_plane;
+    #endif
         if constexpr (output_median)
             render_median[pix_id] = median_depth;
         if constexpr (output_score)
@@ -381,7 +400,9 @@ void rasterize_to_pixels_fwd_kernel_wrapper(
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
     const float kernel_cut  // Primitive3DGS::kernel_vis; the 2D path only
-#if !IS_EVAL3D
+#if IS_EVAL3D
+    , float4* plane
+#else
     , const float wrap_x    // > 0: x repeats every wrap_x pixels (an equirect panorama)
 #endif
 ) {
@@ -414,7 +435,9 @@ void rasterize_to_pixels_fwd_kernel_wrapper(
         render_distortions,
         render_median,
         score, kernel_cut
-    #if !IS_EVAL3D
+    #if IS_EVAL3D
+        , plane
+    #else
         , wrap_x
     #endif
     );

@@ -13,6 +13,7 @@
 #include "aabb16.slang"
 #include "int64_compat.slang"
 #include "shaders/projection_utils.slang"
+#include "shaders/planar.slang"
 #undef CudaDeviceExport
 
 #include "raster_common.slang"
@@ -85,6 +86,7 @@ groupshared float _rb_medzg[RB_MED_N];
 groupshared float _rb_medzf[RB_MED_N];
 groupshared float _rb_medTf[RB_MED_N];
 groupshared int _rb_bin[RB_BLOCK];       // 2d: last_ids
+groupshared float4 _rb_vplane[RB_BLOCK];
 groupshared float4 _rb_raybin[RB_BLOCK]; // 3dgut: (ray_d, bin as bits)
 groupshared float3 _rb_vrayd[RB_VMG_N];  // 3dgut viewmat grad per pixel
 groupshared int _rb_surv[SURV_CAP];      // flatten range index
@@ -744,6 +746,7 @@ struct Raster3dgutBwdParams {  // via params ring
     uint32_t state_flags;  // kRb*
     float max_weight_scale;
     uint32_t _pad0;
+    float4* v_plane;
 };
 
 struct Frag3dgut_ {
@@ -800,6 +803,20 @@ void _rb3_step(Raster3dgutBwdParams p, int pix_id, int active_count, int splat_i
     float4 v_color;
     float3 v_normal;
     _rb_pixel_grad(pix_id, alpha, color, c_normal, v_alpha, v_color, v_normal);
+    if (kPlanar != 0) {
+        float4 g = _rb_vplane[pix_id];
+        float4 plane = planar_fragment(splat.mean, splat.iscl_rot, ray_o, kSurfel != 0);
+        float v_weight = dot(plane, g);
+        float T0 = _rb_Tg[pix_id].x;
+        v_alpha += T0 * v_weight;
+        _rb_Tg[pix_id].y += alpha * v_weight;
+        float3 v_mean;
+        float3x3 v_shape;
+        planar_fragment_vjp(splat.mean, splat.iscl_rot, ray_o, kSurfel != 0,
+                            g * (alpha * T0), v_mean, v_shape);
+        v_splat.mean += v_mean;
+        v_splat.iscl_rot += v_shape;
+    }
 
     float3 v_mean;
     float3x3 v_ir;
@@ -922,11 +939,12 @@ void rasterize_bwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         int bin_final = inside ? p.last_ids[img_off + gpix] : -1;
         bool keep = !kRbCompact ||
                     (inside && bin_final >= 0 &&
-                     _rb_pixel_has_grad(
+                     ((kPlanar != 0 && any(p.v_plane[img_off + gpix] != 0.f)) ||
+                      _rb_pixel_has_grad(
                          img_off + gpix, gpix, p.v_out_rgb, p.v_out_depth,
                          p.v_render_Ts + img_off, p.v_median, p.v_dist_rgb,
                          p.v_dist_depth, p.v_out_normal, p.v_dist_normal,
-                         p.state_flags));
+                         p.state_flags)));
         float3 ray_d = float3(0.0f);
         if (keep) {
             float px = float(gx) + 0.5f;
@@ -946,6 +964,7 @@ void rasterize_bwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         }
         if (keep) {
             bin_local = max(bin_local, bin_final);
+            if (kPlanar != 0) _rb_vplane[slot] = inside ? p.v_plane[img_off + gpix] : float4(0.f);
             _rb_raybin[slot] = float4(ray_d, asfloat(bin_final));
             if (kViewmatGrad != 0) _rb_vrayd[slot] = float3(0.0f);
             _rb_load_pixel_state(
@@ -1161,6 +1180,8 @@ void rasterize_bwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 #undef _rb_ray
 
 // Spec IDs follow declaration order (see dist_spec.slang).
+[SpecializationConstant]
+const int kPlanar = 0;
 [SpecializationConstant]
 const int kDistortion = 0;
 [SpecializationConstant]

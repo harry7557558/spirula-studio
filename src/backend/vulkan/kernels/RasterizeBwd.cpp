@@ -52,8 +52,9 @@ struct Raster3dgutBwdParams {
     uint32_t state_flags;
     float max_weight_scale;
     uint32_t _pad0;
+    uint64_t v_plane;
 };
-static_assert(sizeof(Raster3dgutBwdParams) == 36 * 8 + 12 * 4,
+static_assert(sizeof(Raster3dgutBwdParams) == 37 * 8 + 12 * 4,
               "params layout must match the slang struct");
 
 // kDistType: the DistortionType's index. DN / RGB_DN need a rendered normal.
@@ -208,12 +209,12 @@ std::tuple<
         p.tile_height = tile_height;
         p.macro_log2 = (uint32_t)macro_log2;
 
-        // Spec IDs as in the 3dgut entry, with kWrapX at ID 10.
+        // Spec IDs as in the 3dgut entry, with kWrapX at ID 11.
         backend::vk::SpecList spec{0u,           spec_dist,
                                    md ? 1u : 0u, (uint32_t)accum_mode,
                                    0u,           packed ? 1u : 0u,
                                    mw ? 1u : 0u, 0u, 0u, 0u,
-                                   vkk::f32_spec(wrap_x > 0.0f ? wrap_x : 0.0f)};
+                                   0u, vkk::f32_spec(wrap_x > 0.0f ? wrap_x : 0.0f)};
         const backend::vk::FloatAddSizeScope fadd_size(
             backend::vk::float_add_raster_size(I, image_width, image_height));
         vkk::dispatch_ring_budgeted(
@@ -267,7 +268,8 @@ launch_raster_eval3d_bwd(
     float v_dist_rgb_per_depth,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     (void)loss_map;  // declared but unused by the CUDA kernel as well
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion);
@@ -333,6 +335,7 @@ launch_raster_eval3d_bwd(
         p.out_rgb = (uint64_t)std::get<0>(render_outputs).data_ptr();
         p.out_depth = vkk::or_fallback(std::get<1>(render_outputs).data_ptr());
         p.out_normal = vkk::or_fallback(std::get<2>(render_outputs).data_ptr());
+        p.v_plane = vkk::or_fallback(v_plane);
         p.v_out_normal = vkk::or_fallback(std::get<2>(v_render_outputs).data_ptr());
         if (distortion_fwd_outputs.has_value()) {
             p.dist_rgb = vkk::or_fallback(
@@ -388,15 +391,15 @@ launch_raster_eval3d_bwd(
         p.macro_log2 = (uint32_t)macro_log2;
 
         // Spec IDs: cam(0), dist(1), median(2), accum(3), viewmat(4),
-        // packed(5), max weight(6), surfel(7), normal(8), distortion tier(9).
+        // packed(5), max weight(6), surfel(7), normal(8), plane(9), distortion tier(10).
         backend::vk::SpecList spec{
             cd.cam,         spec_dist,
             md ? 1u : 0u,   (uint32_t)accum_mode,
             need_viewmat_grad ? 1u : 0u, packed ? 1u : 0u,
-            mw ? 1u : 0u,   surfel ? 1u : 0u, normal ? 1u : 0u, cd.dist};
+            mw ? 1u : 0u,   surfel ? 1u : 0u, normal ? 1u : 0u, v_plane ? 1u : 0u, cd.dist};
         // The nodepth body skips the colour VJP, which carries the normal.
         const char* entry =
-            !normal && spec_dist == 0 && !md && (p.state_flags & 1u) == 0
+            !v_plane && !normal && spec_dist == 0 && !md && (p.state_flags & 1u) == 0
             ? "rasterize_bwd_nodepth.rasterize_bwd_3dgut_nodepth"
             : "rasterize_bwd.rasterize_bwd_3dgut";
         vkk::dispatch_ring_budgeted(
@@ -452,10 +455,11 @@ std::tuple<
     float v_dist_rgb_per_depth,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     return launch_raster_eval3d_bwd(
-        false, false, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, render_Ts, last_ids, render_outputs, distortion_fwd_outputs, dist_type, loss_map, accum_weight_map, accum_mode, max_weight, max_weight_scale, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad);
+        false, false, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, render_Ts, last_ids, render_outputs, distortion_fwd_outputs, dist_type, loss_map, accum_weight_map, accum_mode, max_weight, max_weight_scale, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad, v_plane);
 }
 
 std::tuple<
@@ -495,10 +499,11 @@ std::tuple<
     float v_dist_rgb_per_depth,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     return launch_raster_eval3d_bwd(
-        false, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, render_Ts, last_ids, render_outputs, distortion_fwd_outputs, dist_type, loss_map, accum_weight_map, accum_mode, max_weight, max_weight_scale, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad);
+        false, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, render_Ts, last_ids, render_outputs, distortion_fwd_outputs, dist_type, loss_map, accum_weight_map, accum_mode, max_weight, max_weight_scale, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad, v_plane);
 }
 
 std::tuple<
@@ -538,8 +543,9 @@ std::tuple<
     float v_dist_rgb_per_depth,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     return launch_raster_eval3d_bwd(
-        true, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, render_Ts, last_ids, render_outputs, distortion_fwd_outputs, dist_type, loss_map, accum_weight_map, accum_mode, max_weight, max_weight_scale, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad);
+        true, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, render_Ts, last_ids, render_outputs, distortion_fwd_outputs, dist_type, loss_map, accum_weight_map, accum_mode, max_weight, max_weight_scale, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad, v_plane);
 }

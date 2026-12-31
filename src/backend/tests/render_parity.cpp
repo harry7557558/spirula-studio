@@ -317,7 +317,7 @@ int main(int argc, char** argv) {
                     cams[cfg.cam], dist_fixture::kTierNames[cfg.dist],
                     dist_tv(cfg.dist), aabb_2d, W, H,
                     tile_offsets, flatten_ids, macro_log2, cfg.dt,
-                    cfg.median, true, sr);
+                    cfg.median, true, sr, nullptr);
             } else {
                 auto fn = cfg.prim == 0 ? rasterize_to_pixels_3dgs_fwd
                                         : rasterize_to_pixels_mip_fwd;

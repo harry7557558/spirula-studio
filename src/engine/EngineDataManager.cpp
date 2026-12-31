@@ -50,6 +50,10 @@ void engine_setup_data_manager(
     _val_fetched_index = -1;
     engine().val_dm.reset();
     engine().dm.reset();
+    engine().planar_neighbor.reset();
+    engine().planar = {};
+    engine().planar_raw = {};
+    engine().planar_plane = {};
     engine().gt_mean_luma.clear();
     engine().visit.num_post = (int32_t)(viewmats.size() / 16);
     engine().visit.cam_sum = DeviceVector<float>();
@@ -356,6 +360,15 @@ std::map<std::string, float> engine_train_step_managed(
         std::chrono::duration<double>(std::chrono::steady_clock::now() - wait_start).count();
     if (stp.subs.empty())
         throw std::runtime_error("engine_train_step_managed: empty training step");
+
+    if (cfg.planar.enabled()) {
+        const DecodedBatch& b = *stp.subs[0];
+        if (stp.subs.size() != 1 || b.num != 1 || b.K != 1 ||
+            !b.input_source_models.empty() || b.model != CameraModelType::PINHOLE ||
+            b.distortion != CameraDistortionType::None || !engine_primitive_eval3d(primitive))
+            throw std::runtime_error(spirula::i18n::msg::log::pgsr_requirements.get());
+        engine_planar_setup(b, cfg, step, primitive, packed);
+    }
 
     if (cfg.loss.luminance_normalization > 0.0f)
         _normalize_weights_by_luminance(cfg.loss, stp, cfg.loss.luminance_normalization);

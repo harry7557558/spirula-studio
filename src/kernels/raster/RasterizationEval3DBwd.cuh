@@ -59,7 +59,8 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 );
 
 
@@ -107,7 +108,8 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 );
 
 
@@ -155,5 +157,6 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 );

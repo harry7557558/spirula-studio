@@ -296,6 +296,13 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, rgb_distortion_reg, 0.0f, "geometry", "basic", "")              \
     X(int, distortion_reg_warmup, 8000, "geometry", "basic", "")             \
     X(std::string, distortion_reg_warmup_schedule, "quartic", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
+    X(float, pgsr_smooth_weight, 0.0f, "geometry", "advanced", "")          \
+    X(float, pgsr_geo_weight, 0.0f, "geometry", "advanced", "")             \
+    X(float, pgsr_ncc_weight, 0.0f, "geometry", "advanced", "")             \
+    X(int, pgsr_neighbors, 4, "geometry", "advanced", "")                   \
+    X(float, pgsr_reprojection_threshold, 1.0f, "geometry", "advanced", "") \
+    X(int, pgsr_warmup, 3000, "geometry", "advanced", "")                   \
+    X(std::string, pgsr_warmup_schedule, "linear", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, normal_reg_weight, 0.0f, "geometry", "basic", "")               \
     X(float, alpha_reg_weight, 0.0f, "geometry", "basic", "")                \
     X(int, alpha_reg_warmup, 12000, "geometry", "advanced", "")              \
@@ -459,6 +466,10 @@ struct TrainConfig {
     type member = default_;
     SS_CONFIG_FIELDS(SS_DECLARE_FIELD)
 #undef SS_DECLARE_FIELD
+
+    bool pgsr_enabled() const {
+        return pgsr_smooth_weight > 0 || pgsr_geo_weight > 0 || pgsr_ncc_weight > 0;
+    }
 };
 
 // Fields whose default ({}) is not a usable value. Checked after flag

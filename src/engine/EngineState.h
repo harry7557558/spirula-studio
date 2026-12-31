@@ -16,6 +16,7 @@
 #include "kernels/tile/IntersectTile.cuh"
 #include "kernels/optim/Optimizer.cuh"
 #include "kernels/loss/PerPixelLoss.cuh"
+#include "kernels/loss/Planar.cuh"
 #include "kernels/pixelwise/PixelWise.cuh"
 #include "primitives/Primitive.cuh"
 #include "engine/EngineConfig.h"
@@ -91,6 +92,7 @@ inline DistortionType engine_distortion_type(
 // without dragging the (thread- / queue- / stb_image-heavy) DataManager.h
 // into the dozens of TUs that include EngineState.h.
 class DataManager;
+struct DecodedBatch;
 
 
 // World splat parameters (allocated once at init; persistent on device).
@@ -167,6 +169,7 @@ struct ForwardCache {
     // out of the intersections, so the raster gets an empty range for them.
     // Empty unless a training step asked for it (engine_set_tile_skip_mask).
     DeviceVector<int32_t>             tile_active;
+    DeviceVector<float4>              plane, v_plane;
     DeviceTensor3D<float>             render_Ts;
     DeviceTensor3D<float>             render_median; // [C,H,W] median depth, empty if not requested
     DeviceTensor3D<int32_t>           last_ids;
@@ -883,6 +886,12 @@ struct EngineState {
     // batching). Set by engine_setup_data_manager(); when present, the new
     // engine_train_step_managed() entrypoint pulls per-step inputs from it.
     std::unique_ptr<DataManager> dm;
+    std::unique_ptr<DecodedBatch> planar_neighbor;
+    PlanarLoss planar{};
+    BufferView<4> planar_raw;
+    DeviceVector<float4> planar_plane;
+    DeviceVector<float2> planar_image, planar_other;
+    DeviceVector<float> planar_totals;
     // The validation views alone, unsplit (engine_set_val_data_manager); null
     // when engine_val_forward reads them from `dm`.
     std::unique_ptr<DataManager> val_dm;

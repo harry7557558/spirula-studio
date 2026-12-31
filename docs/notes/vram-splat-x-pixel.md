@@ -307,6 +307,12 @@ Bicycle at 1/4, `--cap-max 13000000`, RTX 3070, the step trained to the cap
 | pool + scratch, MiB | 5420 | 5085 |
 | process peak, MiB | 5548 | 5086 |
 
+[PGSR](pgsr.md) reuses the same tile and projection buffers for its neighbor
+and reference renders. Its plane and depth/luma images live outside the arena.
+The reference plane survives the forward and is overwritten in place with its
+adjoint during the loss phase until raster backward. Only the neighbor
+depth/luma image needs to survive the second forward.
+
 ### Reservations: growing before anything is live
 
 An arena that grows only at a phase switch has to overflow first: a call that

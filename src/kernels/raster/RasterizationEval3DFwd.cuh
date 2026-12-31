@@ -43,7 +43,8 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,            // false: nothing reads the depth, leave it out
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 );
 
 
@@ -72,7 +73,8 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 );
 
 
@@ -101,5 +103,6 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 );

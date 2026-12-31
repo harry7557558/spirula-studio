@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
                           const DeviceVector<int32_t>& ids, int macro) {
             auto out = raster(N, in_splats, screen, DeviceVector<int32_t>(), vm_tv, intr_tv,
                               model, tier, dist_tv, bounds, W, H, offsets, ids, macro,
-                              DistortionType::None, false, true, SplatScoreRender{});
+                              DistortionType::None, false, true, SplatScoreRender{}, nullptr);
             backend::device_synchronize();
             std::vector<float> img = download(
                 (const float*)std::get<0>(std::get<0>(out)).data_ptr(), (size_t)W * H * 3);

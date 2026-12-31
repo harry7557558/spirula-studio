@@ -1080,6 +1080,7 @@ public:
 
     std::vector<int32_t> take_empty_masks();
 
+    bool fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out);
     int64_t num_train()    const { return (int64_t)_train_indices.size(); }
     CacheMode cache_mode() const { return _cfg.cache_mode; }
     void set_view_stats(std::vector<float> cam_sum, std::vector<uint32_t> cam_cnt);
@@ -1153,6 +1154,10 @@ private:
     std::vector<float>        _input_intrins;
     std::vector<float>        _input_dist_coeffs;
     std::vector<int32_t>      _train_indices;
+    std::vector<int32_t>      _held_out;
+    int                       _planar_cache_k = -1;
+    std::vector<uint8_t>      _planar_cached;
+    std::vector<std::vector<int32_t>> _planar_candidates;
 
     // Per-image detected RGB / depth / normal dtypes. Cached at construction
     // so the disk path doesn't re-probe headers on every fetch.
@@ -1515,6 +1520,8 @@ DataManagerImpl::DataManagerImpl(
 
     probe_dtypes();
 
+    _held_out = val_indices;
+    std::sort(_held_out.begin(), _held_out.end());
     _train_groups = build_index_groups_member(_train_indices);
     _val_groups   = build_index_groups_member(val_indices);
     for (auto& g : _train_groups)
@@ -2822,6 +2829,54 @@ const DecodedBatch& DataManagerImpl::next_train_batch() {
     return *s.subs.front();
 }
 
+bool DataManagerImpl::fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out) {
+    auto eligible = [&](int i) {
+        return i >= 0 && i < (int)_camera_models.size() &&
+               _camera_models[i] == int(CameraModelType::PINHOLE) &&
+               _camera_distortions[i] == int(CameraDistortionType::None) &&
+               _K_per_camera[i] == 1 && (_redistort_models.empty() || _redistort_models[i] < 0) &&
+               !std::binary_search(_held_out.begin(), _held_out.end(), i);
+    };
+    if (k <= 0 || !eligible(reference)) return false;
+    if (_planar_cache_k != k) {
+        _planar_cache_k = k;
+        _planar_cached.assign(_camera_models.size(), 0);
+        _planar_candidates.assign(_camera_models.size(), {});
+    }
+    auto& cached = _planar_candidates[reference];
+    if (!_planar_cached[reference]) {
+        _planar_cached[reference] = 1;
+        auto center = [](const float* m, int axis) {
+            return -(m[axis]*m[3] + m[axis+4]*m[7] + m[axis+8]*m[11]);
+        };
+        const float* ref = &_viewmats[16*_post_offsets[reference]];
+        std::vector<std::pair<float, int32_t>> candidates;
+        for (int32_t i : _train_indices) {
+            if (i == reference || !eligible(i)) continue;
+            const float* m = &_viewmats[16*_post_offsets[i]];
+            float cosine = 0.f, baseline2 = 0.f;
+            for (int j = 0; j < 3; ++j) {
+                cosine += ref[8+j]*m[8+j];
+                float delta = center(m,j) - center(ref,j);
+                baseline2 += delta*delta;
+            }
+            if (cosine >= 0.8660254f && baseline2 > 1e-12f && std::isfinite(baseline2))
+                candidates.emplace_back(baseline2 / cosine, i);
+        }
+        size_t count = std::min<size_t>(k, candidates.size());
+        if (count > 0) {
+            std::partial_sort(candidates.begin(), candidates.begin()+count, candidates.end());
+            cached.reserve(count);
+            for (size_t i = 0; i < count; ++i) cached.push_back(candidates[i].second);
+        }
+    }
+    if (cached.empty()) return false;
+    std::mt19937 rng(uint32_t(_cfg.seed) ^ (uint32_t(step)*2654435761u));
+    // Decode without joining or discarding the eval/val prefetch slot.
+    fetch_now(cached[rng()%cached.size()], out);
+    return true;
+}
+
 void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
     if (_ahead.joinable()) _ahead.join();
     const bool ready = _ahead_index == index && !_ahead_error;
@@ -2929,6 +2984,9 @@ DataManager::~DataManager() = default;
 
 const TrainStep&    DataManager::next_train_step()         { return _impl->next_train_step(); }
 const DecodedBatch& DataManager::next_train_batch()        { return _impl->next_train_batch(); }
+bool DataManager::fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out) {
+    return _impl->fetch_planar_neighbor(reference, k, step, out);
+}
 void      DataManager::fetch_one(int32_t i, DecodedBatch& o) { _impl->fetch_one(i, o); }
 void      DataManager::prefetch_one(int32_t i) { _impl->prefetch_one(i); }
 void      DataManager::stop_prefetch() { _impl->stop_prefetch(); }

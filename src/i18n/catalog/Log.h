@@ -4984,6 +4984,35 @@ SS_MSG(err_rig_frame_sets,
     RU("Риг {0}: наборы кадров различаются. Выровняйте обрезку видео и извлеките кадры снова."),
     TR("Düzenek {0}: lenslerin kareleri farklı. Video kesimlerini eşitleyip tekrar çıkarın."));
 
+SS_MSG(pgsr_requirements,
+    EN("PGSR requires 3DGUT or 2DGS, one image per step and undistorted pinhole training views."),
+    JA("PGSR には 3DGUT または 2DGS、ステップごとに 1 枚、歪みのないピンホール画像が必要です。"),
+    ZH_HANS("PGSR 需要 3DGUT 或 2DGS、每步一张图像和无畸变的针孔训练视图。"),
+    ZH_HANT("PGSR 需要 3DGUT 或 2DGS、每步一張影像和無畸變的針孔訓練視圖。"),
+    KO("PGSR에는 3DGUT 또는 2DGS, 단계당 이미지 한 장, 왜곡 없는 핀홀 훈련 뷰가 필요합니다."),
+    DE("PGSR braucht 3DGUT oder 2DGS, ein Bild pro Schritt und unverzerrte Lochkamera-Aufnahmen."),
+    FR("PGSR exige 3DGUT ou 2DGS, une image par étape et des vues sténopé sans distorsion."),
+    ES("PGSR requiere 3DGUT o 2DGS, una imagen por paso y vistas estenopeicas sin distorsión."),
+    PT("PGSR exige 3DGUT ou 2DGS, uma imagem por passo e vistas pinhole sem distorção."),
+    IT("PGSR richiede 3DGUT o 2DGS, un’immagine per passo e viste stenopeiche senza distorsione."),
+    NL("PGSR vereist 3DGUT of 2DGS, één beeld per stap en onvervormde pinholebeelden."),
+    RU("Для PGSR нужны 3DGUT или 2DGS, один кадр на шаг и камеры без искажений."),
+    TR("PGSR için 3DGUT veya 2DGS, adım başına bir görüntü ve bozulmasız iğne deliği kameraları gerekir."));
+SS_MSG(pgsr_invalid,
+    EN("Use nonnegative PGSR weights and warm-up, 1–64 neighbors and a positive pixel limit."),
+    JA("PGSR の重みとウォームアップは 0 以上、近傍数は 1～64、ピクセル上限は正にします。"),
+    ZH_HANS("PGSR 权重和预热步数须非负，邻居数为 1–64，像素上限须为正。"),
+    ZH_HANT("PGSR 權重和預熱步數須非負，鄰居數為 1–64，像素上限須為正。"),
+    KO("PGSR 가중치와 워밍업은 0 이상, 이웃은 1–64, 픽셀 한계는 양수로 설정하세요."),
+    DE("PGSR-Gewichte und Anlauf ab 0, 1–64 Nachbarn und positive Pixelgrenze wählen."),
+    FR("Utilisez des poids et un préchauffage PGSR positifs ou nuls, 1–64 voisins et un seuil positif."),
+    ES("Usa pesos y arranque PGSR no negativos, 1–64 vecinos y un límite positivo."),
+    PT("Use pesos e aquecimento PGSR não negativos, 1–64 vizinhos e limite positivo."),
+    IT("Usa pesi e avvio PGSR non negativi, 1–64 vicini e un limite positivo."),
+    NL("Gebruik PGSR-gewichten en opbouw vanaf 0, 1–64 buren en een positieve pixelgrens."),
+    RU("Задайте веса и разгон PGSR от 0, 1–64 соседей и положительный порог в пикселях."),
+    TR("PGSR ağırlıkları ve ısınma en az 0, komşu sayısı 1–64, piksel sınırı pozitif olmalı."));
+
 }  // namespace log
 }  // namespace msg
 }  // namespace i18n
