@@ -846,6 +846,15 @@ void test_bare_model_is_not_a_dataset() {
     check(gui::folder_looks_like_dataset(root.string()), "a folder with sparse/ is a dataset");
     check(!gui::folder_looks_like_dataset((root / "sparse" / "0").string()),
           "sparse/0 alone is not a dataset");
+    const fs::path standalone = root / "standalone";
+    model(standalone);
+    fs::create_directories(standalone / "renders");
+    std::ofstream(standalone / "renders" / "autosave.json") << "{}";
+    check(!gui::folder_looks_like_dataset(standalone.string()),
+          "a camera autosave beside a reconstruction does not make it a dataset");
+    write_jpg(standalone / "renders" / "a.jpg", 16, 12, 0);
+    check(gui::folder_looks_like_dataset(standalone.string()),
+          "a renders folder with photographs can still be an image folder");
     model(root / "flat");
     write_jpg(root / "flat" / "images" / "a.jpg", 16, 12, 0);
     check(gui::folder_looks_like_dataset((root / "flat").string()),

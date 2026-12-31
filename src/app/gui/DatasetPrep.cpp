@@ -1695,13 +1695,27 @@ static bool colmap_model_here(const fs::path& p) {
     return true;
 }
 
+// The camera editor creates renders/ beside a standalone reconstruction.
+// A project or autosave there is no evidence of training photographs.
+static bool render_projects_only(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().extension() != ".json" || !it->is_regular_file(ec)) return false;
+    }
+    return !ec;
+}
+
 // No photograph and no folder to hold one: `sparse/0`, or a model exported on
 // its own. A reconstruction to look at, not a dataset to train on.
 static bool nothing_beside_model(const fs::path& p) {
     std::error_code ec;
     for (fs::directory_iterator it(p, kWalk, ec), end; !ec && it != end; it.increment(ec)) {
         if (image_discovery::is_hidden(it->path())) continue;
-        if (it->is_directory(ec) || is_image_file(it->path())) return false;
+        if (it->is_directory(ec)) {
+            if (it->path().filename() == "renders" && render_projects_only(it->path())) continue;
+            return false;
+        }
+        if (is_image_file(it->path())) return false;
     }
     return true;
 }
