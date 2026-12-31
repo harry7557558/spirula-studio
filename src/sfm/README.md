@@ -1187,6 +1187,12 @@ reports one line per sequence and, at the end, how many poses the neighbours
 settled against the whole pool and how many registrations they carried past
 the ratio gate; both are zero on a capture with no duplicate structure, where
 the sequence changes the order of registration and nothing else.
+A finished run also warns where the camera path jumps (`map/PathJumps.h`):
+neighbouring photos of a sequence, or of a rig when no sequence is given,
+over ten times farther apart than the walk's 90th-percentile step. A capture
+that really was moved between shots warns too, and no warning does not prove
+the layout right.
+
 `sfm_sequence_test` walks a synthetic corridor whose far room repeats the
 near one feature for feature: without the sequence the copy folds onto the
 original, with it the walk comes out at its true length.
@@ -1217,6 +1223,11 @@ captures:
     telemetry: /captures/clip1.insv   # optional beside a track
     track: tracks/clip1.track
 ```
+
+A video with two lenses needs `cam0` and `cam1` directly under the prefix.
+Images in several folders that name no lens stop the run: they would all take
+the first lens's poses. For `images/x6/cam0`, use the manifest with
+`prefix: x6`.
 
 Frame stems carry the source frame index, as for telemetry, which is how an
 image finds its pose. A video cut from a longer recording starts seconds
@@ -1641,7 +1652,7 @@ PASS/FAIL and returns 0/1 — the same convention as `src/backend/tests/`.
 | `sfm_attitude_test` | the XMP attitude, its angle convention, the gauge's vote and refusals | no |
 | `sfm_mask_test` | mask uv sampling, decode, file discovery | no |
 | `sfm_telemetry_test` | the telemetry carriers and DJI SRT dialects on synthetic files, and the sanity checks; `sfm_telemetry_test FILE` prints what a video or `.SRT` carries | no |
-| `sfm_sequence_test` | the sequence table and its window pairs (`--no-gpu` stops there); a synthetic walk past a duplicated room through the mapper | yes |
+| `sfm_sequence_test` | the sequence table, its window pairs and the path-jump check (`--no-gpu` stops there); a synthetic walk past a duplicated room through the mapper | yes |
 | `sfm_seam_weld_test` | the open-seam detector and weld on a two-front track, with and without capped GPS solves; what it leaves alone (duplicates too far apart, rig mates) and a weld it undoes (a perturbed copy) | yes |
 | `sfm_block_scale_test` | the block scale statistic on synthetic tracks: a hover, a loop, a stalled receiver, a rig, two fronts, the seam-jump mask over a model-space discontinuity, the noise gate | no |
 | `sfm_gps_scale_test` | the block scale check during growth (`--gps-scale-band`) on a corridor with a hover and a loop, true scale and with its GPS tail stretched | yes |

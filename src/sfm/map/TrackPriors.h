@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -28,6 +29,60 @@ struct TrackFile {
     std::string prefix;      // image names under it; "" covers all
     slam::Trajectory track;
 };
+
+// The folders whose names give each lens; empty when the track states none.
+inline std::vector<std::string> trackLensFolders(const TrackFile& tf) {
+    std::vector<std::string> out;
+    for (size_t l = 0; l < tf.track.lens_folders.size(); l++)
+        out.push_back(slam::lensPrefix(tf.track, tf.prefix, l));
+    return out;
+}
+
+// The lens image `name` was taken through, -1 when the track does not cover it.
+// `assumed`: nothing in the name said so and it was taken as the first.
+inline int trackLensOf(const TrackFile& tf, const std::vector<std::string>& folders,
+                       const std::string& name, bool& assumed) {
+    using namespace sensor_detail;
+    assumed = false;
+    for (size_t l = 0; l < folders.size(); l++)
+        if (underPrefix(name, folders[l])) return l < tf.track.lenses.size() ? (int)l : -1;
+    if (!folders.empty() || !underPrefix(name, tf.prefix)) return -1;
+    // cam<N> right under the prefix names the lens.
+    const size_t at = tf.prefix.empty() ? 0 : tf.prefix.size() + 1;
+    int lens = 0;
+    if (name.compare(at, 3, "cam") == 0 && name.size() > at + 3 && std::isdigit((unsigned char)name[at + 3]))
+        lens = std::atoi(name.c_str() + at + 3);
+    else
+        assumed = true;
+    return lens < (int)tf.track.lenses.size() ? lens : -1;
+}
+
+// The first track whose images sit in several folders that name no lens: all
+// of them would take the first lens's poses. -1 when every track is clear.
+inline int ambiguousTrack(const std::vector<TrackFile>& tracks, const std::vector<std::string>& names) {
+    using namespace sensor_detail;
+    std::vector<uint8_t> claimed(names.size(), 0);
+    for (size_t t = 0; t < tracks.size(); t++) {
+        const std::vector<std::string> folders = trackLensFolders(tracks[t]);
+        std::set<std::string> dirs;
+        std::set<int> frames;
+        bool twice = false;
+        for (size_t i = 0; i < names.size(); i++) {
+            if (claimed[i]) continue;
+            bool assumed = false;
+            const int idx = stemIndex(names[i]);
+            if (idx < 0 || trackLensOf(tracks[t], folders, names[i], assumed) < 0) continue;
+            claimed[i] = 1;
+            slam::TrackedFrame pose;
+            if (!assumed || !slam::poseAt(tracks[t].track, idx, pose)) continue;
+            dirs.insert(dirOf(names[i]));
+            twice = !frames.insert(idx).second || twice;
+        }
+        // One lens's frames may be split over folders, but never shot twice.
+        if (dirs.size() > 1 && (twice || tracks[t].track.lenses.size() > 1)) return (int)t;
+    }
+    return -1;
+}
 
 struct TrackPriorOptions {
     // How far a pose may have drifted from another's, per unit of path walked
@@ -97,23 +152,13 @@ public:
         for (const TrackFile& tf : tracks) {
             const slam::Trajectory& tr = tf.track;
             videos_.emplace_back();
-            std::vector<std::string> folders;
-            for (size_t l = 0; l < tr.lens_folders.size(); l++) folders.push_back(slam::lensPrefix(tr, tf.prefix, l));
+            const std::vector<std::string> folders = trackLensFolders(tf);
             for (uint32_t i = 0; i < names.size(); i++) {
                 if (claimed[i]) continue;
-                int lens = folders.empty() ? 0 : -1;
-                for (size_t l = 0; l < folders.size() && lens < 0; l++)
-                    if (underPrefix(names[i], folders[l])) lens = (int)l;
-                if (lens < 0 || (folders.empty() && !underPrefix(names[i], tf.prefix))) continue;
+                bool assumed = false;
+                const int lens = trackLensOf(tf, folders, names[i], assumed);
                 const int idx = stemIndex(names[i]);
-                if (idx < 0) continue;
-                // cam<N> right under the prefix names the lens.
-                const std::string rest =
-                    names[i].substr(tf.prefix.empty() ? 0 : tf.prefix.size() + 1);
-                if (folders.empty() && rest.compare(0, 3, "cam") == 0 && rest.size() > 3 &&
-                    std::isdigit((unsigned char)rest[3]))
-                    lens = std::atoi(rest.c_str() + 3);
-                if (lens >= (int)tr.lenses.size()) continue;
+                if (lens < 0 || idx < 0) continue;
                 claimed[i] = 1;
                 placed_[i].lens = lens;
                 placed_[i].index = idx;

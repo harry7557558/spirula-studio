@@ -779,6 +779,33 @@ static void testLevelVote() {
     check(!f.taken(), "a small vote that is a small share joins nothing");
 }
 
+static void testTrackLenses() {
+    std::printf("track lenses\n");
+    Trajectory one = straightTrack(4, 0.5, 4.0, 10), two = one;
+    two.lenses.resize(2);
+    const std::vector<std::string> nested = {"x6/cam0/00000", "x6/cam1/00000"}, apart = {"x6/cam0/00000", "x6/cam1/00010"};
+    const std::vector<std::string> direct = {"cam0/00000", "cam1/00000"}, parts = {"a/00000", "b/00010"};
+    auto bad = [](const std::string& prefix, const Trajectory& tr, const std::vector<std::string>& names) {
+        return ambiguousTrack({TrackFile{prefix, tr}}, names) == 0;
+    };
+    check(bad("", two, nested) && bad("", two, apart), "a track over nested lens folders is refused");
+    check(bad("", one, nested), "so is a one-lens track that would pose two photos at one frame");
+    check(!bad("x6", two, nested) && !bad("", two, direct), "lens folders right under the prefix are told apart");
+    check(!bad("", one, parts), "one lens's frames split over folders are fine");
+    check(!bad("", two, {"00000", "00010"}), "and so is one folder");
+    Trajectory stated = two;
+    stated.lens_folders = {"front", "back"};
+    check(!bad("", stated, {"front/00000", "back/00000"}), "folders the track states are the lenses");
+    Trajectory idle = two;
+    dropChunk(idle, 0);
+    check(!bad("", idle, nested), "a track with no pose to give stops nothing");
+    check(!bad("", two, {"x6/cam0/09000", "x6/cam1/09000"}), "nor does one posed only outside these photos");
+    TrackPriors named({TrackFile{"", stated}}, {"front/00000", "back/00000"}, nullptr);
+    check(named.tracked(0) && named.tracked(1) && named.placed(0).lens == 0 && named.placed(1).lens == 1, "and each photo takes its own");
+    TrackPriors priors({TrackFile{"x6", two}}, nested, nullptr);
+    check(priors.tracked(0) && priors.tracked(1) && priors.placed(0).lens == 0 && priors.placed(1).lens == 1, "as do those under cam0 and cam1");
+}
+
 static void testTrackPriors() {
     std::printf("track priors\n");
     // Out along x and back again a little to the side, a frame every 0.5 m.
@@ -1874,6 +1901,7 @@ static int cmdTest(int argc, char** argv) {
     testLensString();
     testPoseChain();
     testLevelVote();
+    testTrackLenses();
     testTrackPriors();
     testOffPath();
     testInertialAlign();

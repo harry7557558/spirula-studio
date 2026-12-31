@@ -960,6 +960,9 @@ static int cmdMap(int argc, char** argv) {
     PriorSource* mapped = priors ? static_cast<PriorSource*>(priors.get()) : exif_priors.get();
     // A camera track answers for that source too, and seeds the models.
     const std::vector<TrackFile> tracks = loadTracks(cfg);
+    std::vector<std::string> names;
+    for (const ImageEntry& im : db.images) names.push_back(im.name);
+    if (cfg.sensor_map && !checkTrackLenses(tracks, names)) return 1;
     std::unique_ptr<TrackPriors> track_priors =
         cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
     if (track_priors) mapped = track_priors.get();
@@ -1113,6 +1116,7 @@ static int cmdMap(int argc, char** argv) {
                 (long long)db.images.size()});
         printExtraModels(models, feats);
     }
+    warnPathJumps(models, seqs, rigs);
     std::vector<sfm::ModelGauge> map_gauge;
     const bool map_metric =
         fixGauge(models, cfg, cfg.image_dir, opt.verbose, map_gauge, &sensors, mapped);
