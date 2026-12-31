@@ -91,6 +91,16 @@ void check_encoder(int64_t n, int k, bool fpbo) {
     std::normal_distribution<float> g(0.f, 0.5f);
     std::vector<float> rows((size_t)(n * k * 3));
     for (auto& v : rows) v = g(rng);
+    if (!fpbo && rows.size() >= 768) {
+        const float high = QuantizedTensor<BITS, 256>::kQMax;
+        std::fill_n(rows.begin(), 256, -3.0f);
+        std::fill_n(rows.begin() + 256, 256, 0.0f);
+        rows[257] = high;
+        rows[258] = std::nextafter(0.5f, 0.0f);
+        rows[259] = 0.5f;
+        rows[260] = std::nextafter(0.5f, 1.0f);
+        rows[261] = high - 0.5f;
+    }
     const ShQuantAddr a = sh_quant_addr((uint32_t)k, fpbo ? 0 : 256);
     QuantizedTensor<BITS, 256> q;
     q.n_cells = fpbo ? sh_fpbo_cells(n, (uint32_t)k) : n * 3 * k;
@@ -121,7 +131,12 @@ void check_encoder(int64_t n, int k, bool fpbo) {
             const float2 mm = bounds[(size_t)(cell / a.bounds_stride)];
             const float2 w = want[(size_t)(cell / a.bounds_stride)];
             require(mm.x == w.x && mm.y == w.y, "encoder bounds are not the block's min/max");
-            const float v = QuantizedTensor<BITS, 256>::decode_v(packed.data(), cell, mm);
+            using Q = QuantizedTensor<BITS, 256>;
+            const auto code = Q::encode_v_code(rows[i * r + c], mm);
+            const auto actual = BITS == 8 ? packed[(size_t)cell] :
+                reinterpret_cast<const uint16_t*>(packed.data())[cell];
+            require((uint32_t)actual == code, "encoded cell differs from the scalar codec");
+            const float v = Q::decode_v(packed.data(), cell, mm);
             const float half_step = 0.5f * (mm.y - mm.x) / QuantizedTensor<BITS, 256>::kQMax;
             const float ulps = 8 * FLT_EPSILON * std::max(1.0f, std::fabs(v));
             require(std::fabs(v - rows[i * r + c]) <= half_step + ulps,

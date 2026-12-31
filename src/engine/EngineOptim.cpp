@@ -9,6 +9,7 @@
 #include "engine/EngineState.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <variant>
 #include <vector>
@@ -68,7 +69,22 @@ static void encode_sh_rows_impl(QuantizedTensor<BITS, 256>& q,
             if (m.x > m.y) m = float2{0.0f, 0.0f};
             mm[(size_t)j] = m;
             uint8_t* dst = packed.data() + j * span_bytes;
-            each([&](int64_t cell, float v) { Q::encode_v(dst, cell, v, m); });
+            if (fpbo) {
+                each([&](int64_t cell, float v) { Q::encode_v(dst, cell, v, m); });
+                continue;
+            }
+            // The viewer's contiguous rows share one range per block. Round the
+            // nonnegative fraction as encode_v does, without adding 0.5f to
+            // values just below a tie and losing the last bit.
+            const float range = std::fmax(m.y - m.x, 1e-30f);
+            each([&](int64_t cell, float v) {
+                const float scaled = Q::kQMax * (v - m.x) / range;
+                const float qf = std::min(std::max(0.0f, scaled), Q::kQMax);
+                const int whole = (int)qf;
+                const int code = whole + (qf - (float)whole >= 0.5f);
+                if constexpr (BITS == 8) dst[cell] = (uint8_t)code;
+                else reinterpret_cast<uint16_t*>(dst)[cell] = (uint16_t)code;
+            });
         }
         const int64_t off = b0 * span_bytes;
         backend::memcpy_sync(q.packed_ptr() + off, packed.data(),
