@@ -679,7 +679,7 @@ bool PreviewRenderer::build(const spirula::TrainerSession& session) {
 
 bool PreviewRenderer::build(const meshing::MeshData& mesh,
                             const float to_normalized[12]) {
-    destroy_gl();
+    clear_geometry();
     // Both programs: the mesh has its own, but the grid and the axes draw
     // with the line program like everything else.
     if (!ensure_mesh_program() || !ensure_program()) return false;
@@ -811,7 +811,7 @@ bool PreviewRenderer::build(const meshing::MeshData& mesh,
 
 bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& post,
                             const uint8_t* cam_selected, const float* cam_rgb) {
-    destroy_gl();
+    clear_geometry();
     if (!ensure_program()) return false;
 
     // train -> normalized frame similarity, matching how the viewport frames
@@ -1566,6 +1566,12 @@ void PreviewRenderer::draw_overlay(const float view[16], bool orthographic) {
 }
 
 void PreviewRenderer::destroy_gl() {
+    clear_geometry();
+    if (_prog) { glx::DeleteProgram(_prog); _prog = 0; }
+    if (_mprog) { glx::DeleteProgram(_mprog); _mprog = 0; }
+}
+
+void PreviewRenderer::clear_geometry() {
     destroy_overlay_gl();
     destroy_mesh_gl();
     if (_vbo_pts) { GLuint b[2] = {(GLuint)_vbo_pts, (GLuint)_vbo_cam}; glx::DeleteBuffers(2, b); }

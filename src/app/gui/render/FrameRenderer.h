@@ -243,6 +243,7 @@ private:
     void composite();
 
     std::vector<std::unique_ptr<Slot>> _slots;
+    std::vector<std::unique_ptr<PreviewRenderer>> _idle_previews;
     FrameSpec _spec;
     Stage _stage = Stage::Idle;
     std::vector<Pass> _passes;

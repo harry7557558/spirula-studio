@@ -443,6 +443,8 @@ FrameRenderer::~FrameRenderer() {
 }
 
 void FrameRenderer::destroy_gl() {
+    for (auto& gl : _idle_previews) gl->destroy_gl();
+    _idle_previews.clear();
     for (auto& s : _slots) {
         if (s->gl) s->gl->destroy_gl();
         drop_sky(s->sky_tex, s->sky_for);
@@ -479,7 +481,12 @@ void FrameRenderer::set_sources(const std::vector<SourceView>& sources) {
     _passes.clear();
     _probe = Probe();
     for (auto& s : _slots) {
-        if (s->gl) s->gl->destroy_gl();
+        // Linking the preview shaders on every cut blocks the UI. Keep only
+        // the programs, bounded by the number of simultaneous render slots.
+        if (s->gl) {
+            s->gl->clear_geometry();
+            _idle_previews.push_back(std::move(s->gl));
+        }
         drop_sky(s->sky_tex, s->sky_for);
     }
     _slots.clear();
@@ -804,7 +811,11 @@ void FrameRenderer::submit(Pass& p) {
 
 bool FrameRenderer::ensure_gl(Slot& s) {
     if (s.gl || s.gl_failed) return !s.gl_failed;
-    s.gl = std::make_unique<PreviewRenderer>();
+    if (_idle_previews.empty()) s.gl = std::make_unique<PreviewRenderer>();
+    else {
+        s.gl = std::move(_idle_previews.back());
+        _idle_previews.pop_back();
+    }
     bool ok = false;
     if (s.view.kind == SourceView::Points && s.view.ds && s.view.post)
         ok = s.gl->build(*s.view.ds, *s.view.post);
@@ -812,6 +823,7 @@ bool FrameRenderer::ensure_gl(Slot& s) {
         ok = s.gl->build(*s.view.mesh, s.view.mesh_t2n);
     if (!ok) {
         s.gl_failed = true;
+        s.gl->destroy_gl();
         s.gl.reset();
     }
     return ok;
