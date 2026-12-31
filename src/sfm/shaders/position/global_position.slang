@@ -37,6 +37,7 @@ void setCgDispatches(bool active) {
     cg_dispatch[3] = dispatchCount(active ? groupCount(dim()) : 0);
     cg_dispatch[4] = dispatchCount(active ? groupCount(dim()) : 0);
     cg_dispatch[5] = dispatchCount(active ? groupCount(dim()) : 0);
+    cg_dispatch[6] = dispatchCount(active ? 1 : 0);
 }
 float3 read3(uint i) { return float3(vars[i], vars[i + 1], vars[i + 2]); }
 float3 vec3(uint slot, uint i) {
@@ -151,10 +152,14 @@ void gp_nodes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     if (lid.x != 0) return;
     uint base = 3 * node;
     if (mode == 0) {
+        // Pin zero-support or non-finite nodes so CG keeps step = 0 instead of amplifying floor noise.
+        bool dead = !(reduced_diagonal.x > 0) && !(reduced_diagonal.y > 0) &&
+                    !(reduced_diagonal.z > 0);
+        bool pinned = (node == 0 && u6 == 0) || dead;
         float3 schur = max(reduced_diagonal - reduced_schur_sub, float3(0, 0, 0));
-        put3(0, base, node == 0 && u6 == 0 ? float3(0, 0, 0) : reduced);
-        put3(1, base, node == 0 && u6 == 0 ? float3(1, 1, 1) : reduced_diagonal);
-        put3(8, base, node == 0 && u6 == 0 ? float3(1, 1, 1) : schur);
+        put3(0, base, pinned ? float3(0, 0, 0) : reduced);
+        put3(1, base, pinned ? float3(1, 1, 1) : reduced_diagonal);
+        put3(8, base, pinned ? float3(1, 1, 1) : schur);
     } else {
         float3 diag = vec3(1, base);
         float3 x = vec3(5, base);
@@ -189,9 +194,11 @@ void gp_points(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     }
     uint base = 3 * node;
     if (mode == 0) {
-        put3(0, base, acc.xyz);
-        put3(1, base, float3(acc.w, acc.w, acc.w));
-        put3(8, base, max(float3(acc.w, acc.w, acc.w) - schur_sub, float3(0, 0, 0)));
+        bool pinned = !(acc.w > 0);
+        put3(0, base, pinned ? float3(0, 0, 0) : acc.xyz);
+        put3(1, base, pinned ? float3(1, 1, 1) : float3(acc.w, acc.w, acc.w));
+        put3(8, base, pinned ? float3(1, 1, 1) :
+                      max(float3(acc.w, acc.w, acc.w) - schur_sub, float3(0, 0, 0)));
     } else {
         float3 diag = vec3(1, base);
         put3(6, base, acc.xyz + f0 * max(diag, 1e-8) * vec3(5, base));
