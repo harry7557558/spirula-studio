@@ -244,8 +244,17 @@ int main(int argc, char** argv) {
             for (const auto& c : cams) in &= sdf_at(r, c.c[0], c.c[1], c.c[2]) < 0;
             check(in && sdf_at(r, 3, 2, 1.5) < 0, "refining keeps the cameras and the middle");
             check(!(sdf_at(r, 6.0, 2, 1.2) < 0) && !(sdf_at(r, 0.7, 0.7, 0.4) < 0), "and stays off the walls and box");
-            check(!(sdf_at(r, 3, 2, 0.0) < 0) && sdf_at(r, 3, 2, 0.4) < 0, "it comes down to the floor and stops");
-            check(sdf_at(r, 4.2, 2.9, 0.2) < 0 && *r.ground, "at its edges too");
+            check(!(sdf_at(r, 3, 2, 0.0) < 0) && sdf_at(r, 3, 2, 0.4) < 0 && *r.ground, "it stops at the floor");
+            int added = 0;
+            for (size_t c = 0; c < r.sdf.size(); c++) {
+                if (!(r.sdf[c] < 0)) continue;
+                double x[3] = {0, 0, 0};
+                const int at[3] = {(int)(c / r.n[2] / r.n[1]), (int)(c / r.n[2] % r.n[1]), (int)(c % r.n[2])};
+                for (int a = 0; a < 3; a++)
+                    for (int b = 0; b < 3; b++) x[b] += r.axes[a * 3 + b] * (r.origin[a] + (at[a] + 0.5) * r.cell);
+                added += dsparse::grid_distance(g, x) > 0.5 * g.cell;
+            }
+            check(added == 0, "and adds nothing to the valid volume");
             check(dsparse::refine_grid_bubble(g, cams, {}, pts, splats).sdf == g.sdf, "no depths keep the Bubble");
             // A post in the middle, then the same in faint splats, as a jet of water trains.
             auto posted = [&](double opacity) {

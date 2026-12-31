@@ -255,14 +255,6 @@ int clear_poles(const SightCounts& s, const Mask& things, Mask& solid, std::vect
     return poles;
 }
 
-// Cells up to the next set one overhead, kNone without one.
-std::vector<int> overhead(const Grid& g, const Mask& m) {
-    std::vector<int> up(m.size(), kNone);
-    for (size_t q = 0; q < m.size(); q += (size_t)g.n[2])
-        for (int k = g.n[2] - 1, run = kNone; k >= 0; k--) up[q + (size_t)k] = run = m[q + (size_t)k] ? 0 : std::min(run + 1, kNone);
-    return up;
-}
-
 std::vector<int64_t> photo_cells(const SightCounts& s) {
     std::vector<int64_t> out;
     for (const V3& p : s.photos) out.push_back(cell_at(s.g, p));
@@ -358,6 +350,7 @@ CellFit fit_to(const SightCounts& s, const std::vector<BubblePanel>& panels, boo
     const PanelCells placed = place_panels(panels, s);
     out.panels = (int)panels.size(), out.walls = placed.walls;
     out.start = enclose(g, placed.start, s.start, s.photos);
+    for (size_t c = 0; c < s.valid.size(); c++) out.start[c] &= s.valid[c];
     keep_pieces(g, out.start, photo_cells(s), 0);
 
     // What stops the Bubble.
@@ -371,26 +364,8 @@ CellFit fit_to(const SightCounts& s, const std::vector<BubblePanel>& panels, boo
     out.poles = clear_poles(s, things, solid, tubes);
     const std::vector<double> level = walking_level(s.top, g.n[0], g.n[1]);
 
-    // How far it may reach: the start, up to 12 cells more under a ceiling the photos
-    // see, and down to the floor.
+    // Only space of the start: the fit never adds any.
     std::vector<double> limit(N, 0), about(N, 0), seen(N, 0);
-    Mask start = out.start, may;
-    std::vector<uint8_t> column((size_t)g.n[0] * g.n[1], 0);
-    for (size_t c = 0; c < N; c++) column[c / nz] |= start[c];
-    auto through = [&](size_t c) { return s.passes[c] > 0.5 * std::max((double)s.passes[c] + s.ends[c] + s.behind[c], 1.0); };
-    {
-        const auto close_by = sq_dist_to(g, start);
-        const auto roof = overhead(g, placed.roof);
-        for (size_t c = 0; c < N; c++)
-            if (roof[c] < 99 && close_by[c] <= 144 && column[c / nz] && !placed.beyond[c / nz] && s.passes[c] >= 2 && through(c)) start[c] = 1;
-    }
-    may = start;
-    {
-        const auto close_by = sq_dist_to(g, start);
-        const auto roof = overhead(g, solid);
-        for (size_t c = 0; c < N; c++)
-            if (roof[c] < 99 && close_by[c] <= 144 && column[c / nz] && s.passes[c] >= 2 && through(c) && s.shut[c] > 0.9 * s.passes[c]) may[c] = 1;
-    }
     // The floor's own cells are open; its height is put in below, finer than the cells.
     auto is_floor = [&](size_t c) { return height(c) < level[c / nz] + 1 && height(c) >= level[c / nz] - 1; };
     Mask blocks(N), stood(N, 0), inside(N);
@@ -402,11 +377,11 @@ CellFit fit_to(const SightCounts& s, const std::vector<BubblePanel>& panels, boo
         const bool air = (!solid[c] && height(c) >= level[c / nz]) || is_floor(c);
         inside[c] = air && (to_solid[c] >= kClear * kClear || to_photo[c] <= 1);
         about[c] = inside[c], seen[c] = inside[c] && s.passes[c] >= 2;
-        limit[c] = may[c];
-        for (size_t up = 1; up <= 3 && c % nz + up < nz && is_floor(c) && limit[c] == 0; up++) limit[c] = start[c + up];
+        limit[c] = out.start[c];
+        for (size_t up = 1; up <= 3 && c % nz + up < nz && is_floor(c) && limit[c] == 0; up++) limit[c] = out.start[c + up];
     }
     gaussian(g, about, 3), gaussian(g, seen, 3), gaussian(g, limit, 2);
-    for (size_t c = 0; c < N; c++) inside[c] &= limit[c] > 0.5 && (seen[c] > 0.5 * about[c] || to_photo[c] <= 4);
+    for (size_t c = 0; c < N; c++) inside[c] &= (s.valid.empty() || s.valid[c]) && limit[c] > 0.5 && (seen[c] > 0.5 * about[c] || to_photo[c] <= 4);
 
     // Room for the eye: spaces a ball of the clearance fits in, that photos were taken in.
     {

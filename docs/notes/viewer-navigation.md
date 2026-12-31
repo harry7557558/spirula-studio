@@ -144,8 +144,9 @@ opacity, and to where 85% of the light has stopped. It stops at:
   scene with none, such as a steep slope. Its heights are those of the splats about the
   points' layer, and it lies over 90% of them. Smoothed over 4 cells except at steps of 0.7 or more, they go into the
   distances as they are, not rounded to cells, so an eye held at the floor glides;
-- elsewhere the first one's edge, smoothed, where most of the open space is seen. It is
-  first cut at the ground, or where it curves up carried down to it, measured or not, in every column where it starts no higher over it than the photos are.
+- elsewhere the first one's edge, smoothed, where most of the open space is seen. The
+  fit only takes away: no viewpoint outside the valid volume is let in, not even down to
+  the floor or up to a ceiling. A user may do that by editing.
 
 It is indoors when walls hide half the horizon or more, seen from the photos' middle
 heights. Of all that it keeps the spaces a ball of 1.5 cells fits in, and of those the

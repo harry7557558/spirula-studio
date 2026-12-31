@@ -102,6 +102,13 @@ void holey_room() {
     check(pieces == 1 && starts == 1, "start and fit are one piece each, as saved");
     check(past == 0 && start_past == 0, "a wall full of holes stops the start and the fit");
     check(sdf_at(f, 32, 22, 12) < 0 && sdf_at(f, 32, 22, 5) < 0, "the room and its floor are inside");
+    s.valid = s.start;
+    for (int64_t c = 0; c < s.g.size(); c++) s.valid[(size_t)c] &= c % s.g.n[2] >= 9;
+    const auto held = dsparse::fit_cells(s);
+    int added = 0;
+    for (size_t c = 0; c < held.sdf.size(); c++) added += held.sdf[c] < 0 && !s.valid[c];
+    check(added == 0 && sdf_at(held, 32, 22, 12) < 0, "nothing past the valid volume is added");
+    s.valid.clear();
     const auto open = dsparse::fit_cells(s, SceneKind::Outdoor);
     int leaked = 0;
     for (int i = 0; i < kGrid.n[0]; i++) leaked += sdf_at(open, i, 38, 14) < 0;

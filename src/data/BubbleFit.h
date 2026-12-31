@@ -17,7 +17,8 @@ struct SightCounts {
     cells::Grid g{{0, 0, 0}};
     std::vector<uint32_t> passes, ends, behind, shut;
     cells::Mask dense;                 // stops the Bubble
-    cells::Mask start;                 // the first Bubble
+    cells::Mask start;                 // the first Bubble, over the ground
+    cells::Mask valid;                 // all of it, which the fit stays in; empty for no limit
     std::vector<double> top;           // the ground in each column, -INFINITY for none
     std::vector<cells::V3> photos;
     std::vector<uint32_t> points;      // the dataset's points in each cell, or empty

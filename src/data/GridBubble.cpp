@@ -105,23 +105,18 @@ double photo_box(const std::vector<V3>& C, V3& lo, V3& hi) {
 }
 
 // `pre` on cells as fine as the photos' own box asks for, up to 9 million: a valid
-// volume reaching far past the photos has coarse ones. Down to that box's bottom, for
-// the ground to be in it.
+// volume reaching far past the photos has coarse ones.
 GridBubble on_fit_cells(const GridBubble& pre, const std::vector<BubbleCamera>& cams) {
     std::vector<V3> C;
     for (const auto& c : cams) C.push_back({dot3(pre.axes, c.c), dot3(pre.axes + 3, c.c), dot3(pre.axes + 6, c.c)});
     V3 lo, hi;
     photo_box(C, lo, hi);
     const double wanted = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]}) / GridBubbleParams{}.cells;
-    const int below = std::max(0, (int)std::ceil((pre.origin[2] - lo[2]) / pre.cell));
-    const double least = pre.cell * std::cbrt((double)pre.n[0] * pre.n[1] * (pre.n[2] + below) / 9e6);
+    const double least = pre.cell * std::cbrt((double)pre.n[0] * pre.n[1] * pre.n[2] / 9e6);
     GridBubble out = pre;
     out.cell = std::max(wanted, least), out.step = 0;
-    const bool same = !(out.cell < 0.8 * pre.cell);
-    if (same && !below) return pre;
-    if (same) out.cell = pre.cell;
-    out.origin[2] -= below * pre.cell;
-    for (int a = 0; a < 3; a++) out.n[a] = (int)std::ceil((pre.n[a] + (a == 2 ? below : 0)) * pre.cell / out.cell - 1e-6);
+    if (!(out.cell < 0.8 * pre.cell)) return pre;
+    for (int a = 0; a < 3; a++) out.n[a] = (int)std::ceil(pre.n[a] * pre.cell / out.cell);
     const Grid g{{pre.n[0], pre.n[1], pre.n[2]}}, f{{out.n[0], out.n[1], out.n[2]}};
     const std::vector<double> was(pre.sdf.begin(), pre.sdf.end());
     Mask in((size_t)f.size());
@@ -131,27 +126,12 @@ GridBubble on_fit_cells(const GridBubble& pre, const std::vector<BubbleCamera>& 
             f.ijk(c, i[0], i[1], i[2]);
             V3 x;
             for (int t = 0; t < 3; t++) x[t] = (i[t] + 0.5) * out.cell / pre.cell;
-            x[2] -= below;
-            in[(size_t)c] = x[2] > 0 && sample(g, was, x) < 0;
+            in[(size_t)c] = sample(g, was, x) < 0;
         }
     }, workers(), 4096);
     clear_border(f, in);
     out.sdf = signed_distance(f, in, out.cell);
     return out;
-}
-
-// Leaves out layers at the bottom more than 8 under the lowest cell inside.
-void drop_empty_layers(GridBubble& b) {
-    const int nz = b.n[2];
-    int low = nz;
-    for (size_t c = 0; c < b.sdf.size(); c++)
-        if (b.sdf[c] < 0) low = std::min(low, (int)(c % (size_t)nz));
-    const int cut = low < nz ? std::max(0, low - 8) : 0;
-    if (!cut) return;
-    std::vector<float> kept;
-    for (size_t c = 0; c < b.sdf.size(); c++)
-        if ((int)(c % (size_t)nz) >= cut) kept.push_back(b.sdf[c]);
-    b.sdf = std::move(kept), b.n[2] -= cut, b.origin[2] += cut * b.cell;
 }
 
 // How well the photos see each cell of a box, as if nothing stood in it.
@@ -536,23 +516,17 @@ GridBubble refine_grid_bubble(const GridBubble& whole, const std::vector<BubbleC
                 ground.levels.size(), (long long)std::count(ground.measured.begin(), ground.measured.end(), 1),
                 ground.tiles * ground.tiles);
             top = ground_top(ground, g.n[0], g.n[1], true);
-            // The first one, cut at the ground, or where it curves up carried down to it, measured
-            // or carried on, from no higher than the photos are. What is not open and seen
-            // on the way stays out below.
             const auto level = ground_top(ground, g.n[0], g.n[1], false);
             for (size_t q = 0; q < top.size(); q++) {
                 top[q] += 1;
                 for (int k = 0; k < nz && k + 0.5 < level[q] + 1; k++) S[q * nz + k] = 0;
-                int k = 0;
-                while (k < nz && !S[q * nz + k]) k++;
-                if (k < nz && k - level[q] < std::max(ground.eye, 3.0))
-                    while (--k > 0 && k - 0.5 >= level[q]) S[q * nz + k] = 1;
             }
         }
     }
 
     SightCounts counts;
-    counts.g = g;
+    counts.g = g, counts.valid.resize(N);
+    for (size_t c = 0; c < N; c++) counts.valid[c] = pre.sdf[c] < 0;
     auto taken = [](const std::vector<std::atomic<uint32_t>>& a) { return std::vector<uint32_t>(a.begin(), a.end()); };
     counts.passes = taken(passes), counts.ends = taken(ends), counts.behind = taken(behind), counts.shut = taken(shut);
     counts.dense = dense, counts.start = S, counts.top = top, counts.photos = Cg;
@@ -581,7 +555,6 @@ GridBubble refine_grid_bubble(const GridBubble& whole, const std::vector<BubbleC
     say(log, "refine: dense %.2f%%, volume %.4g, was %.4g; photos inside %lld/%zu",
         100.0 * (double)std::count(dense.begin(), dense.end(), 1) / (double)N, (double)vol * cube(cell),
         (double)was * cube(cell), (long long)held, nc);
-    drop_empty_layers(out);
     return out;
 }
 

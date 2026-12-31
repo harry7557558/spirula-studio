@@ -26,9 +26,8 @@ std::vector<BubblePanel> find_panels(const SightCounts& s, unsigned seed = 0);
 double walled_share(const std::vector<BubblePanel>& panels, const std::vector<cells::V3>& photos);
 
 struct PanelCells {
-    cells::Mask solid, roof;       // closed by panels; of those, by a ceiling
+    cells::Mask solid;             // closed by panels
     cells::Mask start;             // the first Bubble less what lies beyond the walls
-    std::vector<uint8_t> beyond;   // columns hardly any photo sees but through a wall
     int walls = 0;
 };
 PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCounts& s);

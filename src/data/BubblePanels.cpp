@@ -356,9 +356,9 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
     const Grid& g = s.g;
     const int nz = g.n[2];
     PanelCells out;
-    out.solid.assign((size_t)g.size(), 0), out.roof = out.solid, out.start = s.start;
+    out.solid.assign((size_t)g.size(), 0), out.start = s.start;
     const Grid flat{{g.n[0], g.n[1], 1}};
-    out.beyond.assign((size_t)flat.size(), 0);
+    Mask beyond((size_t)flat.size(), 0);   // columns hardly any photo sees but through a wall
     if (panels.empty() || s.photos.empty()) return out;
     std::vector<double> ceiling((size_t)flat.size(), INFINITY), heights;
     for (const V3& p : s.photos) heights.push_back(p[2]);
@@ -473,7 +473,7 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
             const size_t col = (size_t)flat.at(i, j, 0);
             if (!q.wall()) {
                 if (q.p[2] <= high) continue;   // floors are the ground's, table tops the dense cells'
-                out.roof[(size_t)c.c] = 1, ceiling[col] = std::min(ceiling[col], q.p[2]);
+                ceiling[col] = std::min(ceiling[col], q.p[2]);
             }
             out.solid[(size_t)c.c] = 1;
             lowest = std::min(lowest, k), highest = std::max(highest, k);
@@ -531,12 +531,12 @@ PanelCells place_panels(const std::vector<BubblePanel>& panels, const SightCount
         for (int i = 0; i < g.n[0]; i++)
             for (int j = 0; j < g.n[1]; j++) {
                 const size_t c = (size_t)flat.at(i, j, 0), q = (size_t)pg.at(i + kPad, j + kPad, 0);
-                out.beyond[c] = hidden[q] || (to_rest[q] > 49 && to_photo[c] > 4);
+                beyond[c] = hidden[q] || (to_rest[q] > 49 && to_photo[c] > 4);
             }
     }
     for (size_t c = 0; c < out.start.size(); c++) {
         const size_t col = c / (size_t)nz;
-        if (out.beyond[col] || (double)(c % (size_t)nz) + 0.5 > ceiling[col]) out.start[c] = 0;
+        if (beyond[col] || (double)(c % (size_t)nz) + 0.5 > ceiling[col]) out.start[c] = 0;
     }
     return out;
 }

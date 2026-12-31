@@ -58,8 +58,8 @@ GridBubble build_grid_bubble(const std::vector<BubbleCamera>& cams,
                              const double up[3], const GridBubbleParams& p = {},
                              std::vector<std::string>* log = nullptr);
 
-// After training the Bubble stops at dense surfaces, walls, poles and the ground, or in
-// empty space where the start does (data/BubbleFit.h).
+// After training the Bubble also stops at dense surfaces, walls, poles and the ground; it
+// never reaches past the start (data/BubbleFit.h).
 struct GridRefineParams {
     double seen = 2, solid = 0.5;  // sightlines a cell needs, and the share ending in a dense one
     double close = 8.0;        // sightlines this short, camera spacings, ...
