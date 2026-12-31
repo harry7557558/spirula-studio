@@ -227,7 +227,6 @@ static void testTelemetryPriors() {
         check(src.timeOffsets()[0].found && std::fabs(src.timeOffsets()[0].offset - sc.clock_offset) < 0.006,
               "pair calibration: clock offset recovered");
         // Pre-mapping gravityUp agrees with world up in camera frame without polluting declaredUp.
-        check(g.up_sign_ok, "pair calibration: gravity sign settled");
         {
             const Vec3 up_w = mul(transpose(M.R), Vec3{0, 0, 1});
             std::vector<double> errs;
@@ -309,47 +308,103 @@ static void testTelemetryPriors() {
             check(track_ok && checked == (int)half && over.gravityUp(0, imu_u),
                   "TrackPriors over TelemetryPriors keeps true poses inside 5 deg declaredUp");
         }
-        // Two lenses 180 deg apart in roll must keep proper cross-lens rotations.
+        // Two lenses at varying rolls keep proper cross-lens rotations and true gravityUp.
         {
-            const Mat3 roll180{-1, 0, 0, 0, -1, 0, 0, 0, 1};
-            std::vector<std::string> dual_names;
-            std::vector<uint32_t> dual_cams;
-            std::vector<PairRotationObs> dual_obs;
-            dual_names.reserve(2 * ids.size());
-            dual_cams.reserve(2 * ids.size());
-            for (uint32_t k = 0; k < ids.size(); k++) {
-                dual_names.push_back("cam0/" + names[k]);
-                dual_cams.push_back(1);
-                dual_names.push_back("cam1/" + names[k]);
-                dual_cams.push_back(2);
-            }
-            for (uint32_t k = 0; k + 1 < ids.size(); k++) {
-                const Pose& a = rec.images.at(ids[k]).pose;
-                const Pose& b = rec.images.at(ids[k + 1]).pose;
-                const Mat3 R_ji0 = mul(b.R, transpose(a.R));
-                const Mat3 R_ji1 = mul(mul(roll180, b.R), transpose(mul(roll180, a.R)));
-                dual_obs.push_back({2 * k, 2 * (k + 1), R_ji0});
-                dual_obs.push_back({2 * k + 1, 2 * (k + 1) + 1, R_ji1});
-            }
-            TelemetryPriors dual({cap}, dual_names, dual_cams, po);
-            dual.calibrateFromPairs(dual_obs);
-            const auto& gs = dual.groups();
-            const bool groups_ok = gs.size() == 2 && gs[0].ok && gs[1].ok &&
-                                   gs[0].up_sign_ok && gs[1].up_sign_ok &&
-                                   gs[0].up_sign * gs[1].up_sign < 0.0 &&
-                                   det3(gs[0].X) > 0.0 && det3(gs[1].X) > 0.0;
-            int cross_bad = 0, cross_n = 0;
-            for (uint32_t k = 0; k < ids.size(); k++) {
-                const Pose& p = rec.images.at(ids[k]).pose;
-                const Mat3 truth = mul(mul(roll180, p.R), transpose(p.R));
-                Mat3 R;
-                double sig = 0;
-                if (!dual.relativeRotation(2 * k, 2 * k + 1, R, sig)) { cross_bad++; continue; }
-                cross_n++;
-                if (det3(R) <= 0.0 || angleDeg(R, truth) >= 1.0) cross_bad++;
-            }
-            check(groups_ok && cross_n == (int)ids.size() && cross_bad == 0,
-                  "two-lens opposite roll keeps proper cross-lens rotations");
+            const Vec3 up_w = mul(transpose(M.R), Vec3{0, 0, 1});
+            auto checkDualRoll = [&](double deg0, double deg1) {
+                const Mat3 R0 = angleAxisToRotation(Vec3{0, 0, deg0 * M_PI / 180.0});
+                const Mat3 R1 = angleAxisToRotation(Vec3{0, 0, deg1 * M_PI / 180.0});
+                std::vector<std::string> dual_names;
+                std::vector<uint32_t> dual_cams;
+                std::vector<PairRotationObs> dual_obs;
+                dual_names.reserve(2 * ids.size());
+                dual_cams.reserve(2 * ids.size());
+                for (uint32_t k = 0; k < ids.size(); k++) {
+                    dual_names.push_back("cam0/" + names[k]);
+                    dual_cams.push_back(1);
+                    dual_names.push_back("cam1/" + names[k]);
+                    dual_cams.push_back(2);
+                }
+                for (uint32_t k = 0; k + 1 < ids.size(); k++) {
+                    const Pose& a = rec.images.at(ids[k]).pose;
+                    const Pose& b = rec.images.at(ids[k + 1]).pose;
+                    dual_obs.push_back({2 * k, 2 * (k + 1),
+                                        mul(mul(R0, b.R), transpose(mul(R0, a.R)))});
+                    dual_obs.push_back({2 * k + 1, 2 * (k + 1) + 1,
+                                        mul(mul(R1, b.R), transpose(mul(R1, a.R)))});
+                }
+                TelemetryPriors dual({cap}, dual_names, dual_cams, po);
+                dual.calibrateFromPairs(dual_obs);
+                const auto& gs = dual.groups();
+                const bool groups_ok = gs.size() == 2 && gs[0].ok && gs[1].ok &&
+                                       det3(gs[0].X) > 0.0 && det3(gs[1].X) > 0.0;
+                int cross_bad = 0, cross_n = 0;
+                std::vector<double> errs[2];
+                double worst_lens[2] = {0.0, 0.0};
+                for (uint32_t k = 0; k < ids.size(); k++) {
+                    const Pose& p = rec.images.at(ids[k]).pose;
+                    const Mat3 truth = mul(mul(R1, p.R), transpose(mul(R0, p.R)));
+                    Mat3 R;
+                    double sig = 0;
+                    if (!dual.relativeRotation(2 * k, 2 * k + 1, R, sig)) {
+                        cross_bad++;
+                    } else {
+                        cross_n++;
+                        if (det3(R) <= 0.0 || angleDeg(R, truth) >= 1.0) cross_bad++;
+                    }
+                    const Mat3 Rs[2] = {R0, R1};
+                    for (int l = 0; l < 2; l++) {
+                        Vec3 u;
+                        if (!dual.gravityUp(2 * k + (uint32_t)l, u)) continue;
+                        const double ang = angleDeg(u, mul(mul(Rs[l], p.R), up_w));
+                        errs[l].push_back(ang);
+                        worst_lens[l] = std::max(worst_lens[l], ang);
+                    }
+                }
+                double med[2] = {180.0, 180.0};
+                for (int l = 0; l < 2; l++) {
+                    std::sort(errs[l].begin(), errs[l].end());
+                    if (!errs[l].empty()) med[l] = errs[l][errs[l].size() / 2];
+                }
+                std::printf("dual roll %.0f/%.0f: lens0 %.2f deg (worst %.2f, %zu), "
+                            "lens1 %.2f deg (worst %.2f, %zu)\n",
+                            deg0, deg1, med[0], worst_lens[0], errs[0].size(),
+                            med[1], worst_lens[1], errs[1].size());
+                const std::string tag = "dual roll " + std::to_string((int)deg0) + "/" +
+                                        std::to_string((int)deg1);
+                check(groups_ok && cross_n == (int)ids.size() && cross_bad == 0,
+                      tag + ": proper cross-lens rotations");
+                check(errs[0].size() >= ids.size() / 2 && med[0] < 5.0 && worst_lens[0] < 12.0 &&
+                          errs[1].size() >= ids.size() / 2 && med[1] < 5.0 && worst_lens[1] < 12.0,
+                      tag + ": gravityUp matches true up on both lenses");
+
+                // Calling factors() with lens-0 frames only must leave lens 1 unchanged.
+                if (deg0 == 0.0 && deg1 == 180.0) {
+                    std::vector<Vec3> before(ids.size());
+                    std::vector<char> had(ids.size(), 0);
+                    for (uint32_t k = 0; k < ids.size(); k++)
+                        had[k] = dual.gravityUp(2 * k + 1, before[k]) ? 1 : 0;
+                    std::vector<PosedImage> lens0;
+                    for (uint32_t k = 0; k < 8 && k < ids.size(); k++)
+                        lens0.push_back({2 * k, 1, rec.images.at(ids[k]).pose});
+                    (void)dual.factors(lens0);
+                    int changed = 0, checked = 0;
+                    for (uint32_t k = 0; k < ids.size(); k++) {
+                        Vec3 after;
+                        const bool has_after = dual.gravityUp(2 * k + 1, after);
+                        if (has_after != (had[k] != 0)) { changed++; continue; }
+                        if (!has_after) continue;
+                        checked++;
+                        if (angleDeg(before[k], after) > 1e-6) changed++;
+                    }
+                    check(checked >= (int)ids.size() / 2 && changed == 0,
+                          "dual roll 0/180: factors() on lens 0 leaves lens 1 gravityUp unchanged");
+                }
+            };
+            checkDualRoll(0.0, 0.0);
+            checkDualRoll(0.0, 180.0);
+            checkDualRoll(180.0, 180.0);
+            checkDualRoll(0.0, 90.0);
         }
     }
     {
