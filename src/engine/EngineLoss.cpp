@@ -14,6 +14,7 @@
 #include <cmath>
 #include <map>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 
@@ -170,6 +171,7 @@ static void _engine_raster_proj_backward(
     // World-grad slots for rasterize_*_bwd: all six when non-fused and fp32; when
     // fused or quantized, empty for 3dgs/mip (screen-only raster) and mean/quat/
     // scale alone for 3dgut or quantized fp32_geometry.
+    const auto v_plane = std::exchange(engine().fwd.v_plane, {});
     const bool grad_q = engine().grad.quantize_grad;
     std::vector<DeviceTensorFloat2D> v_splats_w;
     if (!engine().optim.use_fused_proj_bwd_optim && !grad_q) {
@@ -277,7 +279,7 @@ static void _engine_raster_proj_backward(
             v_dist_rgb_per_depth,
             std::make_optional(v_splats_w),
             std::nullopt,
-            false
+            false, v_plane.data_ptr()
         );
         v_splats_w_out = vw;
         v_splats_s_out = vs;

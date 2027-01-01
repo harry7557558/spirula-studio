@@ -15,6 +15,7 @@ namespace Slang3DGS {
 // and screen rows are 3DGUT's either way. normal: also render one.
 template<int sh_degree, bool surfel = false, bool normal = false>
 struct Eval3DPrimitive : public _BasePrimitive3DGUT<sh_degree> {
+    static constexpr bool is_surfel = surfel;
     static constexpr RenderOutputType pixelType =
         normal ? RenderOutputType::RGB_DN : RenderOutputType::RGB_D;
 

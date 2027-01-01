@@ -450,12 +450,20 @@ struct PcaRegConfig {
     bool      timed = false;
 };
 
+struct PlanarConfig {
+    float3 weights{};
+    float tau = 1.f;
+    int neighbors = 4;
+    bool enabled() const { return weights.x > 0 || weights.y > 0 || weights.z > 0; }
+};
+
 // Bundle passed to engine_train_step covering all per-step config groups.
 struct EngineStepConfig {
     LossConfig           loss;
     OptimConfig          optim;
     DensifyConfig        densify;
     PcaRegConfig         pca_reg;
+    PlanarConfig         planar;
     BilagridStepConfig   bilagrid;
     PpispStepConfig      ppisp;
     BackgroundStepConfig background;

@@ -724,6 +724,13 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
 
     // ---- loss ----------------------------------------------------------
     cfg.loss.weights = build_loss_weights(c, step);
+    if (c.pgsr_enabled()) {
+        const float ramp = warmup_ramp(step, c.pgsr_warmup, c.pgsr_warmup_schedule);
+        cfg.planar.weights = {ramp*c.pgsr_smooth_weight, ramp*c.pgsr_geo_weight,
+                              ramp*c.pgsr_ncc_weight};
+        cfg.planar.tau = c.pgsr_reprojection_threshold;
+        cfg.planar.neighbors = c.pgsr_neighbors;
+    }
     cfg.loss.w_ssim = c.ssim_lambda;
     // A hash of the step picks the steps rendered with PlayCanvas's kernel: cut at sigma = 4
     // (2 sqrt(2) standard deviations), the tail renormalized to reach zero there.
@@ -1107,6 +1114,13 @@ std::string train_config_error(const TrainConfig& c) {
         !error.empty()) return error;
     SS_CONFIG_FIELDS(SS_CHECK_CHOICE)
 #undef SS_CHECK_CHOICE
+    if (!(c.pgsr_smooth_weight >= 0 && c.pgsr_geo_weight >= 0 && c.pgsr_ncc_weight >= 0 &&
+          std::isfinite(c.pgsr_smooth_weight + c.pgsr_geo_weight + c.pgsr_ncc_weight) &&
+          c.pgsr_neighbors > 0 && c.pgsr_neighbors <= 64 && c.pgsr_warmup >= 0 &&
+          c.pgsr_reprojection_threshold > 0 && std::isfinite(c.pgsr_reprojection_threshold)))
+        return lmsg::pgsr_invalid.get();
+    if (c.pgsr_enabled() && ((c.primitive != "3dgut" && c.primitive != "2dgs") || c.train_batch_size > 1))
+        return lmsg::pgsr_requirements.get();
     if (c.max_resolution < 0 || c.max_resolution > 32768)
         return lfmt(lmsg::err_bad_flag_value,
                     {"--max-resolution", std::to_string(c.max_resolution)});
@@ -1763,6 +1777,7 @@ static float estimate_views_per_point(const ParsedDataset& ds, float quantile) {
 
 // Images per step, for the whole run (docs/notes/batch-size.md).
 int TrainerSession::plan_batch_size(int64_t num_train) {
+    if (cfg.pgsr_enabled()) return 1;
     if (cfg.train_batch_size > 0)
         return limit_batch_size(cfg.train_batch_size, num_train, 0);
 
@@ -1936,6 +1951,16 @@ void TrainerSession::setup_engine_steps() {
     dm.load_depths      = has_depth;
     dm.load_normals     = has_normal;
     dm.train_batch_size = train_bs;
+    if (cfg.pgsr_geo_weight > 0 || cfg.pgsr_ncc_weight > 0) dm.planar_neighbors = cfg.pgsr_neighbors;
+    if (cfg.pgsr_enabled()) {
+        for (int i : ds.train_indices) {
+            if (ds.camera_models[i] != int(CameraModelType::PINHOLE) ||
+                ds.camera_distortions[i] != int(CameraDistortionType::None) ||
+                (post.any_warp && (post.K_per_camera[i] != 1 ||
+                                   (!post.redistort_models.empty() && post.redistort_models[i] >= 0))))
+                throw std::runtime_error(lmsg::pgsr_requirements.get());
+        }
+    }
     dm.flip_mask = cfg.flip_mask;
     set_alpha_config(dm, alpha_images);
     dm.mask_boundary_offset = cfg.mask_boundary_offset;

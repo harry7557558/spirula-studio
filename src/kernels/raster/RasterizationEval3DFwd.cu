@@ -41,7 +41,8 @@ void rasterize_to_pixels_eval3d_fwd_kernel_wrapper(
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 
@@ -72,7 +73,8 @@ inline void launch_rasterize_to_pixels_eval3d_fwd_kernel(
     DeviceTensor3D<int32_t> last_ids,
     RenderOutput::Tensor distortions,
     DeviceTensor3D<float> render_median,
-    const SplatScoreRender& score
+    const SplatScoreRender& score,
+    float4* plane
 ) {
     // splats_w.size() returns max_num_splats (pre-allocated); the projection
     // layout uses cur_num_splats per camera stride. See RasterizationBwd.cu.
@@ -96,7 +98,7 @@ inline void launch_rasterize_to_pixels_eval3d_fwd_kernel(
             renders, transmittances.data_ptr(), last_ids.data_ptr(), \
             dist_any(dist_type) ? distortions.buffer() : RenderOutput::Buffer(), \
             output_median ? render_median.data_ptr() : nullptr, \
-            score, 0.0f \
+            score, 0.0f, plane \
         )
 
     #define _DISPATCH(M, D) \
@@ -141,7 +143,8 @@ inline std::tuple<
     const DeviceVector<int32_t> flatten_ids,    // [n_isects]
     int macro_log2,                             // binning granularity
     bool output_depth,
-    const SplatScoreRender& score
+    const SplatScoreRender& score,
+    float4* plane
 ) {
     int64_t batch = tile_offsets.size<0>();
 
@@ -169,7 +172,7 @@ inline std::tuple<
         viewmats, intrins, camera_model, distortion, dist_coeffs, aabb,
         image_width, image_height, tile_offsets, flatten_ids,
         macro_log2,
-        renders, render_Ts, render_last_ids, distortions, render_median, score
+        renders, render_Ts, render_last_ids, distortions, render_median, score, plane
     );
 
     return std::make_tuple(
@@ -213,7 +216,8 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,            // false: nothing reads the depth, leave it out
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     // An RGB_D primitive: no DN / RGB_DN.
 #define _F(DT, M, S) rasterize_to_pixels_eval3d_fwd_tensor<Vanilla3DGUT<0>, DT, M, S>
@@ -232,7 +236,7 @@ std::tuple<
         splats_w, splats_s, gaussian_ids,
         viewmats, intrins, cmt(camera_model), cdt(distortion), dist_coeffs, aabb,
         image_width, image_height,
-        tile_offsets, flatten_ids, macro_log2, output_depth, score
+        tile_offsets, flatten_ids, macro_log2, output_depth, score, plane
     );
 }
 
@@ -271,7 +275,8 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    const SplatScoreRender& score
+    const SplatScoreRender& score,
+    float4* plane
 ) {
 #define _F(DT, M, S) rasterize_to_pixels_eval3d_fwd_tensor<SplatPrimitive, DT, M, S>
 #define _DISPATCH_FWD(DT) (output_median \
@@ -290,7 +295,7 @@ std::tuple<
         splats_w, splats_s, gaussian_ids,
         viewmats, intrins, cmt(camera_model), cdt(distortion), dist_coeffs, aabb,
         image_width, image_height,
-        tile_offsets, flatten_ids, macro_log2, output_depth, score
+        tile_offsets, flatten_ids, macro_log2, output_depth, score, plane
     );
 }
 
@@ -321,13 +326,14 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     return rasterize_to_pixels_eval3d_normal_fwd<Vanilla3DGUTNormal<0>>(
         num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins,
         camera_model, distortion, dist_coeffs, aabb, image_width, image_height,
         tile_offsets, flatten_ids, macro_log2, dist_type, output_median,
-        output_depth, score);
+        output_depth, score, plane);
 }
 
 /*[AutoHeaderGeneratorExport]*/
@@ -356,11 +362,12 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     return rasterize_to_pixels_eval3d_normal_fwd<Vanilla2DGS<0>>(
         num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins,
         camera_model, distortion, dist_coeffs, aabb, image_width, image_height,
         tile_offsets, flatten_ids, macro_log2, dist_type, output_median,
-        output_depth, score);
+        output_depth, score, plane);
 }

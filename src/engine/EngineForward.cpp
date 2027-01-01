@@ -14,6 +14,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 
 extern void _engine_background_forward();
@@ -267,6 +268,7 @@ void forward_3dgs(
     engine().packed = packed;
     // Read-and-clear up front so a throw below cannot leave it armed for the
     // next render, which has no reason to want the transform.
+    const auto plane = std::exchange(engine().fwd.plane, {});
     const bool output_depth = !engine().fwd.skip_depth_pending;
     engine().fwd.skip_depth_pending = false;
     // The scores exist from the first optimizer step on.
@@ -625,7 +627,7 @@ void forward_3dgs(
             engine().fwd.aabb,
             (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
             tile_offsets, flatten_ids, engine().fwd.macro_log2,
-            dist_type, output_median, output_depth, score);
+            dist_type, output_median, output_depth, score, plane.data_ptr());
         renders = r; render_Ts = rTs; last_ids = lids; render_median = med; distortions = dist;
     }
 

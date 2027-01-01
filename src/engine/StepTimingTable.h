@@ -193,6 +193,8 @@
   X("projection_qgrad.projection_qgrad",             Backward,    Splats) \
   X("projection_qgrad.qgrad_camera_id_bounds",       Backward,    Splats) \
   X("projection_qgrad.qgrad_iota",                   Backward,    Splats) \
+  X("planar_loss.prepare",                          Loss,        Pixels) \
+  X("planar_loss.loss",                             Loss,        Pixels) \
   X("projective_depth.observe",                      Optimizer,   Splats) \
   X("quantile.qt_find_row_max",                      Scope,       Scope) \
   X("quantile.qt_hist_pass",                         Scope,       Scope) \

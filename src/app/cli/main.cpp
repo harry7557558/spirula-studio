@@ -497,7 +497,8 @@ int spirula_train_main(int argc, char** argv) {
                                            format_duration(session.eta_seconds()), p.batch_size});
                 char kv[64];
                 for (const char* k : {"rgb_loss", "ssim", "delta_e", "flip", "psnr",
-                                      "pca_lambda1", "pca_tangent", "pca_normal"}) {
+                                      "pca_lambda1", "pca_tangent", "pca_normal",
+                                      "pgsr_smooth", "pgsr_geo", "pgsr_ncc"}) {
                     auto it = p.losses.find(k);
                     if (it == p.losses.end()) continue;
                     std::snprintf(kv, sizeof kv, "  %s=%.4g", k, it->second);

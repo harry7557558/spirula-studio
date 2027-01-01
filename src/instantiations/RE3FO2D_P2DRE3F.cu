@@ -35,7 +35,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -70,7 +71,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -105,7 +107,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -140,7 +143,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -175,7 +179,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -210,7 +215,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -245,7 +251,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -280,7 +287,8 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
 
 template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
@@ -315,5 +323,6 @@ template void rasterize_to_pixels_eval3d_fwd_kernel_wrapper<
     RenderOutput::Buffer render_distortions, // [I, image_height, image_width, ...]
     float *__restrict__ render_median, // [I, image_height, image_width, 1], optional
     const SplatScoreRender score,
-    const float kernel_cut
+    const float kernel_cut,
+    float4* plane
 );
