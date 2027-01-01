@@ -1070,6 +1070,21 @@ SS_MSG(extract_manifest_unwritable,
     RU("не удалось записать манифест {0}"),
     TR("{0} manifesti yazılamıyor"));
 
+SS_MSG(extract_protected,
+    EN("cannot safely replace {0}; choose another output folder"),
+    JA("{0} を安全に置き換えられません。別の出力フォルダーを選んでください"),
+    ZH_HANS("无法安全替换 {0}，请选择其他输出文件夹"),
+    ZH_HANT("無法安全取代 {0}，請選擇其他輸出資料夾"),
+    KO("{0}을(를) 안전하게 바꿀 수 없습니다. 다른 출력 폴더를 선택하세요"),
+    DE("{0} kann nicht sicher ersetzt werden. Anderen Ausgabeordner wählen"),
+    FR("impossible de remplacer {0} sans risque ; choisissez un autre dossier de sortie"),
+    ES("no se puede reemplazar {0} sin riesgo; elija otra carpeta de salida"),
+    PT("não é seguro substituir {0}; escolha outra pasta de saída"),
+    IT("impossibile sostituire {0} in sicurezza; scegli un’altra cartella di output"),
+    NL("{0} kan niet veilig worden vervangen. Kies een andere uitvoermap"),
+    RU("небезопасно заменять {0}; выберите другую папку вывода"),
+    TR("{0} güvenle değiştirilemiyor; başka bir çıktı klasörü seçin"));
+
 SS_MSG(sam_report_unwritable,
     EN("cannot write the report {0}"),
     JA("レポート {0} を書き込めません"),

@@ -1142,7 +1142,9 @@ std::map<std::string, std::vector<std::string>> group_frames_by_camera(
 
 int64_t apply_frame_stencil(const FrameStencilRun& run,
                             const FrameStencilSinks& sinks, std::string& error) {
-    const auto groups = group_frames_by_camera(run.image_dir, run.skip_dirs);
+    const auto discovered = run.frames.empty() ? group_frames_by_camera(run.image_dir, run.skip_dirs)
+                                               : decltype(run.frames){};
+    const auto& groups = run.frames.empty() ? discovered : run.frames;
     if (groups.empty()) {
         error = run.image_dir;
         return -1;

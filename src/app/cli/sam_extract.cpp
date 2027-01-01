@@ -21,6 +21,7 @@
 #include "app/cli/UsageError.h"
 #include "core/AtomicFile.h"
 #include "core/FileLock.h"
+#include "core/FileStamp.h"
 #include "data/rosbag/RosBag.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Data.h"
@@ -46,6 +47,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -633,8 +635,8 @@ fs::path out_folder(const Options& o) {
     return out.filename().empty() ? out.parent_path() : out;
 }
 
-// Where a video's files go, and the job its options make. 0, else an exit status.
-int build_job(Item& item) {
+// Resolve every output before probing any video.
+int set_outputs(Item& item) {
     Options& o = item.o;
     app::FrameExtractJob& job = item.job;
     const bool is_bag = spirula::rosbag::Bag::probe(item.input);
@@ -664,6 +666,14 @@ int build_job(Item& item) {
         if (!o.skipped_dir.empty()) job.skipped_dir = (fs::path(o.skipped_dir) / item.folder).string();
     }
     job.input = item.input;
+    job.quality = o.quality;
+    if (job.mask_dir.empty()) job.mask_dir = (fs::path(job.image_dir).parent_path() / "masks").string();
+    return 0;
+}
+
+int build_job(Item& item) {
+    Options& o = item.o;
+    app::FrameExtractJob& job = item.job;
     // The one device request, from the one flag: the job freezes it before the
     // decoder probe, so the decoder, the masker and the trackers agree.
     job.device = o.device;
@@ -673,7 +683,6 @@ int build_job(Item& item) {
     job.max_frames = o.max_frames;
     job.clip_start = o.clip_start;
     job.clip_end = o.clip_end;
-    job.quality = o.quality;
     job.rotate = o.rotate;
     job.auto_rotate = o.auto_rotate;
     job.scale = o.scale;
@@ -710,7 +719,7 @@ int build_job(Item& item) {
     job.bag = o.bag;
     // A 360 file is recognised by its packing, not by its name, and only then
     // is there anything for --360 to select.
-    if (o.pano_mode != "off" && !is_bag) {
+    if (o.pano_mode != "off" && !spirula::rosbag::Bag::probe(item.input)) {
         const std::atomic<bool> never{false};
         app::Pano360BuiltinGate builtin;
         if (o.decoder != app::FrameDecoder::Ffmpeg)
@@ -884,10 +893,128 @@ int write_manifest(const std::vector<Item>& items, const Options& base) {
 }
 #endif
 
+bool digits(std::string_view text) {
+    return !text.empty() && std::all_of(text.begin(), text.end(),
+                                       [](char c) { return c >= '0' && c <= '9'; });
+}
+
+std::string output_name(const fs::path& path) {
+    std::string name = path.filename().string();
+    for (char& c : name) c = (char)std::tolower((unsigned char)c);
+    return name;
+}
+
+bool numbered(std::string_view name) {
+    const size_t n = name.find_first_not_of("0123456789");
+    if (n == name.npos || n < 5) return false;
+    const auto suffix = name.substr(n);
+    return suffix == ".jpg" || suffix == ".png" || suffix == "_overlay.png";
+}
+
+[[noreturn]] void protect(const fs::path& path) {
+    throw std::runtime_error(spirula::i18n::format(spirula::i18n::msg::cli::extract_protected,
+                                                  {path.string()}));
+}
+
+using Stamps = std::map<std::string, std::string>;
+using Folders = std::map<fs::path, Stamps>;
+
+struct DirectWrites {
+    std::set<std::string> names;
+    std::string error;
+};
+
+std::string frame_stamp(const fs::path& file) {
+    if (!fs::is_regular_file(fs::symlink_status(file)) || fs::hard_link_count(file) != 1) protect(file);
+    const auto stamp = spirula::size_time_stamp(file);
+    if (stamp.empty()) protect(file);
+    return stamp;
+}
+
+Stamps extracted_images(const fs::path& dir, bool staged = false, DirectWrites* written = nullptr) {
+    Stamps listed, frames;
+    const auto status = fs::symlink_status(dir);
+    if (!fs::exists(status)) return frames;
+    if (!fs::is_directory(status)) protect(dir);
+    const auto list = dir / ".spirula-extracted";
+    const auto file = fs::symlink_status(list);
+    if (fs::exists(file)) {
+        if (!fs::is_regular_file(file) || fs::hard_link_count(list) != 1 || staged) protect(list);
+        std::ifstream in(list, std::ios::binary);
+        std::string line;
+        if (!std::getline(in, line) || line != "spirula-extracted 1" || in.eof()) protect(list);
+        while (std::getline(in, line)) {
+            const auto space = line.find(' ');
+            const auto name = line.substr(0, space);
+            if (in.eof() || space == line.npos || !numbered(name)) protect(list);
+            if (!listed.emplace(name, line.substr(space + 1)).second) protect(list);
+        }
+        if (!in.eof() || in.bad()) protect(list);
+    }
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        try {
+            const auto name = output_name(entry.path());
+            if (!numbered(name)) continue;
+            const auto stamp = frame_stamp(entry.path());
+            if (!staged && !(written && written->names.count(name))) {
+                const auto it = listed.find(name);
+                if (it == listed.end()) protect(entry.path());
+                const auto& allowed = it->second;
+                const auto split = allowed.find(' ');
+                if (stamp != allowed.substr(0, split) &&
+                    (split == allowed.npos || stamp != allowed.substr(split + 1))) protect(entry.path());
+            }
+            if (!frames.emplace(name, stamp).second) protect(entry.path());
+        } catch (const std::exception& e) {
+            // A late conflict must not orphan other frames already written.
+            if (!written) throw;
+            if (written->error.empty()) written->error = e.what();
+        }
+    }
+    return frames;
+}
+
+void record_images(const fs::path& dir, const Stamps& frames) {
+    std::string text = "spirula-extracted 1\n";
+    for (const auto& [name, stamp] : frames) text += name + " " + stamp + "\n";
+    const auto path = dir / ".spirula-extracted";
+    if (!spirula::write_file_atomic(path, text.data(), text.size())) protect(path);
+}
+
+Folders image_folders(const fs::path& root, bool bag = false, bool staged = false) {
+    Folders result;
+    result[{}] = extracted_images(root, staged);
+    if (fs::exists(root)) {
+        for (const auto& entry : fs::directory_iterator(root)) {
+            const auto name = output_name(entry.path());
+            if (!bag && (name.rfind("cam", 0) != 0 || !digits(std::string_view(name).substr(3)))) continue;
+            if (entry.is_symlink()) protect(entry.path());
+            if (entry.is_directory()) result[name] = extracted_images(entry.path(), staged);
+        }
+    }
+    return result;
+}
+
+std::optional<app::MaskShape> lens_mask(const app::FrameExtractJob& job) {
+    if (!job.eac.valid() || job.views.empty() || job.views[0].fov != 0.0f) return {};
+    return app::equirect_lens_region(job.views[0].rot, job.eac.lenses);
+}
+
+void check_masks(app::FrameExtractJob& job) {
+    image_folders(job.mask_dir);
+    if (fs::weakly_canonical(fs::absolute(job.image_dir)) == fs::weakly_canonical(fs::absolute(job.mask_dir))) {
+        if (job.quality < 0 || job.quality > 100) protect(job.mask_dir);
+        job.mask_dir = job.image_dir;
+    }
+}
+
 // Extracts one video. 0, else an exit status.
 int extract_item(Item& item, app::FrameExtractSinks sinks, const fs::path& staged_images = {}) {
     const Options& o = item.o;
     app::FrameExtractJob job = item.job;
+    const auto region = lens_mask(job);
+    if (region || !job.mask.model.empty()) check_masks(job);
+    if (!job.skipped_dir.empty()) extracted_images(job.skipped_dir);
     if (!staged_images.empty()) {
         const fs::path image_dir = fs::weakly_canonical(fs::absolute(job.image_dir));
         for (std::string* path : {&job.mask_dir, &job.skipped_dir})
@@ -918,42 +1045,83 @@ int extract_item(Item& item, app::FrameExtractSinks sinks, const fs::path& stage
         };
     }
 
+    std::map<fs::path, DirectWrites> written;
+    app::FrameStencilRun run;
+    if (region) run.frames[""] = {};
+    auto remember = [&](const fs::path& path) {
+        const auto dir = fs::weakly_canonical(fs::absolute(path.parent_path()));
+        written[dir].names.insert(output_name(path));
+    };
+    const bool direct_masks = (region || !job.mask.model.empty()) &&
+                              (staged_images.empty() || job.mask_dir != job.image_dir);
+    if (staged_images.empty() || direct_masks || region) {
+        sinks.preview = [&](const uint8_t*, int, int, const std::string& path) {
+            const fs::path image(path);
+            if (staged_images.empty()) remember(image);
+            if (region) run.frames.at("").push_back(path);
+            else if (direct_masks) {
+                const auto rel = image.lexically_relative(job.image_dir);
+                const auto dir = fs::path(job.mask_dir) / rel.parent_path();
+                remember(dir / (image.stem().string() + ".png"));
+                if (job.write_overlay) remember(dir / (image.stem().string() + "_overlay.png"));
+            }
+        };
+    }
+    if (!job.skipped_dir.empty() && (staged_images.empty() || job.skipped_dir != job.image_dir)) {
+        sinks.judged = [&, report_pick = sinks.judged](const app::FramePick& p, const nn::Image& im) {
+            if (report_pick) report_pick(p, im);
+            if (p.verdict == app::PickVerdict::Kept) return;
+            char name[64];
+            std::snprintf(name, sizeof(name), "%05lld.%s", (long long)p.index,
+                          job.quality >= 0 && job.quality <= 100 ? "jpg" : "png");
+            remember(fs::path(job.skipped_dir) / name);
+        };
+    }
+
     app::FrameExtractStats& stats = item.done;
     std::string error;
     int rc = 0;
 #ifdef SS_TOOL_SFM
     if (const char* dump = spirula::env("SLAM_SCAN")) return scan_only(job, sinks, dump);
 #endif
-    if (!app::extract_frames(job, sinks, stats, error)) {
-        std::fprintf(stderr, "%s\n",
-                     spirula::i18n::format(spirula::i18n::msg::cli::error_line,
-                                           {error}).c_str());
+    try {
+        if (!app::extract_frames(job, sinks, stats, error)) rc = 1;
+        if (!rc && region) {
+            run.image_dir = job.image_dir;
+            run.mask_dir = job.mask_dir;
+            run.stencil.mask.border = *region;
+            if (direct_masks) {
+                const auto dir = fs::weakly_canonical(fs::absolute(job.mask_dir));
+                auto& masks = written[dir];
+                extracted_images(dir, false, &masks);
+                if (!masks.error.empty()) throw std::runtime_error(masks.error);
+                for (const auto& image : run.frames.at(""))
+                    masks.names.insert(fs::path(image).stem().string() + ".png");
+            }
+            const int64_t n = app::apply_frame_stencil(run, app::FrameStencilSinks{}, error);
+            if (n < 0) rc = 1;
+            else std::fprintf(stderr, "360: the lens not read masked in %lld frame(s) -> %s\n",
+                              (long long)n, run.mask_dir.c_str());
+        }
+    } catch (const std::exception& e) {
+        error = e.what();
         rc = 1;
     }
     if (report) std::fclose(report);
-    // A panorama with a lens off is black over that half: masked as the GUI's
-    // fixed areas mask it, folding in any masks the run wrote.
-    if (rc == 0 && job.eac.valid() && !job.views.empty() && job.views[0].fov == 0.0f) {
-        if (const auto region = app::equirect_lens_region(job.views[0].rot, job.eac.lenses)) {
-            app::FrameStencilRun run;
-            run.image_dir = job.image_dir;
-            run.mask_dir = job.mask_dir.empty() ? (fs::path(job.image_dir).parent_path() / "masks").string()
-                                                 : job.mask_dir;
-            run.skip_dirs = {run.mask_dir};
-            run.stencil.mask.border = *region;
-            std::string mask_error;
-            const int64_t n = app::apply_frame_stencil(run, app::FrameStencilSinks{}, mask_error);
-            if (n < 0) {
-                std::fprintf(stderr, "%s\n",
-                             spirula::i18n::format(spirula::i18n::msg::cli::error_line, {mask_error})
-                                 .c_str());
-                rc = 1;
-            } else {
-                std::fprintf(stderr, "360: the lens not read masked in %lld frame(s) -> %s\n",
-                             (long long)n, run.mask_dir.c_str());
-            }
+    for (auto& [dir, files] : written) {
+        try {
+            const auto frames = extracted_images(dir, false, &files);
+            if (!frames.empty()) record_images(dir, frames);
+        } catch (const std::exception& e) {
+            files.error = e.what();
+        }
+        if (!rc && !files.error.empty()) {
+            error = files.error;
+            rc = 1;
         }
     }
+    if (rc) std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(spirula::i18n::msg::cli::error_line, {error}).c_str());
     std::printf("%s", app::format_extract_stats(stats, item.job.image_dir,
                                                 !o.model.empty()).c_str());
     if (stats.write_failures) {
@@ -967,31 +1135,6 @@ int extract_item(Item& item, app::FrameExtractSinks sinks, const fs::path& stage
     return rc;
 }
 
-bool digits(std::string_view text) {
-    return !text.empty() && std::all_of(text.begin(), text.end(),
-                                       [](char c) { return c >= '0' && c <= '9'; });
-}
-
-// Only source-indexed images and camera folders are owned by extraction.
-std::set<fs::path> extracted_images(const fs::path& root, bool staged = false) {
-    std::set<fs::path> frames;
-    for (auto it = fs::recursive_directory_iterator(root); it != fs::recursive_directory_iterator(); ++it) {
-        const fs::path& path = it->path();
-        const auto status = it->symlink_status();
-        if (fs::is_directory(status)) {
-            const std::string name = path.filename().string();
-            if (it.depth() != 0 || name.rfind("cam", 0) != 0 || !digits(std::string_view(name).substr(3)))
-                it.disable_recursion_pending();
-        } else if (fs::is_regular_file(status)) {
-            const std::string stem = path.stem().string();
-            if (staged || (stem.size() >= 5 && digits(stem) &&
-                           (path.extension() == ".jpg" || path.extension() == ".png")))
-                frames.insert(path.lexically_relative(root));
-        }
-    }
-    return frames;
-}
-
 int replace_item_images(Item& item, const app::FrameExtractSinks& sinks) {
     const fs::path destination(item.job.image_dir);
     struct Scratch {
@@ -1002,20 +1145,40 @@ int replace_item_images(Item& item, const app::FrameExtractSinks& sinks) {
 #ifdef SS_TOOL_SFM
     if (spirula::env("SLAM_SCAN")) return 0;
 #endif
-    const auto fresh = extracted_images(scratch.path, true);
-    fs::create_directories(destination);
-    if (fs::is_symlink(fs::symlink_status(destination)))
-        throw std::runtime_error("image output directory is redirected: " + destination.string());
-    const auto old = extracted_images(destination);
-    for (const fs::path& relative : fresh) {
-        const fs::path to = destination / relative;
-        fs::create_directories(to.parent_path());
-        if (fs::is_symlink(fs::symlink_status(to.parent_path())))
-            throw std::runtime_error("image output directory is redirected: " + to.parent_path().string());
-        spirula::replace_file(scratch.path / relative, to);
+    auto fresh = image_folders(scratch.path, false, true);
+    const auto old = image_folders(destination);
+    for (const auto& [folder, files] : old) fresh.try_emplace(folder);
+    for (const auto& [folder, files] : fresh) {
+        const auto dir = destination / folder;
+        fs::create_directories(dir);
+        const auto previous = old.find(folder);
+        Stamps pending = files;
+        if (previous != old.end()) {
+            for (const auto& [name, stamp] : previous->second) {
+                auto& entry = pending[name];
+                if (!entry.empty()) entry += " ";
+                entry += stamp;
+            }
+        }
+        if (pending.empty()) continue;
+        // Either version may be on disk if publication is interrupted.
+        record_images(dir, pending);
+        for (const auto& [name, stamp] : files) {
+            const auto path = dir / name;
+            if (fs::exists(fs::symlink_status(path)) &&
+                (previous == old.end() || !previous->second.count(name) ||
+                 frame_stamp(path) != previous->second.at(name))) protect(path);
+            spirula::replace_file(scratch.path / folder / name, path);
+        }
+        if (previous != old.end()) {
+            for (const auto& [name, stamp] : previous->second) {
+                if (files.count(name)) continue;
+                if (frame_stamp(dir / name) != stamp) protect(dir / name);
+                fs::remove(dir / name);
+            }
+            record_images(dir, files);
+        }
     }
-    for (const fs::path& relative : old)
-        if (!fresh.count(relative)) fs::remove(destination / relative);
     return 0;
 }
 }  // namespace
@@ -1033,16 +1196,26 @@ int sam_cli_extract(int argc, char** argv) {
     // SS_VK_DEVICE would leak the choice into unrelated children.
     if (base.validate) set_env("SS_VK_VALIDATION", "1");
     if (base.profile) set_env("SS_PROFILE", "1");
-    for (Item& it : items)
-        if (const int bad = build_job(it)) return bad;
-
     app::FrameExtractSinks sinks;
     sinks.log = [](const std::string& l) { std::fprintf(stderr, "%s\n", l.c_str()); };
-    if (items.size() == 1) return extract_item(items.front(), sinks);
     try {
-        const fs::path out = out_folder(base);
-        fs::create_directories(out);
-        const spirula::FileLock lock(out / ".spirula-extract.lock");
+        std::optional<spirula::FileLock> lock;
+        if (items.size() > 1) {
+            const fs::path out = out_folder(base);
+            fs::create_directories(out);
+            lock.emplace(out / ".spirula-extract.lock");
+        }
+        for (Item& it : items) {
+            if (const int bad = set_outputs(it)) return bad;
+            image_folders(it.job.image_dir, spirula::rosbag::Bag::probe(it.input));
+            if (!it.job.skipped_dir.empty()) extracted_images(it.job.skipped_dir);
+            if (!it.o.model.empty()) check_masks(it.job);
+        }
+        for (Item& it : items) {
+            if (const int bad = build_job(it)) return bad;
+            if (lens_mask(it.job)) check_masks(it.job);
+        }
+        if (items.size() == 1) return extract_item(items.front(), sinks);
         if (const int bad = plan_groups(items, base.adaptive_range, sinks)) return bad;
         for (size_t i = 0; i < items.size(); i++) {
             std::fprintf(stderr, "[%zu/%zu] %s -> %s\n", i + 1, items.size(), items[i].input.c_str(),

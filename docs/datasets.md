@@ -1242,8 +1242,16 @@ takes several names, and `*` and `?`. In one, `--fps`, `--skip` or `--adaptive`
 takes its videos off a `--slam` given for all. A ROS bag is extracted in a run
 of its own.
 
-On a multi-video rerun, successful extraction replaces the numbered frame
-images for each video in its output folder and any `camN` subfolders.
+`sam extract` records numbered frames, masks and skipped frames in
+`.spirula-extracted` in each folder. A rerun stops if a numbered file is
+unlisted or its size or modification time changed. This includes output from
+older versions or the GUI, which have no list. Choose a different output
+folder to keep those files. Multi-video reruns also remove listed, unchanged
+frames no longer selected for that video; single-video reruns leave them.
+
+Direct writes are recorded when extraction exits, even on a reported error.
+If the process is killed, the next run may stop at an unrecorded file. Move
+the leftovers aside or choose another folder.
 
 A workspace records what its frames were extracted with
 (`.spirula-dataset.json`, docs/notes/dataset-rerun.md). A re-run whose answer
