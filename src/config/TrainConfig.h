@@ -206,7 +206,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, background_sh_degree, 4, "splats", "advanced", "")                \
     X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
     X(int, background_sv_cells, 256, "splats", "advanced", "")               \
-    X(bool, background_from_photos, true, "splats", "advanced", "")          \
+    X(std::optional<bool>, background_from_photos, std::nullopt, "splats", "advanced", "") \
     X(bool, background_find_sky, true, "splats", "advanced", "")             \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(bool, background_export_y_up, true, "splats", "basic", "")          \
@@ -883,6 +883,12 @@ inline bool train_mask_preserves_background(const TrainConfig& c) {
     case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(skybox);
     default: return false;
     }
+}
+
+// Whether the skybox starts from the photos. Unset, only where three-class
+// masks say what is sky: without them rooms and trees can color it.
+inline bool train_background_from_photos(const TrainConfig& c) {
+    return c.background_from_photos.value_or(train_mask_is_segment_and_ignore(c));
 }
 
 // The draw covers every pixel but segments, so with none it would leave a color

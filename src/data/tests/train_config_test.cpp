@@ -266,6 +266,18 @@ static void background_options() {
                   "a color or skybox drops the transparency draw unless masks cut out segments");
         }
 
+    for (const char* mask : {"auto", "off", "ignore", "segment", "segment_and_ignore"}) {
+        TrainConfig c;
+        c.background_mode = "skybox";
+        c.mask_mode = mask;
+        check(train_background_from_photos(c) == (c.mask_mode == "segment_and_ignore"),
+              "unset, a skybox starts from the photos only with three-class masks");
+        for (bool on : {false, true}) {
+            c.background_from_photos = on;
+            check(train_background_from_photos(c) == on, "background_from_photos: an explicit value wins");
+        }
+    }
+
     cfg.mask_mode = "ignore";
     cfg.preserve_background = true;
     check(!train_mask_preserves_background(cfg), "preserve_background: no effect in ignore mode");

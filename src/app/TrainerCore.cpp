@@ -1330,7 +1330,11 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
 // What the skybox starts from, stacked from the photos and kept as
 // sky_prior.png in the run folder. Empty when off, or resuming a trained sky.
 skyprior::Result TrainerSession::build_sky_prior(const fs::path& out_dir) {
-    if (!cfg.background_from_photos || !cfg.resume.empty()) return {};
+    const bool masked = has_mask && !ds.mask_filenames.empty();
+    // Unset, three-class masks have to be there, not only asked for.
+    if (!train_background_from_photos(cfg) || !cfg.resume.empty() ||
+        (!cfg.background_from_photos && !masked))
+        return {};
     skyprior::Params p;
     p.y_up = cfg.background_export_y_up;
     using Stage = skyprior::Params::Stage;
@@ -1347,7 +1351,7 @@ skyprior::Result TrainerSession::build_sky_prior(const fs::path& out_dir) {
         for (int was = sky_photos_done; was < done && !sky_photos_done.compare_exchange_weak(was, done);) {}
         return !skip_sky_photos && !stop_requested;
     };
-    if (has_mask && !ds.mask_filenames.empty()) {
+    if (masked) {
         const bool both = train_mask_is_segment_and_ignore(cfg);
         const uint8_t out = train_mask_preserves_background(cfg) ? 2 : 0;
         p.mask_class = [both, out, flip = cfg.flip_mask](uint8_t v) -> uint8_t {
@@ -1358,7 +1362,10 @@ skyprior::Result TrainerSession::build_sky_prior(const fs::path& out_dir) {
         };
     }
     std::unique_ptr<SkyFinder> finder;
-    if (cfg.background_find_sky && sky_finder_hook()) {
+    const bool unmasked = !masked || std::any_of(ds.train_indices.begin(), ds.train_indices.end(), [&](auto i) {
+        return (size_t)i >= ds.mask_filenames.size() || ds.mask_filenames[(size_t)i].empty();
+    });
+    if (cfg.background_find_sky && unmasked && sky_finder_hook()) {
         finder = sky_finder_hook()();
         if (!finder->installed(model, identity)) {
             finder.reset();

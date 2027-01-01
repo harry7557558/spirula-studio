@@ -47,8 +47,10 @@ paper's tau = 1 gives its 8 cells per splat. log tau is clamped at 12
 float from tau * s_hat, so they carry ~1e-7 tau of rounding (1e-4 at tau =
 1000), which bounds how closely any two implementations agree.
 
-The colours start from the photos (`background_from_photos`, on by default;
-off, or when no photo can be read, they start grey). `data/SkyPrior.cpp` stacks
+The colours can start from the photos (`background_from_photos`). Unset, that
+happens only when the dataset has three-class masks (`mask_mode
+segment_and_ignore`), which say what is sky; off, or when no photo can be read,
+they start grey. `data/SkyPrior.cpp` stacks
 training photos by direction, never the held-out ones, takes a weighted median,
 and averages that over 8 degrees. It reads only enough photos to give each
 direction 64 views where it has that many, spread over the camera positions.
