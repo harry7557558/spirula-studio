@@ -886,7 +886,6 @@ struct EngineState {
     // batching). Set by engine_setup_data_manager(); when present, the new
     // engine_train_step_managed() entrypoint pulls per-step inputs from it.
     std::unique_ptr<DataManager> dm;
-    std::unique_ptr<DecodedBatch> planar_neighbor;
     PlanarLoss planar{};
     BufferView<4> planar_raw;
     DeviceVector<float4> planar_plane;

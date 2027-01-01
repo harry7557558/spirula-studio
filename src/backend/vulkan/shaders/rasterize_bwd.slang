@@ -68,6 +68,7 @@ static const int RB_AW_N = kAccumWeight != 0 ? (int)RB_BLOCK : 1;
 static const int RB_VMG_N = kViewmatGrad != 0 ? (int)RB_BLOCK : 1;
 static const int RB_NRM_N = kNormal != 0 ? (int)RB_BLOCK : 1;
 static const int RB_DN_N = kDistType >= 3 ? (int)RB_BLOCK : 1;
+static const int RB_PLANE_N = kPlanar != 0 ? (int)RB_BLOCK : 1;
 
 // ---- shared pixel state (indexed by local pixel id 0..63) ----------------
 groupshared float2 _rb_Tg[RB_BLOCK];     // (T, v_T), evolves during sweep
@@ -86,7 +87,7 @@ groupshared float _rb_medzg[RB_MED_N];
 groupshared float _rb_medzf[RB_MED_N];
 groupshared float _rb_medTf[RB_MED_N];
 groupshared int _rb_bin[RB_BLOCK];       // 2d: last_ids
-groupshared float4 _rb_vplane[RB_BLOCK];
+groupshared float4 _rb_vplane[RB_PLANE_N];
 groupshared float4 _rb_raybin[RB_BLOCK]; // 3dgut: (ray_d, bin as bits)
 groupshared float3 _rb_vrayd[RB_VMG_N];  // 3dgut viewmat grad per pixel
 groupshared int _rb_surv[SURV_CAP];      // flatten range index

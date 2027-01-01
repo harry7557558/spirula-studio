@@ -244,8 +244,8 @@ DeviceTensor3D<float3> _engine_appearance_replay();
 // same, filling the buffers the step sized rather than float32 twins of them.
 struct EngineStepConfig;
 struct DecodedBatch;
-void engine_planar_setup(const DecodedBatch& batch, const EngineStepConfig& cfg, int step,
-                         const std::string& primitive, bool packed);
+void engine_planar_setup(const DecodedBatch& batch, const DecodedBatch* neighbor,
+                         const EngineStepConfig& cfg, const std::string& primitive, bool packed);
 void engine_planar_loss(const EngineStepConfig& cfg);
 void engine_planar_report(std::map<std::string, float>& losses);
 enum class DistortionType;

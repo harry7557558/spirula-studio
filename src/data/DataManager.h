@@ -128,6 +128,8 @@ struct DataManagerConfig {
     // continues from. fetch_one always uses divisor 1.
     std::vector<std::pair<int64_t, int>> resolution_stages;
     int64_t first_step = 0;
+    // Views PGSR draws a step's second image from; 0 loads none.
+    int planar_neighbors = 0;
 };
 
 
@@ -271,6 +273,7 @@ struct DecodedBatch {
 // non-warp (K == 1) groups, so a multi-sub-batch step never mixes warp faces.
 struct TrainStep {
     std::vector<std::shared_ptr<DecodedBatch>> subs;
+    std::shared_ptr<DecodedBatch> planar;   // PGSR's second view; null without one
 };
 
 

@@ -85,16 +85,15 @@ void prepare(const PlanarCamera& camera, BufferView<4> raw, const float4* plane,
 }
 }
 
-void engine_planar_setup(const DecodedBatch& batch, const EngineStepConfig& cfg, int step,
-                         const std::string& primitive, bool packed) {
+void engine_planar_setup(const DecodedBatch& batch, const DecodedBatch* neighbor,
+                         const EngineStepConfig& cfg, const std::string& primitive, bool packed) {
     auto& e = engine();
     auto& loss = e.planar;
     loss = {};
     loss.reference = camera_for(batch);
     if (cfg.planar.weights.y > 0 || cfg.planar.weights.z > 0) {
-        if (!e.planar_neighbor) e.planar_neighbor = std::make_unique<DecodedBatch>();
-        auto& b = *e.planar_neighbor;
-        if (e.dm->fetch_planar_neighbor(batch.indices[0], cfg.planar.neighbors, step, b)) {
+        if (neighbor) {
+            const auto& b = *neighbor;
             loss.neighbor = camera_for(b);
             relative_pose(loss);
             set_camera_params(b.width, b.height, "PINHOLE", "NONE",

@@ -506,7 +506,7 @@ struct TrainConfig {
 // and the hand-written "step:value" schedules keep the steps they name.
 #define SS_SCHEDULE_STEP_FIELDS(X) \
     X(refine_every) X(refine_start_iter) X(refine_stop_num_iter) X(refine_stop_iter) \
-    X(distortion_reg_warmup) X(alpha_reg_warmup) X(median_warmup) \
+    X(distortion_reg_warmup) X(pgsr_warmup) X(alpha_reg_warmup) X(median_warmup) \
     X(alpha_loss_warmup) \
     X(pca_reg_start_iter) X(erank_reg_warmup) X(erank_reg_s3_warmup) \
     X(bilagrid_lr_warmup) X(bilagrid_depth_lr_warmup) X(bilagrid_normal_lr_warmup) \

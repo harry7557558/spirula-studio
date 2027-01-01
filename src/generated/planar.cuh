@@ -1,6 +1,8 @@
-#include "D:/spirula-studio/build_vulkan/slang-cuda/include/slang-cuda-prelude.h"
+#pragma once
 
-__device__ float dot_0(float3  x_0, float3  y_0)
+#include "generated/slang.cuh"
+
+inline __device__ float dot_0(float3  x_0, float3  y_0)
 {
     int i_0 = int(0);
     float result_0 = 0.0f;
@@ -20,7 +22,7 @@ __device__ float dot_0(float3  x_0, float3  y_0)
     return result_0;
 }
 
-__device__ float dot_1(float2  x_1, float2  y_1)
+inline __device__ float dot_1(float2  x_1, float2  y_1)
 {
     int i_1 = int(0);
     float result_2 = 0.0f;
@@ -40,7 +42,7 @@ __device__ float dot_1(float2  x_1, float2  y_1)
     return result_2;
 }
 
-__device__ int planar_axis_0(Matrix<float, 3, 3>  shape_0, bool surfel_0)
+inline __device__ int planar_axis_0(Matrix<float, 3, 3>  shape_0, bool surfel_0)
 {
     if(surfel_0)
     {
@@ -80,7 +82,7 @@ __device__ int planar_axis_0(Matrix<float, 3, 3>  shape_0, bool surfel_0)
     return _S5;
 }
 
-__device__ float4  planar_fragment(float3  mean_0, Matrix<float, 3, 3>  shape_1, float3  origin_0, bool surfel_1)
+inline __device__ float4  planar_fragment(float3  mean_0, Matrix<float, 3, 3>  shape_1, float3  origin_0, bool surfel_1)
 {
     int _S6 = planar_axis_0(shape_1, surfel_1);
     float3  axis_0 = shape_1.rows[_S6];
@@ -98,7 +100,7 @@ __device__ float4  planar_fragment(float3  mean_0, Matrix<float, 3, 3>  shape_1,
     return _S7;
 }
 
-__device__ void planar_fragment_vjp(float3  mean_1, Matrix<float, 3, 3>  shape_2, float3  origin_1, bool surfel_2, float4  gradient_0, float3  * v_mean_0, Matrix<float, 3, 3>  * v_shape_0)
+inline __device__ void planar_fragment_vjp(float3  mean_1, Matrix<float, 3, 3>  shape_2, float3  origin_1, bool surfel_2, float4  gradient_0, float3  * v_mean_0, Matrix<float, 3, 3>  * v_shape_0)
 {
     int index_0 = planar_axis_0(shape_2, surfel_2);
     float3  axis_1 = shape_2.rows[index_0];
@@ -122,32 +124,32 @@ __device__ void planar_fragment_vjp(float3  mean_1, Matrix<float, 3, 3>  shape_2
     return;
 }
 
-__device__ float3  planar_ray(float2  pixel_0, float4  intrinsics_0)
+inline __device__ float3  planar_ray(float2  pixel_0, float4  intrinsics_0)
 {
     return make_float3 (((pixel_0 - float2 {intrinsics_0.z, intrinsics_0.w}) / float2 {intrinsics_0.x, intrinsics_0.y}).x, ((pixel_0 - float2 {intrinsics_0.z, intrinsics_0.w}) / float2 {intrinsics_0.x, intrinsics_0.y}).y, 1.0f);
 }
 
-__device__ float3  planar_rotate(float4  r0_0, float4  r1_0, float4  r2_0, float3  x_3)
+inline __device__ float3  planar_rotate(float4  r0_0, float4  r1_0, float4  r2_0, float3  x_3)
 {
     return make_float3 (dot_0(float3 {r0_0.x, r0_0.y, r0_0.z}, x_3), dot_0(float3 {r1_0.x, r1_0.y, r1_0.z}, x_3), dot_0(float3 {r2_0.x, r2_0.y, r2_0.z}, x_3));
 }
 
-__device__ float3  planar_inverse(float4  r0_1, float4  r1_1, float4  r2_1, float3  x_4)
+inline __device__ float3  planar_inverse(float4  r0_1, float4  r1_1, float4  r2_1, float3  x_4)
 {
     return float3 {r0_1.x, r0_1.y, r0_1.z} * make_float3 (x_4.x) + float3 {r1_1.x, r1_1.y, r1_1.z} * make_float3 (x_4.y) + float3 {r2_1.x, r2_1.y, r2_1.z} * make_float3 (x_4.z);
 }
 
-__device__ float length_0(float3  x_5)
+inline __device__ float length_0(float3  x_5)
 {
     return (F32_sqrt((dot_0(x_5, x_5))));
 }
 
-__device__ float length_1(float2  x_6)
+inline __device__ float length_1(float2  x_6)
 {
     return (F32_sqrt((dot_1(x_6, x_6))));
 }
 
-__device__ float planar_depth_0(float4  plane_0, float3  ray_0)
+inline __device__ float planar_depth_0(float4  plane_0, float3  ray_0)
 {
     float3  _S10 = float3 {plane_0.x, plane_0.y, plane_0.z};
     float denominator_0 = - dot_0(_S10, ray_0);
@@ -185,7 +187,7 @@ __device__ float planar_depth_0(float4  plane_0, float3  ray_0)
     return _S12;
 }
 
-__device__ float2  planar_input(float4  plane_1, float3  ray_1, float alpha_0, float gray_0, bool valid_0)
+inline __device__ float2  planar_input(float4  plane_1, float3  ray_1, float alpha_0, float gray_0, bool valid_0)
 {
     bool _S13;
     if(!valid_0)
@@ -211,7 +213,7 @@ __device__ float2  planar_input(float4  plane_1, float3  ray_1, float alpha_0, f
     return make_float2 (planar_depth_0(plane_1, ray_1), gray_0);
 }
 
-__device__ float planar_edge_0(float2  a_0, float4  plane_2, int x_7, int y_3, int width_0, int height_0, float2  * reference_0, float4  intr_0, float4  * gradient_1)
+inline __device__ float planar_edge_0(float2  a_0, float4  plane_2, int x_7, int y_3, int width_0, int height_0, float2  * reference_0, float4  intr_0, float4  * gradient_1)
 {
     *gradient_1 = make_float4 (0.0f);
     float3  _S14 = float3 {plane_2.x, plane_2.y, plane_2.z};
@@ -356,12 +358,12 @@ __device__ float planar_edge_0(float2  a_0, float4  plane_2, int x_7, int y_3, i
     return loss_0;
 }
 
-__device__ float2  planar_project_0(float3  point_0, float4  intrinsics_1)
+inline __device__ float2  planar_project_0(float3  point_0, float4  intrinsics_1)
 {
     return float2 {intrinsics_1.x, intrinsics_1.y} * (float2 {point_0.x, point_0.y} / make_float2 (point_0.z)) + float2 {intrinsics_1.z, intrinsics_1.w};
 }
 
-__device__ bool all_0(bool2  x_8)
+inline __device__ bool all_0(bool2  x_8)
 {
     bool result_4 = true;
     int i_2 = int(0);
@@ -387,7 +389,7 @@ __device__ bool all_0(bool2  x_8)
     return result_4;
 }
 
-__device__ bool all_1(bool4  x_9)
+inline __device__ bool all_1(bool4  x_9)
 {
     bool result_5 = true;
     int i_3 = int(0);
@@ -413,12 +415,12 @@ __device__ bool all_1(bool4  x_9)
     return result_5;
 }
 
-__device__ float2  lerp_0(float2  x_10, float2  y_4, float2  s_0)
+inline __device__ float2  lerp_0(float2  x_10, float2  y_4, float2  s_0)
 {
     return x_10 + (y_4 - x_10) * s_0;
 }
 
-__device__ bool planar_sample_0(float2  * image_0, int width_1, int height_1, float2  pixel_1, float2  * value_0, float2  * dx_0, float2  * dy_0)
+inline __device__ bool planar_sample_0(float2  * image_0, int width_1, int height_1, float2  pixel_1, float2  * value_0, float2  * dx_0, float2  * dy_0)
 {
     float2  _S27 = make_float2 (0.0f);
     *dy_0 = _S27;
@@ -463,14 +465,14 @@ __device__ bool planar_sample_0(float2  * image_0, int width_1, int height_1, fl
     return true;
 }
 
-__device__ float3  planar_project_vjp_0(float3  point_1, float4  intrinsics_2, float2  gradient_2)
+inline __device__ float3  planar_project_vjp_0(float3  point_1, float4  intrinsics_2, float2  gradient_2)
 {
     float _S38 = point_1.z;
     float2  xy_1 = gradient_2 * float2 {intrinsics_2.x, intrinsics_2.y} / make_float2 (_S38);
     return make_float3 (xy_1.x, xy_1.y, - dot_1(xy_1, float2 {point_1.x, point_1.y}) / _S38);
 }
 
-__device__ float planar_ncc_0(float2  * reference_1, float2  * neighbor_0, int index_1, int width_2, int height_2, int nw_0, int nh_0, float4  intr_1, float4  ni_0, float3  normal_0, float distance_1, float4  r0_2, float4  r1_2, float4  r2_2, float4  * gradient_3)
+inline __device__ float planar_ncc_0(float2  * reference_1, float2  * neighbor_0, int index_1, int width_2, int height_2, int nw_0, int nh_0, float4  intr_1, float4  ni_0, float3  normal_0, float distance_1, float4  r0_2, float4  r1_2, float4  r2_2, float4  * gradient_3)
 {
     *gradient_3 = make_float4 (0.0f);
     int x_11 = index_1 % width_2;
@@ -617,7 +619,7 @@ __device__ float planar_ncc_0(float2  * reference_1, float2  * neighbor_0, int i
     return 1.0f - ncc_0;
 }
 
-__device__ bool4  isfinite_0(float4  x_12)
+inline __device__ bool4  isfinite_0(float4  x_12)
 {
     bool4  result_6;
     int i_5 = int(0);
@@ -636,7 +638,7 @@ __device__ bool4  isfinite_0(float4  x_12)
     return result_6;
 }
 
-__device__ float3  planar_loss(float2  * reference_2, float2  * neighbor_1, int index_2, int width_3, int height_3, int nw_1, int nh_1, float4  intr_2, float4  ni_1, float4  r0_3, float4  r1_3, float4  r2_3, float4  plane_3, float3  weights_0, float tau_0, float4  * gradient_4)
+inline __device__ float3  planar_loss(float2  * reference_2, float2  * neighbor_1, int index_2, int width_3, int height_3, int nw_1, int nh_1, float4  intr_2, float4  ni_1, float4  r0_3, float4  r1_3, float4  r2_3, float4  plane_3, float3  weights_0, float tau_0, float4  * gradient_4)
 {
     float4  _S55 = make_float4 (0.0f);
     *gradient_4 = _S55;

@@ -1932,6 +1932,7 @@ void TrainerSession::setup_engine_steps() {
     dm.load_depths      = has_depth;
     dm.load_normals     = has_normal;
     dm.train_batch_size = train_bs;
+    if (cfg.pgsr_geo_weight > 0 || cfg.pgsr_ncc_weight > 0) dm.planar_neighbors = cfg.pgsr_neighbors;
     if (cfg.pgsr_enabled()) {
         for (int i : ds.train_indices) {
             if (ds.camera_models[i] != int(CameraModelType::PINHOLE) ||

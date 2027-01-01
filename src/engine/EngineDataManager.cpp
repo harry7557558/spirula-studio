@@ -50,7 +50,6 @@ void engine_setup_data_manager(
     _val_fetched_index = -1;
     engine().val_dm.reset();
     engine().dm.reset();
-    engine().planar_neighbor.reset();
     engine().planar = {};
     engine().planar_raw = {};
     engine().planar_plane = {};
@@ -367,7 +366,7 @@ std::map<std::string, float> engine_train_step_managed(
             !b.input_source_models.empty() || b.model != CameraModelType::PINHOLE ||
             b.distortion != CameraDistortionType::None || !engine_primitive_eval3d(primitive))
             throw std::runtime_error(spirula::i18n::msg::log::pgsr_requirements.get());
-        engine_planar_setup(b, cfg, step, primitive, packed);
+        engine_planar_setup(b, stp.planar.get(), cfg, primitive, packed);
     }
 
     if (cfg.loss.luminance_normalization > 0.0f)
