@@ -55,14 +55,19 @@ Exactly one backend module runs. It leaves behind `SS_WITH_TORCH` and
 
 ```bash
 # Linux
-bash build_develop.bash [cmake args...]
+bash build_develop.bash [--app-only] [cmake args...]
 # Windows (plain cmd prompt; locates VS via vswhere, calls vcvars64)
-build_develop.bat [cmake args...]
+build_develop.bat [--app-only] [cmake args...]
 ```
 
-Both run codegen first (skipped gracefully if `python3` is missing — the
-generated files are committed), then the [lints](#lints), then configure +
-build into the tree `SS_BACKEND` names: `build_cuda/` or `build_vulkan/`.
+Use `--app-only` to build just `spirula` and its dependencies, including the
+embedded shaders and [source checks](#lints). It selects `--target spirula`
+for this invocation only. Omit it on the next build to build the tests and
+other default targets too.
+
+Both scripts run codegen first when Python is available (the generated files
+are committed), then configure and build into the tree `SS_BACKEND` names:
+`build_cuda/` or `build_vulkan/`.
 macOS has one backend and uses a single `build/`. The scripts pick the
 directory themselves — a `-B` of your own reaches CMake but not the build step
 that follows, so select the tree with `SS_BACKEND`, not with `-B`.
@@ -107,6 +112,7 @@ from one checkout and neither reconfigures the other.
 | `SS_DEBUG_SYMBOLS` | `OFF` | host `-g`, CUDA cubin lineinfo, `slangc -g2`. Bloats binaries substantially — profiling/debugging only. |
 | `SS_CUDA_EMBED_PTX` | `OFF` | embed PTX beside the cubin in the CUDA fatbin. Only buys JIT onto an architecture the binary was not built for, and costs about a third of every object; the build already detects the local GPU. Turn on for a redistributable binary. |
 | `SS_SLANGC` | *(empty)* | path to a `slangc` to use; empty means find on PATH and fetch the pinned release on miss/mismatch |
+| `SS_SPIRV_PIN_LOADS` | `ON` on macOS, `OFF` elsewhere | keep a loaded value across a later buffer write under MoltenVK (`src/backend/vulkan/README.md`). `ON` elsewhere only tests the pass |
 | `SS_BUILD_SFM` | `ON` for `vulkan`, `OFF` for `cuda` | `ss_sfm` + `spirula sfm` + `sfm_*_test`. Vulkan-only; a CUDA build can opt in if the Vulkan SDK is present. |
 | `SS_BUILD_SAM` | `ON` for `vulkan`, `OFF` for `cuda` | `ss_nn` + `ss_sam` + `spirula sam` + `nn_ops_test` / `sam_pipeline_test`, the GUI's in-process masking, and LPIPS in the eval pass (`ss_lpips`). Same rule as SfM. |
 | `SS_ENABLE_PATENTED` | `OFF` | `ss_video` — container demux (HEIF stills included) + `VK_KHR_video_decode_*`, and the `VK_KHR_video_encode_*` encoder behind `spirula encode`. **Read the note below before turning it on.** |
@@ -161,8 +167,9 @@ of issue.
 
 ## Lints
 
-Eight checks guard the source. Each fails the build, and each skips itself when
-its interpreter is missing — none of them is a dependency of a fresh checkout.
+The Bash script runs its own checks before configure. Both scripts rely on
+CMake for the last three checks below, so a violation there stops the build
+**after** configure. Python is optional for building a source checkout.
 
 | check | what it refuses |
 |---|---|
@@ -174,13 +181,12 @@ its interpreter is missing — none of them is a dependency of a fresh checkout.
 | `tools/check_omp_threads.sh` | an OpenMP parallel region without `num_threads()`, which the [CPU thread limit](architecture.md#cpu-threads) needs |
 | `tools/check_comment_length.py` | a comment block over the [budget](../AGENTS.md#budget) |
 | `tools/check_winmacro.py` | an identifier `<windows.h>` defines as a macro ([`tools/windows_macros.txt`](../tools/windows_macros.txt)) |
+| `tools/check_ui_text.py` | over-budget interface copy or unsupported English terminal characters |
 
-The first six run from `build_develop.bash` only. The last two also run from
-CMake (`cmake/SsChecks.cmake`) as the `ss_check_comment_length` and
-`ss_check_winmacro` targets, which every other target is made to depend on — so
-a bare `ninja`, a `make`, or `cmake --build build --target spirula` fails on
-them just as the dev scripts do. `build_develop.bat` runs them directly, and
-the standalone viewer build includes the same module.
+`cmake/SsChecks.cmake` runs each enabled check once per build, even if no
+source changed. A bare `ninja`, `make`, an explicit `--target spirula` and
+the standalone viewer use the same checks. The comment opt-outs below
+apply to both scripts as well as direct builds.
 
 ### The comment-length check
 
@@ -457,10 +463,13 @@ reads unless its content actually changed — and `file(WRITE)` rewrites
 unconditionally, giving the file a fresh mtime and rebuilding everything
 downstream of it. Write generated files with `ss_write_if_different()`
 (`SsOptions.cmake`) instead. It is what `ss_embed_file()`, `ss_cjk_faces()` and
-the four SPIR-V `blobs.txt` list files use.
+the SPIR-V `blobs.txt` list files use.
 
 Check it after touching anything under `cmake/`: run the build script twice and
-the second run must print `ninja: no work to do.`
+the second run may recheck file lists and run source checks, but must not
+compile sources or shaders, embed shader packs or relink binaries. A change
+only to the reported version should compile just the version definition
+and relink its consumers.
 
 Two failure modes look identical from the outside — a full rebuild on an
 unedited tree — so `ninja -C build -d explain` is the tool that tells them

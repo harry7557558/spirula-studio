@@ -410,6 +410,25 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
     }
 }
 
+bool checkTrackLenses(const std::vector<TrackFile>& tracks, const std::vector<std::string>& names) {
+    const int bad = ambiguousTrack(tracks, names);
+    if (bad < 0) return true;
+    const std::string& prefix = tracks[(size_t)bad].prefix;
+    L::fail(Tag::Run, M::track_lens_unclear, {prefix.empty() ? std::string("images/") : prefix});
+    return false;
+}
+
+void warnPathJumps(const std::vector<Reconstruction>& models, const SequenceTable& seqs,
+                   const RigTable& rigs) {
+    for (const Reconstruction& rec : models) {
+        const std::vector<PathJump> jumps = findPathJumps(rec, seqs, rigs);
+        if (jumps.empty()) continue;
+        L::warn(Tag::Run, M::path_jumps,
+                {(long long)jumps.size(), rec.images.at(jumps[0].from).name,
+                 rec.images.at(jumps[0].to).name});
+    }
+}
+
 std::unique_ptr<TrackPriors> makeTrackPriors(const std::vector<TrackFile>& tracks,
                                              const MatchesDatabase& db, PriorSource* base,
                                              bool verbose) {
@@ -1934,7 +1953,8 @@ bool featuresAreCurrent(const fs::path& feat, const fs::path& img,
 static int extractDirectoryImpl(const std::string& imagedir, const fs::path& outdir,
                                 const SfmConfig& cfg, ExtractStats& stats, bool reuse,
                                 std::vector<fs::path>* trusted, bool reset,
-                                const std::function<void()>& on_ready) {
+                                const std::function<void()>& on_ready,
+                                const std::vector<TrackFile>& tracks = {}) {
     if (containsImageDirectory(outdir, imagedir)) {
         L::fail(Tag::Extract, M::extract_output_contains_images, {outdir.string()});
         return 1;
@@ -1987,6 +2007,12 @@ static int extractDirectoryImpl(const std::string& imagedir, const fs::path& out
     if (imgs.empty()) {
         L::fail(Tag::Extract, M::extract_no_decodable, {imagedir});
         return 1;
+    }
+    if (!tracks.empty()) {
+        std::vector<std::string> names;
+        for (const fs::path& p : imgs)
+            names.push_back(relativeTo(p, imagedir).replace_extension().generic_string());
+        if (!checkTrackLenses(tracks, names)) return 1;
     }
 
     // Largest-first so the extractor allocates device buffers exactly once.
@@ -3011,7 +3037,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     std::vector<fs::path> trusted;
     if (int rc = extractDirectoryImpl(_imagedir, featdir, cfg, est, !reset_features,
                                       keep_features ? &trusted : nullptr, reset_features,
-                                      update_resume)) {
+                                      update_resume, tracks)) {
         r.exit_code = rc;
         return r;
     }
@@ -3321,6 +3347,8 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
            {models.size() > 1
                 ? sparsedir.string() + "/{0.." + std::to_string(models.size() - 1) + "}"
                 : (sparsedir / "0").string()});
+
+    warnPathJumps(models, seqs, rigs);
 
     // Verdict, so a batch run can be scanned without reading every number.
     // Thresholds are deliberately loose -- this flags "obviously broken", not

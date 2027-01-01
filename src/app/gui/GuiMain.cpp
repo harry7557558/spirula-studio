@@ -4,6 +4,7 @@
 
 #include "i18n/Message.h"
 #include "app/Tools.h"
+#include "app/Version.h"
 #include "i18n/catalog/Log.h"
 #include "app/AppPaths.h"
 #include "core/Env.h"
@@ -185,6 +186,10 @@ int spirula_gui_main(int argc, char** argv) {
     if (spirula::env_on("GUI_OFFSCREEN"))
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
+    // The title is set from the catalog below; this is only what the window is born with.
+    std::string window_title = "Spirula Studio ";
+    window_title += spirula::kVersion;
+
     // GL 4.3 core where the driver has it (the hardware viewer's GPU sort), else
     // 3.2 core; NVIDIA gives exactly the version asked for. macOS stops at 4.1.
     GLFWwindow* window = nullptr;
@@ -192,14 +197,13 @@ int spirula_gui_main(int argc, char** argv) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwSetErrorCallback(nullptr);
-    window = glfwCreateWindow(win_w, win_h, "Spirula Studio " SS_VERSION, nullptr, nullptr);
+    window = glfwCreateWindow(win_w, win_h, window_title.c_str(), nullptr, nullptr);
     glfwSetErrorCallback(glfw_error_callback);
 #endif
-    // The title is set from the catalog below; this is only what the window is born with.
     if (!window) {
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
-        window = glfwCreateWindow(win_w, win_h, "Spirula Studio " SS_VERSION, nullptr, nullptr);
+        window = glfwCreateWindow(win_w, win_h, window_title.c_str(), nullptr, nullptr);
     }
     if (!window) {
         std::fprintf(stderr, "%s\n",
@@ -280,7 +284,7 @@ int spirula_gui_main(int argc, char** argv) {
         auto sync_title = [&] {
             const std::string doc = app.document_name();
             const std::string brand = spirula::i18n::msg::brand::window_title.get();
-            std::string want = doc.empty() ? brand + " - v" SS_VERSION : doc + " - " + brand;
+            std::string want = doc.empty() ? brand + " - v" + spirula::kVersion : doc + " - " + brand;
             if (want == title) return;
             title = std::move(want);
             glfwSetWindowTitle(window, title.c_str());

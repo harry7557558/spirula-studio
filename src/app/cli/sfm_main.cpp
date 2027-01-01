@@ -10,6 +10,7 @@
 // beat the table's `--audit` / `--no-audit` switch.
 #include "app/RunReport.h"
 #include "app/Tools.h"
+#include "app/Version.h"
 #include "app/cli/FinishCommand.h"
 #include "sfm/Pipeline.h"
 
@@ -73,11 +74,6 @@
 // `spirula-sfm ba`, in sfm_ba.cpp. It prints its own help.
 int cmdBa(int argc, char** argv);
 void printBaHelp(FILE* out);
-
-// Set by the build (cmake/SsOptions.cmake reads it from pyproject.toml).
-#ifndef SS_VERSION
-#define SS_VERSION "dev"
-#endif
 
 namespace fs = std::filesystem;
 
@@ -276,7 +272,7 @@ static void printCommandHelp(const CommandInfo& c) {
 }
 
 static void printTopHelp(FILE* out) {
-    std::fprintf(out, "%s %s -- %s\n\n", kProgram, SS_VERSION, H::tagline.get());
+    std::fprintf(out, "%s %s -- %s\n\n", kProgram, spirula::kVersion, H::tagline.get());
     std::fprintf(out, "%s\n  %s <command> [options]\n  %s <command> --help\n\n",
                  H::label_usage.get(), kProgram, kProgram);
     std::fprintf(out, "%s\n", H::label_commands.get());
@@ -964,6 +960,9 @@ static int cmdMap(int argc, char** argv) {
     PriorSource* mapped = priors ? static_cast<PriorSource*>(priors.get()) : exif_priors.get();
     // A camera track answers for that source too, and seeds the models.
     const std::vector<TrackFile> tracks = loadTracks(cfg);
+    std::vector<std::string> names;
+    for (const ImageEntry& im : db.images) names.push_back(im.name);
+    if (cfg.sensor_map && !checkTrackLenses(tracks, names)) return 1;
     std::unique_ptr<TrackPriors> track_priors =
         cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
     if (track_priors) mapped = track_priors.get();
@@ -1117,6 +1116,7 @@ static int cmdMap(int argc, char** argv) {
                 (long long)db.images.size()});
         printExtraModels(models, feats);
     }
+    warnPathJumps(models, seqs, rigs);
     std::vector<sfm::ModelGauge> map_gauge;
     const bool map_metric =
         fixGauge(models, cfg, cfg.image_dir, opt.verbose, map_gauge, &sensors, mapped);
@@ -1353,7 +1353,7 @@ int spirula_sfm_main(int argc, char** argv) {
         return 0;
     }
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
-        std::printf("%s %s\n", kProgram, SS_VERSION);
+        std::printf("%s %s\n", kProgram, spirula::kVersion);
         return 0;
     }
     // One catch for every subcommand. Setup failures throw rather than return

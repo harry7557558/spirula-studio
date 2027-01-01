@@ -8,6 +8,7 @@
 #include "core/Env.h"
 #include "engine/EngineCommon.h"
 #include "engine/EngineState.h"
+#include "i18n/catalog/Log.h"
 #include "shaders/screen_layout.h"
 
 #include <cstdio>
@@ -120,6 +121,8 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 ) {
+    if (cfg.planar.enabled() && !engine().fwd.plane.data_ptr())
+        throw std::runtime_error(spirula::i18n::msg::log::pgsr_requirements.get());
     // Times the whole fwd+bwd for the binning search. Free: the loss values
     // this returns are read back from the device, so the call already ends on
     // a sync and the wall time here is the step's device time.
@@ -195,6 +198,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
         forward_3dgs(primitive, sh_degree, packed, /*output_median=*/false,
                      (int)render.dist_type, render.normal);
     }
+    if (cfg.planar.enabled()) engine_planar_loss(cfg);
     _engine_step_image_stages(bilagrid_cam_indices);
     _engine_calib_warp_before_loss(step, skip_tiles);
 
@@ -215,6 +219,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
         cfg.loss.color_shift_reg_weight,
         cfg.loss.color_shift_reg_beta,
         cfg.loss.segment_and_ignore_mask);
+    if (cfg.planar.enabled()) engine_planar_report(losses);
     _engine_calib_warp_restore_gt();
     engine().fwd.kernel_cut = 0.0f;
     // Less the allocator's time: a buffer growing under a finer trial is not

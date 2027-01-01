@@ -24,8 +24,8 @@ std::string tool_in_folder(const std::string& path, const std::string& name);
 // TrainScreen.cpp
 
 std::string format_count(double n);
-// True when two configs parse to the same dataset -- every field
-// load_dataset() consumes, listed as SS_DATASET_PARSE_FIELDS.
+// True when two configs parse to the same dataset: SS_DATASET_PARSE_FIELDS,
+// plus the mask settings when stereo seeding reads them.
 bool parse_settings_equal(const TrainConfig& a, const TrainConfig& b);
 
 // DropAndPick.cpp

@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
             return rasterize_to_pixels_3dgut_fwd(N, splats, splats_s, gauss_ids,
                 ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), "PINHOLE",
                 dist_fixture::kTierNames[0], dist_tv, aabb_2d, W, H,
-                tile_offsets, flatten_ids, macro_log2, dt, false, true, SplatScoreRender{});
+                tile_offsets, flatten_ids, macro_log2, dt, false, true, SplatScoreRender{}, nullptr);
         return rasterize_to_pixels_3dgs_fwd(N, splats, splats_s, gauss_ids, W,
                                             H, tile_offsets, flatten_ids,
                                             macro_log2, dt, false, true,
@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
                 tile_offsets, flatten_ids, macro_log2, std::get<1>(rout), std::get<2>(rout),
                 std::get<0>(rout), dist_fwd, dt, DeviceTensor3D<float>{}, t3f1(d_awmap), aw,
                 max_weight, 1.0f, v_renders, t3f1(d_v_T), DeviceTensor3D<float>{},
-                v_dist, 0.f, std::nullopt, std::nullopt, false);
+                v_dist, 0.f, std::nullopt, std::nullopt, false, nullptr);
             v_world = std::get<0>(result);
             v_screen = std::get<1>(result);
             v_weight = std::get<3>(result);

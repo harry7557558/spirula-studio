@@ -225,6 +225,13 @@ projected. It is projected from what its buffers hold, not from its total:
   the densify lists are 28 bytes a splat of `cap_max` before a relocate has
   carved them.
 
+[PGSR](pgsr.md) adds 24 bytes per reference pixel, or 32 with lens distortion
+(the plane slot is overwritten in place with its adjoint gradient), and 8 per
+neighbor pixel when either multi-view term is active. The plane slot uses the
+larger image size. These pool slots contribute to the measured pixel budget as
+soon as the warm-up enables the losses. The forecast before that step has yet
+to observe them.
+
 One thing can still raise the pairs without the count or the views moving:
 the engine's search for the binning tile size trying, or adopting, a finer
 bin (docs/notes/binning-tile-size.md) -- bonsai went from 2.5M to 4.9M pairs

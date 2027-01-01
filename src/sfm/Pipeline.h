@@ -26,6 +26,7 @@
 #include "sfm/map/SensorPriors.h"
 #include "sfm/map/MetricGauge.h"
 #include "sfm/map/TrackPriors.h"
+#include "sfm/map/PathJumps.h"
 
 #include <atomic>
 #include <cstdint>
@@ -95,6 +96,12 @@ std::unique_ptr<TelemetryPriors> makeSensorPriors(const SfmConfig& cfg,
 // Every camera track the config names (sfm/slam/Trajectory.h); a file that
 // cannot be read is warned about and left out.
 std::vector<TrackFile> loadTracks(const SfmConfig& cfg);
+
+// False, having said why, when a track cannot tell its images' lenses apart.
+bool checkTrackLenses(const std::vector<TrackFile>& tracks, const std::vector<std::string>& names);
+
+// Warns where a model's camera path leaps (sfm/map/PathJumps.h).
+void warnPathJumps(const std::vector<Reconstruction>& models, const SequenceTable& seqs, const RigTable& rigs);
 
 void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
                       const std::string& image_dir);

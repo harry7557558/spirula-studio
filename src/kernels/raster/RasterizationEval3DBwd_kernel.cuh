@@ -19,6 +19,12 @@ namespace SlangProjectionUtils {
 #include "generated/set_namespace.cuh"
 #include "generated/projection_utils.cuh"
 }
+#if !defined(IS_EVAL3D) || IS_EVAL3D
+namespace SlangPlanar {
+#include "generated/set_namespace.cuh"
+#include "generated/planar.cuh"
+}
+#endif
 #endif
 
 #include "core/CameraDistortion.cuh"
@@ -106,7 +112,8 @@ __global__ void rasterize_to_pixels_bwd_kernel(
     const float kernel_cut  // Primitive3DGS::kernel_vis; the 2D path only
 #if IS_EVAL3D
     ,
-    float *__restrict__ v_viewmats // [B, C, 4, 4]
+    float *__restrict__ v_viewmats,
+    const float4* v_plane
 #else
     , const float wrap_x    // > 0: x repeats every wrap_x pixels (an equirect panorama)
 #endif
@@ -145,6 +152,7 @@ __global__ void rasterize_to_pixels_bwd_kernel(
 
     // load pixels
 #if IS_EVAL3D
+    __shared__ float4 shared_v_plane[BLOCK_SIZE];
     __shared__ float4 shared_ray_d_pix_bin_final[BLOCK_SIZE];
 #else
     __shared__ int32_t pix_bin_final[BLOCK_SIZE];
@@ -255,6 +263,12 @@ __global__ void rasterize_to_pixels_bwd_kernel(
                     has_grad = has_grad ||
                         v_d.normal.x != 0.0f || v_d.normal.y != 0.0f || v_d.normal.z != 0.0f;
             }
+        #if IS_EVAL3D
+            if (v_plane) {
+                float4 g = v_plane[pix_id_image_global];
+                has_grad = has_grad || g.x != 0.f || g.y != 0.f || g.z != 0.f || g.w != 0.f;
+            }
+        #endif
             keep = has_grad;
         }
 
@@ -288,6 +302,7 @@ __global__ void rasterize_to_pixels_bwd_kernel(
 
         if (keep) {
         #if IS_EVAL3D
+            if (v_plane) shared_v_plane[pix_id_local] = v_plane[pix_id_image_global];
             shared_ray_d_pix_bin_final[pix_id_local] =
                 {ray_d.x, ray_d.y, ray_d.z, __int_as_float(bin_final)};
         #else
@@ -592,6 +607,23 @@ __global__ void rasterize_to_pixels_bwd_kernel(
             // = \alpha_{i}\frac{dL}{dc_{1}}c_{i}+\frac{dL}{dT_{1}}\left(1-\alpha_{i}\right)
             float v_T0 = alpha * acc.dot(v_c) + v_T1 * (1.0f - alpha);
 
+        #if IS_EVAL3D
+            if (v_plane) {
+                const float4 g = shared_v_plane[pix_id];
+                const float4 plane = SlangPlanar::planar_fragment(
+                    splat.mean, splat.iscl_rot, ray_o, SplatPrimitive::is_surfel);
+                const float v_weight = dot(plane, g);
+                v_alpha += T0 * v_weight;
+                v_T0 += alpha * v_weight;
+                float3 v_mean;
+                float3x3 v_shape;
+                SlangPlanar::planar_fragment_vjp(splat.mean, splat.iscl_rot, ray_o,
+                    SplatPrimitive::is_surfel, g * (alpha * T0), &v_mean, &v_shape);
+                v_splat.mean += v_mean;
+                v_splat.iscl_rot = v_splat.iscl_rot + v_shape;
+            }
+        #endif
+
             // distortion (closed form D = W*S - C^2)
             // C = sum_j w_j c_j, S = sum_j w_j c_j^2 (totals, held constant),
             // W = 1 - T_final = sum_j w_j, and this splat's weight w = alpha*T0.
@@ -801,7 +833,8 @@ void rasterize_to_pixels_bwd_kernel_wrapper(
     const float kernel_cut  // Primitive3DGS::kernel_vis; the 2D path only
 #if IS_EVAL3D
     ,
-    float *__restrict__ v_viewmats // [B, C, 4, 4]
+    float *__restrict__ v_viewmats,
+    const float4* v_plane
 #else
     , const float wrap_x    // > 0: x repeats every wrap_x pixels (an equirect panorama)
 #endif
@@ -851,7 +884,7 @@ void rasterize_to_pixels_bwd_kernel_wrapper(
         max_weight_scale,
         kernel_cut
     #if IS_EVAL3D
-        , v_viewmats
+        , v_viewmats, v_plane
     #else
         , wrap_x
     #endif

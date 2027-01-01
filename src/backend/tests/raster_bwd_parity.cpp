@@ -315,7 +315,7 @@ int main(int argc, char** argv) {
                 cams[cfg.cam], dist_fixture::kTierNames[cfg.dist],
                 dist_tv(cfg.dist), aabb_2d, W, H,
                 tile_offsets, flatten_ids, macro_log2, cfg.dt,
-                cfg.median, true, SplatScoreRender{});
+                cfg.median, true, SplatScoreRender{}, nullptr);
         } else {
             rout = rasterize_to_pixels_3dgs_fwd(N, in_splats, splats_s,
                                                 gauss_ids, W, H, tile_offsets,
@@ -364,7 +364,7 @@ int main(int argc, char** argv) {
                     render_Ts, last_ids, renders,
                     dist_fwd_opt, cfg.dt, DeviceTensor3D<float>{}, awmap_t,
                     cfg.aw, mw_t, kMwScale, v_render_cfg, t3f1(ptr_v_T), v_med_t,
-                    v_dist_opt, 0.0f, std::nullopt, std::nullopt, cfg.vmg);
+                    v_dist_opt, 0.0f, std::nullopt, std::nullopt, cfg.vmg, nullptr);
             backend::device_synchronize();
             if (check_error()) return 1;
             for (int c = 0; c < 3; c++)  // v means/quats/scales

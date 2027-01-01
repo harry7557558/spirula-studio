@@ -128,6 +128,8 @@ struct DataManagerConfig {
     // continues from. fetch_one always uses divisor 1.
     std::vector<std::pair<int64_t, int>> resolution_stages;
     int64_t first_step = 0;
+    // Views PGSR draws a step's second image from; 0 loads none.
+    int planar_neighbors = 0;
 };
 
 
@@ -149,6 +151,12 @@ struct WarpFacePass {
 //   DEPTH:  UINT16 (raw counts, no scaling) or FLOAT32.
 //   NORMAL: UINT8 (x/127.5 - 1) or FLOAT32 (already in [-1, 1]).
 enum class PixelDType : uint8_t { UINT8 = 1, UINT16 = 2, FLOAT32 = 4 };
+
+// The lenses PGSR's losses handle; a panorama would need sampling across its seam.
+inline bool planar_supports_camera(CameraModelType model) {
+    return model == CameraModelType::PINHOLE || model == CameraModelType::FISHEYE ||
+           model == CameraModelType::EQUISOLID;
+}
 
 inline uint32_t pixel_dtype_size(PixelDType t) { return (uint32_t)t; }
 
@@ -271,6 +279,7 @@ struct DecodedBatch {
 // non-warp (K == 1) groups, so a multi-sub-batch step never mixes warp faces.
 struct TrainStep {
     std::vector<std::shared_ptr<DecodedBatch>> subs;
+    std::shared_ptr<DecodedBatch> planar;   // PGSR's second view; null without one
 };
 
 
@@ -364,6 +373,8 @@ public:
     // and resize training would apply. Synchronous; leaves the sampling cursors
     // and prefetch queues alone. Final eval and the GUI's ground-truth view.
     void fetch_one(int32_t index, DecodedBatch& out);
+    // Returns false if the training split has no suitable second view.
+    bool fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out);
     // Starts decoding `index` on a thread of its own, for the fetch_one of it
     // that follows: an eval decodes the next view while this one renders.
     void prefetch_one(int32_t index);

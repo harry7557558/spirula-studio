@@ -39,12 +39,12 @@ set(SS_NN_SHADER_ROOT ${SS_SRC}/nn/shaders)
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS ss_nn_slangc=1)
 
 # ---------------------------------------------------------------------------
-# ss_nn_shaders(<tag> <shader_dir> <out_embed_sources> [<included file>...])
+# ss_nn_shaders(<tag> <shader_dir> <out_embed_target> [<included file>...])
 #
 # Compiles every .slang in <shader_dir> (files starting with '_' are
-# include-only helpers) and emits the generated registration TU.
+# include-only helpers) and returns the generated registry's archive.
 # ---------------------------------------------------------------------------
-function(ss_nn_shaders tag shader_dir out_embed_sources)
+function(ss_nn_shaders tag shader_dir out_embed_target)
     set(_spv_dir ${CMAKE_CURRENT_BINARY_DIR}/nn_spirv/${tag})
     file(MAKE_DIRECTORY ${_spv_dir})
 
@@ -95,11 +95,12 @@ function(ss_nn_shaders tag shader_dir out_embed_sources)
     message(STATUS "Inference SPIR-V (${tag}): ${_n} modules")
 
     set(_embed ${CMAKE_CURRENT_BINARY_DIR}/nn_shaders_${tag}.cpp)
-    ss_embed_spirv(_embed_sources ${_embed} ${_spv_dir}/blobs.txt
+    ss_embed_spirv(_embed_target ${_embed} ${_spv_dir}/blobs.txt
         "Embedding SPIR-V (${tag}: ${_n} modules)"
         BLOBS ${_blobs} FLAGS --nn ${tag})
+    target_include_directories(${_embed_target} PRIVATE ${SS_SRC})
 
-    set(${out_embed_sources} ${_embed_sources} PARENT_SCOPE)
+    set(${out_embed_target} ${_embed_target} PARENT_SCOPE)
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -112,7 +113,6 @@ list(FILTER SS_NN_SOURCES EXCLUDE REGEX "/tests/")
 
 add_library(ss_nn STATIC
     ${SS_NN_SOURCES}
-    ${SS_NN_EMBED}
     # Instantiated once for the repository. As archive members these are only
     # pulled in when nothing else provides them, so a target that also links
     # the engine (spirula-gui) does not see a duplicate definition.
@@ -134,7 +134,7 @@ target_include_directories(ss_nn PUBLIC ${SS_SRC})
 if(SS_ENABLE_PATENTED)
     target_compile_definitions(ss_nn PUBLIC SS_HAVE_VIDEO=1)
 endif()
-target_link_libraries(ss_nn PUBLIC ss_vulkan Threads::Threads)
+target_link_libraries(ss_nn PUBLIC ss_vulkan Threads::Threads PRIVATE ${SS_NN_EMBED})
 if(SS_NN_METAL)
     # Compiled as CXX, which clang reads as Objective-C++ from the extension.
     # No enable_language(OBJCXX): it would turn every .m (GLFW's Cocoa layer)
@@ -168,8 +168,7 @@ endforeach()
 target_link_libraries(ss_swin PUBLIC ss_nn)
 target_link_libraries(ss_birefnet PUBLIC ss_swin)
 target_link_libraries(ss_gdino PUBLIC ss_swin)
-target_sources(ss_ssnet PRIVATE ${SS_SSNET_EMBED})
-target_link_libraries(ss_ssnet PUBLIC ss_nn)
+target_link_libraries(ss_ssnet PUBLIC ss_nn PRIVATE ${SS_SSNET_EMBED})
 
 # ---------------------------------------------------------------------------
 # ss_sam -- SAM 2 / SAM 3
@@ -179,10 +178,10 @@ ss_nn_shaders(sam ${SS_SRC}/sam/shaders SS_SAM_EMBED)
 file(GLOB_RECURSE SS_SAM_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/sam/*.cpp)
 list(FILTER SS_SAM_SOURCES EXCLUDE REGEX "/tests/")
 
-add_library(ss_sam STATIC ${SS_SAM_SOURCES} ${SS_SAM_EMBED})
+add_library(ss_sam STATIC ${SS_SAM_SOURCES})
 # Masking.cpp is the one mask policy, and Grounding DINO, BiRefNet and the
 # Spirula class masks are models it drives.
-target_link_libraries(ss_sam PUBLIC ss_nn ss_gdino ss_birefnet ss_ssnet)
+target_link_libraries(ss_sam PUBLIC ss_nn ss_gdino ss_birefnet ss_ssnet PRIVATE ${SS_SAM_EMBED})
 target_compile_options(ss_sam PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_sam PROPERTY CXX_STANDARD 17)
@@ -204,8 +203,8 @@ ss_nn_shaders(aliked ${SS_SRC}/aliked/shaders SS_ALIKED_EMBED)
 file(GLOB_RECURSE SS_ALIKED_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/aliked/*.cpp)
 list(FILTER SS_ALIKED_SOURCES EXCLUDE REGEX "/tests/")
 
-add_library(ss_aliked STATIC ${SS_ALIKED_SOURCES} ${SS_ALIKED_EMBED})
-target_link_libraries(ss_aliked PUBLIC ss_nn)
+add_library(ss_aliked STATIC ${SS_ALIKED_SOURCES})
+target_link_libraries(ss_aliked PUBLIC ss_nn PRIVATE ${SS_ALIKED_EMBED})
 target_compile_options(ss_aliked PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_aliked PROPERTY CXX_STANDARD 17)
@@ -219,8 +218,8 @@ ss_nn_shaders(loma ${SS_SRC}/loma/shaders SS_LOMA_EMBED)
 file(GLOB_RECURSE SS_LOMA_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/loma/*.cpp)
 list(FILTER SS_LOMA_SOURCES EXCLUDE REGEX "/tests/")
 
-add_library(ss_loma STATIC ${SS_LOMA_SOURCES} ${SS_LOMA_EMBED})
-target_link_libraries(ss_loma PUBLIC ss_nn)
+add_library(ss_loma STATIC ${SS_LOMA_SOURCES})
+target_link_libraries(ss_loma PUBLIC ss_nn PRIVATE ${SS_LOMA_EMBED})
 target_compile_options(ss_loma PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_loma PROPERTY CXX_STANDARD 17)
@@ -234,8 +233,8 @@ ss_nn_shaders(flexglue ${SS_SRC}/flexglue/shaders SS_FLEXGLUE_EMBED)
 file(GLOB_RECURSE SS_FLEXGLUE_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/flexglue/*.cpp)
 list(FILTER SS_FLEXGLUE_SOURCES EXCLUDE REGEX "/tests/")
 
-add_library(ss_flexglue STATIC ${SS_FLEXGLUE_SOURCES} ${SS_FLEXGLUE_EMBED})
-target_link_libraries(ss_flexglue PUBLIC ss_nn)
+add_library(ss_flexglue STATIC ${SS_FLEXGLUE_SOURCES})
+target_link_libraries(ss_flexglue PUBLIC ss_nn PRIVATE ${SS_FLEXGLUE_EMBED})
 target_compile_options(ss_flexglue PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_flexglue PROPERTY CXX_STANDARD 17)
@@ -255,8 +254,8 @@ ss_nn_shaders(metric3d ${SS_SRC}/metric3d/shaders SS_METRIC3D_EMBED)
 file(GLOB_RECURSE SS_METRIC3D_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/metric3d/*.cpp)
 list(FILTER SS_METRIC3D_SOURCES EXCLUDE REGEX "/tests/")
 
-add_library(ss_metric3d STATIC ${SS_METRIC3D_SOURCES} ${SS_METRIC3D_EMBED})
-target_link_libraries(ss_metric3d PUBLIC ss_nn)
+add_library(ss_metric3d STATIC ${SS_METRIC3D_SOURCES})
+target_link_libraries(ss_metric3d PUBLIC ss_nn PRIVATE ${SS_METRIC3D_EMBED})
 target_compile_options(ss_metric3d PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_metric3d PROPERTY CXX_STANDARD 17)
@@ -296,8 +295,8 @@ set_property(TARGET ss_marigold PROPERTY CXX_STANDARD 17)
 ss_nn_shaders(roma ${SS_SRC}/roma/shaders SS_ROMA_EMBED)
 file(GLOB_RECURSE SS_ROMA_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/roma/*.cpp)
 list(FILTER SS_ROMA_SOURCES EXCLUDE REGEX "/tests/")
-add_library(ss_roma STATIC ${SS_ROMA_SOURCES} ${SS_ROMA_EMBED})
-target_link_libraries(ss_roma PUBLIC ss_nn)
+add_library(ss_roma STATIC ${SS_ROMA_SOURCES})
+target_link_libraries(ss_roma PUBLIC ss_nn PRIVATE ${SS_ROMA_EMBED})
 target_compile_options(ss_roma PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_roma PROPERTY CXX_STANDARD 17)
@@ -307,8 +306,8 @@ set_property(TARGET ss_roma PROPERTY CXX_STANDARD 17)
 # is the host copy every build has; edge_width_test holds the two together.
 # ---------------------------------------------------------------------------
 ss_nn_shaders(blur ${SS_SRC}/blur/shaders SS_BLUR_EMBED)
-add_library(ss_blur STATIC ${SS_SRC}/blur/EdgeWidthGpu.cpp ${SS_BLUR_EMBED})
-target_link_libraries(ss_blur PUBLIC ss_nn)
+add_library(ss_blur STATIC ${SS_SRC}/blur/EdgeWidthGpu.cpp)
+target_link_libraries(ss_blur PUBLIC ss_nn PRIVATE ${SS_BLUR_EMBED})
 target_compile_options(ss_blur PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_blur PROPERTY CXX_STANDARD 17)
@@ -320,8 +319,8 @@ set_property(TARGET ss_blur PROPERTY CXX_STANDARD 17)
 # ---------------------------------------------------------------------------
 ss_nn_shaders(scandepth ${SS_SRC}/scandepth/shaders SS_SCANDEPTH_EMBED
     ${SS_SRC}/shaders/projection_utils.slang)
-add_library(ss_scandepth STATIC ${SS_SRC}/scandepth/ScanDepthGpu.cpp ${SS_SCANDEPTH_EMBED})
-target_link_libraries(ss_scandepth PUBLIC ss_nn)
+add_library(ss_scandepth STATIC ${SS_SRC}/scandepth/ScanDepthGpu.cpp)
+target_link_libraries(ss_scandepth PUBLIC ss_nn PRIVATE ${SS_SCANDEPTH_EMBED})
 target_compile_options(ss_scandepth PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_scandepth PROPERTY CXX_STANDARD 17)
@@ -343,8 +342,8 @@ target_compile_options(scan_depth_gpu_test PRIVATE
 # ---------------------------------------------------------------------------
 ss_nn_shaders(lpips ${SS_SRC}/lpips/shaders SS_LPIPS_EMBED)
 file(GLOB SS_LPIPS_SOURCES CONFIGURE_DEPENDS ${SS_SRC}/lpips/*.cpp)
-add_library(ss_lpips STATIC ${SS_LPIPS_SOURCES} ${SS_LPIPS_EMBED})
-target_link_libraries(ss_lpips PUBLIC ss_nn)
+add_library(ss_lpips STATIC ${SS_LPIPS_SOURCES})
+target_link_libraries(ss_lpips PUBLIC ss_nn PRIVATE ${SS_LPIPS_EMBED})
 target_compile_options(ss_lpips PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 set_property(TARGET ss_lpips PROPERTY CXX_STANDARD 17)
@@ -371,8 +370,8 @@ if(SS_ENABLE_PATENTED)
     file(GLOB_RECURSE SS_VIDEO_SOURCES CONFIGURE_DEPENDS
          ${SS_SRC}/video/*.cpp)
     list(FILTER SS_VIDEO_SOURCES EXCLUDE REGEX "/tests/")
-    add_library(ss_video STATIC ${SS_VIDEO_SOURCES} ${SS_VIDEO_EMBED})
-    target_link_libraries(ss_video PUBLIC ss_nn)
+    add_library(ss_video STATIC ${SS_VIDEO_SOURCES})
+    target_link_libraries(ss_video PUBLIC ss_nn PRIVATE ${SS_VIDEO_EMBED})
     target_compile_options(ss_video PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
     set_property(TARGET ss_video PROPERTY CXX_STANDARD 17)

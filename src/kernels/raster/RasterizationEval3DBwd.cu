@@ -56,7 +56,8 @@ void rasterize_to_pixels_eval3d_bwd_kernel_wrapper(
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
     const float kernel_cut,
-    float *__restrict__ v_viewmats // [B, C, 4, 4]
+    float *__restrict__ v_viewmats,
+    const float4* v_plane
 );
 
 
@@ -100,7 +101,8 @@ inline void launch_rasterize_to_pixels_eval3d_bwd_kernel(
     float* o_accum_weight_den,
     float* o_max_weight,
     float max_weight_scale,
-    DeviceTensor2D<float> v_viewmats
+    DeviceTensor2D<float> v_viewmats,
+    const float4* v_plane
 ) {
     // See RasterizationBwd.cu: splat_wbuffer.size() returns max_num_splats
     // (pre-allocated), but the projection layout uses cur_num_splats per
@@ -137,7 +139,7 @@ inline void launch_rasterize_to_pixels_eval3d_bwd_kernel(
             v_splat_wbuffer, v_splat_sbuffer, \
             o_accum_weight, o_accum_weight_den, \
             o_max_weight, max_weight_scale, 0.0f, \
-            v_viewmats.data_ptr() \
+            v_viewmats.data_ptr(), v_plane \
         )
 
     #define _DISPATCH(M, D) \
@@ -201,7 +203,8 @@ inline std::tuple<
     float v_dist_rgb_per_depth,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     // Opens the raster-backward phase: the screen-gradient buffer below shares
     // the tile intersector's arena (POOL_ALIAS_TABLE, core/PoolSlots.h).
@@ -253,7 +256,7 @@ inline std::tuple<
         v_splats_w.value(), v_splats_s.value(),
         aw, aw_den,
         max_weight.data_ptr(), max_weight_scale,
-        v_viewmats_buf
+        v_viewmats_buf, v_plane
     );
 
     return std::make_tuple(
@@ -304,7 +307,8 @@ inline std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     auto [v_splats_w_1, v_splats_s_1, v_viewmats, accum_weight] =
         _rasterize_to_pixels_eval3d_bwd_tensor<SplatPrimitive, dist_type, accum_mode, output_median>
@@ -317,7 +321,7 @@ inline std::tuple<
         max_weight, max_weight_scale,
         v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
         v_dist_rgb_per_depth, v_splats_w, v_splats_s,
-        need_viewmat_grad
+        need_viewmat_grad, v_plane
     );
     return std::make_tuple(v_splats_w_1, v_splats_s_1, v_viewmats, accum_weight);
 }
@@ -372,7 +376,8 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
 #define A(DT,AM,M) F(DT,DensifyAccumMode::AM,M)
 #define F(DT,AM,M) rasterize_to_pixels_eval3d_bwd_tensor<Vanilla3DGUT<0>, DistortionType::DT, AM, M>
@@ -401,7 +406,7 @@ std::tuple<
         max_weight, max_weight_scale,
         v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
         v_dist_rgb_per_depth, v_splats_w, v_splats_s,
-        need_viewmat_grad
+        need_viewmat_grad, v_plane
     );
 }
 
@@ -457,7 +462,8 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
 #define A(DT,AM,M) F(DT,DensifyAccumMode::AM,M)
 #define F(DT,AM,M) rasterize_to_pixels_eval3d_bwd_tensor<SplatPrimitive, DistortionType::DT, AM, M>
@@ -483,7 +489,7 @@ std::tuple<
         max_weight, max_weight_scale,
         v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
         v_dist_rgb_per_depth, v_splats_w, v_splats_s,
-        need_viewmat_grad
+        need_viewmat_grad, v_plane
     );
 }
 
@@ -533,7 +539,8 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     return rasterize_to_pixels_eval3d_normal_bwd<Vanilla3DGUTNormal<0>>(
         num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins,
@@ -542,7 +549,7 @@ std::tuple<
         render_outputs, distortion_fwd_outputs, dist_type, loss_map,
         accum_weight_map, accum_mode, max_weight, max_weight_scale,
         v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
-        v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad);
+        v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad, v_plane);
 }
 
 /*[AutoHeaderGeneratorExport]*/
@@ -590,7 +597,8 @@ std::tuple<
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
     std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
-    bool need_viewmat_grad
+    bool need_viewmat_grad,
+    const float4* v_plane
 ) {
     return rasterize_to_pixels_eval3d_normal_bwd<Vanilla2DGS<0>>(
         num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins,
@@ -599,5 +607,5 @@ std::tuple<
         render_outputs, distortion_fwd_outputs, dist_type, loss_map,
         accum_weight_map, accum_mode, max_weight, max_weight_scale,
         v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
-        v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad);
+        v_dist_rgb_per_depth, v_splats_w, v_splats_s, need_viewmat_grad, v_plane);
 }

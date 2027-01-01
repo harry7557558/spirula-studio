@@ -15,6 +15,7 @@
 #include "int64_compat.slang"
 #include "screen.slang"
 #include "shaders/projection_utils.slang"
+#include "shaders/planar.slang"
 #undef CudaDeviceExport
 
 #include "raster_common.slang"
@@ -355,6 +356,7 @@ struct RasterFwd3dgutParams {
     uint32_t macro_log2;
     uint32_t out_depth_on;  // 0: nothing reads the depth, out_depth unbound
     uint32_t _pad0;
+    float4* plane;
 };
 
 #define _rf_ray(D)                                                    \
@@ -416,6 +418,7 @@ void rasterize_fwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float3 pix_rgb = float3(0.0f);
     float pix_depth = 0.0f;
     float3 pix_normal = float3(0.0f);
+    float4 pix_plane = float4(0.f);
     float3 pix2_rgb = float3(0.0f);
     float pix2_depth = 0.0f;
     float3 pix2_normal = float3(0.0f);
@@ -547,6 +550,8 @@ void rasterize_fwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 }
                 pix_rgb += color_rgb * vis;
                 pix_depth += acc_depth * vis;
+                if (kPlanar != 0)
+                    pix_plane += vis * planar_fragment(f.mean, f.iscl_rot, ray_o, kSurfel != 0);
                 if (kNormal != 0) pix_normal += color_normal * vis;
                 if (kOutputScore != 0) pix_score += vis * _score[t];
                 cur_idx = uint(batch_start) + t;
@@ -560,6 +565,7 @@ void rasterize_fwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 
     if (i < p.height && j < p.width) {
         p.out_T[pix_id_global] = T;
+        if (kPlanar != 0) p.plane[pix_id_global] = pix_plane;
         if (kOutputMedian != 0)
             p.out_median[pix_id_global] = median_depth;
         if (kOutputScore != 0)
@@ -609,6 +615,8 @@ const int kSurfel = 0;
 const int kNormal = 0;
 
 // Spec IDs follow declaration order (see dist_spec.slang).
+[SpecializationConstant]
+const int kPlanar = 0;
 [SpecializationConstant]
 const int kDistortion = 0;
 [SpecializationConstant]

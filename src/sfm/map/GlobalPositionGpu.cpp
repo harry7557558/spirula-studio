@@ -123,7 +123,7 @@ public:
             (VkDeviceSize)no_ * sizeof(Float4), (VkDeviceSize)(nodes_ + 1) * 4,
             (VkDeviceSize)no_ * 8, (VkDeviceSize)dim_ * 9 * 4,
             (VkDeviceSize)reductions * sizeof(Float4), 2 * sizeof(Float4),
-            6 * sizeof(DispatchCommand), (VkDeviceSize)std::max(npr_, 1u) * 4,
+            7 * sizeof(DispatchCommand), (VkDeviceSize)std::max(npr_, 1u) * 4,
             (VkDeviceSize)std::max(npr_, 1u) * 4 * sizeof(Float4),
             (VkDeviceSize)(nodes_ + 1) * 4, (VkDeviceSize)std::max(npr_, 1u) * 4};
         std::vector<VkBuffer> handles;
@@ -210,7 +210,7 @@ public:
                 push = base(); push.u3 = 1; push.u5 = 1;
                 dispatchIndirect(cb, "gp_reduce", 2, push);
                 ctx_.barrier(cb);
-                dispatch(cb, "gp_cg_scalar", 1, push);
+                dispatchIndirect(cb, "gp_cg_scalar", 6, push);
                 ctx_.barrier(cb);
                 ctx_.indirectBarrier(cb);
                 push = base(); push.u3 = 1; push.f0 = (float)damping;
@@ -220,7 +220,7 @@ public:
                 dispatchIndirect(cb, "gp_reduce", 4, push);
                 ctx_.barrier(cb);
                 push.u3 = 2;
-                dispatch(cb, "gp_cg_scalar", 1, push);
+                dispatchIndirect(cb, "gp_cg_scalar", 6, push);
                 ctx_.barrier(cb);
                 ctx_.indirectBarrier(cb);
                 dispatchIndirect(cb, "gp_vector", 5, push);
@@ -260,6 +260,7 @@ public:
                 }
             } else {
                 small_steps = 0;
+                if (damping >= 1e12) break;
                 damping = std::min(1e12, damping * 4.0);
             }
         }
@@ -327,23 +328,24 @@ private:
         dispatch(cb, "gp_reduce", n, p);
         ctx_.barrier(cb);
         const VkDeviceSize bytes = (VkDeviceSize)n * sizeof(Float4);
-        std::vector<Float4> parts(n);
+        parts_.resize(n);
         if (bytes <= VkContext::stagingCapacity()) {
             ctx_.recordDownload(cb, buffers_[8], bytes);
             ctx_.submit(cb);
             const auto* src = static_cast<const Float4*>(ctx_.stagingDownloadPtr());
-            std::copy(src, src + n, parts.begin());
+            std::copy(src, src + n, parts_.begin());
         } else {
             ctx_.submit(cb);
-            ctx_.download(buffers_[8], parts.data(), bytes);
+            ctx_.download(buffers_[8], parts_.data(), bytes);
         }
         double x = 0, y = 0, z = 0, w = 0;
-        for (const auto& part : parts) { x += part.x; y += part.y; z += part.z; w += part.w; }
+        for (const auto& part : parts_) { x += part.x; y += part.y; z += part.z; w += part.w; }
         return {(float)x, (float)y, (float)z, (float)w};
     }
     VkContext ctx_;
     spirula::SubmitBudget budget_;
     std::vector<GpuBuffer> buffers_;
+    std::vector<Float4> parts_;
     uint32_t nc_, np_, no_, nodes_, npr_, dim_, var_dim_;
     bool metric_scale_, free_camera_gauge_;
     Vec3 origin_{};

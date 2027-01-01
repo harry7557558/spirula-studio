@@ -7,8 +7,8 @@ land.
 Usage:
     python3 generate_vulkan_stubs.py <build-vulkan-dir> <output.cpp>
 
-The script link-probes csrc_portable's objects against
-libss_backend_vulkan.a, collects the undefined C++ symbols, locates each
+The script link-probes csrc_portable's objects against the Vulkan backend
+and its shader registry, collects the undefined C++ symbols, locates each
 function's declaration in the per-kernel src/kernels/**/*.cuh headers, and emits one
 throwing definition per function. Functions with no header declaration (class
 methods, templates) are listed in the generated file's header comment for
@@ -19,6 +19,7 @@ removes the need for a stub (a ported symbol would otherwise be defined
 twice).
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -36,13 +37,14 @@ def probe_undefined(build_dir: Path) -> list[str]:
     objs = sorted(
         (build_dir / "CMakeFiles" / "csrc_portable.dir").rglob("*.o"))
     lib = build_dir / "libss_backend_vulkan.a"
-    if not objs or not lib.exists():
-        sys.exit("build csrc_portable and ss_backend_vulkan first")
+    registry = build_dir / "libss_vk_shaders_embedded.a"
+    if not objs or not lib.is_file() or not registry.is_file():
+        sys.exit("build csrc_portable, ss_backend_vulkan and ss_vk_shaders_embedded first")
     probe = build_dir / "_stub_probe.cpp"
     probe.write_text("int main(){return 0;}\n")
     r = subprocess.run(
-        ["g++", "-o", "/dev/null", str(probe)] + [str(o) for o in objs] +
-        [str(lib), "-lvulkan", "-lpthread"],
+        ["g++", "-o", os.devnull, str(probe), *map(str, objs),
+         str(lib), str(registry), "-lvulkan", "-lpthread"],
         capture_output=True, text=True)
     syms = set()
     for line in r.stderr.splitlines():

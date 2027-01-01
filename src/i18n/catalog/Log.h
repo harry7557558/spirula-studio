@@ -2045,6 +2045,34 @@ SS_MSG(random_init_drawn,
     TR("Rastgele çekilen başlangıç noktaları: {0} -- {2} çevresinde {1}, "
        "standart sapmalar {3} (--random-init {4})"));
 
+SS_MSG(stereo_init_added,
+    EN("Stereo seed points added: {0} from {1} anchor(s) across {2} pinhole "
+       "training view(s) ({3} s)"),
+    JA("ステレオ初期点を追加: {0} 個（{2} 枚のピンホール学習画像中 {1} 基準、"
+       "{3} 秒）"),
+    ZH_HANS("已追加立体匹配初始点：{0} 个（{2} 张针孔训练视图中的 {1} 个基准，"
+            "{3} 秒）"),
+    ZH_HANT("已追加立體匹配初始點：{0} 個（{2} 張針孔訓練視圖中的 {1} 個基準，"
+            "{3} 秒）"),
+    KO("스테레오 초기 점 추가: {0}개 (핀홀 학습 뷰 {2}장 중 기준 {1}개, "
+       "{3}초)"),
+    DE("Stereo-Startpunkte hinzugefügt: {0} aus {1} Anker(n) über {2} "
+       "Pinhole-Trainingsansicht(en) ({3} s)"),
+    FR("Points stéréo ajoutés : {0} depuis {1} ancre(s) sur {2} vue(s) "
+       "pinhole d'entraînement ({3} s)"),
+    ES("Puntos estéreo añadidos: {0} de {1} ancla(s) en {2} vista(s) "
+       "pinhole de entrenamiento ({3} s)"),
+    PT("Pontos estéreo adicionados: {0} de {1} âncora(s) em {2} vista(s) "
+       "pinhole de treino ({3} s)"),
+    IT("Punti stereo aggiunti: {0} da {1} ancora/e su {2} vista/e pinhole "
+       "di training ({3} s)"),
+    NL("Stereobeginpunten toegevoegd: {0} uit {1} anker(s) over {2} "
+       "pinhole-trainingsbeeld(en) ({3} s)"),
+    RU("Добавлено стерео-точек: {0} из {1} опорных видов среди {2} "
+       "pinhole-кадров обучения ({3} с)"),
+    TR("Stereo başlangıç noktası eklendi: {2} pinhole eğitim görünümünden "
+       "{1} çapa ile {0} nokta ({3} sn)"));
+
 SS_MSG(ppisp_exif_exposure,
     EN("PPISP exposure initialized from EXIF ({0} of {1} photos)"),
     JA("PPISP の露出を EXIF から初期化しました（{1} 枚中 {0} 枚）"),
@@ -5133,6 +5161,35 @@ SS_MSG(err_rig_frame_sets,
     NL("Rig {0}: verschillende beelden per lens. Lijn de videocoupes uit en extraheer opnieuw."),
     RU("Риг {0}: наборы кадров различаются. Выровняйте обрезку видео и извлеките кадры снова."),
     TR("Düzenek {0}: lenslerin kareleri farklı. Video kesimlerini eşitleyip tekrar çıkarın."));
+
+SS_MSG(pgsr_requirements,
+    EN("PGSR requires 3DGUT or 2DGS, one image per step and pinhole or fisheye training views, not panoramas, split views or re-distorted images."),
+    JA("PGSR には 3DGUT または 2DGS、ステップごとに 1 枚、ピンホールまたは魚眼の画像が必要です。パノラマ、分割ビュー、再歪曲した画像は使えません。"),
+    ZH_HANS("PGSR 需要 3DGUT 或 2DGS、每步一张图像以及针孔或鱼眼训练视图，不支持全景图、拆分视图或重新畸变的图像。"),
+    ZH_HANT("PGSR 需要 3DGUT 或 2DGS、每步一張影像以及針孔或魚眼訓練視圖，不支援全景圖、拆分視圖或重新畸變的影像。"),
+    KO("PGSR에는 3DGUT 또는 2DGS, 단계당 이미지 한 장, 핀홀 또는 어안 훈련 뷰가 필요합니다. 파노라마, 분할 뷰, 다시 왜곡한 이미지는 지원하지 않습니다."),
+    DE("PGSR braucht 3DGUT oder 2DGS, ein Bild pro Schritt und Lochkamera- oder Fisheye-Aufnahmen, keine Panoramen, geteilten Ansichten oder neu verzeichneten Bilder."),
+    FR("PGSR exige 3DGUT ou 2DGS, une image par étape et des vues sténopé ou fisheye, sans panoramas, vues découpées ni images redistordues."),
+    ES("PGSR requiere 3DGUT o 2DGS, una imagen por paso y vistas estenopeicas u ojo de pez, sin panoramas, vistas divididas ni imágenes redistorsionadas."),
+    PT("PGSR exige 3DGUT ou 2DGS, uma imagem por passo e vistas pinhole ou olho de peixe, sem panoramas, vistas divididas ou imagens redistorcidas."),
+    IT("PGSR richiede 3DGUT o 2DGS, un’immagine per passo e viste stenopeiche o fisheye, non panorami, viste divise o immagini ridistorte."),
+    NL("PGSR vereist 3DGUT of 2DGS, één beeld per stap en pinhole- of fisheyebeelden, geen panorama's, gesplitste beelden of opnieuw vervormde beelden."),
+    RU("Для PGSR нужны 3DGUT или 2DGS, один кадр на шаг и обычные или фишай-кадры, но не панорамы, разбитые виды или переискажённые кадры."),
+    TR("PGSR için 3DGUT veya 2DGS, adım başına bir görüntü ve iğne deliği veya balıkgözü görüntüler gerekir; panorama, bölünmüş görünüm veya yeniden bozulmuş görüntü olmaz."));
+SS_MSG(pgsr_invalid,
+    EN("Use nonnegative PGSR weights and warm-up, 1–64 neighbors and a positive pixel limit."),
+    JA("PGSR の重みとウォームアップは 0 以上、近傍数は 1～64、ピクセル上限は正にします。"),
+    ZH_HANS("PGSR 权重和预热步数须非负，邻居数为 1–64，像素上限须为正。"),
+    ZH_HANT("PGSR 權重和預熱步數須非負，鄰居數為 1–64，像素上限須為正。"),
+    KO("PGSR 가중치와 워밍업은 0 이상, 이웃은 1–64, 픽셀 한계는 양수로 설정하세요."),
+    DE("PGSR-Gewichte und Anlauf ab 0, 1–64 Nachbarn und positive Pixelgrenze wählen."),
+    FR("Utilisez des poids et un préchauffage PGSR positifs ou nuls, 1–64 voisins et un seuil positif."),
+    ES("Usa pesos y arranque PGSR no negativos, 1–64 vecinos y un límite positivo."),
+    PT("Use pesos e aquecimento PGSR não negativos, 1–64 vizinhos e limite positivo."),
+    IT("Usa pesi e avvio PGSR non negativi, 1–64 vicini e un limite positivo."),
+    NL("Gebruik PGSR-gewichten en opbouw vanaf 0, 1–64 buren en een positieve pixelgrens."),
+    RU("Задайте веса и разгон PGSR от 0, 1–64 соседей и положительный порог в пикселях."),
+    TR("PGSR ağırlıkları ve ısınma en az 0, komşu sayısı 1–64, piksel sınırı pozitif olmalı."));
 
 }  // namespace log
 }  // namespace msg

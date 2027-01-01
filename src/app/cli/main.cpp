@@ -17,6 +17,7 @@
 #include "app/RunLog.h"
 #include "app/Tools.h"
 #include "app/TrainerCore.h"
+#include "app/Version.h"
 #include "app/cli/FinishCommand.h"
 #include "app/cli/TrainConfigArgs.h"
 #include "app/webviewer/Viewer.h"
@@ -321,7 +322,7 @@ void write_run_settings(std::ofstream& f, const TrainConfig& cfg, const std::str
     }
     std::string out = runlog::run_heading();
     out += runlog::entry("run_started", runlog::file_stamp());
-    out += runlog::entry("spirula_version", SS_VERSION);
+    out += runlog::entry("spirula_version", kVersion);
     out += runlog::entry("command", command);
     const int cur = backend::device_current();
     if (cur >= 0) {
@@ -444,7 +445,7 @@ int spirula_train_main(int argc, char** argv) {
         session.cfg = cfg;
         session.preset = preset;
         session.run_log = log_file.string();
-        session.app_version = SS_VERSION;
+        session.app_version = kVersion;
         session.roi_mask_cache = (std::filesystem::path(app::cache_dir()) / "roi-masks").string();
         session.log_fn = [&run_log](const std::string& s) {
             std::printf("%s\n", s.c_str());
@@ -496,7 +497,8 @@ int spirula_train_main(int argc, char** argv) {
                                            format_duration(session.eta_seconds()), p.batch_size});
                 char kv[64];
                 for (const char* k : {"rgb_loss", "ssim", "delta_e", "flip", "psnr",
-                                      "pca_lambda1", "pca_tangent", "pca_normal"}) {
+                                      "pca_lambda1", "pca_tangent", "pca_normal",
+                                      "pgsr_smooth", "pgsr_geo", "pgsr_ncc"}) {
                     auto it = p.losses.find(k);
                     if (it == p.losses.end()) continue;
                     std::snprintf(kv, sizeof kv, "  %s=%.4g", k, it->second);

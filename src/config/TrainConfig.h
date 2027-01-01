@@ -223,6 +223,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, random_init_center, "camera-median", "splats", "expert", "camera-median|camera-focus|camera-mean|origin") \
     X(std::string, random_init_spread, "median", "splats", "expert", "median|mean") \
     X(float, random_init_std, 1.0f, "splats", "expert", "")                  \
+    X(bool, stereo_init, false, "splats", "advanced", "")                   \
+    X(int, stereo_init_max_points, 256000, "splats", "advanced", "")        \
+    X(int, stereo_init_anchors, 28, "splats", "expert", "")                 \
                                                                              \
     /* ==== detail -- how many splats there are and where they go ==== */    \
     X(std::string, quality, "medium", "detail", "basic", "low|medium|high|ultra") \
@@ -298,6 +301,13 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, rgb_distortion_reg, 0.0f, "geometry", "basic", "")              \
     X(int, distortion_reg_warmup, 8000, "geometry", "basic", "")             \
     X(std::string, distortion_reg_warmup_schedule, "quartic", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
+    X(float, pgsr_smooth_weight, 0.0f, "geometry", "advanced", "")          \
+    X(float, pgsr_geo_weight, 0.0f, "geometry", "advanced", "")             \
+    X(float, pgsr_ncc_weight, 0.0f, "geometry", "advanced", "")             \
+    X(int, pgsr_neighbors, 4, "geometry", "advanced", "")                   \
+    X(float, pgsr_reprojection_threshold, 1.0f, "geometry", "advanced", "") \
+    X(int, pgsr_warmup, 3000, "geometry", "advanced", "")                   \
+    X(std::string, pgsr_warmup_schedule, "linear", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, normal_reg_weight, 0.0f, "geometry", "basic", "")               \
     X(float, alpha_reg_weight, 0.0f, "geometry", "basic", "")                \
     X(int, alpha_reg_warmup, 12000, "geometry", "advanced", "")              \
@@ -461,6 +471,10 @@ struct TrainConfig {
     type member = default_;
     SS_CONFIG_FIELDS(SS_DECLARE_FIELD)
 #undef SS_DECLARE_FIELD
+
+    bool pgsr_enabled() const {
+        return pgsr_smooth_weight > 0 || pgsr_geo_weight > 0 || pgsr_ncc_weight > 0;
+    }
 };
 
 // Fields whose default ({}) is not a usable value. Checked after flag
@@ -485,6 +499,7 @@ struct TrainConfig {
     X(load_depths) X(load_normals) X(relative_scale) \
     X(cap_max) X(random_init) X(random_init_fraction) X(random_init_distribution) \
     X(random_init_center) X(random_init_spread) X(random_init_std) \
+    X(stereo_init) X(stereo_init_max_points) X(stereo_init_anchors) \
     X(roi_region) \
     /* end */
 
@@ -497,7 +512,7 @@ struct TrainConfig {
 // and the hand-written "step:value" schedules keep the steps they name.
 #define SS_SCHEDULE_STEP_FIELDS(X) \
     X(refine_every) X(refine_start_iter) X(refine_stop_num_iter) X(refine_stop_iter) \
-    X(distortion_reg_warmup) X(alpha_reg_warmup) X(median_warmup) \
+    X(distortion_reg_warmup) X(pgsr_warmup) X(alpha_reg_warmup) X(median_warmup) \
     X(alpha_loss_warmup) \
     X(pca_reg_start_iter) X(erank_reg_warmup) X(erank_reg_s3_warmup) \
     X(bilagrid_lr_warmup) X(bilagrid_depth_lr_warmup) X(bilagrid_normal_lr_warmup) \
@@ -657,10 +672,11 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
     if (name == "meshing") {
         // c.primitive = "mip";
         c.primitive = "3dgut";
-        c.sh_degree = 0;
-        c.dc_reg = 10.0f;
+        c.sh_degree = 1;
+        c.sb_lobes = 2;
+        // c.dc_reg = 10.0f;
         // c.sh_reg = 10.0f;
-        c.overexposure_reg = 10.0f;
+        // c.overexposure_reg = 10.0f;
         c.background_transparency_suppression = "noise";
         // c.depth_distortion_reg = 0.01f;
         c.floater_suppression = "strong";
@@ -673,6 +689,9 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.median_render_normal_reg_weight = 0.01f;
         c.erank_reg = 0.01f;
         c.erank_reg_s3 = 0.01f;
+        c.pgsr_smooth_weight = 0.0f;
+        c.pgsr_geo_weight = 0.02f;
+        c.pgsr_ncc_weight = 0.1f;
         return true;
     }
     (void)c;
@@ -780,9 +799,11 @@ inline void train_resolve_macros(TrainConfig& c,
         put("calib_warp_grid", c.calib_warp_grid, c.calib_correction == "accurate" ? 15 : 9);
     }
 
+#if 0
     // Lobes take the place of the SH bands unless both are asked for. A
     // resumed run keeps its checkpoint's bands: --sb-lobes there adds lobes.
     if (c.sb_lobes > 0 && c.resume.empty()) put("sh_degree", c.sh_degree, 0);
+#endif
 
     // Linear colour without relative SH steps: SH outruns the DC on dark
     // splats, so it takes the low rate (docs/notes/color-transfer.md).

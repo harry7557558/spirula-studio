@@ -63,6 +63,9 @@ bool parse_settings_equal(const TrainConfig& a, const TrainConfig& b) {
 #define SS_CMP(member) eq = eq && (a.member == b.member);
     SS_DATASET_PARSE_FIELDS(SS_CMP)
 #undef SS_CMP
+    // Stereo seeds are placed only on pixels the training masks keep.
+    if (a.stereo_init)
+        eq = eq && a.flip_mask == b.flip_mask && train_mask_enabled(a) == train_mask_enabled(b);
     return eq;
 }
 

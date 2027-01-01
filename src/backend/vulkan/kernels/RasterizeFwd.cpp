@@ -38,8 +38,9 @@ struct RasterFwd3dgutParams {
     uint32_t I, N, n_isects, width, height, tile_width, tile_height,
         macro_log2;
     uint32_t out_depth_on, _pad0;
+    uint64_t plane;
 };
-static_assert(sizeof(RasterFwd3dgutParams) == 21 * 8 + 10 * 4,
+static_assert(sizeof(RasterFwd3dgutParams) == 22 * 8 + 10 * 4,
               "params layout must match the slang struct");
 
 // Mirrors RasterScoreIO in shaders/rasterize_fwd.slang.
@@ -191,12 +192,12 @@ launch_raster_2d_fwd(
     p.macro_log2 = (uint32_t)macro_log2;
     p.kernel_cut = kernel_cut;
 
-    // Spec IDs as in the 3dgut entry, with kWrapX at ID 8.
+    // Spec IDs as in the 3dgut entry, with kWrapX at ID 9.
     const bool packed = score.enabled() && gaussian_ids.data_ptr();
     backend::vk::SpecList spec{0u, dist_spec(dist_type, false),
                                output_median ? 1u : 0u, packed ? 1u : 0u,
                                score.enabled() ? 1u : 0u, 0u, 0u, 0u,
-                               vkk::f32_spec(wrap_x > 0.0f ? wrap_x : 0.0f)};
+                               0u, vkk::f32_spec(wrap_x > 0.0f ? wrap_x : 0.0f)};
     dispatch_raster_push("rasterize_fwd.rasterize_fwd_2d", spec,
                          (uint32_t)batch, tile_width, tile_height, macro_log2,
                          vkk::raster_work(p.n_isects, macro_log2, batch,
@@ -300,7 +301,8 @@ launch_raster_eval3d_fwd(
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion, true);
 
@@ -330,6 +332,7 @@ launch_raster_eval3d_fwd(
     p.out_rgb = (uint64_t)std::get<0>(o.renders).data_ptr();
     p.out_depth = vkk::or_fallback(std::get<1>(o.renders).data_ptr());
     p.out_depth_on = output_depth ? 1u : 0u;
+    p.plane = vkk::or_fallback(plane);
     p.out_normal = vkk::or_fallback(std::get<2>(o.renders).data_ptr());
     p.out_T = (uint64_t)o.render_Ts.data_ptr();
     p.out_last_ids = (uint64_t)o.last_ids.data_ptr();
@@ -351,12 +354,12 @@ launch_raster_eval3d_fwd(
 
     // Spec IDs: 0 = camera model, 1 = dist type, 2 = median,
     // 3 = kRasterPacked (gaussian_ids present), 4 = score map, 5 = kSurfel,
-    // 6 = kNormal, 7 = distortion tier.
+    // 6 = kNormal, 7 = plane, 8 = distortion tier.
     backend::vk::SpecList spec{cd.cam, dist_spec(dist_type, normal),
                                output_median ? 1u : 0u,
                                gaussian_ids.data_ptr() ? 1u : 0u,
                                score.enabled() ? 1u : 0u, surfel ? 1u : 0u,
-                               normal ? 1u : 0u, cd.dist};
+                               normal ? 1u : 0u, plane ? 1u : 0u, cd.dist};
     dispatch_raster("rasterize_fwd.rasterize_fwd_3dgut", spec,
                     (uint32_t)batch, tile_width, tile_height, macro_log2,
                     vkk::raster_work(p.n_isects, macro_log2, batch,
@@ -396,10 +399,11 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     return launch_raster_eval3d_fwd(
-        false, false, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, dist_type, output_median, output_depth, score);
+        false, false, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, dist_type, output_median, output_depth, score, plane);
 }
 
 std::tuple<
@@ -427,10 +431,11 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     return launch_raster_eval3d_fwd(
-        false, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, dist_type, output_median, output_depth, score);
+        false, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, dist_type, output_median, output_depth, score, plane);
 }
 
 std::tuple<
@@ -458,8 +463,9 @@ std::tuple<
     DistortionType dist_type,
     bool output_median,
     bool output_depth,
-    SplatScoreRender score
+    SplatScoreRender score,
+    float4* plane
 ) {
     return launch_raster_eval3d_fwd(
-        true, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, dist_type, output_median, output_depth, score);
+        true, true, num_splats, splats_w, splats_s, gaussian_ids, viewmats, intrins, camera_model, distortion, dist_coeffs, aabb, image_width, image_height, tile_offsets, flatten_ids, macro_log2, dist_type, output_median, output_depth, score, plane);
 }

@@ -1080,6 +1080,9 @@ public:
 
     std::vector<int32_t> take_empty_masks();
 
+    bool fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out);
+    int32_t planar_neighbor_of(int32_t reference, int k, int64_t step);
+    int32_t stage_planar(TrainStep& st, const StepSpec& spec, bool zero_pixels);
     int64_t num_train()    const { return (int64_t)_train_indices.size(); }
     CacheMode cache_mode() const { return _cfg.cache_mode; }
     void set_view_stats(std::vector<float> cam_sum, std::vector<uint32_t> cam_cnt);
@@ -1153,6 +1156,12 @@ private:
     std::vector<float>        _input_intrins;
     std::vector<float>        _input_dist_coeffs;
     std::vector<int32_t>      _train_indices;
+    std::vector<int32_t>      _held_out;
+    std::mutex                _planar_mu;
+    int64_t                   _planar_issued = 0;
+    int                       _planar_cache_k = -1;
+    std::vector<uint8_t>      _planar_cached;
+    std::vector<std::vector<int32_t>> _planar_candidates;
 
     // Per-image detected RGB / depth / normal dtypes. Cached at construction
     // so the disk path doesn't re-probe headers on every fetch.
@@ -1515,6 +1524,8 @@ DataManagerImpl::DataManagerImpl(
 
     probe_dtypes();
 
+    _held_out = val_indices;
+    std::sort(_held_out.begin(), _held_out.end());
     _train_groups = build_index_groups_member(_train_indices);
     _val_groups   = build_index_groups_member(val_indices);
     for (auto& g : _train_groups)
@@ -2527,6 +2538,10 @@ void DataManagerImpl::fill_cpu_step(TrainStep& st, const StepSpec& spec) {
         fill_batch_from_cache(b);
         b.build_views();
     }
+    if (stage_planar(st, spec, /*zero_pixels=*/false) >= 0) {
+        fill_batch_from_cache(*st.planar);
+        st.planar->build_views();
+    }
 }
 
 
@@ -2718,6 +2733,7 @@ void DataManagerImpl::publish_if_done(DecodeJob& job) {
     // took the counter to zero: we own publishing.
     if (job.remaining->fetch_sub(1) != 1) return;
     for (auto& sub : job.step->subs) sub->build_views();
+    if (job.step->planar) job.step->planar->build_views();
     _q_ready_train->push(std::move(job.step));
 }
 
@@ -2736,6 +2752,8 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
 
     int total_jobs = 0;
     for (const auto& s : spec) total_jobs += (int)s.picks.size() * per_image;
+    const int32_t planar = stage_planar(*stepp, spec, /*zero_pixels=*/true);
+    if (planar >= 0) total_jobs += has_masks() ? 2 : 1;
     auto remaining = std::make_shared<std::atomic<int>>(total_jobs);
 
     // Allocate every sub-batch shell up front so stepp->subs is complete
@@ -2783,6 +2801,20 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
         }
     }
 
+    if (planar >= 0) {
+        DecodeJob jb;
+        jb.ds_index = planar;
+        jb.batch = stepp->planar;
+        jb.remaining = remaining;
+        jb.step = stepp;
+        jb.batch_id = _next_batch_id.fetch_add(1);
+        rgb_jobs.push_back(jb);
+        if (has_masks()) {
+            if (!stepp->planar->mask_buffer.empty() && mask_present(planar)) mask_jobs.push_back(jb);
+            else decrement_absent();
+        }
+    }
+
     for (auto& jb : rgb_jobs)    if (!_q_rgb->push(std::move(jb))) return;
     for (auto& jb : mask_jobs)   if (!_q_mask->push(std::move(jb))) return;
     for (auto& jb : depth_jobs)  if (!_q_depth->push(std::move(jb))) return;
@@ -2820,6 +2852,77 @@ const DecodedBatch& DataManagerImpl::next_train_batch() {
     if (s.subs.empty())
         throw std::runtime_error("DataManager: empty training step");
     return *s.subs.front();
+}
+
+int32_t DataManagerImpl::planar_neighbor_of(int32_t reference, int k, int64_t step) {
+    std::lock_guard<std::mutex> lk(_planar_mu);
+    auto eligible = [&](int i) {
+        return i >= 0 && i < (int)_camera_models.size() &&
+               planar_supports_camera((CameraModelType)_camera_models[i]) &&
+               _K_per_camera[i] == 1 && (_redistort_models.empty() || _redistort_models[i] < 0) &&
+               !std::binary_search(_held_out.begin(), _held_out.end(), i);
+    };
+    if (k <= 0 || !eligible(reference)) return -1;
+    if (_planar_cache_k != k) {
+        _planar_cache_k = k;
+        _planar_cached.assign(_camera_models.size(), 0);
+        _planar_candidates.assign(_camera_models.size(), {});
+    }
+    auto& cached = _planar_candidates[reference];
+    if (!_planar_cached[reference]) {
+        _planar_cached[reference] = 1;
+        auto center = [](const float* m, int axis) {
+            return -(m[axis]*m[3] + m[axis+4]*m[7] + m[axis+8]*m[11]);
+        };
+        const float* ref = &_viewmats[16*_post_offsets[reference]];
+        std::vector<std::pair<float, int32_t>> candidates;
+        for (int32_t i : _train_indices) {
+            if (i == reference || !eligible(i)) continue;
+            // One launch takes both views, so they share a lens kernel.
+            if (_camera_models[i] != _camera_models[reference] ||
+                _camera_distortions[i] != _camera_distortions[reference]) continue;
+            const float* m = &_viewmats[16*_post_offsets[i]];
+            float cosine = 0.f, baseline2 = 0.f;
+            for (int j = 0; j < 3; ++j) {
+                cosine += ref[8+j]*m[8+j];
+                float delta = center(m,j) - center(ref,j);
+                baseline2 += delta*delta;
+            }
+            if (cosine >= 0.8660254f && baseline2 > 1e-12f && std::isfinite(baseline2))
+                candidates.emplace_back(baseline2 / cosine, i);
+        }
+        size_t count = std::min<size_t>(k, candidates.size());
+        if (count > 0) {
+            std::partial_sort(candidates.begin(), candidates.begin()+count, candidates.end());
+            cached.reserve(count);
+            for (size_t i = 0; i < count; ++i) cached.push_back(candidates[i].second);
+        }
+    }
+    if (cached.empty()) return -1;
+    std::mt19937 rng(uint32_t(_cfg.seed) ^ (uint32_t(step)*2654435761u));
+    return cached[rng()%cached.size()];
+}
+
+bool DataManagerImpl::fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out) {
+    const int32_t index = planar_neighbor_of(reference, k, step);
+    // Decode without joining or discarding the eval/val prefetch slot.
+    if (index >= 0) fetch_now(index, out);
+    return index >= 0;
+}
+
+// Sizes a step's second view, without the depth and normal maps no term reads.
+int32_t DataManagerImpl::stage_planar(TrainStep& st, const StepSpec& spec, bool zero_pixels) {
+    const int64_t step = _cfg.first_step + _planar_issued++;
+    int32_t index = -1;
+    if (_cfg.planar_neighbors > 0 && spec.size() == 1 && spec[0].picks.size() == 1)
+        index = planar_neighbor_of(spec[0].picks[0], _cfg.planar_neighbors, step);
+    if (index < 0) { st.planar.reset(); return -1; }
+    if (!st.planar) st.planar = std::make_shared<DecodedBatch>();
+    const std::vector<int32_t> one{index};
+    IndexGroup g = build_index_groups_member(one).front();
+    g.depth_h = g.depth_w = g.normal_h = g.normal_w = 0;
+    allocate_batch(*st.planar, g, one, spec[0].divisor, zero_pixels);
+    return index;
 }
 
 void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
@@ -2929,6 +3032,9 @@ DataManager::~DataManager() = default;
 
 const TrainStep&    DataManager::next_train_step()         { return _impl->next_train_step(); }
 const DecodedBatch& DataManager::next_train_batch()        { return _impl->next_train_batch(); }
+bool DataManager::fetch_planar_neighbor(int32_t reference, int k, int step, DecodedBatch& out) {
+    return _impl->fetch_planar_neighbor(reference, k, step, out);
+}
 void      DataManager::fetch_one(int32_t i, DecodedBatch& o) { _impl->fetch_one(i, o); }
 void      DataManager::prefetch_one(int32_t i) { _impl->prefetch_one(i); }
 void      DataManager::stop_prefetch() { _impl->stop_prefetch(); }

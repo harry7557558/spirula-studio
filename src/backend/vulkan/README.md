@@ -308,6 +308,9 @@ mismatch downloads + extracts the pinned GitHub release into the build tree
   adjuster's emulated double-float type. Used only by the SfM `df` blobs; see
   `src/sfm/ba/README.md`.
 
+- `pinloads <in.spv> <out.spv>` applies `embed --pin-loads` to one blob, for
+  inspection. See "MoltenVK (macOS)" below.
+
 ## Slang compiler notes (2026-07: pinned 2026.12.0.1 for SPIR-V)
 
 The Vulkan backend pins `SS_SLANG_VERSION = 2026.12.0.1` (root
@@ -371,11 +374,22 @@ through another pointer to the same buffer. It also reorders freely: the
 optimizers' `zero_grad` write ended up emitted *above* the gradient read it
 invalidated, so every such kernel trained on zeros. Write in-place updates
 so the last store comes after the last use — the optimizers zero the
-gradient at the end of the kernel for this reason — or force the load into
-an MSL temporary by giving it a bitcast (`asfloat` off a `uint*` buffer,
-as `misc.slang`'s RoPE does).
+gradient at the end of the kernel for this reason.
 
-Groupshared memory is not exempt, and a loop is where it bites. `vis_blit`'s
+macOS builds also enforce this on the compiled blobs: `spirv_tool embed
+--pin-loads` (`SS_SPIRV_PIN_LOADS`, on for Apple) marks `Volatile` each scalar
+or vector load from a physical pointer whose value is needed after a store,
+atomic, barrier or call, and SPIRV-Cross reads a volatile load once, into a
+temporary. Rewriting the source did not hold: RoPE had a bitcast that forced
+the temporary, a refactor dropped it, and RoMa and the geometry models were
+wrong on macOS until issue #660. `densify_relocate_las`,
+`fused_optim_3dgs_geometry` and `projective_depth.observe` had the same fault.
+To see what Metal gets, run `spirv_tool pinloads <in.spv> <out.spv>` first and
+`spirv-cross` on the result. Loads of pointers and structs are not marked, so
+do not write to a buffer that holds either and then reuse the loaded value.
+
+Groupshared memory is not exempt, the pass does not cover it, and a loop is
+where it bites. `vis_blit`'s
 BVH descent pops a node index off `_blit_stack[tid][stackSize]` and then
 visits two children, the first of which pushes back into that same slot;
 SPIRV-Cross emitted the pop *inside* the child loop, once per iteration, so

@@ -19,7 +19,6 @@ find_package(Threads REQUIRED)
 # ---------------------------------------------------------------------------
 ss_collect_portable_sources(SS_PORTABLE_SOURCES)
 
-# An OBJECT library pulls the engine and embedded shaders into every host test.
 add_library(csrc_portable STATIC ${SS_PORTABLE_SOURCES})
 # Without this the whole portable engine builds at -O0 (CMAKE_BUILD_TYPE is
 # deliberately empty), which the CUDA path avoids by applying the same list.
@@ -55,7 +54,7 @@ set(SS_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/spirv)
 set(SS_SPIRV_EMBED ${CMAKE_CURRENT_BINARY_DIR}/vk_shaders_embedded.cpp)
 include(${SS_VK_SHADERS}/SpirvShaders.cmake)
 ss_setup_spirv(${SS_SHADERS} ${SS_VK_SHADERS} ${SS_SLANGC_EXE}
-    ${SS_SPIRV_DIR} ${SS_SPIRV_EMBED} SS_SPIRV_EMBED_SOURCES ${SS_DEBUG_SYMBOLS})
+    ${SS_SPIRV_DIR} ${SS_SPIRV_EMBED} SS_SPIRV_EMBED_TARGET ${SS_DEBUG_SYMBOLS})
 
 # ---------------------------------------------------------------------------
 # Vulkan backend runtime (device context, memory, streams, events) + kernels
@@ -63,14 +62,13 @@ ss_setup_spirv(${SS_SHADERS} ${SS_VK_SHADERS} ${SS_SLANGC_EXE}
 file(GLOB SS_VULKAN_SOURCES CONFIGURE_DEPENDS
     ${SS_SRC}/backend/vulkan/*.cpp
     ${SS_SRC}/backend/vulkan/kernels/*.cpp)
-list(APPEND SS_VULKAN_SOURCES ${SS_SPIRV_EMBED_SOURCES})
 
 add_library(ss_backend_vulkan STATIC ${SS_VULKAN_SOURCES})
 target_compile_options(ss_backend_vulkan PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 target_compile_definitions(ss_backend_vulkan PUBLIC SS_BACKEND_VULKAN)
 target_include_directories(ss_backend_vulkan PUBLIC ${SS_SRC})
-target_link_libraries(ss_backend_vulkan PUBLIC ss_vulkan ss_i18n)
+target_link_libraries(ss_backend_vulkan PUBLIC ss_vulkan ss_i18n PRIVATE ${SS_SPIRV_EMBED_TARGET})
 # Visualizer calls back into the engine; archive linkers must rescan both.
 target_link_libraries(csrc_portable PUBLIC ss_backend_vulkan)
 target_link_libraries(ss_backend_vulkan PUBLIC csrc_portable)

@@ -201,6 +201,12 @@ enum class SaveClass : uint8_t {
   /* ---- render outputs ---- */ \
   X(RenderTs                       , "render.Ts",                         Pixel    , Never) \
   X(RenderLastIds                  , "render.last_ids",                   Pixel    , Never) \
+  X(PlanarPlane                    , "planar.plane",                      Pixel    , Never) \
+  X(PlanarReference                , "planar.reference",                  Pixel    , Never) \
+  X(PlanarNeighbor                 , "planar.neighbor",                   Pixel    , Never) \
+  X(PlanarRays                     , "planar.rays",                       Pixel    , Never) \
+  X(PlanarTotals                   , "planar.totals",                     Pixel    , Never) \
+  X(PlanarRaw                      , "planar.raw",                        Pixel    , Never) \
   X(RenderMedian                   , "render.median",                     Pixel    , Never) \
   X(RenderScore                    , "render.score",                      Pixel    , Never) \
   /* render/distortion channel tuples: sub-buffers ".rgb"/".depth"/".normal" */ \
