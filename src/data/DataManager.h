@@ -152,6 +152,12 @@ struct WarpFacePass {
 //   NORMAL: UINT8 (x/127.5 - 1) or FLOAT32 (already in [-1, 1]).
 enum class PixelDType : uint8_t { UINT8 = 1, UINT16 = 2, FLOAT32 = 4 };
 
+// The lenses PGSR's losses handle; a panorama would need sampling across its seam.
+inline bool planar_supports_camera(CameraModelType model) {
+    return model == CameraModelType::PINHOLE || model == CameraModelType::FISHEYE ||
+           model == CameraModelType::EQUISOLID;
+}
+
 inline uint32_t pixel_dtype_size(PixelDType t) { return (uint32_t)t; }
 
 

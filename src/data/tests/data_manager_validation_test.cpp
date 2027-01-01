@@ -103,6 +103,31 @@ void planar_neighbors(const ImagePaths& paths, CacheMode mode) {
     require(!manager.fetch_planar_neighbor(4,4,0,out), "opposite view accepted");
 }
 
+void planar_neighbor_lenses(const ImagePaths& paths, CacheMode mode) {
+    std::vector<float> viewmats(64, 0.f);
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) viewmats[16*i + 5*j] = 1.f;
+        viewmats[16*i + 3] = 0.1f * i;
+    }
+    auto load = [&](std::vector<int32_t> models, std::vector<int32_t> tiers) {
+        return DataManager(manager_config(mode), std::move(models), std::move(tiers),
+            {paths[0],paths[1],paths[0],paths[1]}, {}, {}, {},
+            std::vector<int32_t>(4,kWidth), std::vector<int32_t>(4,kHeight), {}, {},
+            viewmats, std::vector<float>(16,4.f), std::vector<float>(32,0.01f),
+            {}, {}, {}, {}, {}, {}, {}, {0,1,2,3}, {});
+    };
+    const int pinhole = int(CameraModelType::PINHOLE), fisheye = int(CameraModelType::FISHEYE);
+    DecodedBatch out;
+    auto mixed = load({fisheye,pinhole,fisheye,fisheye}, {2,2,1,2});
+    for (int step = 0; step < 8; ++step)
+        require(mixed.fetch_planar_neighbor(0,4,step,out) && out.indices[0] == 3 &&
+                out.model == CameraModelType::FISHEYE &&
+                out.distortion == CameraDistortionType::ThinPrism && out.dist_coeffs.size() >= 8,
+                "neighbor with another lens selected");
+    auto panorama = load(std::vector<int32_t>(4,int(CameraModelType::EQUIRECTANGULAR)), {0,0,0,0});
+    require(!panorama.fetch_planar_neighbor(0,4,0,out), "panorama accepted");
+}
+
 DataManagerConfig fetch_config() {
     auto cfg = manager_config(CacheMode::DISK);
     cfg.fetch_only = true;
@@ -640,6 +665,8 @@ int main() {
         write_image(paths[1], 1);
         planar_neighbors(paths, CacheMode::CPU);
         planar_neighbors(paths, CacheMode::DISK);
+        planar_neighbor_lenses(paths, CacheMode::CPU);
+        planar_neighbor_lenses(paths, CacheMode::DISK);
         run_watched("CPU with holdout", [&](auto& steps) { train(paths, CacheMode::CPU, true, steps); });
         run_watched("DISK without holdout", [&](auto& steps) { train(paths, CacheMode::DISK, false, steps); });
         run_watched("full-queue teardown", [&](auto&) { full_queue_teardown(paths); });

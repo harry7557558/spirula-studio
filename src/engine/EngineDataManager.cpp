@@ -363,8 +363,8 @@ std::map<std::string, float> engine_train_step_managed(
     if (cfg.planar.enabled()) {
         const DecodedBatch& b = *stp.subs[0];
         if (stp.subs.size() != 1 || b.num != 1 || b.K != 1 ||
-            !b.input_source_models.empty() || b.model != CameraModelType::PINHOLE ||
-            b.distortion != CameraDistortionType::None || !engine_primitive_eval3d(primitive))
+            !b.input_source_models.empty() || !planar_supports_camera(b.model) ||
+            !engine_primitive_eval3d(primitive))
             throw std::runtime_error(spirula::i18n::msg::log::pgsr_requirements.get());
         engine_planar_setup(b, stp.planar.get(), cfg, primitive, packed);
     }

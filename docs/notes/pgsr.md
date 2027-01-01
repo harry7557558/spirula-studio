@@ -9,9 +9,11 @@ spirula train meshing --data SCENE --sh-degree 3 --train-batch-size 1 \
     --pgsr-warmup 3000 --pgsr-warmup-schedule linear
 ```
 
-Use 3DGUT or 2DGS with undistorted pinhole training images. The automatic
-batch size selects one image. Explicit larger batches, distorted cameras,
-fisheye, panoramas, orthographic and warped views raise a configuration error.
+Use 3DGUT or 2DGS with pinhole, fisheye or equisolid training images, with or
+without lens distortion. The automatic batch size selects one image. Explicit
+larger batches, panoramas, orthographic views, fisheyes split into perspective
+faces and cameras whose images are re-distorted onto a fitted lens raise a
+configuration error.
 Each weight can be used alone. The shared warm-up accepts the geometry
 schedules, including `step` for a delayed start. A step with all effective
 weights zero skips the extra work.
@@ -28,21 +30,44 @@ normal for 2DGS), orient it toward camera center O and accumulate
 D = d / -dot(n, ray)
 ```
 
-With a pinhole ray whose camera z is one, D is optical-axis depth. A constant
-plane yields the same depth regardless of opacity. The raster adjoint adds
-gradients to the mean and inverse shape matrix and propagates the plane's
-weight through the usual alpha and transmittance recursion. The discrete
-axis, facing sign, visibility and validity decisions are held fixed.
+D multiplies the pixel's ray. Pinhole rays have camera z of one, so D is
+optical-axis depth. Fisheye and equisolid rays are unit, so D is distance and
+stays defined past 90 degrees off axis. A constant plane yields the same depth
+regardless of opacity. The raster adjoint adds gradients to the mean and
+inverse shape matrix and propagates the plane's weight through the usual alpha
+and transmittance recursion. The discrete axis, facing sign, visibility and
+validity decisions are held fixed.
 
 The old depth and normal losses still read their original outputs. The
 meshing preset supplies flattening and normal consistency. Mesh extraction
 uses its ordinary checkpoint inputs.
 
+## Lenses
+
+The plane is in world space, so the rasterizer's part is the same for every
+lens. The losses need undistorted rays, about 50 per pixel for the patch
+term. An undistorted lens inverts in closed form and recomputes
+it. The OPENCV and THIN_PRISM tiers need an iterative solve, so the reference
+view's preparation pass solves each pixel once and stores two floats:
+
+- pinhole: `(x/z, y/z)`, which decodes for free;
+- fisheye and equisolid: equal-area azimuthal coordinates,
+  `2 sin(theta/2)` along the image direction, which cover the whole sphere and
+  decode with one square root and no trigonometry.
+
+The neighbor needs no stored rays. Points are projected into it, and back into
+the reference, through the forward model and its adjoint. Projections outside
+the range where the distortion is monotonic are rejected, so a folded
+polynomial cannot match. One launch handles both views, so a neighbor must
+share the reference's camera model and distortion tier. Its coefficients may
+differ.
+
 ## View selection and losses
 
-DataManager ranks eligible training views by squared baseline divided by the
-cosine between viewing directions. It excludes the reference, validation
-indices, coincident centers and angles over 30 degrees. A separate seed
+DataManager ranks eligible training views with the same kind of lens by
+squared baseline divided by the cosine between viewing directions. It excludes
+the reference, validation indices, coincident centers and angles over 30
+degrees. A separate seed
 derived from the sampling seed and step chooses one of the first
 `--pgsr-neighbors` (default 4). The comparison uses the neighbor's loaded
 resolution, including during progressive training. If none qualifies, only
@@ -62,8 +87,7 @@ finite, nongrazing intersection. Bilinear samples require four valid taps.
   gates both multi-view losses at `--pgsr-reprojection-threshold` (default 1).
   The gradient includes the spatial derivative of sampled neighbor depth.
 - NCC intersects each ray in a 5×5 patch with the center plane, then projects
-  it into the neighbor. This is equivalent to a plane homography for the
-  supported cameras. A patch must fit both views and have variance above
+  it into the neighbor. For undistorted pinhole views this equals a plane homography. A patch must fit both views and have variance above
   0.00001 in both. The loss is one minus grayscale normalized correlation.
 
 The [PGSR paper](https://arxiv.org/html/2406.06521v1) uses 11×11 homography
@@ -80,13 +104,14 @@ warped GT while PGSR still uses unwarped poses and GT luma.
 The reference plane buffer is overwritten in place with its adjoint gradient,
 costing 16 bytes per pixel. Each depth/luma image costs 8 bytes per pixel. With
 equal sizes the total is 24 bytes per pixel for smoothness or 32 with a
-neighbor, plus three scalar loss totals. An image-side color conversion
+neighbor, plus three scalar loss totals. A distorted lens adds 8 for its rays. An image-side color conversion
 requires a temporary copy of the raw input. The host holds one additional
 decoded batch and caches the top-`k` neighbor IDs per reference view. Disk
 mode decodes that neighbor on demand without disturbing the eval/val prefetch
 slot. Neighbor rendering forces `sh_degree = 0` and clears `tile_active`.
 
 `planar_grad_test` checks the losses and raster adjoints against finite
-differences. `data_manager_validation_test` checks selection in both cache
+differences for each lens, and that two views of a textured plane agree at the
+true geometry but not with a wrong coefficient. `data_manager_validation_test` checks selection in both cache
 modes. The CLI reports weighted terms as `pgsr_smooth`, `pgsr_geo` and
 `pgsr_ncc`.

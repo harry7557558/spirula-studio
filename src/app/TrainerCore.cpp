@@ -1954,8 +1954,7 @@ void TrainerSession::setup_engine_steps() {
     if (cfg.pgsr_geo_weight > 0 || cfg.pgsr_ncc_weight > 0) dm.planar_neighbors = cfg.pgsr_neighbors;
     if (cfg.pgsr_enabled()) {
         for (int i : ds.train_indices) {
-            if (ds.camera_models[i] != int(CameraModelType::PINHOLE) ||
-                ds.camera_distortions[i] != int(CameraDistortionType::None) ||
+            if (!planar_supports_camera((CameraModelType)ds.camera_models[i]) ||
                 (post.any_warp && (post.K_per_camera[i] != 1 ||
                                    (!post.redistort_models.empty() && post.redistort_models[i] >= 0))))
                 throw std::runtime_error(lmsg::pgsr_requirements.get());

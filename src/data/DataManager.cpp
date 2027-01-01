@@ -2858,8 +2858,7 @@ int32_t DataManagerImpl::planar_neighbor_of(int32_t reference, int k, int64_t st
     std::lock_guard<std::mutex> lk(_planar_mu);
     auto eligible = [&](int i) {
         return i >= 0 && i < (int)_camera_models.size() &&
-               _camera_models[i] == int(CameraModelType::PINHOLE) &&
-               _camera_distortions[i] == int(CameraDistortionType::None) &&
+               planar_supports_camera((CameraModelType)_camera_models[i]) &&
                _K_per_camera[i] == 1 && (_redistort_models.empty() || _redistort_models[i] < 0) &&
                !std::binary_search(_held_out.begin(), _held_out.end(), i);
     };
@@ -2879,6 +2878,9 @@ int32_t DataManagerImpl::planar_neighbor_of(int32_t reference, int k, int64_t st
         std::vector<std::pair<float, int32_t>> candidates;
         for (int32_t i : _train_indices) {
             if (i == reference || !eligible(i)) continue;
+            // One launch takes both views, so they share a lens kernel.
+            if (_camera_models[i] != _camera_models[reference] ||
+                _camera_distortions[i] != _camera_distortions[reference]) continue;
             const float* m = &_viewmats[16*_post_offsets[i]];
             float cosine = 0.f, baseline2 = 0.f;
             for (int j = 0; j < 3; ++j) {

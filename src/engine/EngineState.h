@@ -889,7 +889,7 @@ struct EngineState {
     PlanarLoss planar{};
     BufferView<4> planar_raw;
     DeviceVector<float4> planar_plane;
-    DeviceVector<float2> planar_image, planar_other;
+    DeviceVector<float2> planar_image, planar_other, planar_rays;
     DeviceVector<float> planar_totals;
     // The validation views alone, unsplit (engine_set_val_data_manager); null
     // when engine_val_forward reads them from `dm`.

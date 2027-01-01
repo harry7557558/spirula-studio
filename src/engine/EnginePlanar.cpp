@@ -1,3 +1,4 @@
+#include "core/Camera.h"
 #include "data/DataManager.h"
 #include "engine/Engine.h"
 #include "engine/EngineCommon.h"
@@ -11,8 +12,11 @@ PlanarCamera camera_for(const DecodedBatch& batch) {
     PlanarCamera camera{};
     std::memcpy(&camera.intrinsics, batch.intrins.data(), sizeof(camera.intrinsics));
     std::memcpy(camera.rows, batch.viewmats.data(), sizeof(camera.rows));
+    std::memcpy(camera.dist, batch.dist_coeffs.data(), sizeof(camera.dist));
     camera.width = batch.width;
     camera.height = batch.height;
+    camera.model = batch.model;
+    camera.distortion = batch.distortion;
     return camera;
 }
 
@@ -81,7 +85,7 @@ void prepare(const PlanarCamera& camera, BufferView<4> raw, const float4* plane,
     auto& e = engine();
     const auto rgb = e.color_space.image_enabled ? _on_device(PoolSlot::PlanarRaw, raw) : e.gt.rgb;
     planar_prepare(camera, rgb, e.gt.alpha, plane,
-                   e.fwd.render_Ts.data_ptr(), image);
+                   e.fwd.render_Ts.data_ptr(), image, nullptr);
 }
 }
 
@@ -96,7 +100,8 @@ void engine_planar_setup(const DecodedBatch& batch, const DecodedBatch* neighbor
             const auto& b = *neighbor;
             loss.neighbor = camera_for(b);
             relative_pose(loss);
-            set_camera_params(b.width, b.height, "PINHOLE", "NONE",
+            set_camera_params(b.width, b.height, camera_model_to_string(b.model),
+                              camera_distortion_to_string(b.distortion),
                               b.viewmats_view, b.intrins_view, b.dist_coeffs_view);
             set_training_data(b.rgb_view, {}, {}, b.mask_view, true);
             const int64_t pixels = int64_t(b.width)*b.height;
@@ -120,6 +125,10 @@ void engine_planar_setup(const DecodedBatch& batch, const DecodedBatch* neighbor
     loss.plane = e.planar_plane.data_ptr();
     e.planar_image.resize(PoolSlot::PlanarReference, pixels);
     loss.image = e.planar_image.data_ptr();
+    if (loss.reference.distortion != CameraDistortionType::None) {
+        e.planar_rays.resize(PoolSlot::PlanarRays, pixels);
+        loss.rays = e.planar_rays.data_ptr();
+    }
     if (e.color_space.image_enabled) {
         e.planar_raw = _on_device(PoolSlot::PlanarRaw, batch.rgb_view);
     }
@@ -131,7 +140,7 @@ void engine_planar_loss(const EngineStepConfig& cfg) {
     const int64_t pixels = int64_t(loss.reference.width)*loss.reference.height;
     const auto rgb = e.color_space.image_enabled ? e.planar_raw : e.gt.rgb;
     planar_prepare(loss.reference, rgb, e.gt.alpha, loss.plane,
-                   e.fwd.render_Ts.data_ptr(), loss.image);
+                   e.fwd.render_Ts.data_ptr(), loss.image, loss.rays);
     e.planar_totals.resize(PoolSlot::PlanarTotals, 3);
     e.planar_totals.zero();
     loss.totals = e.planar_totals.data_ptr();

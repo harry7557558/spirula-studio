@@ -670,10 +670,11 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
     if (name == "meshing") {
         // c.primitive = "mip";
         c.primitive = "3dgut";
-        c.sh_degree = 0;
-        c.dc_reg = 10.0f;
+        c.sh_degree = 1;
+        c.sb_lobes = 2;
+        // c.dc_reg = 10.0f;
         // c.sh_reg = 10.0f;
-        c.overexposure_reg = 10.0f;
+        // c.overexposure_reg = 10.0f;
         c.background_transparency_suppression = "noise";
         // c.depth_distortion_reg = 0.01f;
         c.floater_suppression = "strong";
@@ -686,6 +687,9 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.median_render_normal_reg_weight = 0.01f;
         c.erank_reg = 0.01f;
         c.erank_reg_s3 = 0.01f;
+        c.pgsr_smooth_weight = 0.0f;
+        c.pgsr_geo_weight = 0.02f;
+        c.pgsr_ncc_weight = 0.1f;
         return true;
     }
     (void)c;
@@ -793,9 +797,11 @@ inline void train_resolve_macros(TrainConfig& c,
         put("calib_warp_grid", c.calib_warp_grid, c.calib_correction == "accurate" ? 15 : 9);
     }
 
+#if 0
     // Lobes take the place of the SH bands unless both are asked for. A
     // resumed run keeps its checkpoint's bands: --sb-lobes there adds lobes.
     if (c.sb_lobes > 0 && c.resume.empty()) put("sh_degree", c.sh_degree, 0);
+#endif
 
     // Linear colour without relative SH steps: SH outruns the DC on dark
     // splats, so it takes the low rate (docs/notes/color-transfer.md).
