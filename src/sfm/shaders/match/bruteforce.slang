@@ -96,6 +96,7 @@ static const uint TT = (DESC_WORDS >= 64) ? 32 : 64;  // trains per shared tile
 [[vk::binding(1)]] RWStructuredBuffer<uint>  norm;   // ||d||^2 per descriptor
 [[vk::binding(2)]] RWStructuredBuffer<uint4> result; // (bestIdx, bestD2, secondD2, 0)
 [[vk::binding(3)]] RWStructuredBuffer<uint>  colPartial;  // numWG * nTrain packed candidates per pair in flight
+[[vk::binding(4)]] StructuredBuffer<uint4>   pairRows;    // match_rows: (dQ, nQuery, dT, nTrain), (outA, -, -, -)
 
 // ||d||^2 for a run of descriptors, once per upload. u0 = first descriptor
 // index, u1 = how many.
@@ -125,31 +126,33 @@ groupshared uint sCol[TT];               // packed (d2 << 6) | localQuery
 // is actually limited by. The row reduction is per query and scans trains in
 // increasing index order either way, so the result is bit-identical.
 
+struct PairArgs { uint dQ, nQuery, dT, nTrain, outA; };
+
 // Row reduction shared by both match entry points; WITH_COLS also feeds the
 // column candidates for the cross-check. match_rows shares no writable state
 // between pairs, so a scoring batch needs no inter-pair barriers at all.
-void matchImpl<let WITH_COLS : bool, let NQ : uint>(uint3 gid, uint3 lid) {
+void matchImpl<let WITH_COLS : bool, let NQ : uint>(PairArgs a, uint wg, uint3 lid) {
     const uint lq = lid.x;
-    const uint q = gid.x * NQ + lq;
-    const bool active = q < nQuery;
+    const uint q = wg * NQ + lq;
+    const bool active = q < a.nQuery;
 
     uint qd[DW];
     [unroll] for (int k = 0; k < DW; k++) qd[k] = 0;  // threads past nQuery never read these
     int nq = 0;
     if (active) {
-        uint qbase = (dQ + q) * uint(DW);
+        uint qbase = (a.dQ + q) * uint(DW);
         [unroll] for (int k = 0; k < DW; k++) qd[k] = desc[qbase + uint(k)];
-        nq = int(norm[dQ + q]);
+        nq = int(norm[a.dQ + q]);
     }
 
     uint best = 0xffffffffu, second = 0xffffffffu, bestIdx = 0xffffffffu;
 
-    for (uint t0 = 0; t0 < nTrain; t0 += TT) {
-        const uint cnt = min(TT, nTrain - t0);
+    for (uint t0 = 0; t0 < a.nTrain; t0 += TT) {
+        const uint cnt = min(TT, a.nTrain - t0);
 
         GroupMemoryBarrierWithGroupSync();  // previous tile fully consumed
         for (uint e = lid.x; e < cnt * uint(DW); e += NQ)
-            sTrain[e] = desc[(dT + t0 + e / uint(DW)) * uint(DW) + (e % uint(DW))];
+            sTrain[e] = desc[(a.dT + t0 + e / uint(DW)) * uint(DW) + (e % uint(DW))];
         if (WITH_COLS)
             for (uint c = lid.x; c < cnt; c += NQ) sCol[c] = 0xffffffffu;
         GroupMemoryBarrierWithGroupSync();  // tile visible to every thread
@@ -160,7 +163,7 @@ void matchImpl<let WITH_COLS : bool, let NQ : uint>(uint3 gid, uint3 lid) {
                 uint dot = 0;
                 [unroll] for (int k = 0; k < DW; k++)
                     dot = udot4add(qd[k], sTrain[c * uint(DW) + uint(k)], dot);
-                uint d2 = uint(nq + int(norm[dT + t0 + c]) - 2 * int(dot));
+                uint d2 = uint(nq + int(norm[a.dT + t0 + c]) - 2 * int(dot));
                 uint j = t0 + c;
                 if (d2 < best) { second = best; best = d2; bestIdx = j; }
                 else if (d2 < second) { second = d2; }
@@ -175,23 +178,28 @@ void matchImpl<let WITH_COLS : bool, let NQ : uint>(uint3 gid, uint3 lid) {
         if (WITH_COLS) {
             GroupMemoryBarrierWithGroupSync();  // sCol complete before it is flushed
             for (uint c = lid.x; c < cnt; c += NQ)
-                colPartial[colBase + gid.x * nTrain + t0 + c] = sCol[c];
+                colPartial[colBase + wg * a.nTrain + t0 + c] = sCol[c];
         }
     }
 
-    if (active) result[outA + q] = uint4(bestIdx, best, second, 0);
+    if (active) result[a.outA + q] = uint4(bestIdx, best, second, 0);
 }
 
 [shader("compute")] [numthreads(64, 1, 1)]
 void match_pair(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    matchImpl<true, TQ>(gid, lid);
+    const PairArgs a = { dQ, nQuery, dT, nTrain, outA };
+    matchImpl<true, TQ>(a, gid.x, lid);
 }
 
 // Row side only: for callers that skip the cross-check (pair-selection
-// scoring). Writes nothing shared between pairs.
+// scoring). Writes nothing shared between pairs, so a whole batch is one
+// dispatch: y picks the pair, x its query block; blocks past nQuery leave.
 [shader("compute")] [numthreads(256, 1, 1)]
 void match_rows(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    matchImpl<false, TQR>(gid, lid);
+    const uint4 r0 = pairRows[2 * gid.y];
+    const PairArgs a = { r0.x, r0.y, r0.z, r0.w, pairRows[2 * gid.y + 1].x };
+    if (gid.x * TQR >= a.nQuery) return;  // uniform per workgroup, before any barrier
+    matchImpl<false, TQR>(a, gid.x, lid);
 }
 
 // Fold the per-workgroup column candidates into the B-side result. Only

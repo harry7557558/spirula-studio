@@ -773,6 +773,7 @@ int cmdSelftest(int argc, char** argv) {
             }
         }
         std::vector<FeatureMatch> ref;
+        uint32_t rowRef = 0;  // ratio test alone, as the row-only kernel counts
         for (uint32_t i = 0; i < fa.count(); i++) {
             long long b1 = -1, b2 = -1;
             uint32_t bj = 0;
@@ -783,6 +784,7 @@ int cmdSelftest(int argc, char** argv) {
             }
             if (b2 >= 0 && (double)b1 >= (double)mo.max_ratio * mo.max_ratio * (double)b2)
                 continue;
+            rowRef++;
             if (bestB[bj] != i) continue;
             ref.push_back({i, bj});
         }
@@ -811,6 +813,109 @@ int cmdSelftest(int argc, char** argv) {
         printf("  matcher cross-check, %zu pairs batched vs one per submit -> %s\n", bp.size(),
                bok ? "ok" : "BAD");
         if (!bok) fails++;
+
+        // The 256-D blob's row-only kernel, the same pairs in one dispatch.
+        MatchOptions ro = mo;
+        ro.cross_check = false;
+        BruteForceMatcher rows(ro), rowAlone(ro);
+        const std::vector<const FeatureSet*> sv{&sets[0], &sets[1], &sets[2]};
+        std::vector<uint32_t> rc, r1;
+        rows.countBatch(sv, bp, 0, 1, rc);  // times a submit: an untimed matcher sends one pair
+        rows.countBatch(sv, bp, 0, bp.size(), rc);
+        bool rok = rc.size() == bp.size() && rc[0] == rowRef;
+        for (size_t k = 0; k < bp.size() && rok; k++) {
+            rowAlone.countBatch(sv, bp, k, k + 1, r1);
+            rok = rc[k] > 0 && r1[0] == rc[k];
+        }
+        printf("  row-only matcher 256-D, %zu pairs batched vs host and alone -> %s\n",
+               bp.size(), rok ? "ok" : "BAD");
+        if (!rok) fails++;
+    }
+
+    // 7c) Row-only matching (pair-selection scoring) runs a chunk as one dispatch;
+    // every pair must match the host, whatever its query-block count.
+    {
+        std::mt19937 rng(99);
+        auto make = [&](uint32_t n, const FeatureSet* base) {
+            FeatureSet f;
+            f.width = f.height = 1000;
+            f.keypoints.resize(n);
+            f.descriptors.resize((size_t)n * 128);
+            for (size_t i = 0; i < f.descriptors.size(); i++) {
+                const int v = base ? base->descriptors[i] + (int)(rng() % 21) - 10 : (int)(rng() % 256);
+                f.descriptors[i] = (uint8_t)std::min(255, std::max(0, v));
+            }
+            return f;
+        };
+        const FeatureSet ra = make(600, nullptr);
+        const std::vector<FeatureSet> sets{ra, make(500, &ra), make(40, &ra), make(3, &ra),
+                                           make(1, &ra)};
+        std::vector<const FeatureSet*> view;
+        for (const FeatureSet& f : sets) view.push_back(&f);
+
+        MatchOptions mo;
+        mo.device = opt.device;
+        mo.cross_check = false;
+        mo.max_num_matches = 0;
+        auto host = [&](uint32_t ia, uint32_t ib) {
+            const FeatureSet &A = sets[ia], &B = sets[ib];
+            std::vector<FeatureMatch> out;
+            for (uint32_t i = 0; i < A.count(); i++) {
+                uint32_t b1 = 0xffffffffu, b2 = 0xffffffffu, bj = 0;
+                for (uint32_t j = 0; j < B.count(); j++) {
+                    uint32_t d = 0;
+                    for (int c = 0; c < 128; c++) {
+                        const int e = (int)A.descriptors[(size_t)i * 128 + c] -
+                                      (int)B.descriptors[(size_t)j * 128 + c];
+                        d += (uint32_t)(e * e);
+                    }
+                    if (d < b1) { b2 = b1; b1 = d; bj = j; }
+                    else if (d < b2) { b2 = d; }
+                }
+                if (b2 != 0xffffffffu && (float)b1 >= mo.max_ratio * mo.max_ratio * (float)b2)
+                    continue;
+                out.push_back({i, bj});
+            }
+            return out;
+        };
+
+        const std::vector<std::pair<uint32_t, uint32_t>> rp{
+            {0, 1}, {1, 0}, {0, 2}, {2, 0}, {1, 2}, {2, 1}, {0, 0}, {3, 0}, {0, 4}, {4, 4}};
+        BruteForceMatcher batched(mo), alone(mo);
+        std::vector<uint32_t> counts, one;
+        std::vector<std::vector<FeatureMatch>> lists;
+        // An untimed matcher sends one pair; timing the largest first lets every
+        // batch below go out whole, so only kMaxRowPairs splits the tiny ones.
+        batched.countBatch(view, rp, 0, 1, counts);
+        batched.countBatch(view, rp, 0, rp.size(), counts);
+        batched.matchBatch(view, rp, 0, rp.size(), lists);
+        bool rok = counts.size() == rp.size() && lists.size() == rp.size();
+        size_t total = 0;
+        for (size_t k = 0; k < rp.size() && rok; k++) {
+            const std::vector<FeatureMatch> ref = host(rp[k].first, rp[k].second);
+            alone.countBatch(view, rp, k, k + 1, one);
+            rok = counts[k] == ref.size() && one[0] == ref.size() && lists[k].size() == ref.size();
+            for (size_t i = 0; i < ref.size() && rok; i++)
+                rok = lists[k][i].idx1 == ref[i].idx1 && lists[k][i].idx2 == ref[i].idx2;
+            total += ref.size();
+        }
+        rok = rok && total > 500;
+        printf("  row-only matcher, %zu pairs in one dispatch vs host: %zu matches -> %s\n",
+               rp.size(), total, rok ? "ok" : "BAD");
+        if (!rok) fails++;
+
+        // More pairs than one dispatch takes: the chunk splits, and no pair is lost.
+        std::vector<std::pair<uint32_t, uint32_t>> many;
+        for (uint32_t k = 0; k < 16500; k++) many.emplace_back(3 + k % 2, 3 + (k / 2) % 2);
+        batched.countBatch(view, many, 0, many.size(), counts);
+        bool mok = counts.size() == many.size();
+        const uint32_t want[4] = {(uint32_t)host(3, 3).size(), (uint32_t)host(4, 3).size(),
+                                  (uint32_t)host(3, 4).size(), (uint32_t)host(4, 4).size()};
+        for (size_t k = 0; k < many.size() && mok; k++)
+            mok = counts[k] == want[(many[k].first - 3) + 2 * (many[k].second - 3)];
+        printf("  row-only matcher, %zu tiny pairs across dispatches -> %s\n", many.size(),
+               mok ? "ok" : "BAD");
+        if (!mok) fails++;
     }
 
     // 7) brute-force matcher: self-match should be (near-)identity
