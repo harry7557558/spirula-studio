@@ -26,7 +26,7 @@ public:
     PositionGpu(const GlobalPositionProblem& p, int device, const std::string& selector)
         : nc_((uint32_t)p.cameras.size()), np_((uint32_t)p.points.size()),
           no_((uint32_t)p.observations.size()), nodes_(nc_ + np_),
-          npr_((uint32_t)p.position_priors.size()), dim_(3 * nodes_), var_dim_(dim_ + no_),
+          npr_((uint32_t)p.position_priors.size()), cam_dim_(3 * nc_), var_dim_(3 * nodes_ + no_),
           metric_scale_(p.metric_scale), free_camera_gauge_(!p.position_priors.empty()),
           anchor_camera_(p.cameras[0]), anchor_log_scale_(p.log_scales[0]) {
         ctx_.init(deviceOnlyOpt(device, selector));
@@ -59,7 +59,7 @@ public:
         std::vector<uint32_t> ranges((size_t)nodes_ + 1, 0);
         std::vector<uint32_t> prior_cameras(std::max(npr_, 1u));
         std::vector<Float4> priors((size_t)std::max(npr_, 1u) * 4);
-        std::vector<uint32_t> prior_ranges((size_t)nodes_ + 1, 0);
+        std::vector<uint32_t> prior_ranges((size_t)nc_ + 1, 0);
         std::vector<float> vars(var_dim_);
         for (uint32_t i = 0; i < nc_; i++) put(vars, 3 * i, (p.cameras[i] - origin_) * inv_scale);
         for (uint32_t i = 0; i < np_; i++) put(vars, 3 * (nc_ + i), (p.points[i] - origin_) * inv_scale);
@@ -116,16 +116,18 @@ public:
         std::vector<uint32_t> prior_cursor = prior_ranges,
                               prior_adjacency(std::max(npr_, 1u));
         for (uint32_t i = 0; i < npr_; i++) prior_adjacency[prior_cursor[prior_cameras[i]]++] = i;
-        const uint32_t reductions = groups(std::max({dim_, no_, npr_}));
+        const uint32_t reductions = groups(std::max({cam_dim_, no_, npr_}));
         std::vector<VkDeviceSize> bytes = {
             (VkDeviceSize)no_ * sizeof(UInt2), (VkDeviceSize)no_ * 2 * sizeof(Float4),
             (VkDeviceSize)var_dim_ * 4, (VkDeviceSize)no_ * sizeof(Float4),
             (VkDeviceSize)no_ * sizeof(Float4), (VkDeviceSize)(nodes_ + 1) * 4,
-            (VkDeviceSize)no_ * 8, (VkDeviceSize)dim_ * 9 * 4,
+            (VkDeviceSize)no_ * 8, (VkDeviceSize)cam_dim_ * 8 * 4,
             (VkDeviceSize)reductions * sizeof(Float4), 2 * sizeof(Float4),
             7 * sizeof(DispatchCommand), (VkDeviceSize)std::max(npr_, 1u) * 4,
             (VkDeviceSize)std::max(npr_, 1u) * 4 * sizeof(Float4),
-            (VkDeviceSize)(nodes_ + 1) * 4, (VkDeviceSize)std::max(npr_, 1u) * 4};
+            (VkDeviceSize)(nc_ + 1) * 4, (VkDeviceSize)std::max(npr_, 1u) * 4,
+            (VkDeviceSize)np_ * 6 * 4, (VkDeviceSize)np_ * 3 * 4,
+            (VkDeviceSize)np_ * 3 * 4, (VkDeviceSize)nc_ * 6 * 4};
         std::vector<VkBuffer> handles;
         for (size_t i = 0; i < bytes.size(); i++) {
             const VkDeviceSize size = bytes[i];
@@ -178,15 +180,17 @@ public:
             Push push = base(); push.f0 = (float)opt.huber;
             dispatch(cb, "gp_linearize", groups(no_), push);
             ctx_.barrier(cb);
+            // Eliminate points into H_pp^-1 before assembling the camera Schur system.
             push.u3 = 0; push.f0 = (float)damping;
-            dispatch(cb, "gp_nodes", nc_, push);
             dispatch(cb, "gp_points", groups(np_), push);
             ctx_.barrier(cb);
+            dispatch(cb, "gp_nodes", nc_, push);
+            ctx_.barrier(cb);
             push.f0 = (float)damping;
-            dispatch(cb, "gp_vector", groups(dim_), push);
+            dispatch(cb, "gp_vector", groups(nc_), push);
             ctx_.barrier(cb);
             push = base(); push.u3 = 0;
-            dispatch(cb, "gp_reduce", groups(dim_), push);
+            dispatch(cb, "gp_reduce", groups(cam_dim_), push);
             ctx_.barrier(cb);
             push.f0 = (float)opt.cg_tolerance;
             dispatch(cb, "gp_cg_scalar", 1, push);
@@ -204,8 +208,9 @@ public:
                 }
                 since++;
                 push = base(); push.u3 = 1; push.f0 = (float)damping;
-                dispatchIndirect(cb, "gp_nodes", 0, push);
-                dispatchIndirect(cb, "gp_points", 1, push);
+                dispatchIndirect(cb, "gp_points", 0, push);
+                ctx_.barrier(cb);
+                dispatchIndirect(cb, "gp_nodes", 1, push);
                 ctx_.barrier(cb);
                 push = base(); push.u3 = 1; push.u5 = 1;
                 dispatchIndirect(cb, "gp_reduce", 2, push);
@@ -229,7 +234,10 @@ public:
             timedSubmit(cb, lead, done);
             cb = ctx_.begin();
             push = base(); push.u3 = 3;
-            dispatch(cb, "gp_vector", groups(dim_), push);
+            dispatch(cb, "gp_vector", groups(nc_), push);
+            push.u3 = 2; push.f0 = (float)damping;
+            dispatch(cb, "gp_points", groups(np_), push);
+            ctx_.barrier(cb);
             push.u3 = 0; push.f0 = (float)damping;
             dispatch(cb, "gp_scale_update", groups(no_), push);
             ctx_.barrier(cb);
@@ -244,7 +252,9 @@ public:
                 const double change = (cost - next_cost) / std::max(cost, 1e-30);
                 cb = ctx_.begin();
                 push = base(); push.u3 = 4;
-                dispatch(cb, "gp_vector", groups(dim_), push);
+                dispatch(cb, "gp_vector", groups(nc_), push);
+                push.u3 = 3;
+                dispatch(cb, "gp_points", groups(np_), push);
                 push.u3 = 1;
                 dispatch(cb, "gp_scale_update", groups(no_), push);
                 ctx_.barrier(cb);
@@ -281,7 +291,7 @@ public:
 
 private:
     static uint32_t groups(uint32_t n) { return (uint32_t)(((uint64_t)n + 63) / 64); }
-    double cgWork() const { return (double)no_ + dim_; }
+    double cgWork() const { return (double)no_ + 3.0 * np_ + cam_dim_; }
     // CG iterations one submit may carry under the driver watchdog.
     int cgSlice(int most) const {
         const int64_t w = budget_.chunk((int64_t)(8 * cgWork()), (int64_t)(most * cgWork()));
@@ -346,7 +356,7 @@ private:
     spirula::SubmitBudget budget_;
     std::vector<GpuBuffer> buffers_;
     std::vector<Float4> parts_;
-    uint32_t nc_, np_, no_, nodes_, npr_, dim_, var_dim_;
+    uint32_t nc_, np_, no_, nodes_, npr_, cam_dim_, var_dim_;
     bool metric_scale_, free_camera_gauge_;
     Vec3 origin_{};
     Vec3 anchor_camera_{};
@@ -366,9 +376,11 @@ GlobalPositionResult solveGlobalPositionGpu(GlobalPositionProblem& p,
         !(cg_tolerance > 0) || !std::isfinite(cg_tolerance))
         throw std::invalid_argument("global positioning: options exceed GPU precision");
     const uint64_t nodes = p.cameras.size() + p.points.size();
-    const uint64_t dim = 3 * nodes;
+    const uint64_t cam_dim = 3 * p.cameras.size();
+    const uint64_t var_dim = 3 * nodes + p.observations.size();
     if (p.observations.size() > UINT32_MAX / 2 || nodes > UINT32_MAX ||
-        dim > UINT32_MAX / 9 || dim + p.observations.size() > UINT32_MAX)
+        cam_dim > UINT32_MAX / 8 || p.points.size() > UINT32_MAX / 6 ||
+        p.cameras.size() > UINT32_MAX / 6 || var_dim > UINT32_MAX)
         throw std::length_error("global positioning: GPU problem exceeds indexing limit");
     PositionGpu solver(p, device, selector);
     return solver.solve(p, options);
