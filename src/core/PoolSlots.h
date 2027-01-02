@@ -329,6 +329,9 @@ enum class SaveClass : uint8_t {
   X(GtAlpha                        , "gt.alpha",                          Pixel    , Never) \
   X(GtStagingU8                    , "gt.staging_u8",                     Pixel    , Never) \
   X(GtStagingU16                   , "gt.staging_u16",                    Pixel    , Never) \
+  X(GtWarpStagingMask              , "gt.warp_staging_mask",              Pixel    , Never) \
+  X(GtWarpStagingDepth             , "gt.warp_staging_depth",             Pixel    , Never) \
+  X(GtWarpStagingNormal            , "gt.warp_staging_normal",            Pixel    , Never) \
   /* ---- camera table ---- */ \
   X(CamViewmats                    , "cam.viewmats",                      Other    , Never) \
   X(CamIntrins                     , "cam.intrins",                       Other    , Never) \

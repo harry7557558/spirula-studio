@@ -810,6 +810,9 @@ static std::map<std::string, float> _engine_train_step_split_warped(
         auto i_src_m_k = _slice_rows(input_source_models, j);
         auto i_src_p_k = _slice_rows(input_source_params, j);
 
+        if (C > 1)
+            stage_warped_training_photo(rgb_k, mask_k, dep_k, nrm_k);
+
         for (int c = 0; c < C; ++c) {
             // The faces of this pass, a run of the K axis at one size. Their
             // POST rows are contiguous because the run is.

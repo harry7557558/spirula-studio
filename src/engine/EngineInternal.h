@@ -58,6 +58,10 @@ void encode_sh_rows(QuantizedTensor<16, 256>& q, const float* rows, int64_t N, i
 // place on the device. Before the first forward of a step that has FPBO off.
 void engine_leave_fused_path();
 
+// Replace host views with device views for one photo's consecutive face passes.
+void stage_warped_training_photo(BufferView<4>& rgb, BufferView<4>& mask,
+                                 BufferView<4>& depth, BufferView<4>& normal);
+
 // --- Raw-pointer image conversion helpers (ImageConvert.cu). ---
 void uint8_image_to_float_raw (const uint8_t*  d_in, float* d_out,
                                int B, int H, int W, int C);

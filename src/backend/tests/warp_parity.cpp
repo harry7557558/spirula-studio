@@ -1,37 +1,15 @@
-// Backend parity tool for the dataset GT warp + byte->float conversion
-// launch APIs (kernels/pixelwise/PixelWise.cuh launch_warp_* + EngineInternal.h raw
-// converters). The SAME source builds under both backends:
-//
-//   CUDA build:   ./warp_parity dump ref.bin
-//   Vulkan build: ./warp_parity compare ref.bin   (per device)
-//
-// Ref format: [nf tight floats].
-//
-// Everything here is deterministic per-pixel math (no atomics), so all
-// outputs live in one tight channel. Both backends run the same canonical
-// slang projection math (CUDA via the 2026.2.1 emission, Vulkan via
-// SPIR-V), so residual differences are fast-math rounding plus isolated
-// boundary pixels: a proj_nav valid-flip or a nearest/floor rounding flip
-// moves a whole sample, so the pass criterion is a small violation
-// fraction rather than a max-error bound. Mask bytes (0/1) are compared
-// through the same channel; a flipped boundary texel counts as one
-// violation.
-//
-// Coverage: all three wide camera models across the distortion tiers
-// (the NONE row also passes null dist_coeffs, the zeros-fallback path),
-// u8/u16 image, u8 mask, u16-ray + f32-linear depth
-// (GT at a different resolution than the intrinsics reference, exercising
-// the sx/sy rescale), u8/f32 normal (with all-zero "no data" sentinel
-// pixels), the equirectangular variants (x-wrap sampling), the re-distort
-// family at two modality resolutions, both branches of the skewed source
-// model and its fold rejection (shaders/camera_source.slang), and the four
-// raw byte->float converters with odd element counts (word-tail handling).
+// warp_parity compare ref.bin compares packed floats. Projection rounding can
+// move a whole sample at an edge, so parity bounds the fraction of violations.
+// warp_parity photo-staging compares repeated and shared uploads byte for byte.
 
 #include <backend/tests/DistortionFixture.h>
 #include <kernels/pixelwise/PixelWise.cuh>
+#include <engine/Engine.h>
 #include <engine/EngineInternal.h>
+#include <engine/EngineState.h>
 #include <core/Tensor.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -139,10 +117,82 @@ static std::vector<float> make_face_intrins(int B, int K, int W, int H, float s)
     return intr;
 }
 
+static int check_photo_staging() {
+    constexpr int H = 23, W = 47, Hm = 13, Wm = 19, Hd = 17, Wd = 25,
+                  Hn = 15, Wn = 31, passes = 2;
+    Rng rng(260729u);
+    const auto rgb8 = rng.bytes(H * W * 3);
+    const auto rgb16 = rng.words(H * W * 3, 65535);
+    auto mask = rng.bytes(Hm * Wm);
+    for (auto& x : mask) x = (x < 180);
+    const auto depth16 = rng.words(Hd * Wd, 5000);
+    const auto depth32 = rng.vec(Hd * Wd, 0.5f, 8.0f);
+    const auto normal8 = rng.bytes(Hn * Wn * 3);
+    const auto normal32 = rng.vec(Hn * Wn * 3, -1.0f, 1.0f);
+    const auto axes = make_axes(1, passes);
+    const float viewmat[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const float dist[kCameraDistortionParams] = {};
+
+    using Bytes = std::vector<uint8_t>;
+    auto warp = [&](int pass, BufferView<4> rgb, BufferView<4> alpha,
+                    BufferView<4> depth, BufferView<4> normal) {
+        const int h = 9 + 4 * pass, w = 11 + 6 * pass;
+        const auto intr = make_face_intrins(1, 1, w, h, 0.7f);
+        set_camera_params(w, h, "PINHOLE", "NONE",
+                          {viewmat, 4, {1, 4, 4}}, {intr.data(), 4, {1, 4}},
+                          {dist, 4, {1, kCameraDistortionParams}});
+        set_training_data_warped("EQUIRECTANGULAR", "NONE", 1, H, W, 1, h, w,
+                                 rgb, alpha, Hm, Wm, depth, Hd, Wd, normal, Hn, Wn,
+                                 true, {}, {}, {}, {}, {axes.data() + 9 * pass, 4, {1, 3, 3}});
+        auto read = [](BufferView<4> v) {
+            Bytes bytes(v.data ? v.bytes() : 0);
+            if (!bytes.empty())
+                backend::memcpy_sync(bytes.data(), v.data, bytes.size(), MemcpyKind::DeviceToHost);
+            return bytes;
+        };
+        const auto& gt = engine().gt;
+        return std::array{read(gt.rgb), read(as_view(gt.alpha)),
+                          read(as_view(gt.depth)), read(as_view(gt.normal))};
+    };
+
+    for (int format = 0; format < 3; ++format) {
+        BufferView<4> rgb = format == 0 ? BufferView<4>(rgb8.data(), 1, {1, H, W, 3})
+                                        : BufferView<4>(rgb16.data(), 2, {1, H, W, 3});
+        BufferView<4> alpha(mask.data(), 1, {1, Hm, Wm, 1});
+        BufferView<4> depth = format == 2 ? BufferView<4>(depth32.data(), 4, {1, Hd, Wd, 1})
+                                          : BufferView<4>(depth16.data(), 2, {1, Hd, Wd, 1});
+        BufferView<4> normal = format == 2 ? BufferView<4>(normal32.data(), 4, {1, Hn, Wn, 3})
+                                           : BufferView<4>(normal8.data(), 1, {1, Hn, Wn, 3});
+        // Reference: pass host views through the unchanged per-pass path.
+        const std::array ref{warp(0, rgb, alpha, depth, normal),
+                             warp(1, rgb, alpha, depth, normal)};
+        stage_warped_training_photo(rgb, alpha, depth, normal);
+        for (int pass = 0; pass < passes; ++pass) {
+            const auto got = warp(pass, rgb, alpha, depth, normal);
+            const char* names[] = {"RGB", "mask", "depth", "normal"};
+            for (size_t i = 0; i < got.size(); ++i) {
+                if (got[i].empty() || got[i] != ref[pass][i]) {
+                    std::fprintf(stderr, "photo-staging: %s bytes differ (format %d, pass %d)\n",
+                                 names[i], format, pass);
+                    return 1;
+                }
+            }
+        }
+    }
+    if (const char* err = backend::last_error()) {
+        std::fprintf(stderr, "backend error: %s\n", err);
+        return 1;
+    }
+    std::puts("warp_parity: photo-staging PASSED (24 byte comparisons)");
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "photo-staging") == 0)
+        return check_photo_staging();
     if (argc != 3 ||
         (std::strcmp(argv[1], "dump") && std::strcmp(argv[1], "compare"))) {
-        std::fprintf(stderr, "usage: %s dump|compare <ref.bin>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s dump|compare <ref.bin> | photo-staging\n", argv[0]);
         return 2;
     }
     const bool dumping = std::strcmp(argv[1], "dump") == 0;
