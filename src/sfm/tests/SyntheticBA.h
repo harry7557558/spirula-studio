@@ -49,7 +49,7 @@ inline void project(uint32_t model, const double* intr, const double p[3], doubl
 }
 
 // nImg cameras on a sphere looking at the origin, nPt points inside it.
-// `groups` is 1 (one shared camera) or nImg (one per image); `rig` > 1 makes
+// `groups` cameras each take a stretch of the images; `rig` > 1 makes
 // each camera a frame of that many members, `rig_mask` of each refined.
 inline BAProblem makeProblem(uint32_t model, uint32_t nImg, uint32_t nPt, uint32_t groups,
                       double noise, uint32_t seed, int nfree = -1, uint32_t rig = 0,
@@ -135,7 +135,7 @@ inline BAProblem makeProblem(uint32_t model, uint32_t nImg, uint32_t nPt, uint32
         const uint32_t nf = model == 9 ? 0u : (uint32_t)(nfree >= 0 ? std::min(nfree, ni) : ni);
         P.groups[g] = {(uint32_t)(ni * g), 0, nf, model};
     }
-    for (uint32_t i = 0; i < nImg; i++) P.image_group[i] = groups == 1 ? 0 : i;
+    for (uint32_t i = 0; i < nImg; i++) P.image_group[i] = i * groups / nImg;
 
     P.num_points = nPt;
     P.points.resize(3 * (size_t)nPt);
@@ -154,7 +154,7 @@ inline BAProblem makeProblem(uint32_t model, uint32_t nImg, uint32_t nPt, uint32
                         rot[9 * (size_t)i + 3 * r + 2] * d[2];
             if (minusZ) pc[2] = -std::fabs(pc[2]);
             double px[2];
-            project(model, &P.intr[(size_t)ni * (groups == 1 ? 0 : i)], pc, px);
+            project(model, &P.intr[(size_t)ni * P.image_group[i]], pc, px);
             if (!std::isfinite(px[0]) || !std::isfinite(px[1])) continue;
             if (std::fabs(px[0]) > 4000 || std::fabs(px[1]) > 4000) continue;
             P.obs_image.push_back(i);

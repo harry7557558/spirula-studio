@@ -202,7 +202,7 @@ public:
                     &bJp_, &bS_, &bG_, &bApp_, &bBp_, &bCost_,
                     &bPosesBak_, &bIntrBak_, &bPointsBak_,
                     &bBp0_, &bJc_, &bRes_,
-                    &bPairEntries_, &bPairChunks_, &bW_, &bYp_, &bY_,
+                    &bPairEntries_, &bPairChunks_, &bTrackTails_, &bW_, &bYp_, &bY_,
                     &bCamRanges_, &bCamObs_, &bCamChunks_, &bCgR_, &bCgZ_, &bCgP_, &bCgSp_,
                     &bCgV_, &bCgB_, &bCgM_, &bCgScal_, &bCgPart_, &bPrecBlocks_,
                     &bPriorRows_, &bPriorCols_, &bPriorErow_, &bPriorBlk_, &bPriorG_,
@@ -251,6 +251,7 @@ public:
         bPointsBak_ = mkReal(3 * (uint64_t)P_.num_points);
         bPairEntries_ = mkUint(std::max<size_t>(P_.pair_entries.size() + tcEnt_.size(), 2));
         bPairChunks_ = mkUint(std::max<size_t>(P_.pair_chunks.size() + tcChk_.size(), 2));
+        bTrackTails_ = mkUint(P_.track_tails.size());
         // S/g are rebuilt from the per-observation Jacobians on every path, so
         // a rejected step needs no snapshot of them -- only Bp, which the
         // point back-substitution overwrites in place.
@@ -318,6 +319,7 @@ public:
                     binds.push_back(rest[c].buf ? rest[c].buf : first->buf);
         binds.push_back(bObs_.buf);  // 69, 70: the fp32 views of obs and residual
         binds.push_back(bRes_.buf);
+        binds.push_back(bTrackTails_.buf);  // 71
         double t_buf = prof_lap();
         ctx_.createDescriptors(binds);
         // Fresh-from-the-driver allocations happen to arrive zeroed; memory
@@ -375,7 +377,8 @@ public:
                 entries.push_back("y_prep");
                 entries.push_back(std::string("schur_pair") + schurSuffix_);
             } else {
-                entries.push_back(std::string("schur_obs") + schurSuffix_);
+                entries.push_back("schur_obs");
+                if (numTrackTails_) entries.push_back(std::string("schur_tail") + schurSuffix_);
             }
         }
         for (const BAProblem::ModelRange& mr : P_.model_ranges) {
@@ -473,6 +476,8 @@ public:
             up.push_back({&bPairEntries_, tcEnt_.data(), tcEnt_.size() * 4});
             up.push_back({&bPairChunks_, tcChk_.data(), tcChk_.size() * 4});
         }
+        if (!P_.track_tails.empty())
+            up.push_back({&bTrackTails_, P_.track_tails.data(), P_.track_tails.size() * 4});
         struct Release {
             std::vector<uint32_t>& a;
             std::vector<uint32_t>& b;
@@ -512,7 +517,8 @@ public:
         if (cpu_) return false;
         for (std::vector<uint32_t>* v :
              {&P_.obs_image, &P_.obs_point, &P_.obs_ranges, &P_.model_obs,
-              &P_.pair_entries, &P_.pair_chunks, &P_.cam_obs, &P_.cam_chunks})
+              &P_.pair_entries, &P_.pair_chunks, &P_.track_tails, &P_.cam_obs,
+              &P_.cam_chunks})
             std::vector<uint32_t>().swap(*v);
         std::vector<uint64_t>().swap(P_.jc_off);
         std::vector<double>().swap(P_.obs_xy);
@@ -864,13 +870,12 @@ private:
         const uint32_t tier = maxDof <= 18 ? 18 : 24;
         bBlk_ = tier * (tier + 1) / 2;
         wide_ = std::max(maxDof, 6u) / 24.0;
-        double t1 = 0, t2 = 0;
+        poseAdds_ = 0;
         for (uint32_t p = 0; p < P_.num_points; p++) {
             const double t = P_.obs_ranges[p + 1] - P_.obs_ranges[p];
-            t1 += t;
-            t2 += t * t;
+            poseAdds_ += 18 * t * (t - 1) + 27 * t;
         }
-        if (t1 > 0) meanTrackT_ = t2 / t1;
+        numTrackTails_ = trackTails(P_, tailAdds_);
     }
 
     static std::string costEntry(const BAProblem::ModelRange& mr) {
@@ -935,7 +940,7 @@ private:
                     break;
                 case SolverSel::Auto:
                     useCG_ = cgOk && (P_.n_dim > kDenseMaxDim || !denseOk || denseMB > budget ||
-                                      cgWork() < 0.5 * denseWork(pairOk, pairEntries));
+                                      cgWork() < denseWork(pairOk, pairEntries));
                     if (!useCG_ && !denseOk)
                         throw std::runtime_error("reduced system too large for the dense solver");
                     break;
@@ -994,6 +999,9 @@ private:
         P_.use_pair_schur = false;
         if ((!useCG_ || haveFallback_) && pairOk) buildPairTables(P_);
         densePath_ = P_.use_pair_schur ? LinSolve::DensePair : LinSolve::DenseObs;
+        P_.track_tails.clear();
+        if ((!useCG_ || haveFallback_) && !P_.use_pair_schur)
+            trackTails(P_, tailAdds_, &P_.track_tails);
         cgAllocated_ = useCG_;
         if (cgAllocated_) {
             buildCamTables(P_);
@@ -1018,21 +1026,20 @@ private:
 
     static constexpr uint32_t kTcMaxDim = 4096;
 
-    // One LM iteration of each path in the budget's units. The dense assembly
-    // is quadratic in track length: a 1068-image capture whose tracks average
-    // 70 observations spent 3.7 s an iteration there, against 0.4 s on CG.
+    // One LM iteration of each path in the budget's units, its dispatches'
+    // latency included: fitted to paired solves (README.md, "Dense or CG").
     double denseWork(bool pair, uint64_t pairEntries) const {
         const double n = P_.n_dim;
         const double schur = pair ? kWPairEntry * wide_ * wide_ * (double)pairEntries
-                                  : kWSchurObs * wide_ * wide_ * meanTrackT_ / kSchurObsT *
-                                        P_.num_obs;
-        return schur + kWFlop * 2 * n * n * n / 3 + kWJac * wide_ * P_.num_obs;
+                                  : kWSchurAdd * (poseAdds_ + tailAdds_);
+        return schur + kWFlop * n * n * n / 3 + 3300 * n + 33 * wide_ * P_.num_obs;
     }
     double cgWork() const {
-        return kWJac * wide_ * P_.num_obs + kWCamDiag * wide_ * wide_ * P_.num_obs +
-               kCgItersGuess * (kWGather + kWScatter) * wide_ * P_.num_obs;
+        const double obs = wide_ * P_.num_obs;
+        return 30 * obs + kCgItersGuess * (1.3e6 + 2.5 * obs);
     }
-    static constexpr double kCgItersGuess = 40;
+    // Above the median of 9, as a solve that takes more loses more on CG.
+    static constexpr double kCgItersGuess = 18;
 
     // device-buffer footprint of a path combination, in MB (mirrors init())
     double estimateMB(bool withDense, bool withCG, bool pairTables, uint64_t pairEntries) const {
@@ -1053,6 +1060,8 @@ private:
             b += packed * rs;
             if (pairTables)
                 b += 8.0 * pairEntries * 1.01 + 6 * no * rs;       // pair entries + Y
+            else
+                b += 8.0 * numTrackTails_;
         }
         if (withCG && tcN_) {
             const double tn = tcN_, tc = tn * (tn + 1) / 2 + 42.0 * P_.num_frames;
@@ -1075,10 +1084,7 @@ private:
     static constexpr double kWLaunch = 2000, kWPoint = 0.25, kWVec = 1, kWImage = 5;
     static constexpr double kWCost = 1.5, kWJac = 5.5, kWDp = 0.6, kWYPrep = 0.3;
     static constexpr double kWCamDiag = 12.7, kWGather = 0.65, kWScatter = 1.2;
-    static constexpr double kWSchurObs = 40, kWPairEntry = 3, kWFlop = 2.6e-3, kWTcSchur = 6;
-    // schur_obs walks the track per observation: kWSchurObs is at the 5.8
-    // observations of that capture's sum t^2 / sum t.
-    static constexpr double kSchurObsT = 5.8;
+    static constexpr double kWSchurAdd = 0.045, kWPairEntry = 3, kWFlop = 2.6e-3, kWTcSchur = 6;
     // Until a submit has been timed, a device is taken to be 64x slower.
     static constexpr double kPriorRate = 1e9 / 64;
 
@@ -1440,8 +1446,11 @@ private:
                        p, atBase);
             } else if (path == LinSolve::DenseObs) {
                 p.u0 = P_.num_obs;
-                launch(std::string("schur_obs") + schurSuffix_, P_.num_obs, 128,
-                       kWSchurObs * wide_ * wide_ * meanTrackT_ / kSchurObsT, p, atBase);
+                launch("schur_obs", P_.num_obs, 128,
+                       kWSchurAdd * poseAdds_ / std::max(1u, P_.num_obs), p, atBase);
+                p.u0 = numTrackTails_;
+                launch(std::string("schur_tail") + schurSuffix_, numTrackTails_, 64,
+                       kWSchurAdd * tailAdds_ / std::max(1u, numTrackTails_), p, atBase);
             }
             if (dense && hasPriors_) {
                 ctx_.barrier(cb_);
@@ -1734,7 +1743,8 @@ private:
     const char* cgSuffix_ = "_w";     // ... and of the CG ones
     uint32_t bBlk_ = kCamBlk;         // per-image B block stride at that tier
     double wide_ = 1;                 // widest camera block over the rig tier's 24
-    double meanTrackT_ = kSchurObsT;  // sum t^2 / sum t over the tracks
+    double poseAdds_ = 0, tailAdds_ = 0;  // atomic adds of schur_obs / schur_tail
+    uint32_t numTrackTails_ = 0;
     SolverStats stats_;
     std::unique_ptr<VkContext> owned_;      // null when running on a shared context
     VkContext& ctx_;
@@ -1809,7 +1819,7 @@ private:
     double segTopWork_ = 0;
     GpuBuffer bBp0_, bJc_, bRes_;
     GpuBuffer bJcX_[kMaxJacChunks - 1], bJpX_[kMaxJacChunks - 1];  // chunks past the first
-    GpuBuffer bPairEntries_, bPairChunks_, bW_, bYp_, bY_;
+    GpuBuffer bPairEntries_, bPairChunks_, bTrackTails_, bW_, bYp_, bY_;
     GpuBuffer bCamRanges_, bCamObs_, bCamChunks_, bCgR_, bCgZ_, bCgP_, bCgSp_;
     GpuBuffer bCgV_, bCgB_, bCgM_, bCgScal_, bCgPart_, bPrecBlocks_;
     // Priors: the assembler, its tables on the device, and the host mirror of

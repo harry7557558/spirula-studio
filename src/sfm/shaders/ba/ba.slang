@@ -60,6 +60,7 @@ static const uint kNoMember = 0xFFFFFFFFu;
 // ---- pair-aggregated Schur tables (see sfm/ba/Problem.h buildPairTables) ----
 [[vk::binding(22)]] StructuredBuffer<uint2> u_pair_entries; // (obs_i, obs_j) per entry
 [[vk::binding(23)]] StructuredBuffer<uint2> u_pair_chunks;  // (offset, count|atomic_flag)
+[[vk::binding(71)]] StructuredBuffer<uint2> u_track_tails;  // (first, last + 1) observation, see trackTails
 [[vk::binding(24)]] RWStructuredBuffer<Real> u_W;           // (9 per point) (App+l)^-1
 [[vk::binding(25)]] RWStructuredBuffer<Real> u_Y;           // (Jp W)^T per obs, [6*o + 2*j + row]
 [[vk::binding(26)]] RWStructuredBuffer<Real> u_y;           // (n_dim) triangular-solve scratch
@@ -370,83 +371,178 @@ void obsCamCols<let MD : int>(uint o, out uint dof, out uint base, out uint cols
     base = u_jc_off[o];
 }
 
-// One thread per observation ("row" i of its point's pair block):
+// The Schur assembly where images share columns (README.md, "Schur assembly"):
 //   S += Jc^T Jc,  g += Jc^T r,  S -= A_up (App+l)^-1 A_up^T,  g -= A_up W Bp
-// Work per thread is linear in the point's track length (one thread per point
-// would be quadratic and can exceed the GPU watchdog on long tracks).
-//
-// The atomic fallback for the Schur assembly: the pair kernel below aggregates
-// the same sums per image pair and needs no atomics, but it requires exclusive
-// column ownership. The (1+lambda) damping of the J^T J diagonal is folded in
-// here exactly as it is there.
-// u0 = num_obs, f0 = lambda_point
-void schurObsImpl<let MD : int>(uint ti) {
-    if (ti >= u0) return;
-    uint p = u_obs_point[ti];
+// schur_obs adds the pose rows, schur_tail the shared member / intrinsics rows.
 
-    // W = (App + lambda)^-1, already inverted per point by point_prep
-    Real W[9];
-    for (int i = 0; i < 9; i++) W[i] = u_W[9 * p + i];
-
-    uint dof_i, jb_i;
-    uint cols_i[MD];
-    obsCamCols<MD>(ti, dof_i, jb_i, cols_i);
-    Real Jci[2 * MD];
-    for (uint a = 0; a < 2 * dof_i; a++) Jci[a] = jcAt(jb_i + a);
+// Pose rows of one observation against the poses at or before it in its track,
+// one thread per observation: a thread per point would be quadratic in the
+// track and can outlast the GPU watchdog. u0 = num_obs, f0 = lambda
+[shader("compute")] [numthreads(128, 1, 1)]
+void schur_obs(uint3 t : SV_DispatchThreadID) {
+    uint oi = t.x + u4;
+    if (oi >= u0) return;
+    uint p = u_obs_point[oi];
+    uint fi = u_image_info[u_obs_image[oi]].x;
+    uint jb_i = u_jc_off[oi];
+    Real Jci[12];
+    for (uint a = 0; a < 12; a++) Jci[a] = jcAt(jb_i + a);
 
     // Y = (Jp_i W)^T, 2x3 stored column-major like u_Jp
     Real Y[6];
-    for (int j = 0; j < 3; j++)
-        for (int row = 0; row < 2; row++)
-            Y[2 * j + row] = jpAt(6 * ti + row) * W[j]
-                           + jpAt(6 * ti + 2 + row) * W[3 + j]
-                           + jpAt(6 * ti + 4 + row) * W[6 + j];
+    for (uint j = 0; j < 3; j++)
+        for (uint row = 0; row < 2; row++)
+            Y[2 * j + row] = jpAt(6 * oi + row) * u_W[9 * p + j]
+                           + jpAt(6 * oi + 2 + row) * u_W[9 * p + 3 + j]
+                           + jpAt(6 * oi + 4 + row) * u_W[9 * p + 6 + j];
 
-    // S += Jc^T Jc (damped diagonal), g += Jc^T r - Jc^T (Y Bp)
-    Real yb0 = Y[0] * u_Bp[3 * p] + Y[2] * u_Bp[3 * p + 1] + Y[4] * u_Bp[3 * p + 2];
-    Real yb1 = Y[1] * u_Bp[3 * p] + Y[3] * u_Bp[3 * p + 1] + Y[5] * u_Bp[3 * p + 2];
-    Real r0 = resAt(2 * ti), r1 = resAt(2 * ti + 1);
-    for (uint a = 0; a < dof_i; a++) {
+    Real r0 = resAt(2 * oi) - (Y[0] * u_Bp[3 * p] + Y[2] * u_Bp[3 * p + 1] + Y[4] * u_Bp[3 * p + 2]);
+    Real r1 = resAt(2 * oi + 1) - (Y[1] * u_Bp[3 * p] + Y[3] * u_Bp[3 * p + 1] + Y[5] * u_Bp[3 * p + 2]);
+    for (uint a = 0; a < 6; a++) {
         for (uint b = 0; b <= a; b++) {
             Real v = Jci[2 * a] * Jci[2 * b] + Jci[2 * a + 1] * Jci[2 * b + 1];
             if (a == b) v = v * (Real(1.0) + Real(f0));
-            if (isfinite(v))
-                atomicAccum(u_S_a, pidx(cols_i[a], cols_i[b]), v);
+            if (isfinite(v)) atomicAccum(u_S_a, pidx(6 * fi + a, 6 * fi + b), v);
         }
-        Real gv = Jci[2 * a] * (r0 - yb0) + Jci[2 * a + 1] * (r1 - yb1);
-        if (isfinite(gv))
-            atomicAccum(u_g_a, cols_i[a], gv);
+        Real gv = Jci[2 * a] * r0 + Jci[2 * a + 1] * r1;
+        if (isfinite(gv)) atomicAccum(u_g_a, 6 * fi + a, gv);
     }
 
-    // S -= Jc_i^T (Jp_i W Jp_j^T) Jc_j over all observations j of the same
-    // point (ordered pairs across threads); only write row >= col
-    uint t0 = u_obs_ranges[p];
     uint t1 = u_obs_ranges[p + 1];
-    for (uint tj = t0; tj < t1; tj++) {
-        uint dof_j, jb_j;
-        uint cols_j[MD];
-        obsCamCols<MD>(tj, dof_j, jb_j, cols_j);
+    for (uint oj = u_obs_ranges[p]; oj < t1; oj++) {
+        uint fj = u_image_info[u_obs_image[oj]].x;
+        if (fj > fi) break;  // a track's frames ascend
         // Q = Y Jp_j^T, 2x2
         Real q00 = Real(0.0), q01 = Real(0.0), q10 = Real(0.0), q11 = Real(0.0);
-        for (int j = 0; j < 3; j++) {
-            Real b0 = jpAt(6 * tj + 2 * j), b1 = jpAt(6 * tj + 2 * j + 1);
+        for (uint j = 0; j < 3; j++) {
+            Real b0 = jpAt(6 * oj + 2 * j), b1 = jpAt(6 * oj + 2 * j + 1);
             q00 = q00 + Y[2 * j] * b0;
             q01 = q01 + Y[2 * j] * b1;
             q10 = q10 + Y[2 * j + 1] * b0;
             q11 = q11 + Y[2 * j + 1] * b1;
         }
-        for (uint a = 0; a < dof_i; a++) {
-            uint row = cols_i[a];
+        uint jb_j = u_jc_off[oj];
+        for (uint a = 0; a < 6; a++) {
             Real z0 = Jci[2 * a] * q00 + Jci[2 * a + 1] * q10;
             Real z1 = Jci[2 * a] * q01 + Jci[2 * a + 1] * q11;
-            for (uint c = 0; c < dof_j; c++) {
-                uint col = cols_j[c];
-                if (row < col) continue;
+            uint at = pidx(6 * fi + a, 6 * fj);
+            for (uint c = 0; c < 6; c++) {
                 Real v = z0 * jcAt(jb_j + 2 * c) + z1 * jcAt(jb_j + 2 * c + 1);
-                if (isfinite(v))
-                    atomicAccum(u_S_a, pidx(row, col), -v);
+                if (fj == fi && c > a) break;
+                if (isfinite(v)) atomicAccum(u_S_a, at + c, -v);
             }
         }
+    }
+}
+
+// The columns of image `img` past its frame's: [member extrinsic | intrinsics].
+void tailCols<let MT : int>(uint img, out uint n, out uint cols[MT]) {
+    uint4 ii = u_image_info[img];
+    uint4 gi = u_group_info[ii.z];
+    n = 0;
+    if (ii.y != kNoMember) {
+        uint4 mi = u_member_info[ii.y];
+        for (uint i = 0; i < mi.z; i++) cols[i] = mi.y + i;
+        n = mi.z;
+    }
+    for (uint i = 0; i < gi.z; i++) cols[n + i] = gi.y + i;
+    n += gi.z;
+}
+
+// T = sum Jt^T Jp over the observations of [range.x, range.y) with img's tail.
+void tailSum<let MT : int>(uint2 range, uint4 ii, uint n, out Real T[3 * MT]) {
+    for (uint i = 0; i < 3 * n; i++) T[i] = Real(0.0);
+    for (uint o = range.x; o < range.y; o++) {
+        uint4 io = u_image_info[u_obs_image[o]];
+        if (io.y != ii.y || io.z != ii.z) continue;
+        uint jb = u_jc_off[o] + 12;
+        Real Jp[6];
+        for (uint k = 0; k < 6; k++) Jp[k] = jpAt(6 * o + k);
+        for (uint a = 0; a < n; a++) {
+            Real j0 = jcAt(jb + 2 * a), j1 = jcAt(jb + 2 * a + 1);
+            for (uint k = 0; k < 3; k++) T[3 * a + k] = T[3 * a + k] + j0 * Jp[2 * k] + j1 * Jp[2 * k + 1];
+        }
+    }
+}
+
+// Shared rows, one thread per tail of a track (sfm/ba/Problem.h trackTails):
+// its observations enter only through T, one add an element for all of them
+// where each pair of them would cost one. u0 = num track tails, f0 = lambda
+void schurTailImpl<let MT : int>(uint e) {
+    if (e >= u0) return;
+    uint2 range = u_track_tails[e];
+    uint p = u_obs_point[range.x];
+    uint4 ii = u_image_info[u_obs_image[range.x]];
+    uint n;
+    uint cols[MT];
+    tailCols<MT>(u_obs_image[range.x], n, cols);
+
+    Real T[3 * MT], V[3 * MT];  // V = T W
+    tailSum<MT>(range, ii, n, T);
+    for (uint a = 0; a < n; a++)
+        for (uint k = 0; k < 3; k++)
+            V[3 * a + k] = T[3 * a] * u_W[9 * p + k] + T[3 * a + 1] * u_W[9 * p + 3 + k]
+                         + T[3 * a + 2] * u_W[9 * p + 6 + k];
+
+    // Own block and gradient.
+    for (uint a = 0; a < n; a++) {
+        Real acc[MT];  // row a of sum Jt^T Jt - T W T^T
+        for (uint b = 0; b <= a; b++)
+            acc[b] = -(V[3 * a] * T[3 * b] + V[3 * a + 1] * T[3 * b + 1] + V[3 * a + 2] * T[3 * b + 2]);
+        Real gv = -(V[3 * a] * u_Bp[3 * p] + V[3 * a + 1] * u_Bp[3 * p + 1] + V[3 * a + 2] * u_Bp[3 * p + 2]);
+        for (uint o = range.x; o < range.y; o++) {
+            uint4 io = u_image_info[u_obs_image[o]];
+            if (io.y != ii.y || io.z != ii.z) continue;
+            uint jb = u_jc_off[o] + 12;
+            Real j0 = jcAt(jb + 2 * a), j1 = jcAt(jb + 2 * a + 1);
+            gv = gv + j0 * resAt(2 * o) + j1 * resAt(2 * o + 1);
+            for (uint b = 0; b <= a; b++) {
+                Real v = j0 * jcAt(jb + 2 * b) + j1 * jcAt(jb + 2 * b + 1);
+                acc[b] = acc[b] + (a == b ? v * (Real(1.0) + Real(f0)) : v);
+            }
+        }
+        if (isfinite(gv)) atomicAccum(u_g_a, cols[a], gv);
+        for (uint b = 0; b <= a; b++)
+            if (isfinite(acc[b])) atomicAccum(u_S_a, pidx(cols[a], cols[b]), acc[b]);
+    }
+
+    // Against every pose of the track: element = d Jh, d = [own] Jt - V Jp^T.
+    uint t1 = u_obs_ranges[p + 1];
+    for (uint o = u_obs_ranges[p]; o < t1; o++) {
+        uint4 io = u_image_info[u_obs_image[o]];
+        bool own = io.y == ii.y && io.z == ii.z;
+        uint jb = u_jc_off[o];
+        Real Jp[6];
+        for (uint k = 0; k < 6; k++) Jp[k] = jpAt(6 * o + k);
+        for (uint a = 0; a < n; a++) {
+            Real d0 = -(V[3 * a] * Jp[0] + V[3 * a + 1] * Jp[2] + V[3 * a + 2] * Jp[4]);
+            Real d1 = -(V[3 * a] * Jp[1] + V[3 * a + 1] * Jp[3] + V[3 * a + 2] * Jp[5]);
+            if (own) {
+                d0 = d0 + jcAt(jb + 12 + 2 * a);
+                d1 = d1 + jcAt(jb + 12 + 2 * a + 1);
+            }
+            uint at = pidx(cols[a], 6 * io.x);
+            for (uint c = 0; c < 6; c++) {
+                Real v = d0 * jcAt(jb + 2 * c) + d1 * jcAt(jb + 2 * c + 1);
+                if (isfinite(v)) atomicAccum(u_S_a, at + c, v);
+            }
+        }
+    }
+
+    // Against the track's tails before this one: each pair is one thread's.
+    for (uint q = e; q > 0 && u_obs_point[u_track_tails[q - 1].x] == p; q--) {
+        uint2 other = u_track_tails[q - 1];
+        uint m;
+        uint ocols[MT];
+        tailCols<MT>(u_obs_image[other.x], m, ocols);
+        tailSum<MT>(other, u_image_info[u_obs_image[other.x]], m, T);
+        for (uint a = 0; a < n; a++)
+            for (uint b = 0; b < m; b++) {
+                Real v = V[3 * a] * T[3 * b] + V[3 * a + 1] * T[3 * b + 1] + V[3 * a + 2] * T[3 * b + 2];
+                uint R = cols[a], C = ocols[b];
+                if (R == C) v = v * Real(2.0);  // both orders of the pair land here
+                if (isfinite(v)) atomicAccum(u_S_a, pidx(max(R, C), min(R, C)), -v);
+            }
     }
 }
 
@@ -752,14 +848,14 @@ void intr_update(uint3 t : SV_DispatchThreadID) {
 // the tier that fits the problem's max camera dof (sfm/ba/Solver.h).
 // =====================================================================
 
-[shader("compute")] [numthreads(128, 1, 1)]
-void schur_obs_c(uint3 t : SV_DispatchThreadID) { schurObsImpl<kDofCompact>(t.x + u4); }
-[shader("compute")] [numthreads(128, 1, 1)]
-void schur_obs_m(uint3 t : SV_DispatchThreadID) { schurObsImpl<kDofMid>(t.x + u4); }
-[shader("compute")] [numthreads(128, 1, 1)]
-void schur_obs_w(uint3 t : SV_DispatchThreadID) { schurObsImpl<kDofWide>(t.x + u4); }
-[shader("compute")] [numthreads(128, 1, 1)]
-void schur_obs_x(uint3 t : SV_DispatchThreadID) { schurObsImpl<kDofRig>(t.x + u4); }
+[shader("compute")] [numthreads(64, 1, 1)]
+void schur_tail_c(uint3 t : SV_DispatchThreadID) { schurTailImpl<kDofCompact - 6>(t.x + u4); }
+[shader("compute")] [numthreads(64, 1, 1)]
+void schur_tail_m(uint3 t : SV_DispatchThreadID) { schurTailImpl<kDofMid - 6>(t.x + u4); }
+[shader("compute")] [numthreads(64, 1, 1)]
+void schur_tail_w(uint3 t : SV_DispatchThreadID) { schurTailImpl<kDofWide - 6>(t.x + u4); }
+[shader("compute")] [numthreads(64, 1, 1)]
+void schur_tail_x(uint3 t : SV_DispatchThreadID) { schurTailImpl<kDofRig - 6>(t.x + u4); }
 
 [shader("compute")] [numthreads(kPairWg, 1, 1)]
 void schur_pair_c(uint3 wg : SV_GroupID, uint gi : SV_GroupIndex) { schurPairImpl<kDofCompact>(wg.x + u4, gi); }

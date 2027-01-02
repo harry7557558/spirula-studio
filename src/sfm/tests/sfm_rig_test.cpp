@@ -62,9 +62,9 @@ SolverOptions baseOptions(RealCfg real, int device, bool cg) {
 
 // One assembly and one step, device against host, then the whole solve.
 void testParity(uint32_t model, uint32_t rig, bool rig_free, bool cg, RealCfg real, int device,
-                double tol, uint32_t rig_mask = kExtAll) {
-    const BAProblem base = synth::makeProblem(model, 9, 120, 1, 0.2, 40 + model + 3 * rig, -1,
-                                              rig, rig_free, rig_mask);
+                double tol, uint32_t rig_mask = kExtAll, uint32_t groups = 1) {
+    const BAProblem base = synth::makeProblem(model, 9, 120, groups, 0.2, 40 + model + 3 * rig,
+                                              -1, rig, rig_free, rig_mask);
     char name[96];
     const char* path = cg ? "cg" : "dense";
 
@@ -80,11 +80,11 @@ void testParity(uint32_t model, uint32_t rig, bool rig_free, bool cg, RealCfg re
         BundleSolver sc(Pc, oc);
         sc.init();
         sc.debugAssemble(1e-2f);
-        snprintf(name, sizeof name, "S   model=%u rig=%u%s mask=%x", model, rig,
-                 rig && !rig_free ? " held" : "", rig_mask);
+        snprintf(name, sizeof name, "S   model=%u rig=%u%s mask=%x groups=%u", model, rig,
+                 rig && !rig_free ? " held" : "", rig_mask, groups);
         report(name, relMax(sg.debugPackedS(), sc.debugPackedS()), tol);
-        snprintf(name, sizeof name, "g   model=%u rig=%u%s mask=%x", model, rig,
-                 rig && !rig_free ? " held" : "", rig_mask);
+        snprintf(name, sizeof name, "g   model=%u rig=%u%s mask=%x groups=%u", model, rig,
+                 rig && !rig_free ? " held" : "", rig_mask, groups);
         report(name, relMax(sg.debugG(), sc.debugG()), tol);
     }
 
@@ -375,6 +375,9 @@ int run(int argc, char** argv) {
     // The rig-free problem still takes the plain kernels.
     testParity(3, 0, true, false, got, device, tol);
     testParity(3, 0, true, true, got, device, tol);
+    // Tracks that pass from one shared camera to another.
+    for (uint32_t rig : {0u, 2u})
+        testParity(3, rig, true, false, got, device, tol, kExtAll, 2);
 
     testPairSources();
     testRigAlignment();

@@ -14,9 +14,11 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/Env.h"
@@ -136,6 +138,10 @@ struct BAProblem {
     std::vector<uint32_t> pair_chunks;   // 2 per chunk: offset, count|flag
     uint32_t num_pair_chunks = 0;
     bool use_pair_schur = false;
+
+    // schur_tail's threads (trackTails): the (first, last + 1) observation
+    // of every distinct tail of each track, grouped by track.
+    std::vector<uint32_t> track_tails;
 
     // observations grouped by image (CSR), for the CG path's per-camera
     // kernels; built on demand by buildCamTables. cam_chunks splits each
@@ -375,6 +381,42 @@ inline void finalizeTables(BAProblem& P) {
     P.jc_total = acc;
     // note: the packed-triangle 32-bit limit (n_dim <~ 65k) applies only to
     // the dense solver and is checked when that path is selected
+}
+
+// Counts the distinct tails (the columns an image owns past its pose) of every
+// track, and schur_tail's atomic adds over them. Writes their table
+// (BAProblem::track_tails) when `out` is given.
+inline uint32_t trackTails(const BAProblem& P, double& adds,
+                           std::vector<uint32_t>* out = nullptr) {
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> ids;
+    std::vector<uint32_t> tail(P.num_images), dof;
+    for (uint32_t i = 0; i < P.num_images; i++) {
+        const auto [it, fresh] =
+            ids.try_emplace({P.image_member[i], P.image_group[i]}, (uint32_t)dof.size());
+        if (fresh) dof.push_back(P.memberFree(i) + P.groups[P.image_group[i]].n_intr);
+        tail[i] = it->second;
+    }
+    uint32_t count = 0;
+    adds = 0;
+    if (out) out->clear();
+    std::vector<uint32_t> last(dof.size(), 0);  // one past a tail's latest entry
+    for (uint32_t p = 0; p < P.num_points; p++) {
+        const uint32_t t0 = P.obs_ranges[p], t1 = P.obs_ranges[p + 1], track = count;
+        double before = 0;
+        for (uint32_t o = t0; o < t1; o++) {
+            const uint32_t k = tail[P.obs_image[o]];
+            const double n = dof[k];
+            if (n == 0) continue;
+            if (last[k] <= track) {
+                last[k] = ++count;
+                adds += n * (n + 3) / 2 + 6 * n * (t1 - t0) + n * before;
+                before += n;
+                if (out) out->insert(out->end(), {o, o});
+            }
+            if (out) (*out)[2 * (size_t)last[k] - 1] = o + 1;
+        }
+    }
+    return count;
 }
 
 // Build the pair-aggregated Schur tables (see BAProblem). Requires exclusive

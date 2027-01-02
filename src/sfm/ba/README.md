@@ -220,7 +220,7 @@ a 12580-image capture: on a 12 GB card its 51M-observation solves then stayed
 on the device (29 s, against 148 s on the host), and only the last, at 53.8M,
 still went to the host.
 
-### Schur assembly (pair-aggregated)
+### Schur assembly
 
 The Schur products `S -= A_up (App+l)^-1 A_up^T` are accumulated per unordered
 *image pair*: when every image owns its intrinsics group, each element of S
@@ -229,12 +229,9 @@ contributions of all points seen by both cameras in registers and writes its
 `dof_i x dof_j` block back with plain read-modify-writes -- no atomics.
 `sfm/ba/Problem.h` builds the per-pair `(obs_i, obs_j)` entry lists host-side (a
 counting sort by pair key); pairs with more than 1024 entries are split into
-chunks that fall back to atomic accumulation, as does the whole kernel when
-groups are shared between images (`--shared-intrinsics`), when the entry list
-would be unreasonably large, or when it would not fit the VRAM budget
-(`schur_obs`, one thread per observation -- the entry lists and `Y` are the
-only memory the pair path costs, so it degrades to the atomic kernel rather
-than to CG). A prepass (`point_prep`/`y_prep`) caches `W = (App+l)^-1` per
+chunks that fall back to atomic accumulation. The entry lists and `Y` are the
+only memory the pair path costs, so a problem they do not fit takes the atomic
+kernels below rather than CG. A prepass (`point_prep`/`y_prep`) caches `W = (App+l)^-1` per
 point and `Y` per observation, so the pair kernel is a dot-product sweep over
 its staged blocks. This replaced a per-observation kernel issuing ~45 global
 atomics per obs pair and was worth 3-6x on the Schur stage alone.
@@ -243,11 +240,44 @@ The `S += Jc^T Jc` / `g += Jc^T r` accumulation is folded into the same
 kernels: a diagonal pair's entries are exactly the observations of that camera,
 so the diagonal-pair workgroup sums the blocks from the stored `Jc` and
 residual (folding in the `(1+lambda)` damping, so no separate `damp_S` pass
-exists), and `schur_obs` does the same per observation. Keeping it out of the
+exists), and the atomic kernels do the same. Keeping it out of the
 Jacobian kernel matters enormously for the emulated `df` config, where atomics
 are CAS loops: ~63 per obs onto ~50 hot addresses per camera made the Jacobian
 kernel ~9x slower than the same kernel with atomics removed (measured);
 float/double use native atomic-add hardware and barely noticed.
+
+When images share columns (one camera for a folder, a rig's refined members),
+when the entry list would be unreasonably large, or when it would not fit, two
+atomic kernels assemble S instead, and their cost is the number of adds they
+make (about 0.045 ns each on an RTX 5070 at fp64):
+
+- `schur_obs`, one thread per observation: the rows of its pose against the
+  poses at or before it in its track, 36 adds per pair of observations.
+- `schur_tail`, one thread per distinct *tail* of a track (`trackTails`;
+  a tail is the member and intrinsics columns of an image): all of a track's
+  observations by one camera enter the shared rows through the 3-column sum
+  `T = sum Jt^T Jp`, so the tail's own block is one add per element for the
+  whole track, `-T W T^T`, and its rows against the track's poses 6 per column
+  and observation. Two tails of one track meet once, in the later one's thread;
+  a column they share doubles on the diagonal.
+
+One kernel used to do both with every pair of observations writing its full
+block. On 8-parameter shared intrinsics that is 150 adds per pair, 114 of them
+to the few shared rows. Per assembly, same cost to ten digits at every LM
+iteration (RTX 5070, fp64; T is `sum t^2 / sum t` over the tracks):
+
+| capture | images | T | one kernel | split |
+|---|---|---|---|---|
+| garden, one camera | 185 | 10 | 58 ms | 12 ms |
+| kitchen, one camera | 279 | 20 | 95 ms | 29 ms |
+| dual-fisheye rig, all refined | 418 | 8 | 81 ms | 29 ms |
+| slow sideways drift (synthetic) | 250 | 64 | 93 ms | 11 ms |
+
+Mapping garden went from 15.0 s to 8.3 s, its BA solves from 9.9 s to 3.0 s,
+with the same 702 LM iterations and the same pose AUC. A rig mapped with its
+intrinsics and extrinsics held has no shared rows, so it gains little (10.2 s of
+solves to 9.4 s). Copying the other pose's `Jc` to a local array and summing the
+own block in registers before one write made `schur_obs` 40% slower.
 
 ### Groupshared budget
 
@@ -453,12 +483,8 @@ stays linear in observations. Preprocessing also skips the pair-table sort (3.6 
 there). Solver selection and the dense fallback are VRAM-aware: the budget
 is `--vram-budget` (default 90% of the device-local heap); GPU `auto` picks
 dense for small problems, CG when the dense estimate exceeds the budget,
-`n_dim > 8192`, or CG's estimated iteration costs under half the dense one's.
-That last test is about track length: the dense assembly is quadratic in it
-(`schur_obs` walks the track per observation), CG linear. A 1068-image
-capture of a robot drifting slowly through one module, 70 observations per
-track by `sum t^2 / sum t`, spent 3.7 s an iteration in `schur_obs` alone and
-59 s a solve; on CG it is 6.3 s, to the same final cost. With `--cg-fallback on` (or `auto`, which enables it only
+`n_dim > 8192`, or CG's estimated iteration costs less than the dense one's
+(next section). With `--cg-fallback on` (or `auto`, which enables it only
 when dense+CG together fit in half the budget) the dense machinery is kept
 allocated; a truncated-CG step is kept if it still lowered the cost, and
 only a cost-raising capped solve is re-solved densely from the reused
@@ -478,6 +504,31 @@ floored at 1e-8, which is still Gauss-Newton to eight digits, and a CG solve
 that stops before its first step counts as a failed step (damping up) rather
 than a zero one. The block-Jacobi factor floors a pivot under 1e-10 of its
 block's largest diagonal and decouples it, where it used to cascade to NaN.
+
+### Dense or CG
+
+`auto` compares one LM iteration of each (`denseWork`, `cgWork`): assembly adds,
+the `n_dim^3 / 3` factorization and a per-column latency for dense; for CG, 18
+iterations of about 1.3 ms plus its per-observation work. The constants are
+fitted to 641 problems of 2 to 1984 images solved both ways on an RTX 5070:
+bundle adjustments from five mapping runs (one camera, four cameras, two
+dual-fisheye rigs), 22 finished models with perturbed poses, and four synthetic
+sets with 40- to 70-image tracks.
+
+| rule | time lost against the faster of the two, of 103 s |
+|---|---|
+| this one | 1.8 s |
+| the previous one (CG under half the dense estimate) | 4.3 s |
+| always dense | 36.4 s |
+| always CG | 88.0 s |
+
+With tracks of ordinary length and about 10 CG iterations the two cost the same
+around 2300 unknowns: dense is 2-20x faster under 100 images, CG 2-13x faster
+past 7000 unknowns. Long tracks move the crossover down. How many iterations CG
+will need cannot be known beforehand (median 9, 5-16 for most, up to 54); the
+guess sits above the median because the solves that need more lose more, and 16
+to 20 score within 0.7 s of each other. The rule was fitted and scored on the
+same problems, and its weights are one GPU's.
 
 ### Host fallback (`--real cpu`)
 
@@ -616,8 +667,8 @@ it cuts at barriers, splits the big per-observation, per-chunk and per-tile
 launches into ranges (push constant `u4`), and reads the CG convergence flag
 back at each cut so a converged loop stops recording. The cost model is
 per-kernel weights measured on the RTX 5070 at fp64; since other devices differ
-per kernel (df `schur_obs` on a 2-CU iGPU costs 21x its weight, because its
-CAS atomics contend), each big kernel's first launch on a device is a 1/32-budget
+per kernel (df `schur_obs`, before its split, cost 21x its weight on a 2-CU iGPU,
+because its CAS atomics contend), each big kernel's first launch on a device is a 1/32-budget
 range timed alone, and its weight is rescaled by what it took.
 
 On a 22042-image capture (29.5 M observations, CG) the unsplit iterations were
