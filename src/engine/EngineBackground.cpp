@@ -396,7 +396,9 @@ void _engine_background_skybox_backward(const AppearanceChainParams& p,
     if (n == 0) return;
     float* v_params = DevicePool::global().acquire<float>(
         sv ? PoolSlot::EngBgSkyVSv : PoolSlot::EngBgSkyVSh, (size_t)n);
-    backend::memset_async(v_params, 0, n * sizeof(float), backend::kDefaultStream);
+    // Once a step: split_batch runs its photos one at a time and adds them up.
+    if (!engine().optim.skip_grad_zero)
+        backend::memset_async(v_params, 0, n * sizeof(float), backend::kDefaultStream);
     if (p.bg != AppearanceBg::Image) return;
 
     const int C_batch = (int)engine().camera.num;
@@ -474,7 +476,7 @@ static void _engine_background_sv_optim_step(int step, const BackgroundStepConfi
             _flat_fnd(v_sv + r.first, r.count), _flat_fnd(bg.sv_g1.data_ptr() + r.first, r.count),
             _flat_fnd(bg.sv_g2.data_ptr() + r.first, r.count), r.lr, step + 1, no_per_splat_steps,
             /*l2_reg=*/0.0f, /*l2_reg_offset=*/0.0f, SbOptimCells{},
-            /*grad_scale=*/1.0f, /*zero_grad=*/false);
+            engine().optim.grad_scale, /*zero_grad=*/false);
     }
 }
 
@@ -511,7 +513,7 @@ void engine_background_optim_step(int step, const BackgroundStepConfig& cfg) {
             _sh_slice_fnd(bg.sh_g2.data_ptr(),           1),
             cfg.lr_dc, adam_step, no_per_splat_steps,
             /*l2_reg=*/0.0f, /*l2_reg_offset=*/0.0f, SbOptimCells{},
-            /*grad_scale=*/1.0f, /*zero_grad=*/false);
+            engine().optim.grad_scale, /*zero_grad=*/false);
     }
     if (n > 1 && cfg.lr_sh > 0.0f) {
         fused_adam_step(
@@ -522,7 +524,7 @@ void engine_background_optim_step(int step, const BackgroundStepConfig& cfg) {
             _sh_slice_fnd(bg.sh_g2.data_ptr() + 1,       n - 1),
             cfg.lr_sh, adam_step, no_per_splat_steps,
             /*l2_reg=*/0.0f, /*l2_reg_offset=*/0.0f, SbOptimCells{},
-            /*grad_scale=*/1.0f, /*zero_grad=*/false);
+            engine().optim.grad_scale, /*zero_grad=*/false);
     }
 }
 
