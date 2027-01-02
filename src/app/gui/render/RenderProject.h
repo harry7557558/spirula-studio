@@ -64,6 +64,7 @@ constexpr int kNumPointStyles = 4;
 // How one model is drawn. Each field means something for one kind only.
 struct SourceStyle {
     PointStyle point_style = PointStyle::Circle;
+    float camera_opacity = 1.0f;
     float camera_scale = 1.0f;         // dataset camera markers, relative to the automatic size
     float point_px = 3.0f;              // screen styles, pixels at 1080 lines
     bool subpixel = false;            // legacy projects keep the one-pixel floor
@@ -158,6 +159,7 @@ void transition_defaults(Transition t, float param[2], float colour[3], bool& ca
 bool parse_transition_value(std::string text, double fps, double low, double high, double& value);
 // A float as its shortest decimal: 0.35 rather than 0.3499999940395355.
 double shortest_decimal(float value);
+double shortest_percent(float fraction);
 void shot_defaults(Shot& s);
 void exit_defaults(ShotExit& e);
 

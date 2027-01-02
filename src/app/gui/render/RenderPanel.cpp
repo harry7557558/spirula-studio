@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 
@@ -1016,7 +1017,7 @@ void RenderSession::begin_precision(unsigned id, double value) {
     _precision_focus = true;
 }
 
-bool RenderSession::precision_field(double& value, double fps, double low, double high) {
+bool RenderSession::precision_field(double& value, double fps, double low, double high, bool percent) {
     if (_precision_focus) ImGui::SetKeyboardFocusHere();
     const bool enter = ui::InputTextRaw("##precision", &_precision_text,
         ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
@@ -1025,9 +1026,10 @@ bool RenderSession::precision_field(double& value, double fps, double low, doubl
     _precision_focus = false;
     double parsed = 0;
     std::string entry = _precision_text;
-    if (high == (double)std::numeric_limits<float>::max()) {
+    const bool unbounded = high == (double)std::numeric_limits<float>::max();
+    if (unbounded || percent) {
         if (!entry.empty() && entry.back() == '%') entry.pop_back();
-        else if (entry.size() >= 2 && entry.compare(entry.size() - 2, 2, "px") == 0)
+        else if (unbounded && entry.size() >= 2 && entry.compare(entry.size() - 2, 2, "px") == 0)
             entry.resize(entry.size() - 2);
         while (!entry.empty() && entry.back() == ' ') entry.pop_back();
     }
@@ -1056,7 +1058,7 @@ bool RenderSession::transition_slider(const char* id, double& value, double lo, 
     const auto widget = ImGui::GetID(id);
     if (_precision_id == widget) {
         ImGui::PushID(id);
-        const bool changed = precision_field(value, fps, low, high);
+        const bool changed = precision_field(value, fps, low, high, std::strstr(fmt, "%%") != nullptr);
         ImGui::PopID();
         return changed;
     }
@@ -1556,6 +1558,14 @@ void RenderSession::draw_effects_section(float full) {
                         project_changed();
                     }
                     ui::help_on_hover(msg::point_camera_size_help);
+                    ImGui::SetNextItemWidth(w);
+                    ::gui::form_label(msg::point_camera_opacity.get());
+                    double opacity = shortest_percent(y.camera_opacity);
+                    if (transition_slider("##camera_opacity", opacity, 0, 100, "%.5g%%", 100, 0, 100, 0)) {
+                        y.camera_opacity = (float)(opacity / 100.0);
+                        project_changed();
+                    }
+                    ui::help_on_hover(msg::point_camera_opacity_help);
                 }
             }
         } else if (look->kind == SourceView::Mesh) {

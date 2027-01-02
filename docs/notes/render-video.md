@@ -645,6 +645,7 @@ earlier 3×4 matrix. The transform places the model in the project frame.
 | `sphere_radius` | `0.004` | `sphere` points: share of the scene's size |
 | `cameras` | `false` | A reconstruction's own cameras |
 | `camera_scale` | `1` | Their size, times the automatic one: 0.1 to 10 |
+| `camera_opacity` | `1` | Camera marker opacity in preview and export, from 0 (invisible) to 1 (opaque). Keep `cameras` on and keyframe this value to fade the markers. |
 | `shade`, `flat`, `colour` | `true`, `false`, `true` | Meshes |
 | `sh_degree` | `-1` | Splats: -1 is all the file has |
 | `primitive` | automatic | Splats: a `--primitive` name, e.g. `3dgut` |

@@ -218,7 +218,7 @@ void main() {
     if (clipped ||
         length(px - gl_FragCoord.xy) > 0.05 * min(u_vp.x, u_vp.y)) discard;
     if (u_dash > 0.0 && fract(v_dash / u_dash) > 0.55) discard;
-    frag = vec4(clip_colour(v_col.rgb, v_world), u_alpha);
+    frag = vec4(clip_colour(v_col.rgb, v_world) * v_col.a, u_alpha * v_col.a);
 }
 )";
 
@@ -1345,7 +1345,12 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
     // Camera frusta (aux = offset): bright border/anchor range, then the
     // dimmed interior gridlines of wide (dome/globe) cameras. a_delta is in
     // offset units -> u_dscale = the live frustum scale.
-    if (show_cams && _num_cam_verts > 0) {
+    if (show_cams && _num_cam_verts > 0 && st.camera_opacity > 0.0f) {
+        if (st.camera_opacity < 1.0f) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+        }
         float fs = _base_cam_size * std::max(frustum_scale, 1e-3f);
         glx::Uniform1f(_u_scale, fs);
         glx::Uniform1f(_u_dscale, fs);
@@ -1353,7 +1358,7 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
         auto colour = [&](const float rgb[3], bool dim) {
             float c[3];
             line_ink(_light, rgb, dim, c);
-            glx::Uniform4f(_u_color, c[0], c[1], c[2], 1.0f);
+            glx::Uniform4f(_u_color, c[0], c[1], c[2], st.camera_opacity);
         };
         // Selected first, in a colour the frusta are not already drawn in:
         // theirs is orange, which is what a selected POINT is tinted.
@@ -1375,6 +1380,10 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
         for (const CamGroup& g : _cam_groups) {
             colour(g.rgb, g.dim);
             glDrawArrays(GL_LINES, (GLint)g.first, (GLsizei)g.count);
+        }
+        if (st.camera_opacity < 1.0f) {
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
         }
     }
 
