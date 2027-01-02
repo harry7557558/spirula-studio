@@ -88,7 +88,8 @@ upload per 10M SH2 splats.
 ### Large models
 
 A splat file is streamed into its slot rather than read whole:
-`read_splat_ply_chunks` hands `SplatViewer` 2^18 splats at a time, and
+`read_splat_ply_chunks` hands `SplatViewer` 2^17 splats at a time, reading
+the next block while they upload, and
 `engine_scene_begin_3dgs` / `engine_scene_upload_3dgs` place each run, packed
 SH included. Of the means only the stride `scene_extent` samples is kept, so
 the frame is the one a whole read would give. A 50M-splat SH3 file is 11.8 GB
