@@ -135,6 +135,7 @@ void RenderSession::close(bool switching) {
     _pick_target = _pick_waiting = false;
     if (_panel) _panel->set_interactor(nullptr);
     _panel = nullptr;
+    _pv_settle = 0.0;
     _pool.clear(_frames);
     _pool.base.clear();
     _frames.destroy_gl();
@@ -142,7 +143,8 @@ void RenderSession::close(bool switching) {
 }
 
 bool RenderSession::animating() const {
-    return (uses_model_pool() && _pool.waiting && !_status_err) || _playing || _flying || _job.state != Job::Idle || _frames.busy() || _pick_waiting ||
+    return _pv_settle > 0.0 || (uses_model_pool() && _pool.waiting && !_status_err) ||
+           _playing || _flying || _job.state != Job::Idle || _frames.busy() || _pick_waiting ||
            (autofocus(_project) && !_track.done());
 }
 
@@ -348,13 +350,13 @@ void RenderSession::reset_history() {
 
 void RenderSession::commit_history() {
     if (!_have_project || _hist.empty()) return;
-    const std::string cur = project_to_json(_project);
-    if (cur == _hist[(size_t)_head].json) return;
     // Mid-gesture: a drag is one step, taken when it lets go; so is a key or
     // stick held to steer the camera's picture.
     if (ImGui::IsAnyItemActive() || _xform.active() || _drag_key >= 0 || _scrubbing ||
         _pv_frame >= ImGui::GetFrameCount() - 1)
         return;
+    const std::string cur = project_to_json(_project);
+    if (cur == _hist[(size_t)_head].json) return;
     const Msg* label = change_label(_hist[(size_t)_head].json, cur);
     _hist.resize((size_t)_head + 1);
     _hist.push_back(Step{cur, label, _src_uid});
@@ -2173,6 +2175,15 @@ void RenderSession::request_preview() {
     const RenderProject* preview = &_project;
     int W = _preview_w, H = _preview_h;
     if (W <= 0 || H <= 0) preview_size(px(420.0f), px(240.0f), W, H);
+    // Keep the pane and output sizes intact. The size in the preview key
+    // requests the original resolution again once navigation settles.
+    if (_pv_settle > 0.0) {
+        const double scale = std::sqrt((960.0 * 540.0) / ((double)W * H));
+        if (scale < 1.0) {
+            W = std::max(32, (int)std::lround(W * scale));
+            H = std::max(18, (int)std::lround(H * scale));
+        }
+    }
     if (_solo >= 0 && ((_solo_edit && _time != _solo_time) ||
                        _solo >= (int)_project.sources.size() || !uses_model_pool()))
         solo_model(-1);
@@ -2219,6 +2230,9 @@ void RenderSession::request_preview() {
         f.sharp = sharp_dioptres(_project.dof, cam.lens);
     }
     _frames.request(f);
+    // Points and meshes are ready now. Avoid presenting the previous pose
+    // for another UI frame, without waiting on asynchronous splat workers.
+    if (_pv_settle > 0.0 && f.views.empty()) _frames.poll(0.0);
 }
 
 
@@ -2274,6 +2288,8 @@ void RenderSession::finish_pick(const double at[3]) {
 void RenderSession::poll() {
     if (!_panel) return;
     if (!_have_project) new_project();
+    if (_playing || _preview_mode != PreviewMode::Through || ImGui::GetTime() >= _pv_settle)
+        _pv_settle = 0.0;
     if (_fly_block_key && !ImGui::IsKeyDown((ImGuiKey)_fly_block_key)) _fly_block_key = 0;
     _sel.resize(_project.keys.size(), 0);
 

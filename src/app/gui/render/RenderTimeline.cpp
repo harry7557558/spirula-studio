@@ -925,6 +925,7 @@ void RenderSession::steer_preview(bool hovered, bool active) {
         update_aim(key, _project.up);
     }
     project_changed();
+    if (_preview_mode == PreviewMode::Through) _pv_settle = ImGui::GetTime() + 0.15;
     // The picture follows the key it steers.
     _time = key_visit(k);
 }

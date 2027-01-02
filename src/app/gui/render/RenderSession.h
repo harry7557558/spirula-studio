@@ -420,6 +420,7 @@ private:
     NavCamera _pv_cam;
     int _pv_key = -1;
     int _pv_frame = -1;
+    double _pv_settle = 0.0;
     // A press that stopped playback, which steers nothing until let go.
     bool _pv_hold = false;
     // The gamepad is the picture's while the pointer was last over it rather
