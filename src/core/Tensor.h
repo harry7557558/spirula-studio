@@ -1847,4 +1847,16 @@ public:
         if constexpr (BITS == 8) return (uint32_t)(uint8_t)qf;
         else                     return (uint32_t)(uint16_t)qf;
     }
+
+    // encode_v without its libm calls (roundf, fminf, fmaxf), for bulk encoding
+    // on the host. Same code for every input: NaN gives 0, and ties round up
+    // without adding 0.5f, which would carry values just below one.
+    static inline void encode_v_host(uint8_t* packed_ptr, int64_t idx, float v, float2 mm) {
+        const float range = std::max(1e-30f, mm.y - mm.x);
+        const float qf = std::min(std::max(0.0f, kQMax * (v - mm.x) / range), kQMax);
+        const int whole = (int)qf;
+        const int code = whole + (qf - (float)whole >= 0.5f);
+        if constexpr (BITS == 8) packed_ptr[idx] = (uint8_t)code;
+        else reinterpret_cast<uint16_t*>(packed_ptr)[idx] = (uint16_t)code;
+    }
 };

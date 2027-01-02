@@ -91,15 +91,17 @@ void check_encoder(int64_t n, int k, bool fpbo) {
     std::normal_distribution<float> g(0.f, 0.5f);
     std::vector<float> rows((size_t)(n * k * 3));
     for (auto& v : rows) v = g(rng);
-    if (!fpbo && rows.size() >= 768) {
+    const size_t block = fpbo ? (size_t)k * 3 * 256 : 256;
+    if (rows.size() >= 3 * block) {
         const float high = QuantizedTensor<BITS, 256>::kQMax;
-        std::fill_n(rows.begin(), 256, -3.0f);
-        std::fill_n(rows.begin() + 256, 256, 0.0f);
-        rows[257] = high;
-        rows[258] = std::nextafter(0.5f, 0.0f);
-        rows[259] = 0.5f;
-        rows[260] = std::nextafter(0.5f, 1.0f);
-        rows[261] = high - 0.5f;
+        std::fill_n(rows.begin(), block, -3.0f);
+        float* ties = rows.data() + block;
+        std::fill_n(ties, block, 0.0f);
+        ties[1] = high;
+        ties[2] = std::nextafter(0.5f, 0.0f);
+        ties[3] = 0.5f;
+        ties[4] = std::nextafter(0.5f, 1.0f);
+        ties[5] = high - 0.5f;
     }
     const ShQuantAddr a = sh_quant_addr((uint32_t)k, fpbo ? 0 : 256);
     QuantizedTensor<BITS, 256> q;
