@@ -791,7 +791,8 @@ private:
     float batch_task_fraction(double& remaining);
     double batch_task_elapsed() const;
     ProgressClock _batch_queue_clock, _batch_task_clock;
-    ProgressClock _train_clock, _eval_clock;
+    ProgressClock _train_clock, _eval_clock, _sky_clock;
+    int _sky_stage = -1;   // the one _sky_clock times
     double tick_train_clock(TrainRunner::Phase phase, const spirula::TrainerProgress& p);
     int _batch_clock_task = -1;
     // The row the running task belongs to, null when nothing is running.

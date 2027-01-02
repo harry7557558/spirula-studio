@@ -14,6 +14,7 @@
 #include "data/SceneTransform.h"
 #include "app/EvalMetrics.h"
 #include "checkpoint/Adapt.h"
+#include "checkpoint/BackgroundExport.h"
 #include "checkpoint/Resume.h"
 #include "data/ResolutionSchedule.h"
 #include "core/HostMemory.h"
@@ -23,9 +24,12 @@
 #include "config/TrainConfigJson.h"
 #include "core/ColorSpace.h"
 #include "core/ImageFile.h"
+#include "core/Parallel.h"
 #include "i18n/catalog/Log.h"
 #include "data/CameraMath.h"
 #include "data/ImageProbe.h"
+#include "data/MaskClasses.h"
+#include "data/SkyCache.h"
 #include "data/RandomPoints.h"
 #include "data/StereoSeeds.h"
 #include "data/ScenePartition.h"
@@ -49,6 +53,7 @@
 #include <algorithm>
 #include <climits>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <condition_variable>
@@ -126,6 +131,11 @@ static LpipsHooks& lpips_hooks() {
     return hooks;
 }
 
+static std::function<std::unique_ptr<SkyFinder>()>& sky_finder_hook() {
+    static std::function<std::unique_ptr<SkyFinder>()> make;
+    return make;
+}
+void set_sky_finder(std::function<std::unique_ptr<SkyFinder>()> make) { sky_finder_hook() = std::move(make); }
 void set_lpips_hooks(LpipsHooks hooks) { lpips_hooks() = std::move(hooks); }
 
 bool lpips_wanted(const TrainConfig& cfg) {
@@ -1317,6 +1327,141 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
     dm.segment_rgb = train_mask_preserves_background(cfg);
 }
 
+// What the skybox starts from, stacked from the photos and kept as
+// sky_prior.png in the run folder. Empty when off, or resuming a trained sky.
+skyprior::Result TrainerSession::build_sky_prior(const fs::path& out_dir) {
+    const bool masked = has_mask && !ds.mask_filenames.empty();
+    // Unset, three-class masks have to be there, not only asked for.
+    if (!train_background_from_photos(cfg) || !cfg.resume.empty() ||
+        (!cfg.background_from_photos && !masked))
+        return {};
+    skyprior::Params p;
+    p.y_up = cfg.background_export_y_up;
+    using Stage = skyprior::Params::Stage;
+    std::string model, identity;
+    p.progress = [this, &model](Stage stage, int done, int total) {
+        if (done == 0) {
+            sky_photos_done = 0;
+            sky_photos_stage = (int)stage;
+            if (stage == Stage::Search) log(lfmt(lmsg::sky_finder_using, {(long long)total, model}));
+            else if (total > 0)
+                log(lfmt(stage == Stage::More ? lmsg::sky_prior_more : lmsg::sky_prior_building, {(long long)total}));
+        }
+        sky_photos_total = total;
+        for (int was = sky_photos_done; was < done && !sky_photos_done.compare_exchange_weak(was, done);) {}
+        return !skip_sky_photos && !stop_requested;
+    };
+    if (masked) {
+        const bool both = train_mask_is_segment_and_ignore(cfg);
+        const uint8_t out = train_mask_preserves_background(cfg) ? 2 : 0;
+        p.mask_class = [both, out, flip = cfg.flip_mask](uint8_t v) -> uint8_t {
+            const uint8_t c = decode_mask_byte(v, both);
+            if (c == 2) return 2;
+            const bool kept = (c != 0) != flip;
+            return kept ? 1 : both ? 0 : out;
+        };
+    }
+    std::unique_ptr<SkyFinder> finder;
+    const bool unmasked = !masked || std::any_of(ds.train_indices.begin(), ds.train_indices.end(), [&](auto i) {
+        return (size_t)i >= ds.mask_filenames.size() || ds.mask_filenames[(size_t)i].empty();
+    });
+    if (cfg.background_find_sky && unmasked && sky_finder_hook()) {
+        finder = sky_finder_hook()();
+        if (!finder->installed(model, identity)) {
+            finder.reset();
+            log(lmsg::sky_finder_missing.get());
+        }
+    }
+    const fs::path png = out_dir / "sky_prior.png";
+    auto write_png = [&](const skyprior::Result& r) {
+        return stbi_write_png(png.string().c_str(), r.width, r.height, 3, r.rgb.data(), r.width * 3) != 0;
+    };
+    const std::string key = skycache::key(ds, cfg.data, p, identity);
+    skyprior::Result kept;
+    if (skycache::load(cfg.data, key, kept)) {
+        log(lmsg::sky_prior_reused.get());
+        write_png(kept);
+        return kept;
+    }
+    bool finder_failed = false;
+    if (finder) {
+        std::string error;
+        if (finder->open(error)) {
+            p.find_sky = [&finder, &finder_failed, this](const uint8_t* rgba, int w, int h, std::vector<uint8_t>& sky) {
+                std::string why;
+                const bool ok = finder->find(rgba, w, h, sky, why);
+                if (!ok) {
+                    finder_failed = true;
+                    log(lfmt(lmsg::sky_finder_failed, {why}));
+                }
+                return ok;
+            };
+        } else {
+            finder_failed = true;
+            log(lfmt(lmsg::sky_finder_failed, {error}));
+        }
+    }
+    const skyprior::Result r =
+        skyprior::build(ds, (fs::path(cfg.data) / cfg.image_dir).lexically_normal().string(), p);
+    sky_photos_total = 0;
+    sky_photos_done = 0;
+    if (r.rgb.empty()) {
+        if (skip_sky_photos) log(lmsg::sky_prior_skipped.get());
+        return r;
+    }
+    if (write_png(r) && !finder_failed) skycache::store(cfg.data, key, r, png);
+    char seen[16], agree[16], secs[16];
+    // Rounded down, so 100 means all of it.
+    std::snprintf(seen, sizeof seen, "%.1f", std::floor(1000.0 * r.seen + 1e-6) / 10);
+    std::snprintf(agree, sizeof agree, "%.2f", r.agreement);
+    std::snprintf(secs, sizeof secs, "%.0f", r.seconds);
+    log(lfmt(lmsg::sky_prior_built, {(long long)r.images, (long long)r.left_out, seen, agree, secs}));
+    if (r.sky_seen > 0)
+        log(lfmt(lmsg::sky_prior_sky_first, {(long long)r.sky_found, (long long)std::lround(100 * r.sky_seen)}));
+    return r;
+}
+
+void TrainerSession::adopt_checkpoint_background() {
+    if (cfg.resume.empty()) return;
+    ckpt::Skybox sky;
+    int transfer = 0;
+    bool linear = false;
+    if (!ckpt::load_skybox(cfg.resume, sky, transfer, linear)) return;
+    cfg.background_mode = "skybox";
+    if (sky.format == ckpt::Skybox::Format::Sv) {
+        cfg.background_skybox_format = sv_format_name(sky.sv_version);
+        cfg.background_sv_cells = sky.size;
+    } else {
+        cfg.background_skybox_format = "sh";
+        cfg.background_sh_degree = sky.size;
+    }
+}
+
+// Decodes training masks only until one marks a segment.
+bool TrainerSession::masks_mark_segments() const {
+    if (std::count(alpha_images.begin(), alpha_images.end(), 1) > 0) return true;
+    const bool both = train_mask_is_segment_and_ignore(cfg);
+    std::atomic<bool> found{false};
+    std::atomic<size_t> next{0};
+    const unsigned workers = (unsigned)spirula::omp_threads();
+    spirula::parallel_for((int64_t)workers, [&](int64_t, int64_t) {
+        for (size_t k; !found && (k = next++) < ds.train_indices.size();) {
+            const size_t i = (size_t)ds.train_indices[k];
+            if (i < ds.mask_filenames.size() && !ds.mask_filenames[i].empty() &&
+                mask_has_segment(ds.mask_filenames[i], both, cfg.flip_mask))
+                found = true;
+        }
+    }, workers);
+    return found;
+}
+
+void TrainerSession::settle_background() {
+    const std::string draw = train_background_suppression(cfg);
+    if (cfg.background_mode != "skybox" || draw == "none" || masks_mark_segments()) return;
+    cfg.background_transparency_suppression = "none";
+    log(lfmt(lmsg::sky_suppression_off_empty, {draw}));
+}
+
 bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
                                         const fs::path& dir) {
     if (!roi || !cfg.roi_mask_pixels) return false;
@@ -1810,6 +1955,8 @@ void TrainerSession::setup_engine() {
 }
 
 void TrainerSession::setup_engine_steps() {
+    adopt_checkpoint_background();
+    settle_background();
 #ifndef SS_BACKEND_VULKAN
     check_cuda_runtime();
 #endif
@@ -1905,11 +2052,17 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_color(cfg.background_color.data(),
                                      (int)color.splat_transfer,
                                      color.splat_linear);
-    else if (cfg.background_mode == "skybox" && sv_version_of(cfg.background_skybox_format) >= 0)
-        engine_init_background_sv(cfg.background_sv_cells,
-                                  sv_version_of(cfg.background_skybox_format),
-                                  (int)color.splat_transfer, color.splat_linear);
-    else if (cfg.background_mode == "skybox")
+    else if (cfg.background_mode == "skybox" && sv_version_of(cfg.background_skybox_format) >= 0) {
+        const int cells = cfg.background_sv_cells;
+        const skyprior::Result sky = build_sky_prior(out_dir);
+        std::vector<float> colors;
+        if (!sky.rgb.empty())
+            colors = skyprior::colors_along(sky, sv_seed_params(cells).data(), cells,
+                                            (int)color.splat_transfer, color.splat_linear);
+        engine_init_background_sv(cells, sv_version_of(cfg.background_skybox_format),
+                                  (int)color.splat_transfer, color.splat_linear,
+                                  colors.empty() ? nullptr : colors.data());
+    } else if (cfg.background_mode == "skybox")
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
                                   color.splat_linear);
@@ -2191,16 +2344,6 @@ void TrainerSession::restore_checkpoint() {
             e.what());
     }
     if (adapted) remove_tree(tmp);
-    int bg_deg = 0, bg_cells = 0, bg_version = 0;
-    if (engine_has_background_sh(&bg_deg)) {
-        cfg.background_mode = "skybox";
-        cfg.background_skybox_format = "sh";
-        cfg.background_sh_degree = bg_deg;
-    } else if (engine_has_background_sv(&bg_cells, &bg_version)) {
-        cfg.background_mode = "skybox";
-        cfg.background_skybox_format = sv_format_name(bg_version);
-        cfg.background_sv_cells = bg_cells;
-    }
     log(lfmt(lmsg::resumed_from, {r.tar_path.string(), (long long)start_step}));
 }
 

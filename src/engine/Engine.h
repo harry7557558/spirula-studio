@@ -332,11 +332,11 @@ void engine_init_background_color(const float color[3], int splat_transfer,
 void engine_init_background_sh(
     int sh_degree, int splat_transfer, bool splat_is_linear);
 bool engine_has_background_sh(int* out_degree = nullptr);
-// Skybox = a spherical Voronoi softmax over `cells` cells, seeded mid-grey on a
-// Fibonacci sphere; Adam updates sites, sharpness and colors at their own rates.
-// `version` picks the logit (sv_version_of in core/SphericalVoronoi.h).
+// Skybox = a spherical Voronoi softmax over `cells` cells on a Fibonacci sphere,
+// coloured `colors` [cells,3] (null: mid-grey); Adam updates sites, sharpness and
+// colors. `version` picks the logit (sv_version_of in core/SphericalVoronoi.h).
 void engine_init_background_sv(int cells, int version, int splat_transfer,
-                               bool splat_is_linear);
+                               bool splat_is_linear, const float* colors = nullptr);
 bool engine_has_background_sv(int* out_cells = nullptr, int* out_version = nullptr);
 
 // Per-iter values for the next forward_3dgs blend. The loss scale pair is the

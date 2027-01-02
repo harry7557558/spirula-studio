@@ -905,6 +905,14 @@ void GuiApp::draw_train_controls() {
             ui::TextColored(kDim, msg::parsing_dataset);
             break;
         case TrainRunner::Phase::Preparing: {
+            if (spirula::TrainerSession* s = _runner.session(); s && s->sky_photos_total > 0) {
+                ui::TextColoredWrapped(kDim, msg::building_sky_photos);
+                ImGui::BeginDisabled(s->skip_sky_photos);
+                if (ui::Button(msg::skip_sky_photos, ImVec2(-px(8.0f), px(32.0f)))) s->skip_sky_photos = true;
+                ImGui::EndDisabled();
+                ui::help_on_hover(msg::skip_sky_photos_help);
+                break;
+            }
             const std::string fetching = _runner.fetch_line();
             if (fetching.empty()) ui::TextColored(kDim, msg::preparing_engine);
             else ui::TextColoredWrappedRaw(kDim, fetching);
@@ -1135,6 +1143,9 @@ void GuiApp::draw_status_strip() {
     spirula::TrainerProgress p = _runner.latest_progress();
     const double now = progress_now();
     if (ph != TrainRunner::Phase::Evaluating) _eval_clock = ProgressClock{};
+    const spirula::TrainerSession* s = _runner.session();
+    const int sky_total = ph == TrainRunner::Phase::Preparing && s ? s->sky_photos_total.load() : 0;
+    if (sky_total <= 0) _sky_clock = ProgressClock{};
     const double elapsed = tick_train_clock(ph, p);
     if (ph == TrainRunner::Phase::Training && p.total_steps > 0) {
         ui::ProgressBar(_train_clock.fraction(), ImVec2(-8, 0), msg::status_step,
@@ -1154,6 +1165,17 @@ void GuiApp::draw_status_strip() {
         ImGui::SameLine();
         ui::TextDisabled(msg::status_explore);
         draw_timing_link();
+    } else if (sky_total > 0) {
+        using Stage = skyprior::Params::Stage;
+        const int done = s->sky_photos_done, stage = s->sky_photos_stage;
+        if (stage != _sky_stage) _sky_clock = ProgressClock{};
+        _sky_stage = stage;
+        if (!_sky_clock.started()) _sky_clock.start(now);
+        const Msg& what = stage == (int)Stage::Search ? msg::status_sky_search
+                        : stage == (int)Stage::More   ? msg::status_sky_more : msg::status_sky_photos;
+        _sky_clock.work(now, std::clamp((double)done / sky_total, 0.0, 1.0));
+        timed_progress_bar(_sky_clock, spirula::i18n::format(what,
+                           {done, sky_total, (int)(_sky_clock.fraction() * 100.0f)}).c_str(), -8);
     } else if (ph == TrainRunner::Phase::Preparing) {
         const std::string fetching = _runner.fetch_line();
         const float frac = _runner.fetch_progress();

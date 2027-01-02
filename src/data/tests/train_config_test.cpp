@@ -255,6 +255,29 @@ static void background_options() {
               "a saved background_mode from before the split still loads");
     }
 
+    for (const char* mode : {"black", "color", "skybox"})
+        for (const char* mask : {"off", "ignore", "segment", "segment_and_ignore"}) {
+            TrainConfig c;
+            c.background_mode = mode;
+            c.background_transparency_suppression = "random";
+            c.mask_mode = mask;
+            const bool kept = c.background_mode == "black" || train_mask_applies_alpha_loss(c);
+            check((train_background_suppression(c) == "random") == kept,
+                  "a color or skybox drops the transparency draw unless masks cut out segments");
+        }
+
+    for (const char* mask : {"auto", "off", "ignore", "segment", "segment_and_ignore"}) {
+        TrainConfig c;
+        c.background_mode = "skybox";
+        c.mask_mode = mask;
+        check(train_background_from_photos(c) == (c.mask_mode == "segment_and_ignore"),
+              "unset, a skybox starts from the photos only with three-class masks");
+        for (bool on : {false, true}) {
+            c.background_from_photos = on;
+            check(train_background_from_photos(c) == on, "background_from_photos: an explicit value wins");
+        }
+    }
+
     cfg.mask_mode = "ignore";
     cfg.preserve_background = true;
     check(!train_mask_preserves_background(cfg), "preserve_background: no effect in ignore mode");

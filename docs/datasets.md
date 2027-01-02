@@ -291,7 +291,8 @@ ignored pixels -- so half-transparent splats cost more; a segment keeps
 more gently. In `ignore` mode or with masks off nothing is a segment, so the
 draw would hide a `color` or `skybox` everywhere: there the draw is ignored,
 with a warning in the log, and the GUI hides the option. With `black` it always
-applies. Under a draw with segments, `color` and `black` train alike unless
+applies. A `skybox` also turns the draw off, with a line in the log, when no
+mask marks a segment anywhere. Under a draw with segments, `color` and `black` train alike unless
 `preserve_background` is on or images carry alpha, which is composited onto the
 color; a `skybox` still trains on the segments. The viewer has no mask: `rgb`
 shows the draw as flat grey, or `background_mode` when the run trains segments,

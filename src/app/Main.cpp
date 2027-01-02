@@ -27,6 +27,7 @@
 #endif
 #ifdef SS_HAVE_LPIPS
 #include "app/EvalLpips.h"
+#include "app/SkyFinder.h"
 #endif
 #ifdef SS_TOOL_SAM
 #include "app/InferenceWorkerDevices.h"
@@ -393,6 +394,7 @@ int main(int argc, char** argv) {
 #endif
 #ifdef SS_HAVE_LPIPS
     spirula::install_eval_lpips();
+    spirula::install_sky_finder();
 #endif
     app::install_weights_lookup();
 
@@ -462,7 +464,7 @@ int main(int argc, char** argv) {
     }
 
 #ifdef SS_TOOL_GUI
-    return run_gui(argc, argv);
+    return finish_tool(run_gui(argc, argv));
 #else
     std::fprintf(stderr, "%s\n\n", cmsg::err_no_gui.get());
     print_usage();
