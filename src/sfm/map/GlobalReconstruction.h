@@ -42,6 +42,7 @@ struct GlobalReconstructionOptions {
     double max_initial_angle = 0.017453292519943295;
     double min_triangulation_angle = 0.02617993877991494;
     double gravity_sigma_radians = 0.017453292519943295;
+    double imu_gravity_sigma_radians = 0.08726646259971647;  // ~5 deg for raw per-frame IMU up
     size_t min_gravity_votes = 3;
 };
 
@@ -91,7 +92,8 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
     if (features.size() != n || camera_ids.size() != n ||
         !(opt.max_initial_angle > 0 && opt.max_initial_angle <= 1.5707963267948966) ||
         !(opt.min_triangulation_angle >= 0 && opt.min_triangulation_angle <= 3.141592653589793) ||
-        !(opt.gravity_sigma_radians > 0 && std::isfinite(opt.gravity_sigma_radians)))
+        !(opt.gravity_sigma_radians > 0 && std::isfinite(opt.gravity_sigma_radians)) ||
+        !(opt.imu_gravity_sigma_radians > 0 && std::isfinite(opt.imu_gravity_sigma_radians)))
         throw std::invalid_argument("global reconstruction: invalid inputs");
     double reported_work = 0;
     auto report = [&](double work) {
@@ -151,9 +153,13 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
     if (opt.rotation_priors && rotation.gravity_weight > 0 && !rotation.gravity) {
         for (uint32_t i = 0; i < n; i++) {
             Vec3 u;
-            if (!opt.rotation_priors->declaredUp(i, u)) continue;
+            double sigma = opt.gravity_sigma_radians;
+            if (!opt.rotation_priors->declaredUp(i, u)) {
+                if (!opt.rotation_priors->gravityUp(i, u)) continue;
+                sigma = opt.imu_gravity_sigma_radians;
+            }
             if (!rotation_average_detail::finiteVec3(u) || !(u.norm() > 1e-12)) continue;
-            gravity.push_back({i, u.normalized(), opt.gravity_sigma_radians});
+            gravity.push_back({i, u.normalized(), sigma});
         }
         if (gravity.size() >= opt.min_gravity_votes) {
             rotation.gravity = &gravity;

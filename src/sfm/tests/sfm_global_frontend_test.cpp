@@ -119,6 +119,102 @@ static bool checkUnknownFocal(const RelativeViewOptions& relative) {
            std::abs(models[0].cameras.at(1).focal() / truth.focal() - 1) < 0.05;
 }
 
+static bool checkGravityUpFallback(const MatchesDatabase& db,
+                                   const std::vector<FeatureSet>& features,
+                                   const std::vector<Pose>& poses,
+                                   const std::vector<Camera>& cameras,
+                                   const RelativeViewOptions& relative) {
+    const uint32_t n = (uint32_t)poses.size();
+    const Vec3 up_w = mul(angleAxisToRotation({0.35, -0.25, 0.1}), Vec3{0, 0, 1}).normalized();
+    const Vec3 bad_up_w = mul(angleAxisToRotation({0.45, 0.0, 0.0}), up_w).normalized();
+    struct UpSource : PriorSource {
+        std::vector<std::pair<bool, Vec3>> declared, imu;
+        bool has(uint32_t i) const override {
+            return (i < declared.size() && declared[i].first) || (i < imu.size() && imu[i].first);
+        }
+        bool relativeRotation(uint32_t, uint32_t, Mat3&, double&) const override { return false; }
+        std::vector<uint32_t> neighbours(uint32_t) const override { return {}; }
+        bool declaredUp(uint32_t i, Vec3& u) const override {
+            if (i >= declared.size() || !declared[i].first) return false;
+            u = declared[i].second;
+            return true;
+        }
+        bool gravityUp(uint32_t i, Vec3& u) const override {
+            if (i >= imu.size() || !imu[i].first) return false;
+            u = imu[i].second;
+            return true;
+        }
+        PosePriors factors(const std::vector<PosedImage>&) override { return {}; }
+    };
+    auto maxTiltDeg = [&](const Reconstruction& m) {
+        double worst = 0.0;
+        for (uint32_t i = 0; i < n; i++) {
+            const Vec3 expected = mul(poses[i].R, up_w);
+            const Vec3 got = mul(transpose(m.images.at(i).pose.R), expected);
+            worst = std::max(worst, std::acos(std::clamp(got.z, -1.0, 1.0)) * 180.0 / M_PI);
+        }
+        return worst;
+    };
+    const std::vector<uint32_t> ids(n, 1);
+    const std::map<uint32_t, Camera> groups{{1, cameras[0]}};
+    auto run = [&](const UpSource& src, GlobalReconstructionStats& st) {
+        GlobalReconstructionOptions opt;
+        opt.relative = relative;
+        opt.rotation_priors = &src;
+        return buildGlobalReconstructions(db, features, ids, groups, {1}, opt, st);
+    };
+
+    // gravityUp alone aligns a tilted component and rejects a 20 deg outlier.
+    UpSource imu_only;
+    imu_only.imu.resize(n);
+    for (uint32_t i = 0; i < n; i++)
+        imu_only.imu[i] = {true, mul(poses[i].R, i == n - 1 ? bad_up_w : up_w)};
+    GlobalReconstructionStats st1;
+    const auto m1 = run(imu_only, st1);
+    if (m1.size() != 1 || st1.gravity_components != 1 || st1.gravity_priors != n - 1 ||
+        maxTiltDeg(m1[0]) > 0.5)
+        return false;
+
+    // declaredUp wins over gravityUp on the same image.
+    UpSource prefer_declared;
+    prefer_declared.declared.resize(n);
+    prefer_declared.imu.resize(n);
+    for (uint32_t i = 0; i < n; i++) {
+        prefer_declared.declared[i] = {true, mul(poses[i].R, up_w)};
+        prefer_declared.imu[i] = {true, mul(poses[i].R, bad_up_w)};
+    }
+    GlobalReconstructionStats st2;
+    const auto m2 = run(prefer_declared, st2);
+    if (m2.size() != 1 || st2.gravity_components != 1 || st2.gravity_priors != n ||
+        maxTiltDeg(m2[0]) > 0.5)
+        return false;
+
+    // Mixed declaredUp + gravityUp votes share one upright consensus.
+    UpSource mixed;
+    mixed.declared.resize(n);
+    mixed.imu.resize(n);
+    for (uint32_t i = 0; i < n; i++) {
+        if (i < n / 2) mixed.declared[i] = {true, mul(poses[i].R, up_w)};
+        else mixed.imu[i] = {true, mul(poses[i].R, up_w)};
+    }
+    GlobalReconstructionStats st3;
+    const auto m3 = run(mixed, st3);
+    if (m3.size() != 1 || st3.gravity_components != 1 || st3.gravity_priors != n ||
+        maxTiltDeg(m3[0]) > 0.5)
+        return false;
+
+    bool threw = false;
+    try {
+        GlobalReconstructionOptions bad;
+        bad.imu_gravity_sigma_radians = 0.0;
+        GlobalReconstructionStats st_bad;
+        (void)buildGlobalReconstructions(db, features, ids, groups, {1}, bad, st_bad);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    return threw;
+}
+
 static bool checkPositionPrior(const MatchesDatabase& db, const std::vector<FeatureSet>& features,
                                const std::vector<Pose>& poses, const std::vector<Camera>& cameras,
                                const RelativeViewOptions& relative, bool gpu) {
@@ -386,6 +482,8 @@ static int testGlobalFrontend(int argc, char** argv) {
     check(checkPositionPrior(db, features, poses, cameras, options, false),
           "metric position prior enters global positioning");
     check(checkUnknownFocal(options), "global reconstruction calibrates unknown focal");
+    check(checkGravityUpFallback(db, features, poses, cameras, options),
+          "gravityUp fallback, outlier rejection, and declaredUp precedence");
     if (gpu)
         check(checkFixedRigReconstruction(cameras[0], options, true),
               "Vulkan global reconstruction preserves fixed rig extrinsics and scale");
