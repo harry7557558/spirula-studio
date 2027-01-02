@@ -653,12 +653,15 @@ void RenderSession::draw_keys_section(float full) {
     ui::help_on_hover(msg::key_camera_size_help);
 
     if (n >= 2) {
-        static float total = 0.0f;
-        if (total <= 0.0f) total = (float)(_project.duration() - _project.keys.front().time);
+        const double span = _project.duration() - _project.keys.front().time;
+        if (_spacing_span != span || _spacing_seconds <= 0) {
+            _spacing_span = span;
+            _spacing_seconds = (float)span;
+        }
         ImGui::SetNextItemWidth(full * 0.3f);
-        ui::InputFloatRaw("##total", &total, "%.1f s");
+        ui::InputFloatRaw("##total", &_spacing_seconds, "%.1f s");
         ImGui::SameLine();
-        if (ui::Button(msg::keys_space_evenly)) space_evenly(total);
+        if (ui::Button(msg::keys_space_evenly)) space_evenly(_spacing_seconds);
         ui::help_on_hover(msg::keys_space_evenly_help);
     }
 }
