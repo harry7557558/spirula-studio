@@ -200,6 +200,8 @@ struct FrameStencilRun {
     bool replace = false;      // ignore masks already in mask_dir
     bool dry_run = false;      // resolve the shapes and report, write nothing
     std::vector<std::string> skip_dirs;   // subtrees of image_dir not to walk
+    // Extraction supplies just the frames it wrote, not other photos under image_dir.
+    std::map<std::string, std::vector<std::string>> frames;
 };
 
 struct FrameStencilSinks {

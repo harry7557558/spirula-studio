@@ -689,6 +689,20 @@ if(WIN32)
     endif()
 endif()
 
+if(SS_BUILD_SAM)
+    add_executable(sam_extract_files_test ${SS_SRC}/app/tests/sam_extract_files_test.cpp
+        ${SS_SRC}/app/gui/Subprocess.cpp)
+    add_dependencies(sam_extract_files_test spirula)
+    target_include_directories(sam_extract_files_test PRIVATE ${SS_SRC})
+    target_link_libraries(sam_extract_files_test PRIVATE Threads::Threads ss_vulkan)
+    set_property(TARGET sam_extract_files_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(sam_extract_files_test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+    add_test(NAME sam_extract_files_test COMMAND sam_extract_files_test $<TARGET_FILE:spirula>)
+    set_tests_properties(sam_extract_files_test PROPERTIES
+        LABELS "vulkan;headless" SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
+
 add_executable(early_stopping_test ${SS_SRC}/app/tests/early_stopping_test.cpp)
 target_include_directories(early_stopping_test PRIVATE ${SS_SRC})
 set_property(TARGET early_stopping_test PROPERTY CXX_STANDARD 17)
