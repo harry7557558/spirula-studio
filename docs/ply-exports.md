@@ -44,10 +44,12 @@ With `--export-y-up false` (default), the PLY uses native coordinates.
 Enable `--export-y-up true` or **Export Y-up PLY** to save that same file for
 SuperSplat. Geometry, SH and spherical-beta lobe axes rotate together.
 
-The desired viewer transform is Rx(-90 degrees), mapping (x,y,z) to
-(x,z,-y). PlayCanvas applies Rz(180 degrees) when importing PLY, so the
-export bakes its inverse after that transform: (x,y,z) -> (-x,-z,-y).
-The composition on import is Rx(-90 degrees), keeping native +Z upright.
+The desired viewer transform is `Rz(180 degrees) * Rx(+90 degrees)` (equivalently
+`Ry(180 degrees) * Rx(-90 degrees)`), mapping `(x,y,z)` to `(-x,z,y)` to match
+SuperSplat's X+90 degree export convention. PlayCanvas applies `Rz(180 degrees)`
+when importing PLY, so the export bakes `Rx(+90 degrees)`: `(x,y,z) -> (x,-z,y)`.
+The composition on import is `(-x,z,y)`, keeping native +Z upright and aligned
+with SuperSplat's default heading.
 
 The header marks this convention with
 `comment spirula_coordinate_system supersplat_y_up`. Spirula's shared PLY
@@ -60,13 +62,12 @@ similarity transform or second file pass is needed.
 A skybox run's `background.webp` has its own setting,
 `--background-export-y-up` (**Export Y-up background**, on by default), and
 does not depend on `--export-y-up`. When it is on, the panorama is upright in
-the world SuperSplat shows the Y-up PLY in, native (x, z, -y): native +Z at
-the top, native -Y at the centre and native -X to its right, which is how
+the world SuperSplat shows the Y-up PLY in, native (-x, z, y): native +Z at
+the top, native +Y at the centre and native +X to its right, which is how
 SuperSplat's skybox samples an equirectangular image (+Y up, +Z at the centre,
--X to the right). A Z-up PLY turned upright by hand in SuperSplat shares the
-up direction. It also shares the heading when its rotation ends up as X -90
-degrees alone, Euler (-90, 0, 0), and is a half turn off when the import's
-Z 180 degrees is kept. Off, the image keeps the training axes (+Y at the top,
+-X to the right). A Z-up PLY turned upright by X +90 degrees in SuperSplat
+(keeping the import's Z 180 degrees baseline) shares both the up direction and
+the heading. Off, the image keeps the training axes (+Y at the top,
 +Z at the centre). Either image ends with a private WebP chunk, `SPRL`,
 holding `sky_frame supersplat_y_up` or `sky_frame training_axes`, so viewers
 can tell the two apart; the GUI and the web viewer read it, and take an older

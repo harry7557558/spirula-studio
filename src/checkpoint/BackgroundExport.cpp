@@ -113,14 +113,14 @@ constexpr float kPi = 3.14159265358979323846f;
 
 // The world direction at the centre of equirectangular pixel (px, py): +Y up,
 // +Z at the centre, +X to its right. For y_up, the world SuperSplat shows the
-// Y-up PLY in, native (x, z, -y), sampled as it does, with -X to the right.
+// Y-up PLY in, native (-x, z, y), sampled as it does, with -X to the right.
 static void equirect_dir(int px, int py, int width, int height, bool y_up, float dir[3]) {
     const float lat = (0.5f - ((float)py + 0.5f) / (float)height) * kPi;
     const float lon = (((float)px + 0.5f) / (float)width - 0.5f) * (2.0f * kPi);
     const float cl = std::cos(lat);
     const float x = cl * std::sin(lon), y = std::sin(lat), z = cl * std::cos(lon);
-    dir[0] = y_up ? -x : x;
-    dir[1] = y_up ? -z : y;
+    dir[0] = x;
+    dir[1] = y_up ? z : y;
     dir[2] = y_up ? y : z;
 }
 

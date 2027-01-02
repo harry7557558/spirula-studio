@@ -3,6 +3,7 @@
 #include "app/gui/render/Panorama.h"
 
 #include "checkpoint/BackgroundExport.h"
+#include "checkpoint/SplatYUp.h"
 #include "core/ColorSpace.h"
 #include "core/ExrImage.h"
 #include "core/HardwareThreads.h"
@@ -64,7 +65,7 @@ void panorama_rows(PanoramaAxes axes, const double up[3], double heading, double
             }
     }
     // A: levelled axes into Spirula's Y-up sky layout (equirect_dir's y_up).
-    static const double A[9] = {-1, 0, 0, 0, 0, 1, 0, -1, 0};
+    const double* A = spirula::SplatYUp::kNativeToSky;
     const double a = heading * 3.14159265358979323846 / 180.0, c = std::cos(a), s = std::sin(a);
     const double H[9] = {c, 0, s, 0, 1, 0, -s, 0, c};
     auto mul = [](const double* x, bool tx, const double* y, bool ty, double* o) {
