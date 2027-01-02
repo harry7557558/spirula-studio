@@ -33,15 +33,18 @@ matching the corresponding GLOMAP filtering stages.
 
 The Vulkan positioning solver minimizes a robust camera-ray cost over camera
 centres, points and a positive scale per observation. It uses LM and an implicit
-Jacobi-preconditioned conjugate-gradient solve, with a fixed frame centre until
-absolute centre factors free the translation gauge. An observation scale is
-fixed when neither calibrated rig baselines nor metric centre factors set it.
-After an initial visual solve, GPS and absolute sensor factors are fitted in
-that model gauge and solved as robust, anisotropic centre constraints; the CPU
-reference and Vulkan implementation use the same factors.
-A Schur reduction eliminates observation scales;
-the remaining system includes camera centres and points. Per-observation and
-vector operations run on the GPU in fp32; camera contributions are reduced
+conjugate-gradient solve, with a fixed frame centre until absolute centre
+factors free the translation gauge. An observation scale is fixed when neither
+calibrated rig baselines nor metric centre factors set it. After an initial
+visual solve, GPS and absolute sensor factors are fitted in that model gauge and
+solved as robust, anisotropic centre constraints; the CPU reference and Vulkan
+implementation use the same factors. Schur complements eliminate both
+observation scales and 3D points (each 3x3 SPD block inverted per point), so
+PCG runs only over camera centres with a 3x3 block-Jacobi preconditioner on the
+camera Schur diagonal, reducing per-point scratch from 108 B to 48 B and
+cutting PCG vector/reduction traffic to `3 * cameras`. Per-observation and
+vector operations run on the GPU in fp32 using unit-direction projection to
+avoid small-damping cancellation; camera contributions are reduced
 cooperatively, while each point is accumulated by one thread. Conjugate-gradient
 reductions and convergence checks run on the GPU; indirect dispatch suppresses
 post-convergence PCG kernels, while the host controls the outer LM iterations. A
@@ -54,8 +57,8 @@ This is an experimental implementation, not a port or a validated equivalent
 of GLOMAP. Its current limits matter when choosing a test capture:
 
 - Large-scene validation is limited to the capture comparison below and synthetic
-  tests. The reduced system still includes points, and fp32 arithmetic may limit
-  precision.
+  tests. The GPU solver runs in fp32; extreme ill-conditioning or very large
+  scenes may still benefit from mixed fp64 refinement.
 - Calibrated five-point relative-pose estimation is slower than seven-point: on
   four timed captures (before restoring the original refit, which cuts 20--31%
   off the stage), the stage took 8--25x longer and whole mapping runs 14--44%
