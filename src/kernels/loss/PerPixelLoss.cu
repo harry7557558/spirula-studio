@@ -232,6 +232,7 @@ __global__ void per_pixel_losses_forward_kernel(
             atomic_reduce[warp_idx] = loss_reduced;
         __syncthreads();
         loss = (warp_idx == 0) ? atomic_reduce[warp.thread_rank()] : 0.0f;
+        __syncthreads();  // warp 0 reads atomic_reduce before the next loss overwrites it
         if (__ballot_sync(~0u, loss != 0.0f) == 0)
             continue;
         loss_reduced = cg::reduce(warp, loss, cg::plus<float>());
