@@ -38,10 +38,10 @@ constexpr ImU32 kShotCols[4] = {IM_COL32(70, 110, 160, 255), IM_COL32(120, 90, 1
 // A step on the ruler that leaves about `px_per` pixels between labels.
 double nice_step(double seconds_per_px, double px_per) {
     const double raw = seconds_per_px * px_per;
-    const double steps[] = {0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600};
+    const double steps[] = {0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800};
     for (double s : steps)
         if (s >= raw) return s;
-    return 600.0;
+    return 3600.0 * std::ceil(raw / 3600.0);
 }
 
 // out = A B, row-major 3x3.
@@ -277,13 +277,23 @@ void RenderSession::draw_timeline() {
 
     // Ruler.
     const float ruler_y = a.y + px(14.0f);
-    const double step = nice_step(span / std::max(w, 1.0f), 70.0);
-    for (double t = 0.0; t <= span; t += step) {
+    const double seconds_per_px = span / std::max(w - 2 * pad, 1.0f);
+    const double step = nice_step(seconds_per_px, px(70.0f));
+    const double end = std::min(T, span);
+    // Frame marks fit below the numbers only while there is room to pick a frame.
+    if (seconds_per_px * fps * px(6.0f) <= 1.0) {
+        for (int i = 0; i / fps <= end; ++i) {
+            const float x = x_of(i / fps);
+            dl->AddLine(ImVec2(x, ruler_y + px(1)), ImVec2(x, ruler_y + px(5)), ImGui::GetColorU32(kTextHint));
+        }
+    }
+    for (double t = 0.0; t <= end; t += step) {
         const float x = x_of(t);
         dl->AddLine(ImVec2(x, a.y + px(4.0f)), ImVec2(x, ruler_y), ImGui::GetColorU32(kLineStrong));
         char b2[16];
         std::snprintf(b2, sizeof b2, step < 1.0 ? "%.1f" : "%.0f", t);
-        dl->AddText(ImVec2(x + px(3.0f), a.y + px(1.0f)), ImGui::GetColorU32(kTextHint), b2);
+        if (x + px(6) + ImGui::CalcTextSize(b2).x <= b.x)
+            dl->AddText(ImVec2(x + px(3.0f), a.y + px(1.0f)), ImGui::GetColorU32(kTextHint), b2);
     }
 
     // Shots: what is on screen when, column by column as shot_mix has it --
