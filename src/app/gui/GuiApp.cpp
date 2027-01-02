@@ -904,6 +904,7 @@ void GuiApp::draw_render_exit_modal() {
     if (_render_exit_confirm) {
         ui::OpenPopup(rmsg::quit_title);
         _render_exit_confirm = false;
+        _quit_after_render_save = false;   // this prompt replaces an earlier one's save
     }
     ImGui::SetNextWindowSize(ImVec2(px(440.0f), 0.0f), ImGuiCond_Appearing);
     if (!ui::BeginPopupModal(rmsg::quit_title)) return;
@@ -917,7 +918,8 @@ void GuiApp::draw_render_exit_modal() {
     ImGui::BeginDisabled(file.empty());
     if (ui::Button(rmsg::project_save)) {
         ImGui::CloseCurrentPopup();
-        if (r.save_in_place()) go_on();
+        // Upgrading a project opens Save As. Wait for the picker and the clean project.
+        if (r.save_in_place()) _quit_after_render_save = true;
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
