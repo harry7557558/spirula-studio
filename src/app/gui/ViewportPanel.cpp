@@ -164,21 +164,53 @@ void ViewportPanel::set_centers(const dsparse::CenterTable* centers, bool has_ca
 
 int ViewportPanel::effective_center_mode() const {
     using M = dsparse::CenterMode;
-    if (_center_has_cameras) return _center_mode;
-    switch ((M)_center_mode) {
+    if (_center_mode == kVolumeCenter)
+        return has_volume() ? kVolumeCenter : _centers_known ? effective_center_mode_of((int)M::CameraMedian) : 0;
+    return effective_center_mode_of(_center_mode);
+}
+
+int ViewportPanel::effective_center_mode_of(int mode) const {
+    using M = dsparse::CenterMode;
+    if (_center_has_cameras) return mode;
+    switch ((M)mode) {
         case M::CameraMedian: return (int)M::PointMedian;
         case M::CameraMean:
         case M::CameraFocus:  return (int)M::PointMean;
-        default:              return _center_mode;
+        default:              return mode;
     }
 }
 
 void ViewportPanel::center_shared(float out[3]) const {
+    const int mode = effective_center_mode();
+    if (mode == kVolumeCenter) {
+        shared_point(_volume_center, out);
+        return;
+    }
     if (!_centers_known) {
         out[0] = out[1] = out[2] = 0.0f;
         return;
     }
-    shared_point(_centers[_center_mode].data(), out);
+    shared_point(_centers[_center_mode == kVolumeCenter ? mode : _center_mode].data(), out);
+}
+
+void ViewportPanel::adopt_volume_center() {
+    double c[3];
+    if (!has_volume() || !dsparse::grid_center(*_volume, c)) {
+        if (_center_mode == kVolumeCenter) {
+            _center_mode = (int)dsparse::CenterMode::CameraMedian;
+            pivot_on_center();
+        }
+        return;
+    }
+    double m[3];
+    _volume_m2v.inverse().apply(c, m);
+    for (int k = 0; k < 3; k++) _volume_center[k] = (float)m[k];
+    // The default with a volume; a view still at home is framed about it.
+    const bool at_home = same_pose(_cam, _home);
+    _center_mode = kVolumeCenter;
+    _auto_center = false;
+    if (at_home) reset_pose(_home_dist);
+    else pivot_on_center();
 }
 
 void ViewportPanel::compute_framing(const spirula::TrainerSession& session) {
@@ -249,6 +281,7 @@ void ViewportPanel::follow_navigation_hint(const ParsedDataset& ds, bool first) 
 
 void ViewportPanel::reset_view() {
     _cam = _home;
+    std::fill(_wheel_left, _wheel_left + 6, 0.0f);
     _dirty = true;
 }
 
@@ -520,6 +553,15 @@ void ViewportPanel::set_nav_up(const float up[3]) {
         if (c->mode == NavCamera::Turntable || c->mode == NavCamera::Fps) c->level_roll();
     }
     _dirty = true;
+}
+
+void ViewportPanel::set_model_up(const double up[3]) {
+    float u[3];
+    for (int k = 0; k < 3; k++)
+        u[k] = (float)(_m2s[k*4] * up[0] + _m2s[k*4+1] * up[1] + _m2s[k*4+2] * up[2]);
+    const bool at_home = same_pose(_cam, _home);
+    set_nav_up(u);
+    if (at_home) reset_pose(_home_dist);
 }
 
 void ViewportPanel::move_view(const float S[12]) {
@@ -1163,6 +1205,7 @@ void ViewportPanel::handle_input(float /*item_h*/) {
                 _frame_anim = false;
                 if (is_pan) {
                     _cam.pan(dx, dy);
+                    _travel = true;
                 } else {
                     _cam.turn(dx, dy);
                     // An axis view is orthographic because it is an axis
@@ -1227,7 +1270,9 @@ void ViewportPanel::handle_input(float /*item_h*/) {
                     cursor_zoom_ortho(_cam.pos, _cam.target, right, up, u, v, scale);
             } else {
                 float old_pos[3] = {_cam.pos[0], _cam.pos[1], _cam.pos[2]};
+                const float old_tgt[3] = {_cam.target[0], _cam.target[1], _cam.target[2]};
                 _cam.dolly(-io.MouseWheel * 100.0f);
+                _travel = true;
                 float dcv[3], m[12], forward[3];
                 if (std::isfinite(u) && std::isfinite(v) &&
                     viewer_pixel_ray(_cam_model, u, v, dcv)) {
@@ -1238,13 +1283,32 @@ void ViewportPanel::handle_input(float /*item_h*/) {
                         ray[i] = m[i*4] * dcv[0] - m[i*4+1] * dcv[1] - m[i*4+2] * dcv[2];
                     cursor_zoom_perspective(_cam.pos, _cam.target, old_pos, forward, ray);
                 }
+                // In first person and free fly, made over the next frames, braking as keys do.
+                if (_cam.mode == NavCamera::Fps || _cam.mode == NavCamera::Fly)
+                    for (int i = 0; i < 3; i++) {
+                        _wheel_left[i] += _cam.pos[i] - old_pos[i];
+                        _wheel_left[3 + i] += _cam.target[i] - old_tgt[i];
+                        _cam.pos[i] = old_pos[i], _cam.target[i] = old_tgt[i];
+                    }
             }
             _dirty = true;
         }
     }
 
     if (keys.any() && _cam.keyboard_tick(std::min(io.DeltaTime, 0.1f), keys))
-        _dirty = true, _frame_anim = false;
+        _dirty = true, _frame_anim = false, _travel = true;
+    if (std::any_of(_wheel_left, _wheel_left + 6, [](float v) { return v != 0.0f; })) {
+        const float k = std::abs(_wheel_left[0]) + std::abs(_wheel_left[1]) + std::abs(_wheel_left[2]) <
+                                1e-4f * _cam.unit
+                            ? 1.0f
+                            : 1.0f - std::exp(-std::min(io.DeltaTime, 0.1f) / 0.08f);
+        for (int i = 0; i < 3; i++) {
+            _cam.pos[i] += k * _wheel_left[i], _cam.target[i] += k * _wheel_left[3 + i];
+            _wheel_left[i] -= k * _wheel_left[i], _wheel_left[3 + i] -= k * _wheel_left[3 + i];
+        }
+        if (k == 1.0f) std::fill(_wheel_left, _wheel_left + 6, 0.0f);
+        _dirty = true, _frame_anim = false, _travel = true;
+    }
     // Alt+1..4 pick a navigation mode, on every screen that shows this view.
     if (const int m = pressed_nav_mode(hovered || _dragging); m >= 0) set_nav_mode(m);
     // The numeric-pad views every 3D package shares: 1 front, 3 right, 7 top,
@@ -1271,7 +1335,8 @@ void ViewportPanel::handle_input(float /*item_h*/) {
     // tool has handed it to another view.
     if (!(_interactor && _interactor->owns_gamepad()) &&
         _cam.gamepad_tick(std::min(io.DeltaTime, 0.1f)))
-        _dirty = true, _frame_anim = false;
+        _dirty = true, _frame_anim = false, _travel = true;
+    keep_in_volume();
 }
 
 // ---------------------------------------------------------------------------
@@ -1392,17 +1457,21 @@ bool ViewportPanel::gizmo_input(bool hovered_image) {
     const float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
     if (_giz_dragged && (dx != 0.0f || dy != 0.0f)) {
         if (_giz_button == 1) {
-            // Down is closer, the way a scroll toward you is.
-            const float k = std::exp(-dy * 0.01f);
-            for (int i = 0; i < 3; i++)
-                _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+            // Down is closer, the way a scroll toward you is; at speed 1 a
+            // pixel is 1% of the distance. Orthographic zooms in every mode.
+            if (_ortho) {
+                const float k = std::exp(-dy * 0.01f * _cam.speed());
+                for (int i = 0; i < 3; i++)
+                    _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+            } else {
+                _cam.dolly(-dy * 12.5f);
+                _travel = true;
+            }
         } else if (_giz_button == 2) {
             _cam.pan(dx * 2.0f, dy * 2.0f);
+            _travel = true;
         } else if (_giz_button == 0) {
-            if (_cam.mode == NavCamera::Turntable || _cam.mode == NavCamera::Trackball)
-                _cam.orbit(dx * 1.5f, dy * 1.5f);
-            else
-                _cam.look(dx * 1.5f, dy * 1.5f);
+            _cam.turn(dx * 1.5f, dy * 1.5f);
             if (_ortho_auto) set_ortho(false);
             _anim = false;
         }
@@ -1752,6 +1821,7 @@ void ViewportPanel::set_nav_mode(int mode) {
     const int m = std::clamp(mode, 0, 3);
     if ((int)_cam.mode == m) return;
     _cam.mode = (NavCamera::Mode)m;
+    std::fill(_wheel_left, _wheel_left + 6, 0.0f);
     _auto_nav_mode = false;
     _nav_edits++;
 }
@@ -1784,9 +1854,14 @@ void ViewportPanel::draw_options(bool engine) {
                                NavCamera::kSpeedExpMax, "spd 10^%.1f"))
             _nav_edits++;
         ui::help_on_hover(msg::viewport_speed_help);
-        if (_centers_known) {
+        if (has_volume() && _mode != Mode::Preview) {
+            if (ui::Checkbox(msg::viewport_stay_inside, &_stay_inside)) keep_in_volume();
+            ui::help_on_hover(msg::viewport_stay_inside_help);
+        }
+        if (_centers_known || has_volume()) {
             namespace fld = spirula::i18n::msg::field;
             auto center_label = [](int mode) -> const char* {
+                if (mode == kVolumeCenter) return msg::viewport_center_volume.get();
                 const spirula::i18n::Msg* m =
                     fld::choice_label("scene_center", dsparse::kCenterModeNames[mode]);
                 return m ? m->get() : dsparse::kCenterModeNames[mode];
@@ -1799,8 +1874,10 @@ void ViewportPanel::draw_options(bool engine) {
             field();
             if (ui::BeginComboRaw(ui::detail::label(msg::viewport_center),
                                   center_label(effective_center_mode()))) {
-                for (int i = 0; i < dsparse::kNumCenterModes; i++) {
-                    if (!_center_has_cameras && is_camera_mode(i)) continue;
+                for (int i = 0; i <= kVolumeCenter; i++) {
+                    if (i == kVolumeCenter ? !has_volume()
+                                           : !_centers_known || (!_center_has_cameras && is_camera_mode(i)))
+                        continue;
                     if (ui::SelectableRaw(center_label(i), i == _center_mode) &&
                         i != _center_mode) {
                         _center_mode = i;

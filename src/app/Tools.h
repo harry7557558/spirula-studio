@@ -64,6 +64,7 @@ constexpr const char* kToolRosbag = "rosbag";
 constexpr const char* kToolPartition = "partition";
 constexpr const char* kToolMarker = "marker";
 constexpr const char* kToolExport = "export";
+constexpr const char* kToolFitVolume = "fit-volume";
 constexpr const char* kToolWeights = "weights";
 
 }  // namespace app
@@ -106,6 +107,9 @@ int spirula_partition_main(int argc, char** argv);
 #endif
 #ifdef SS_TOOL_EXPORT
 int spirula_export_main(int argc, char** argv);
+#endif
+#ifdef SS_TOOL_FIT_VOLUME
+int spirula_volume_main(int argc, char** argv);
 #endif
 #ifdef SS_TOOL_MARKER
 int spirula_marker_main(int argc, char** argv);

@@ -649,6 +649,10 @@ void engine_copy_distortion_to_host(
     BufferView<4> out_depth_dist  // [C, H, W, 1] float32, CPU, optional
 );
 
+// Replaces the splats' opacity logits, [max_num_splats] float, from the host:
+// for renders that weigh them differently, the caller restoring them after.
+void engine_set_opacities_from_host(BufferView<1> opacities);
+
 void engine_copy_splats_to_host(
     BufferView<2> means,
     BufferView<2> quats,
@@ -854,6 +858,8 @@ struct CheckpointExport {
     bool background_y_up = false;  // background.webp upright as SuperSplat shows the Y-up PLY
     std::string region_camera_hash;
     bool refinement_score = false;
+    bool has_up = false;           // the scene's up, training frame, for the PLY's viewers
+    float up[3] = {0, 0, 1};
 };
 
 // Writes basename.ply/.tar and, for skybox backgrounds, background.webp.

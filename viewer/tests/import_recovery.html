@@ -68,9 +68,15 @@ try {
   await importFile(classic);
   check(v.model?.count===512 && v.model.shDegree===3 && v.opts.primitive===0,'Recovery must reselect Auto from the new PLY');
   check(doc.getElementById('toast').style.display==='none','Recovered viewer must not show the rejected file error');
+  const files=new win.DataTransfer(), toast=doc.getElementById('toast');
+  files.items.add(new File(['not a grid\n'],'classic_bubble_grid.bin'));input.files=files.files;
+  input.dispatchEvent(new win.Event('change',{bubbles:true}));
+  for (let i=0;i<100 && toast.style.display==='none';i++) await new Promise(r=>setTimeout(r,20));
+  check(toast.textContent.includes('View volume:'),'A damaged view volume must be reported');
+  check(v.model?.count===512 && v.snapshot().nonBlack>0,'A damaged view volume must leave the model open');
   const gl=doc.getElementById('glcanvas').getContext('webgl2');
   check(gl.getError()===gl.NO_ERROR,'Recovery must leave valid WebGL buffers');
-  result.textContent='PASS: original, replacement, 2DGS tag, explicit primitive, damaged refusal, stale-frame cleanup, unsupported refusal and valid recovery';
+  result.textContent='PASS: original, replacement, 2DGS tag, explicit primitive, damaged refusal, stale-frame cleanup, unsupported refusal, valid recovery and a damaged view volume';
 } catch (e) {
   result.textContent='FAIL: '+e.message;
   throw e;

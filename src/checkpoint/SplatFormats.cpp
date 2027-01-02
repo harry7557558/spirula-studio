@@ -310,7 +310,8 @@ void write_splat(const SplatCloud& c, const std::string& path, const SplatWriteO
     if (fs::path(path).has_parent_path()) fs::create_directories(fs::path(path).parent_path(), ec);
     switch (o.format) {
     case SplatFormat::Ply: {
-        const std::string tmp_header = splat_ply_header(c.num, c.basis(), c.primitive, o.y_up, c.region_camera_hash);
+        const std::string tmp_header = splat_ply_header(c.num, c.basis(), c.primitive, o.y_up, c.region_camera_hash, false,
+                                                          c.has_up ? c.up : nullptr);
         AtomicOutputFile file(path, 0);
         file.stream() << tmp_header;
         std::vector<float> buffer;

@@ -220,6 +220,9 @@ void NavCamera::orbit(float dx, float dy) {
 
 void NavCamera::look(float dx, float dy) {
     const float s = 0.003f;
+    float d[3];
+    v_sub(target, pos, d);
+    const float dist = v_len(d);
     float up[3], right[3], qa[4], qb[4];
     axis_up(up);
     axis_right(right);
@@ -242,11 +245,20 @@ void NavCamera::look(float dx, float dy) {
         q_mul(qab, rot, rot);
         q_norm(rot);
     }
+    // The pivot stays ahead, at the distance it was: what a mode change would
+    // orbit, and where the view is pointing, are the same thing.
+    float fwd[3];
+    axis_forward(fwd);
+    v_scale(fwd, dist, fwd);
+    v_add(pos, fwd, target);
 }
 
+float NavCamera::turn_scale() const { return std::sqrt(speed()); }
+
 void NavCamera::turn(float dx, float dy) {
-    if (orbits()) orbit(dx, dy);
-    else look(dx, dy);
+    const float k = turn_scale();
+    if (orbits()) orbit(dx * k, dy * k);
+    else look(dx * k, dy * k);
 }
 
 void NavCamera::pan(float dx, float dy) {

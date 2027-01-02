@@ -135,6 +135,14 @@ void engine_copy_distortion_to_host(
 }
 
 
+void engine_set_opacities_from_host(BufferView<1> opacities) {
+    auto& dv = engine().world.opacities;
+    if (dv.data_ptr() == nullptr || opacities.data == nullptr) return;
+    const size_t n = std::min<size_t>(dv.size(), (size_t)opacities.shape[0]);
+    backend::memcpy_sync(dv.data_ptr(), opacities.data, n * sizeof(float),
+                         backend::MemcpyKind::HostToDevice);
+}
+
 void engine_copy_splats_to_host(
     BufferView<2> means,
     BufferView<2> quats,
