@@ -68,7 +68,7 @@ static void encode_sh_rows_impl(QuantizedTensor<BITS, 256>& q,
             if (m.x > m.y) m = float2{0.0f, 0.0f};
             mm[(size_t)j] = m;
             uint8_t* dst = packed.data() + j * span_bytes;
-            each([&](int64_t cell, float v) { Q::encode_v(dst, cell, v, m); });
+            each([&](int64_t cell, float v) { Q::encode_v_host(dst, cell, v, m); });
         }
         const int64_t off = b0 * span_bytes;
         backend::memcpy_sync(q.packed_ptr() + off, packed.data(),
