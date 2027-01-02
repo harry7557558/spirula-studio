@@ -384,7 +384,8 @@ void SplatViewer::run(std::string path) {
         // Only a PLY leans on its run: the other formats carry their own tags.
         const auto file_format = spirula::sniff_splat_format(ply);
         const bool own_tags = file_format && *file_format != spirula::SplatFormat::Ply;
-        spirula::read_splat_chunks(ply, int64_t(1) << 18,
+        const int64_t rows = file_format == spirula::SplatFormat::Ply ? 1 << 17 : 1 << 18;
+        spirula::read_splat_chunks(ply, rows,
             [&](const spirula::SplatCloud& c, int64_t first, int64_t total) {
                 std::lock_guard<std::mutex> lk(*_engine_mutex);
                 if (first == 0) {

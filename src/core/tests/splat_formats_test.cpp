@@ -216,9 +216,17 @@ int main() {
             check(app::splat_read_warnings(info).empty(), k.name + ": nothing left out");
             compare(cloud, read_splat(path.string()), *k.order, k.tol, k.name);
 
+            if (k.format == SplatFormat::Ply) {
+                check(throws([&] {
+                    read_splat_ply_chunks(path.string(), 4096, [](const SplatCloud&, int64_t, int64_t) {
+                        throw std::runtime_error("cancel");
+                    });
+                }), "cancel a PLY read with a pending block");
+            }
             SplatCloud joined;
             joined.sh_degree = 3;
-            read_splat_chunks(path.string(), 777, [&](const SplatCloud& rows, int64_t first, int64_t total) {
+            const int chunk = k.format == SplatFormat::Ply ? 4096 : 777;
+            read_splat_chunks(path.string(), chunk, [&](const SplatCloud& rows, int64_t first, int64_t total) {
                 check(first == joined.num && total == cloud.num, k.name + ": chunk at " + std::to_string(first)) ;
                 joined.num += rows.num;
                 joined.means.insert(joined.means.end(), rows.means.begin(), rows.means.end());

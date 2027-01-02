@@ -346,7 +346,7 @@ public:
     }
 
     // The next nr rows of the file into dst's rows [at, at + nr).
-    void read(SplatCloud& dst, int64_t at, int64_t nr) {
+    void read(SplatCloud& dst, int64_t at, int64_t nr, int64_t ahead = 0) {
         if (_h.ascii) {
             for (int64_t i = 0; i < nr; i++) {
                 for (size_t k = 0; k < _h.props.size(); k++)
@@ -358,20 +358,23 @@ public:
         }
         // Row-blocked: one read() per vertex is most of a large model's load time.
         const int64_t kRows = std::max<int64_t>(1, std::min<int64_t>(nr, kFileBufferBytes / _h.row_bytes));
+        const bool buffered = _pending.valid();
+        if (buffered) _pending.get();
         _raw.resize((size_t)_h.row_bytes * kRows);
         _next.resize(_raw.size());
-        auto read_next = [&](int64_t m) {
+        auto read_next = [this](int64_t m) {
             _f.read((char*)_next.data(), (std::streamsize)(m * (int64_t)_h.row_bytes));
             if (!_f) throw std::runtime_error(_path + ": truncated vertex data");
         };
-        read_next(std::min(kRows, nr));
-        std::future<void> pending;
+        if (!buffered) read_next(std::min(kRows, nr));
         for (int64_t done = 0; done < nr; done += kRows) {
             const int64_t m = std::min(kRows, nr - done);
-            if (pending.valid()) pending.get();
+            if (_pending.valid()) _pending.get();
             _raw.swap(_next);
-            if (done + m < nr)
-                pending = std::async(std::launch::async, read_next, std::min(kRows, nr-done-m));
+            // Let the next run's first block arrive while the caller uploads this one.
+            const int64_t next = done + m < nr ? nr - done - m : ahead;
+            if (next > 0)
+                _pending = std::async(std::launch::async, read_next, std::min(kRows, next));
 #pragma omp parallel if(m >= 4096) num_threads(spirula::limit_threads(8))
             {
                 std::vector<float> vals(_h.props.size());
@@ -432,6 +435,7 @@ private:
     int64_t _K_sh = 0, _K = 0, _K_file = 0;
     std::vector<float> _vals;
     std::vector<uint8_t> _raw, _next;
+    std::future<void> _pending;  // join before the buffers and stream on cancellation
 };
 
 }  // namespace
@@ -466,7 +470,7 @@ void read_splat_ply_chunks(
     for (int64_t first = 0; first < total; first += chunk_rows) {
         c.num = std::min(chunk_rows, total - first);
         r.size(c, c.num);
-        r.read(c, 0, c.num);
+        r.read(c, 0, c.num, c.num >= 4096 ? total - first - c.num : 0);
         fn(c, first, total);
     }
 }
