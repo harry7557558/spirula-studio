@@ -679,7 +679,7 @@ bool PreviewRenderer::build(const spirula::TrainerSession& session) {
 
 bool PreviewRenderer::build(const meshing::MeshData& mesh,
                             const float to_normalized[12]) {
-    destroy_gl();
+    clear_geometry();
     // Both programs: the mesh has its own, but the grid and the axes draw
     // with the line program like everything else.
     if (!ensure_mesh_program() || !ensure_program()) return false;
@@ -811,7 +811,7 @@ bool PreviewRenderer::build(const meshing::MeshData& mesh,
 
 bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& post,
                             const uint8_t* cam_selected, const float* cam_rgb) {
-    destroy_gl();
+    clear_geometry();
     if (!ensure_program()) return false;
 
     // train -> normalized frame similarity, matching how the viewport frames
@@ -1575,6 +1575,13 @@ void PreviewRenderer::draw_overlay(const float view[16], bool orthographic) {
 }
 
 void PreviewRenderer::destroy_gl() {
+    clear_geometry();
+    if (_prog) { glx::DeleteProgram(_prog); _prog = 0; }
+    if (_mprog) { glx::DeleteProgram(_mprog); _mprog = 0; }
+    if (_probe_prog) { glx::DeleteProgram(_probe_prog); _probe_prog = 0; }
+}
+
+void PreviewRenderer::clear_geometry() {
     destroy_overlay_gl();
     destroy_mesh_gl();
     if (_vbo_pts) { GLuint b[2] = {(GLuint)_vbo_pts, (GLuint)_vbo_cam}; glx::DeleteBuffers(2, b); }
@@ -1604,7 +1611,6 @@ void PreviewRenderer::destroy_gl() {
         glx::DeleteRenderbuffers(1, &rb);
         _probe_fbo = _probe_tex = _probe_rb = 0;
     }
-    if (_probe_prog) { glx::DeleteProgram(_probe_prog); _probe_prog = 0; }
     _built = false;
     _num_points = _num_cam_verts = _num_cam_sel = _num_cam_bright = 0;
     std::vector<float>().swap(_pick_xyz);

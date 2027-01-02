@@ -126,6 +126,8 @@ public:
     // mesh by its triangles, a cloud as discs (render::surface_depth reads it).
     std::vector<float> look_along(const float ro[3], const float rd[3]);
 
+    // Release model buffers and render targets, keeping the linked programs.
+    void clear_geometry();
     void destroy_gl();
 
 private:
