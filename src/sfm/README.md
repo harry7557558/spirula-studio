@@ -530,6 +530,13 @@ ALIKED's, and DeDoDe-G's. The kernel is built at both widths
 descriptors are L2-normalized on upload, which ALIKED's already were and
 DeDoDe's are not. One matcher cannot mix widths, and says so.
 
+Pair selection's scoring pairs (no cross-check) go to the GPU as one
+`match_rows` dispatch per chunk, which reads its pairs from a table. A
+scoring pair alone is two workgroups, and one dispatch per pair left an
+Apple GPU mostly idle under MoltenVK: on an M4 Pro, selection over 251
+images took 304 s with 7.7k SIFT features an image and 34 s batched, and
+140 s against 16 s with 3.3k ALIKED-N32 ones, for the same pairs.
+
 `--features` picks the frontend: `sift`, `aliked-n16rot`, `aliked-n32`,
 `loma-b128` or `loma-b`. The learned ones need the inference layer
 (`SS_BUILD_SAM=ON`) and fetch a checkpoint on first use; `--matcher` then takes

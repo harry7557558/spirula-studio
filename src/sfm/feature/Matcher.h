@@ -170,9 +170,9 @@ private:
         return true;
     }
 
-    // Grow a chunk by result bytes, not pair count (a scoring pair returns ~32x
-    // less than a full one), and by time: 64 cross-checked 8192^2 pairs are 2.0 s
-    // on a 2-CU RADV iGPU, which is its watchdog. Always at least one pair.
+    // Grow a chunk by result bytes (a scoring pair returns ~32x less than a full
+    // one), by time (64 cross-checked 8192^2 pairs are 2.0 s on a 2-CU RADV iGPU,
+    // its watchdog) and, row-only, to kMaxRowPairs. Always at least one pair.
     size_t chunkEnd(const std::vector<const FeatureSet*>& feats,
                     const std::vector<std::pair<uint32_t, uint32_t>>& pairs, size_t b,
                     size_t end) {
@@ -197,7 +197,7 @@ private:
                     if (!resident_.count(img)) addDesc += feats[img]->count();
                 }
             if (e > b && (res + addRes > resCap || desc + addDesc > descCap_ ||
-                          work + addWork > workCap))
+                          work + addWork > workCap || (!cc && e - b == kMaxRowPairs)))
                 break;
             res += addRes;
             desc += addDesc;
@@ -219,7 +219,7 @@ private:
                     std::vector<uint32_t>* counts, size_t outBase) {
         ensureResident(feats, pairs, begin, end);
 
-        // Lay out this batch's results: each dispatch writes nQuery uint4s, all
+        // Lay out this batch's results: each pair writes nQuery uint4s, all
         // downloaded at once. The column side (rB) exists only for the
         // cross-check, so without it neither reduce_cols nor its slots are paid.
         const bool cc = opt_.cross_check;
@@ -254,6 +254,8 @@ private:
         // only na/64 workgroups, too few to keep the device busy, so up to
         // colSlots_ of them overlap, each with its own colPartial region.
         std::vector<Push> inFlight;
+        rows_.clear();
+        uint32_t rowWG = 0;
         auto fold = [&] {
             if (inFlight.empty()) return;
             ctx_.barrier(cb);
@@ -281,13 +283,18 @@ private:
                 inFlight.push_back(p);
                 if (inFlight.size() == colSlots_) fold();
             } else {
-                // Disjoint result regions, and nothing another pair writes: the
-                // batch runs barrier-free, so thousands of small scoring
-                // dispatches do not serialize on pipeline drains.
-                ctx_.dispatch(cb, "match_rows", (s.na + kRowThreads - 1) / kRowThreads, p);
+                rows_.insert(rows_.end(), {p.u0, p.u1, p.u2, p.u3, p.u4, 0, 0, 0});
+                rowWG = std::max(rowWG, (s.na + kRowThreads - 1) / kRowThreads);
             }
         }
         fold();
+        if (!rows_.empty()) {
+            // One dispatch for the chunk: a scoring pair alone is two workgroups,
+            // and a dispatch each left Apple GPUs mostly idle (src/sfm/README.md).
+            ctx_.recordUpload(cb, bPairs_, rows_.data(), rows_.size() * 4);
+            ctx_.barrier(cb);
+            ctx_.dispatch(cb, "match_rows", rowWG, Push{}, (uint32_t)(rows_.size() / 8));
+        }
         // Readback in the dispatches' command buffer (one submit and fence per
         // chunk), read straight out of the mapped staging buffer; a chunk too
         // large for it falls back to the chunked download.
@@ -361,6 +368,8 @@ private:
     // launch four times the workgroups, each redoing that streaming for
     // queries that are not even in range.
     static constexpr uint32_t kRowThreads = 256;
+    // Pairs in one match_rows dispatch: its y extent and bPairs_ rows (32 B each).
+    static constexpr size_t kMaxRowPairs = 16384;
     // colPartial VRAM for the cross-check pairs in flight, 16 at 8192 features.
     // Exhaustive SIFT matching of COLMAP's South Building on a Radeon AI PRO R9700:
     // 1.2 ms a pair, against 5.4 with one pair in flight.
@@ -472,7 +481,8 @@ private:
         bNorm_ = ctx_.createBuffer((VkDeviceSize)descCap_ * 4);
         bResult_ = ctx_.createBuffer((VkDeviceSize)resultCap_ * 16);
         bCol_ = ctx_.createBuffer((VkDeviceSize)(colWords_ * 4 * colSlots_));
-        ctx_.createDescriptors({bDesc_.buf, bNorm_.buf, bResult_.buf, bCol_.buf});
+        bPairs_ = ctx_.createBuffer((VkDeviceSize)kMaxRowPairs * 32);
+        ctx_.createDescriptors({bDesc_.buf, bNorm_.buf, bResult_.buf, bCol_.buf, bPairs_.buf});
 
         size_t words = 0;
         const std::string blob = std::string(dot4_ ? "match" : "match_nodot") +
@@ -559,13 +569,14 @@ private:
     spirula::SubmitBudget budget_;
     bool dot4_ = true;  // device has VK_KHR_shader_integer_dot_product
     VkContext ctx_;
-    GpuBuffer bDesc_, bNorm_, bResult_, bCol_;
+    GpuBuffer bDesc_, bNorm_, bResult_, bCol_, bPairs_;
     bool setup_ = false;
     std::vector<const FeatureSet*> view_;      // scratch for the vector<FeatureSet> overload
     std::vector<uint32_t> stamp_;             // chunkEnd's "seen in this chunk" marks
     uint32_t epoch_ = 0;
     std::vector<uint32_t> res_;               // download scratch, reused across chunks
     std::vector<uint8_t> blob_;               // upload scratch, reused across chunks
+    std::vector<uint32_t> rows_;              // match_rows' pair table, 8 words a pair
     std::map<uint32_t, uint32_t> resident_;   // image index -> first descriptor index
     std::pair<uint32_t, uint32_t> normDirty_{0, 0};  // descriptor range awaiting ||d||^2
     int desc_words_ = 0;                      // 32 or 64, from the first FeatureSet
