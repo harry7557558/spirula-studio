@@ -71,7 +71,7 @@ public:
         if (id.empty()) return false;
         std::error_code ec;
         const auto size = std::filesystem::file_size(file, ec);
-        const auto time = std::filesystem::last_write_time(file, ec).time_since_epoch().count();
+        const auto time = (long long)std::filesystem::last_write_time(file, ec).time_since_epoch().count();
         model = id;
         identity = id + " " + std::to_string(size) + " " + std::to_string(time);
         return true;
