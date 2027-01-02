@@ -272,13 +272,21 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
     // Several models dropped together open side by side, which is what the
     // viewer is for.
     {
+        const bool library = _compare.rendering() >= 0 && !_compare.render().exporting();
         std::vector<std::string> models;
         for (const std::string& p : paths) {
-            if (!fs::is_regular_file(p, ec) || !is_viewable_file(p)) break;
+            if (!fs::is_regular_file(p, ec)) break;
+            if (!is_viewable_file(p)) {
+                // An explicit COLMAP point file names a model in the render library.
+                const fs::path file(p);
+                if (!library || (file.filename() != "points3D.bin" && file.filename() != "points3D.txt") ||
+                    image_discovery::is_hidden(file) ||
+                    spirula::sparse_format_of(file.parent_path().string()) != spirula::SparseFormat::Colmap)
+                    break;
+            }
             models.push_back(p);
         }
-        if (_compare.rendering() >= 0 && !models.empty() && models.size() == paths.size() &&
-            !_compare.render().exporting()) {
+        if (library && !models.empty() && models.size() == paths.size()) {
             for (const auto& path : models)
                 _compare.render().drop_model(path);
             return;
