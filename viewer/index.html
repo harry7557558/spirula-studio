@@ -193,9 +193,12 @@
         <input autocomplete="off" type="range" id="fov" min="10" max="150" step="1" value="90">
       </div>
       <div class="row">
-        <div class="label"><span>Y Up (off: Z up)</span>
-          <label class="toggle"><input autocomplete="off" type="checkbox" id="up-axis"><span class="track"></span></label>
-        </div>
+        <div class="label"><span>Up</span></div>
+        <select autocomplete="off" id="up-axis">
+          <option value="z" selected>+Z</option>
+          <option value="y">+Y</option>
+          <option value="file" disabled>As recorded</option>
+        </select>
       </div>
       <div class="row">
         <div class="label"><span>Center</span></div>

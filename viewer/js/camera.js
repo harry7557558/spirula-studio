@@ -92,6 +92,7 @@ export class Nav {
   }
   look(dx, dy) {
     const s = 0.003;
+    const dist = v3.len(v3.sub(this.cam.target, this.cam.pos));
     if (this.mode === 'fps') {
       // Yaw about world up, pitch about the camera's own right: neither tilts
       // the right axis, so circling the mouse cannot build up roll. Upside
@@ -104,6 +105,9 @@ export class Nav {
       const qb = quat.fromAxisAngle(this.cam.right(), -dy * s);
       this.cam.rot = quat.norm(quat.mul(quat.mul(qa, qb), this.cam.rot));
     }
+    // The pivot stays ahead at its distance, so a mode change orbits what
+    // the view points at.
+    this.cam.target = v3.add(this.cam.pos, v3.scale(this.cam.forward(), dist));
     this.onChange();
   }
   pan(dx, dy) {
@@ -130,10 +134,12 @@ export class Nav {
     this.cam.rot = quat.norm(quat.mul(q, this.cam.rot));
     this.onChange();
   }
+  // Turning slows with a slower speed by its square root, as in the app.
   drag(dx, dy, panning) {
+    const k = Math.sqrt(this.speed);
     if (panning) this.pan(dx, dy);
-    else if (this.mode === 'turntable' || this.mode === 'trackball') this.orbit(dx, dy);
-    else this.look(dx, dy);
+    else if (this.mode === 'turntable' || this.mode === 'trackball') this.orbit(dx * k, dy * k);
+    else this.look(dx * k, dy * k);
   }
 
   // ---- keyboard / gamepad ticks (ported from the training viewer) ----
