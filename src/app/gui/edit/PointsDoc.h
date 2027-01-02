@@ -79,6 +79,7 @@ private:
     spirula::SparseFormat _fmt = spirula::SparseFormat::None;
     // The files as this session found them; every save filters these again.
     spirula::SparseBaseline _baseline;
+    spirula::LoosePointSave _loose_save;
     bool _move_dense = false;
     mutable spirula::SparseStats _stats;
     mutable bool _stats_read = false;

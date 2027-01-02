@@ -337,19 +337,36 @@ void PointsDoc::save(int target, const std::string& path,
         if (progress) (*progress)++;
         return;
     }
-    // A loose PLY is in the parsed frame, which the centring shift left.
+    const std::vector<uint8_t>& keep = alive_of(kPoints);
+    const bool loose = _dataset_dir.empty() && spirula::dense::dense_dataset_of(source_path()).empty();
+    if (loose) {
+        std::error_code source_ec, path_ec;
+        const auto source = fs::canonical(source_path(), source_ec);
+        const auto destination = fs::canonical(path, path_ec);
+        const bool over = path == source_path() || (!source_ec && !path_ec && source == destination);
+        spirula::Sim3 moved = placement().is_identity(0) ? spirula::Sim3{} : file_placement();
+        moved.s = placement().s;
+        if (_loose_save.write(source_path(), path, keep, moved, over)) {
+            if (progress) (*progress)++;
+            return;
+        }
+        if (over) throw std::runtime_error(msg::save_over_data_loss.get());
+    }
+
+    // The parsed positions have already had the centring shift subtracted.
     spirula::Sim3 shift;
     for (int i = 0; i < 3; i++) shift.t[i] = _ds.center[(size_t)i];
     const spirula::Sim3 moved = file_placement() * shift;
-    const std::vector<uint8_t>& keep = alive_of(kPoints);
     auto write = [&](const std::string& to, spirula::PlyCoordinates coordinates) {
         spirula::write_ply_points(
             to, _ds.points.xyz.data(),
             _ds.points.rgb.empty() ? nullptr : _ds.points.rgb.data(),
-            _ds.points.num(), keep.data(), &moved, coordinates);
+            _ds.points.num(), keep.data(), &moved, coordinates,
+            loose ? spirula::PlyNonfinite::Preserve : spirula::PlyNonfinite::Reject);
     };
     std::error_code ec;
-    if (spirula::dense::dense_dataset_of(path).empty()) write(path, spirula::PlyCoordinates::Float32);
+    if (spirula::dense::dense_dataset_of(path).empty())
+        write(path, loose ? spirula::PlyCoordinates::Float64 : spirula::PlyCoordinates::Float32);
     else if (fs::equivalent(path, source_path(), ec)) {
         const fs::path part = fs::path(path).parent_path() / ".edit.part";
         write(part.string(), spirula::PlyCoordinates::Float64);

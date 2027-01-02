@@ -14,7 +14,9 @@
 #include "dense/Clouds.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <charconv>
 #include <cerrno>
 #include <chrono>
 #include <cinttypes>
@@ -792,13 +794,15 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
     return out;
 }
 
+static bool finite3(const double v[3], int bytes = 8) {
+    return std::all_of(v, v + 3, [=](double x) {
+        return std::isfinite(x) && (bytes == 8 || std::abs(x) <= std::numeric_limits<float>::max());
+    });
+}
+
 PointCloudWriter::PointCloudWriter(const std::string& path, PlyCoordinates coordinates)
-    : path_(path), coordinates_(coordinates) {
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    file_.open(path, std::ios::binary | std::ios::out | std::ios::in | std::ios::trunc);
-    auto& f = file_;
-    if (!f) throw std::runtime_error("cannot write " + path_ + ": " + os_reason());
+    : file_(resolve_output_symlink(path)), path_(path), coordinates_(coordinates) {
+    auto& f = file_.stream();
     f << "ply\nformat binary_little_endian 1.0\n";
     f << "element vertex ";
     count_position_ = f.tellp();
@@ -809,52 +813,61 @@ PointCloudWriter::PointCloudWriter(const std::string& path, PlyCoordinates coord
     f << "end_header\n";
 }
 
-void PointCloudWriter::append(const double xyz[3], const uint8_t rgb[3]) {
+void PointCloudWriter::append(const double xyz[3], const uint8_t rgb[3], PlyNonfinite nonfinite) {
     if (finished_) throw std::runtime_error("point cloud writer is finished");
-    for (int i = 0; i < 3; ++i)
-        if (!std::isfinite(xyz[i])) throw std::runtime_error("nonfinite point in " + path_);
+    auto& f = file_.stream();
+    if (nonfinite == PlyNonfinite::Reject && !finite3(xyz))
+        throw std::runtime_error("nonfinite point in " + path_);
     if (coordinates_ == PlyCoordinates::Float64)
-        file_.write(reinterpret_cast<const char*>(xyz), 3 * sizeof(double));
+        f.write(reinterpret_cast<const char*>(xyz), 3 * sizeof(double));
     else {
         const float p[3] = {(float)xyz[0], (float)xyz[1], (float)xyz[2]};
-        for (float v : p) if (!std::isfinite(v)) throw std::runtime_error("point exceeds float range in " + path_);
-        file_.write(reinterpret_cast<const char*>(p), sizeof p);
+        for (int i = 0; i < 3; ++i)
+            if (!std::isfinite(p[i]) && std::isfinite(xyz[i]))
+                throw std::runtime_error("point exceeds float range in " + path_);
+        f.write(reinterpret_cast<const char*>(p), sizeof p);
     }
     const uint8_t fallback[3] = {200, 200, 200};
-    file_.write(reinterpret_cast<const char*>(rgb ? rgb : fallback), 3);
-    if (!file_) throw std::runtime_error("write failed: " + path_ + ": " + os_reason());
+    f.write(reinterpret_cast<const char*>(rgb ? rgb : fallback), 3);
+    if (!f) throw std::runtime_error("write failed: " + path_ + ": " + os_reason());
     ++count_;
 }
 
 void PointCloudWriter::finish() {
     if (finished_) return;
-    std::string count = std::to_string(count_);
-    file_.seekp(count_position_);
-    file_ << std::string(20 - count.size(), '0') << count;
-    file_.flush();
-    if (!file_) throw std::runtime_error("write failed: " + path_ + ": " + os_reason());
-    file_.close();
+    auto& f = file_.stream();
+    const std::string count = std::to_string(count_);
+    f.seekp(count_position_);
+    f << std::string(20 - count.size(), '0') << count;
+    file_.close_checked();
+    file_.commit();
     finished_ = true;
 }
 
 static void write_ply_points_masked(const std::string& path, const double* xyz,
                                     const uint8_t* rgb, size_t n, const uint8_t* keep, size_t mask_size,
-                                    const Sim3* moved, PlyCoordinates coordinates) {
+                                    const Sim3* moved, PlyCoordinates coordinates,
+                                    PlyNonfinite nonfinite = PlyNonfinite::Reject) {
     PointCloudWriter writer(path, coordinates);
     for (size_t i = 0; i < n; i++) {
-        if (i < mask_size && !keep[i]) continue;
-        double q[3] = {xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]};
-        if (moved) moved->apply(&xyz[i * 3], q);
-        writer.append(q, rgb ? &rgb[i * 3] : nullptr);
+        const double* p = xyz + i * 3;
+        const bool pinned = nonfinite == PlyNonfinite::Preserve && !finite3(p);
+        if (i < mask_size && !keep[i] && !pinned) continue;
+        double q[3];
+        if (moved && !pinned) {
+            moved->apply(p, q);
+            p = q;
+        }
+        writer.append(p, rgb ? &rgb[i * 3] : nullptr, pinned ? PlyNonfinite::Preserve : PlyNonfinite::Reject);
     }
     writer.finish();
 }
 
 void write_ply_points(const std::string& path, const double* xyz,
                       const uint8_t* rgb, int64_t n, const uint8_t* keep,
-                      const Sim3* moved, PlyCoordinates coordinates) {
+                      const Sim3* moved, PlyCoordinates coordinates, PlyNonfinite nonfinite) {
     if (n < 0 || (n > 0 && !xyz)) throw std::runtime_error("invalid point cloud for " + path);
-    write_ply_points_masked(path, xyz, rgb, (size_t)n, keep, keep ? (size_t)n : 0, moved, coordinates);
+    write_ply_points_masked(path, xyz, rgb, (size_t)n, keep, keep ? (size_t)n : 0, moved, coordinates, nonfinite);
 }
 
 namespace {
@@ -928,7 +941,7 @@ int ply_bytes(const std::string& t) {
 // Where x,y,z (and nx,ny,nz) sit in one vertex: byte offsets, and token indices for ASCII.
 struct PlyLayout {
     uint64_t header = 0, count = 0;
-    size_t stride = 0;
+    size_t stride = 0, count_at = 0, count_size = 0;
     int props = 0;
     int pos[3] = {0, 0, 0}, nrm[3] = {0, 0, 0};
     int pos_at[3] = {0, 0, 0}, nrm_at[3] = {0, 0, 0};
@@ -936,14 +949,13 @@ struct PlyLayout {
     bool has_nrm = false, ascii = false, swap = false;
 };
 
-PlyLayout read_ply_layout(const fs::path& p) {
+PlyLayout read_ply_layout(std::istream& in, const fs::path& p, bool loose = false) {
     const auto fail = [&](const char* why) { throw std::runtime_error(p.string() + ": " + why); };
-    std::ifstream in(p, std::ios::binary);
     std::string line, format, element;
     PlyLayout L;
     int elements = 0, seen_pos = 0, seen_nrm = 0;
     bool vertex_first = false;
-    while (std::getline(in, line)) {
+    for (auto offset = in.tellg(); std::getline(in, line); offset = in.tellg()) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         std::istringstream f(line);
         std::string word, type, name;
@@ -951,9 +963,22 @@ PlyLayout read_ply_layout(const fs::path& p) {
         if (word == "format") {
             f >> format;
         } else if (word == "element") {
+            std::string count;
+            f >> element >> std::ws;
+            const auto at = f.tellg();
+            f >> count;
             uint64_t n = 0;
-            f >> element >> n;
-            if (element == "vertex") { vertex_first = elements == 0; L.count = n; }
+            const auto end = count.data() + count.size();
+            const auto parsed = std::from_chars(count.data(), end, n);
+            if (parsed.ec != std::errc() || parsed.ptr != end) fail("invalid element count");
+            if (element == "vertex") {
+                vertex_first = elements == 0;
+                L.count = n;
+                L.count_at = static_cast<size_t>(offset + static_cast<std::streamoff>(at));
+                L.count_size = count.size();
+            } else if (loose && n) {
+                fail("non-vertex elements may refer to vertex indices");
+            }
             elements++;
         } else if (word == "property" && element == "vertex") {
             f >> type;
@@ -965,11 +990,13 @@ PlyLayout read_ply_layout(const fs::path& p) {
             const int axis = name == "x" ? 0 : name == "y" ? 1 : name == "z" ? 2 : -1;
             const int nax = name == "nx" ? 0 : name == "ny" ? 1 : name == "nz" ? 2 : -1;
             if (axis >= 0) {
+                if (loose && (seen_pos & (1 << axis))) fail("duplicate coordinate property");
                 if (!real || (L.pos_bytes && L.pos_bytes != bytes)) fail("coordinates must be float or double");
                 L.pos[axis] = (int)L.stride, L.pos_at[axis] = L.props, L.pos_bytes = bytes;
                 seen_pos |= 1 << axis;
             }
             if (nax >= 0) {
+                if (loose && (seen_nrm & (1 << nax))) fail("duplicate normal property");
                 if (!real || (L.nrm_bytes && L.nrm_bytes != bytes)) fail("normals must be float or double");
                 L.nrm[nax] = (int)L.stride, L.nrm_at[nax] = L.props, L.nrm_bytes = bytes;
                 seen_nrm |= 1 << nax;
@@ -977,7 +1004,8 @@ PlyLayout read_ply_layout(const fs::path& p) {
             L.stride += (size_t)bytes;
             L.props++;
         } else if (word == "end_header") {
-            L.header = (uint64_t)in.tellg();
+            const auto end = in.tellg();
+            if (end >= 0) L.header = static_cast<uint64_t>(end);
             break;
         }
     }
@@ -985,9 +1013,16 @@ PlyLayout read_ply_layout(const fs::path& p) {
     L.ascii = format == "ascii";
     L.swap = format == "binary_big_endian";
     if (!L.ascii && !L.swap && format != "binary_little_endian") fail("unknown PLY format");
-    if (!vertex_first || !L.count || seen_pos != 7) fail("vertices must come first and carry x, y, z");
+    if (!vertex_first || (!loose && !L.count) || seen_pos != 7)
+        fail("vertices must come first and carry x, y, z");
+    if (loose && seen_nrm && seen_nrm != 7) fail("incomplete normal properties");
     L.has_nrm = seen_nrm == 7;
     return L;
+}
+
+PlyLayout read_ply_layout(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return read_ply_layout(in, p);
 }
 
 // Kept on rewrite: a geo-referenced cloud (an E57 import) sits millions of metres out.
@@ -1014,14 +1049,221 @@ void load3(const char* r, const int o[3], int bytes, bool swap, double v[3]) {
 void store3(char* r, const int o[3], int bytes, bool swap, const double v[3]) {
     for (int k = 0; k < 3; k++) {
         char b[8];
-        const float f = (float)v[k];
         const int n = bytes == 8 ? 8 : 4;
-        if (n == 8) std::memcpy(b, &v[k], 8);
-        else std::memcpy(b, &f, 4);
+        if (n == 8) {
+            std::memcpy(b, &v[k], 8);
+        } else {
+            const float f = static_cast<float>(v[k]);
+            std::memcpy(b, &f, 4);
+        }
         if (swap) std::reverse(b, b + n);
         std::memcpy(r + o[k], b, (size_t)n);
     }
 }
+
+struct PointMove {
+    Sim3 delta;
+    bool moves = false;
+    bool rotates = false;
+
+    PointMove(const Sim3& from, const Sim3& to) {
+        const bool same_rotation = std::equal(from.R, from.R + 9, to.R);
+        if (same_rotation) {
+            delta.s = to.s / from.s;
+            for (int i = 0; i < 3; ++i) delta.t[i] = to.t[i] - delta.s * from.t[i];
+        } else {
+            delta = to * from.inverse();
+        }
+        moves = !delta.is_identity(0);
+        rotates = !same_rotation;
+    }
+
+    void apply(double v[3], int bytes, bool normal) const {
+        if (normal) delta.rotate(v, v);
+        else delta.apply(v, v);
+        if (!finite3(v, bytes)) throw std::runtime_error("transformed point cloud exceeds its coordinate range");
+    }
+};
+
+using PointTokens = std::array<std::pair<size_t, size_t>, 6>;
+
+bool point_tokens(const std::string& row, const PlyLayout& layout, PointTokens& tokens) {
+    auto space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+    size_t cur = 0;
+    for (int i = 0; i < layout.props; ++i) {
+        while (cur < row.size() && space(row[cur])) ++cur;
+        const size_t start = cur;
+        while (cur < row.size() && !space(row[cur])) ++cur;
+        if (start == cur) return false;
+        for (int k = 0; k < 3; ++k) {
+            if (i == layout.pos_at[k]) tokens[k] = {start, cur - start};
+            if (layout.has_nrm && i == layout.nrm_at[k]) tokens[k + 3] = {start, cur - start};
+        }
+    }
+    while (cur < row.size() && space(row[cur])) ++cur;
+    return cur == row.size();
+}
+
+bool load_ascii3(const std::string& row, const PointTokens& tokens, int first, double v[3]) {
+    for (int i = 0; i < 3; ++i) {
+        const auto [begin, size] = tokens[first + i];
+        char* end = nullptr;
+        v[i] = std::strtod(row.data() + begin, &end);
+        if (end != row.data() + begin + size) return false;
+    }
+    return true;
+}
+
+bool move_point_row(std::string& row, const PlyLayout& layout, const PointMove& move) {
+    if (!move.moves) return true;
+    const bool rotate = layout.has_nrm && move.rotates;
+    double p[3], n[3];
+    if (!layout.ascii) {
+        load3(row.data(), layout.pos, layout.pos_bytes, layout.swap, p);
+        if (!finite3(p, 8)) return true;
+        move.apply(p, layout.pos_bytes, false);
+        store3(row.data(), layout.pos, layout.pos_bytes, layout.swap, p);
+        if (rotate) {
+            load3(row.data(), layout.nrm, layout.nrm_bytes, layout.swap, n);
+            if (finite3(n, 8)) {
+                move.apply(n, layout.nrm_bytes, true);
+                store3(row.data(), layout.nrm, layout.nrm_bytes, layout.swap, n);
+            }
+        }
+        return true;
+    }
+    PointTokens tokens{};
+    if (!point_tokens(row, layout, tokens) || !load_ascii3(row, tokens, 0, p)) return false;
+    if (!finite3(p)) return true;
+    if (rotate && !load_ascii3(row, tokens, 3, n)) return false;
+    move.apply(p, layout.pos_bytes, false);
+    const bool write_normal = rotate && finite3(n, 8);
+    if (write_normal) move.apply(n, layout.nrm_bytes, true);
+    std::array<int, 6> order{0, 1, 2, 3, 4, 5};
+    const auto end = order.begin() + (write_normal ? 6 : 3);
+    std::sort(order.begin(), end, [&](int a, int b) { return tokens[a].first > tokens[b].first; });
+    for (auto i = order.begin(); i != end; ++i) {
+        const auto [begin, size] = tokens[*i];
+        const auto v = *i < 3 ? p[*i] : n[*i - 3];
+        const auto bytes = *i < 3 ? layout.pos_bytes : layout.nrm_bytes;
+        char text[40];
+        const int len = std::snprintf(text, sizeof text, bytes == 8 ? "%.17g" : "%.9g",
+                                      bytes == 8 ? v : static_cast<double>(static_cast<float>(v)));
+        row.replace(begin, size, text, static_cast<size_t>(len));
+    }
+    return true;
+}
+
+}  // namespace
+
+bool LoosePointSave::write(const std::string& source, const std::string& path,
+                           const std::vector<uint8_t>& keep, const Sim3& placement, bool over_source) {
+    BufferedInputFile in(source, std::ios::binary);
+    if (!in) {
+        if (!over_source) return false;
+        throw std::runtime_error("cannot read " + source);
+    }
+    PlyLayout layout;
+    try {
+        layout = read_ply_layout(in, source, true);
+    } catch (const std::runtime_error&) {
+        return false;
+    }
+    const auto live = [](const std::vector<uint8_t>& mask) {
+        return static_cast<size_t>(std::count_if(mask.begin(), mask.end(), [](uint8_t b) { return b != 0; }));
+    };
+    if (layout.count != (on_disk_.empty() ? keep.size() : live(on_disk_))) return false;
+
+    in.seekg(0);
+    std::string header(static_cast<size_t>(layout.header), '\0');
+    if (!in.read(header.data(), static_cast<std::streamsize>(header.size()))) return false;
+    header.erase(layout.count_at, layout.count_size);
+    if (!header_shape_.empty() && header != header_shape_) return false;
+
+    AtomicOutputFile output(resolve_output_symlink(path));
+    auto& out = output.stream();
+    out.write(header.data(), static_cast<std::streamsize>(layout.count_at));
+    // Keep the original width so an undo can restore the original header.
+    out << std::string(layout.count_size, '0');
+    out.write(header.data() + layout.count_at, static_cast<std::streamsize>(header.size() - layout.count_at));
+
+    size_t written = 0;
+    std::vector<uint8_t> next_disk;
+    if (over_source) next_disk = keep;
+    const PointMove disk_move(saved_, placement);
+    std::vector<PointMove> deleted_moves;
+    deleted_moves.reserve(deleted_frames_.size());
+    for (const Sim3& frame : deleted_frames_) deleted_moves.emplace_back(frame, placement);
+    std::map<size_t, DeletedRow> newly_deleted;
+    std::string row(layout.ascii ? 0 : layout.stride, '\0');
+    for (size_t i = 0; i < keep.size(); ++i) {
+        const bool on_disk = on_disk_.empty() || on_disk_[i];
+        const std::string* bytes = &row;
+        const PointMove* move = &disk_move;
+        bool keep_row = keep[i] != 0;
+        if (on_disk) {
+            PointTokens tokens{};
+            if (layout.ascii) {
+                if (!std::getline(in, row) || !point_tokens(row, layout, tokens)) return false;
+                if (!in.eof()) row += '\n';
+            } else if (!in.read(row.data(), static_cast<std::streamsize>(row.size()))) {
+                return false;
+            }
+            if (!keep_row) {
+                double p[3];
+                if (layout.ascii) {
+                    if (!load_ascii3(row, tokens, 0, p)) return false;
+                } else {
+                    load3(row.data(), layout.pos, layout.pos_bytes, layout.swap, p);
+                }
+                keep_row = !finite3(p);
+                if (over_source) {
+                    next_disk[i] = keep_row;
+                    if (!keep_row && deleted_.find(i) == deleted_.end())
+                        newly_deleted.emplace(i, DeletedRow{row, deleted_frames_.size()});
+                }
+            }
+        } else if (keep_row) {
+            const auto& deleted = deleted_.at(i);
+            bytes = &deleted.bytes;
+            move = &deleted_moves[deleted.frame];
+        }
+        if (!keep_row) continue;
+        if (move->moves) {
+            if (bytes != &row) row = *bytes;
+            if (!move_point_row(row, layout, *move)) return false;
+            bytes = &row;
+        }
+        out.write(bytes->data(), static_cast<std::streamsize>(bytes->size()));
+        ++written;
+    }
+    for (int ch; (ch = in.get()) != std::char_traits<char>::eof();) {
+        if (!layout.ascii || !std::isspace(ch)) return false;
+        out.put(static_cast<char>(ch));
+    }
+    if (!in.eof() || in.bad()) throw std::runtime_error("read failed: " + source);
+    in.close();
+
+    const std::string count = std::to_string(written);
+    if (count.size() > layout.count_size) return false;
+    out.seekp(static_cast<std::streamoff>(layout.count_at));
+    out << std::string(layout.count_size - count.size(), '0') << count;
+    if (!newly_deleted.empty()) deleted_frames_.reserve(deleted_frames_.size() + 1);
+    output.close_checked();
+    output.commit();
+    if (over_source) {
+        if (!newly_deleted.empty()) {
+            deleted_frames_.push_back(saved_);
+            deleted_.merge(newly_deleted);
+        }
+        on_disk_.swap(next_disk);
+        header_shape_.swap(header);
+        saved_ = placement;
+    }
+    return true;
+}
+
+namespace {
 
 // One vertex per line, the way every writer lays them out.
 void move_ascii_vertices(std::istream& in, std::ostream& out, const PlyLayout& L, const Sim3& d,
