@@ -1569,6 +1569,7 @@ void PreviewRenderer::destroy_gl() {
     clear_geometry();
     if (_prog) { glx::DeleteProgram(_prog); _prog = 0; }
     if (_mprog) { glx::DeleteProgram(_mprog); _mprog = 0; }
+    if (_probe_prog) { glx::DeleteProgram(_probe_prog); _probe_prog = 0; }
 }
 
 void PreviewRenderer::clear_geometry() {
@@ -1601,7 +1602,6 @@ void PreviewRenderer::clear_geometry() {
         glx::DeleteRenderbuffers(1, &rb);
         _probe_fbo = _probe_tex = _probe_rb = 0;
     }
-    if (_probe_prog) { glx::DeleteProgram(_probe_prog); _probe_prog = 0; }
     _built = false;
     _num_points = _num_cam_verts = _num_cam_sel = _num_cam_bright = 0;
     std::vector<float>().swap(_pick_xyz);
