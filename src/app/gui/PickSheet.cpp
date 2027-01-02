@@ -129,11 +129,12 @@ int PickSheet::resort(size_t row, app::PickRule rule) {
         const fs::path to = (kept ? keep : skip) / rel;
         if (to == from) return false;
         std::error_code ec;
+        if (fs::symlink_status(to, ec).type() != fs::file_type::not_found) return false;
         fs::create_directories(to.parent_path(), ec);
         fs::rename(from, to, ec);
         if (ec) {   // another filesystem
             ec.clear();
-            fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+            fs::copy_file(from, to, ec);
             if (ec) return false;
             fs::remove(from, ec);
         }

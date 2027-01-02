@@ -5,6 +5,7 @@
 #include "app/BagLidar.h"
 #include "app/TrackFile.h"
 #endif
+#include "data/DatasetOwnership.h"
 #include "data/PointCloudFile.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
@@ -135,25 +136,31 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
                              .lexically_relative(fs::weakly_canonical(workspace, ec));
     if (rel.empty() || *rel.begin() == "..") return true;
     // Views of an earlier run would otherwise be reconstructed as photographs.
-    fs::remove_all(fs::path(image_dir) / kViewsDir, ec);
-    if (!job.enabled() || job.in_frame) return true;
+    const fs::path views = fs::path(image_dir) / kViewsDir;
     auto log = [&](const std::string& s) { prog.note(s, false); };
+    const auto prepare_views = [&](bool rebuild) {
+        return prepare_scan_views_output(views, workspace, rebuild, log, error);
+    };
+    if (!job.enabled() || job.in_frame) return prepare_views(false);
     try {
         // A bag's cloud is anchored by the bag's cameras, and is in no other's frame.
         std::vector<std::string> given;
         for (const std::string& c : job.clouds)
             if (std::find(job.followed.begin(), job.followed.end(), c) == job.followed.end()) given.push_back(c);
-        if (given.empty()) return true;
+        if (given.empty()) return prepare_views(false);
         const bool shared = app::lidar::scans_share_frame(given);
         std::vector<std::string> clouds;
         for (const std::string& c : given)
             if (std::find(out.photographed.begin(), out.photographed.end(), c) ==
                 out.photographed.end())
                 clouds.push_back(c);
-        if (clouds.empty() || (shared && out.photos > 0)) return true;
+        if (clouds.empty() || (shared && out.photos > 0)) return prepare_views(false);
+        if (!prepare_views(true)) return false;
         const fs::path anchors = fs::path(workspace) / "lidar" / "anchors.json";
         out.views = app::lidar::render_anchor_views(clouds, !shared, image_dir, kViewsDir,
                                                     anchors.string(), log, &cancel);
+        dataset_ownership::add_rebuilt(image_dir, views,
+                                       {clouds.begin(), clouds.end()});
     } catch (const std::exception& e) {
         error = e.what();
         return false;
