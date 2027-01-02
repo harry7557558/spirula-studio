@@ -66,9 +66,11 @@ of GLOMAP. Its current limits matter when choosing a test capture:
   decomposition and cheirality to recover a translation when rotation-only
   support is insufficient.
 - Rotation averaging currently runs on the CPU. It accepts unary gravity priors
-  (yaw-only root anchoring with `PriorSource::declaredUp`, fail-closed consensus
-  gating, and fixed-rig projection); pre-mapping IMU gravity from
-  `TelemetryPriors` is not wired yet.
+  with yaw-only root anchoring, fail-closed consensus gating, and fixed-rig
+  projection: `PriorSource::declaredUp` (1 deg sigma) is preferred, with
+  `PriorSource::gravityUp` (5 deg sigma) used as a softer fallback when
+  `declaredUp` is absent (such as pre-mapping IMU gravity from
+  `TelemetryPriors`). Real IMU captures still need end-to-end validation.
 - Wrong bridges without cycles cannot be detected by rotation cycle checks;
   repeated structure and long, weakly connected sequences need real-data tests.
 - A track with distant conflicts is split by a quality-ranked forest that keeps
