@@ -169,6 +169,53 @@ static int testGlobalTracks(int, char**) {
                   ct.too_short == 0,
               "conflict-free fast path");
     }
+
+    // Word-boundary feature offsets (empty image + spans crossing 64-bit boundaries) and
+    // forced multi-batch conflict processing must match single-batch output exactly.
+    {
+        MatchesDatabase bdb;
+        const size_t sizes[5] = {60, 0, 70, 5, 130};
+        bdb.images.resize(5);
+        std::vector<FeatureSet> bfeat(5);
+        for (size_t i = 0; i < 5; i++) {
+            bfeat[i].keypoints.resize(sizes[i]);
+            for (size_t k = 0; k < sizes[i]; k++) bfeat[i].keypoints[k].x = (float)k * 30.0f;
+        }
+        std::vector<RelativeViewEdge> bedges;
+        auto addPair = [&](uint32_t i1, uint32_t i2, std::vector<FeatureMatch> ms,
+                           uint32_t inliers) {
+            bdb.pairs.push_back({i1, i2, (int)TwoViewConfig::Uncalibrated, std::move(ms)});
+            RelativeViewEdge e;
+            e.status = RelativeViewStatus::Accepted;
+            e.inliers = inliers;
+            e.match_mask.assign((bdb.pairs.back().matches.size() + 63) / 64, ~uint64_t{0});
+            bedges.push_back(std::move(e));
+        };
+        // Mix clean tracks and 6 conflicting components crossing 64-bit word boundaries.
+        std::vector<FeatureMatch> m02, m24, m04;
+        for (uint32_t k = 0; k < 12; k++) {
+            m02.push_back({k * 4, k * 5});
+            m24.push_back({k * 5, k * 10});
+        }
+        for (uint32_t k = 0; k < 6; k++) m04.push_back({k * 8, k * 20 + 1});
+        addPair(0, 2, std::move(m02), 50);
+        addPair(2, 4, std::move(m24), 50);
+        addPair(0, 4, std::move(m04), 5);
+        addPair(2, 3, {{64, 0}, {65, 1}, {66, 2}, {69, 4}}, 20);
+        addPair(3, 4, {{0, 128}, {1, 129}, {2, 120}}, 20);
+
+        const GlobalTracks single = buildGlobalTracks(bdb, bfeat, bedges, 2);
+        const GlobalTracks batched = global_tracks_detail::buildGlobalTracksBatched(
+            bdb, bfeat, bedges, 2, nullptr, 1);
+        bool same = single.conflicting == batched.conflicting &&
+                    single.too_short == batched.too_short &&
+                    single.offsets == batched.offsets &&
+                    single.observations.size() == batched.observations.size();
+        for (size_t i = 0; same && i < single.observations.size(); i++)
+            same = single.observations[i].image_id == batched.observations[i].image_id &&
+                   single.observations[i].point2D_idx == batched.observations[i].point2D_idx;
+        check(same && single.conflicting == 6, "word boundaries and multi-batch equivalence");
+    }
     return failures ? 1 : 0;
 }
 

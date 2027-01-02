@@ -72,8 +72,10 @@ of GLOMAP. Its current limits matter when choosing a test capture:
 - Wrong bridges without cycles cannot be detected by rotation cycle checks;
   repeated structure and long, weakly connected sequences need real-data tests.
 - A track with distant conflicts is split by a quality-ranked forest that keeps
-  one feature per image. The union-find state is compacted to matched features;
-  temporary endpoints and links still scale with all verified inliers.
+  one feature per image. Vertex compaction uses a 1-bit-per-feature occupancy
+  bitset and prefix counts instead of buffering temporary endpoints over all
+  verified inliers; conflict links are buffered in exact-sized batches capped at
+  ~48 MiB (a single giant conflicting component still holds its own links).
 - Fixed, supplied rig extrinsics constrain rotation averaging and positioning;
   known baselines set scale in the supplied extrinsics' units. IMU relative
   rotations can add missing rotation-graph edges, while absolute centre factors
