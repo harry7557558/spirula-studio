@@ -238,6 +238,17 @@ jobs:
         shell: cmd
         run: build_vulkan\spirula.exe train --help
 
+      # Hosted runners have no GPU, so only the cpu-labeled ctest subset runs
+      # (every cpu test is also headless); GPU-labeled tests stay manual.
+      # Two cpu-labeled tests don't survive a GPU-less runner and are excluded:
+      # trusted_tool_launch_test launches the spirula binary (Vulkan device
+      # selection needs a driver) and subprocess_lifecycle_test's normal-mode
+      # status/output contract fails under the runner's service context. Both
+      # pass on a dev machine with a Vulkan driver.
+      - name: Tests
+        shell: cmd
+        run: ctest --test-dir build_vulkan -C Release -L cpu -E "trusted_tool_launch_test|subprocess_lifecycle_test" --output-on-failure --no-tests=error
+
       - name: Package
         shell: pwsh
         env:
