@@ -6,9 +6,9 @@ feature and match database. The usual finishing, gauge and export stages follow.
 
 The mapper starts from the supplied or matching-stage camera calibration, then
 fits unknown pinhole focal lengths jointly over fundamental matrices re-estimated
-from verified correspondences. Fixed focal priors are held constant. It skips
-the incremental seed search and trial reconstruction, except for a fisheye
-without a supplied focal, which view-graph calibration cannot refine. The incremental
+from verified correspondences, and unknown fisheye focal lengths via pixel-space
+bearing-essential Sampson error. Fixed focal priors are held constant. It skips
+the incremental seed search and trial reconstruction. The incremental
 correspondence graph and per-feature mapping state are allocated at refinement,
 after global initialization has released its temporary buffers.
 Relative poses are re-estimated using those intrinsics: pairs use the calibrated
@@ -60,11 +60,13 @@ of GLOMAP. Its current limits matter when choosing a test capture:
   four timed captures (before restoring the original refit, which cuts 20--31%
   off the stage), the stage took 8--25x longer and whole mapping runs 14--44%
   longer. Very large captures have not been timed yet.
-- View-graph calibration only adjusts focal length for pinhole-family cameras;
-  it has not been validated on real captures or against GLOMAP. Planar and
-  panoramic pairs use rotation-only RANSAC first, then calibrated homography
-  decomposition and cheirality to recover a translation when rotation-only
-  support is insufficient.
+- View-graph calibration adjusts focal length for pinhole-family cameras (via
+  Fetzer fundamental-matrix constraints) and fisheye cameras (via coarse-to-fine
+  pixel-space bearing-essential Sampson error, with spherical cameras usable as
+  known neighbours); neither has been validated on real captures or against
+  GLOMAP yet. Planar and panoramic pairs use rotation-only RANSAC first, then
+  calibrated homography decomposition and cheirality to recover a translation
+  when rotation-only support is insufficient.
 - Rotation averaging currently runs on the CPU. It accepts unary gravity priors
   (yaw-only root anchoring with `PriorSource::declaredUp`, fail-closed consensus
   gating, and fixed-rig projection); pre-mapping IMU gravity from
