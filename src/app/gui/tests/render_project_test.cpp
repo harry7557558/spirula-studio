@@ -488,6 +488,9 @@ void test_json_and_moves() {
                     shortest_decimal((float)kMinTransitionZoom) == kMinTransitionZoom;
         for (float v = 0.1f; v < 10.0f; v *= 1.0007f) same = same && (float)shortest_decimal(v) == v;
         check(same, "a float shows the decimal that was typed and reads back unchanged");
+        bool percents = true;
+        for (int v = 0; v <= 1000; v++) percents = percents && shortest_percent((float)(v / 1000.0)) == v / 10.0;
+        check(percents, "a percentage shows the decimal that was typed");
         const auto file = dir / "safe.json";
         RenderProject custom = p;
         custom.shots.assign(1, Shot{});

@@ -159,6 +159,7 @@ void transition_defaults(Transition t, float param[2], float colour[3], bool& ca
 bool parse_transition_value(std::string text, double fps, double low, double high, double& value);
 // A float as its shortest decimal: 0.35 rather than 0.3499999940395355.
 double shortest_decimal(float value);
+double shortest_percent(float fraction);
 void shot_defaults(Shot& s);
 void exit_defaults(ShotExit& e);
 

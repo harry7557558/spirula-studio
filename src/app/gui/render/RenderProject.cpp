@@ -967,6 +967,10 @@ double shortest_decimal(float value) {
     return decimal;
 }
 
+double shortest_percent(float fraction) {
+    return shortest_decimal((float)(shortest_decimal(fraction) * 100.0));
+}
+
 RenderProject project_from_json(const std::string& text) {
     const JsonValue root = json_parse(text);
     if (!root.is_object() || get_str(root, "format") != kFormat)
