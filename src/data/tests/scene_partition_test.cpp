@@ -634,6 +634,14 @@ int main(int argc, char** argv) {
         };
         auto kept = [&](int cam) { return kept_in(files, cam); };
         check(files.size() == 40 && kept(5) > 0.99, "region masks: a camera over the inside keeps everything");
+        fs::create_directories(dir / "blocked" / "000000.png");
+        bool refused = false;
+        try {
+            write_region_masks(c.ds, c.ds.points.xyz.data(), n, inside.data(), (dir / "blocked").string(), false, false);
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        check(refused, "region masks: one that cannot be written is an error, not a path in the result");
         // Pixels no point falls near stay kept: here the strip's two sides.
         check(kept(35) < 0.35, "region masks: one over the outside keeps little but what nothing covers");
         check(kept(20) > 0.3 && kept(20) < 0.9, "region masks: one over the boundary keeps its inside half and a margin");
