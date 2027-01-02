@@ -61,8 +61,8 @@ struct DatasetResult {
 enum class DatasetPhase { Reading, Placing, Maps };
 using DatasetProgress = std::function<void(DatasetPhase, double)>;
 
-// In place: the reconstruction it starts from is kept at sparse_unaligned/,
-// which a second run reads again; nothing changes until the result is ready.
+// Numbered inputs are kept in sparse_unaligned/; older ones move to sparse_unaligned.N.
+// The model is swapped in once complete; maps may be incomplete after cancellation.
 // `live` is shown the placing as it goes. Throws on what it cannot read.
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,

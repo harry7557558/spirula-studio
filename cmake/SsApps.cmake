@@ -797,10 +797,13 @@ add_executable(lidar_align_test
     ${SS_SRC}/app/LidarAlign.cpp
     ${SS_SRC}/app/AlignLive.cpp
     ${SS_SRC}/app/AlignRecorder.cpp
+    ${SS_SRC}/app/LidarDataset.cpp
     ${SS_SRC}/app/E57Dataset.cpp
     ${SS_SRC}/app/ScanDepth.cpp
     ${SS_SRC}/app/DepthPng.cpp)
 ss_configure_app(lidar_align_test)
+add_test(NAME lidar_align_test COMMAND lidar_align_test)
+set_tests_properties(lidar_align_test PROPERTIES LABELS "cpu;headless" TIMEOUT 120)
 
 add_executable(system_recorder_test
     ${SS_SRC}/app/tests/system_recorder_test.cpp)
