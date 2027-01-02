@@ -393,12 +393,20 @@ void RenderSession::draw_timeline() {
     for (size_t i = 0; i < shots.size(); i++)
         if (shots[i].exit.own && exit_fits(i))
             handle((int)i, 2, exit_start((int)i), IM_COL32(230, 230, 230, 110));
+    std::string hovered_name;
     for (size_t i = 0; i < shots.size(); i++) {
         const std::string name = source_name(shots[i].source);
+        if (name.empty()) continue;
         const float x0 = x_of(std::min(shots[i].start, T));
-        if (!name.empty() && x0 < x_of(T) - px(8.0f))
+        const float x1 = x_of(i + 1 < shots.size() ? std::min(shots[i + 1].start, T) : T);
+        const float room = x1 - x0 - px(8.0f);
+        const std::string label = room > 0 ? elide_middle(name, room) : std::string();
+        const bool fits = !label.empty() && label != "..." && ImGui::CalcTextSize(label.c_str()).x <= room;
+        if (fits)
             dl->AddText(ImVec2(x0 + px(4.0f), lane0 + px(1.0f)), IM_COL32(235, 235, 235, 230),
-                        name.c_str());
+                        label.c_str());
+        if (in_lane && mouse.x >= x0 && mouse.x < x1 && (!fits || label != name))
+            hovered_name = name;
     }
     if (shot_hot >= 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     // Fades, as the ramps an editor draws them as.
@@ -654,7 +662,9 @@ void RenderSession::draw_timeline() {
         if (ui::MenuItem(msg::key_delete, "X")) delete_selected();
         ImGui::EndPopup();
     }
-    ui::help_on_hover(msg::tl_track_help, {ctrl_key_label()});
+    std::string help = format(msg::tl_track_help, {ctrl_key_label()});
+    if (!hovered_name.empty()) help = hovered_name + "\n" + help;
+    ui::help_on_hover_raw(help.c_str());
     if (_precision_id == editor && _precision_shot >= 0 && _precision_shot < (int)shots.size()) {
         const size_t i = (size_t)_precision_shot;
         Shot& sh = _project.shots[i];
