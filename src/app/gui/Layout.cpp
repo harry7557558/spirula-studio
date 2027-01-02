@@ -525,7 +525,7 @@ std::string elide_middle(const std::string& s, float max_w) {
     while (true) {
         const size_t nh = step_fwd(head);
         const size_t nt = s.size() - step_back(s.size() - tail);
-        if (nh + nt >= s.size()) return s;
+        if (nh + nt >= s.size()) return best;
         std::string cand = s.substr(0, nh) + kDots + s.substr(s.size() - nt);
         if (ImGui::CalcTextSize(cand.c_str()).x > max_w) return best;
         head = nh;
